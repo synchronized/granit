@@ -12,6 +12,45 @@
 - 仓库内置 Vulkan-Headers 1.4.350 和 Volk 1.4.350，编译 Granit 不要求安装完整 Vulkan SDK。
 - 运行 Vulkan 后端仍需要操作系统中可用的 Vulkan loader 和显卡驱动。
 
+## 单独构建重建中的 GPU Core
+
+根目录继续构建现行 Granit。新入口 [src/gpu](../../src/gpu/CMakeLists.txt) 仅用于重建开发，
+目前提供编译后端查询。它不创建 GPU 设备，也不打包进现行 SDK。
+
+准备 [Caors v0.13.0](../design/caors-integration.md) 源码并核对归档摘要。
+以下命令假设已将该源码解压到 `build/deps/caors-0.13.0`，从仓库根目录执行。
+
+```sh
+cmake -S src/gpu -B build/gpu -G Ninja -DCMAKE_BUILD_TYPE=Release \
+  "-DGRANIT_CAORS_SOURCE_DIR=$PWD/build/deps/caors-0.13.0"
+cmake --build build/gpu
+ctest --test-dir build/gpu --output-on-failure
+cmake --install build/gpu --prefix build/gpu-sdk
+```
+
+也可省略 `GRANIT_CAORS_SOURCE_DIR`，通过 `CaorsBuild_DIR` 指向已安装的
+`lib/cmake/CaorsBuild`。两个入口只使用构建模块。缺少指定的源码时直接报错。
+新建构建目录切换依赖来源。父工程可在设置源码或包的绝对路径后调用
+`add_subdirectory(path/to/granit/src/gpu gpu)`。
+
+- Windows、Linux 选 Vulkan，使用仓库内的 Vulkan-Headers。默认共享，显式
+  `-DBUILD_SHARED_LIBS=OFF` 选择静态库。
+- 浏览器用 `emcmake cmake` 替换配置命令中的 `cmake`，指定新的构建目录。
+  Web 仅允许静态库，使用 Emscripten 的 emdawnwebgpu Port，离线构建前须预置该 Port。
+- `GRANIT_GPU_BACKEND` 默认按目标平台选择。可显式指定 `AUTO`、`VULKAN` 或 `WEBGPU`。
+  选错平台或指定 `OFF` 时配置失败。配置时无须 SDL3、Shader Tools 或 Caors 运行库。
+
+安装消费者把安装前缀加入 `CMAKE_PREFIX_PATH`，然后使用下列入口。父工程直接链接相同目标。
+
+```cmake
+find_package(GranitGPU CONFIG REQUIRED)
+target_link_libraries(app PRIVATE granit::gpu)
+```
+
+C++20 调用方包含 `<granit/gpu/backend.h>`，通过 `granit::gpu::compiled_backend()`
+查询库的编译选择。结果为 `backend::vulkan` 或 `backend::webgpu`，不表明驱动或适配器可用。
+[独立消费者](../../tests/packaging/gpu/main.cpp)演示了如何检查结果。
+
 ## CMake 选项
 
 | 选项 | 默认值 | 说明 |

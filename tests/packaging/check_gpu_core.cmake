@@ -1,0 +1,77 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Granit contributors
+
+cmake_minimum_required(VERSION 3.23)
+
+# 由独立 Core 的 CTest 调用。使用相同的目标工具链，禁止自动拉取源码。
+set(args -G "${generator}" "-DCMAKE_BUILD_TYPE=${config}" "-DBUILD_SHARED_LIBS=${shared}")
+if(toolchain)
+  list(APPEND args "-DCMAKE_TOOLCHAIN_FILE=${toolchain}")
+else()
+  list(APPEND args "-DCMAKE_CXX_COMPILER=${compiler}")
+endif()
+if(platform)
+  list(APPEND args -A "${platform}")
+endif()
+if(toolset)
+  list(APPEND args -T "${toolset}")
+endif()
+if(source_mode)
+  set(dependency "-DGRANIT_CAORS_SOURCE_DIR=${caors}")
+else()
+  set(dependency "-DCaorsBuild_DIR=${caors}")
+endif()
+
+function(run)
+  execute_process(COMMAND ${ARGV} COMMAND_ERROR_IS_FATAL ANY)
+endfunction()
+
+set(fixture "${CMAKE_CURRENT_LIST_DIR}/gpu")
+set(work "${binary}/consumer-check")
+set(configuration)
+set(ctest_config)
+if(config)
+  set(ctest_config -C "${config}")
+  set(configuration --config "${config}")
+endif()
+
+# 先安装再迁移。使用唯一前缀，避免旧文件掩盖安装清单缺失。
+string(RANDOM LENGTH 10 token)
+set(stage "${work}/stage-${token}")
+set(prefix "${work}/relocated-${token}")
+run("${CMAKE_COMMAND}" --install "${binary}" ${configuration} --prefix "${stage}")
+file(RENAME "${stage}" "${prefix}")
+foreach(mode IN ITEMS installed parent)
+  set(dir "${work}/${mode}")
+  if(mode STREQUAL "installed")
+    set(inputs "-DGranitGPU_DIR=${prefix}/${libdir}/cmake/GranitGPU")
+  else()
+    set(inputs "-DGPU_SOURCE=${source}" "${dependency}")
+  endif()
+  run("${CMAKE_COMMAND}" -S "${fixture}" -B "${dir}" ${args} ${inputs})
+  run("${CMAKE_COMMAND}" --build "${dir}" ${configuration})
+  run("${CMAKE_CTEST_COMMAND}" --test-dir "${dir}" ${ctest_config}
+    --no-tests=error --output-on-failure)
+endforeach()
+
+function(expect_failure name expected)
+  execute_process(
+    COMMAND "${CMAKE_COMMAND}" -S "${source}" -B "${work}/reject-${name}" ${args} ${ARGN}
+    RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error
+  )
+  if(result EQUAL 0 OR NOT error MATCHES "${expected}")
+    message(FATAL_ERROR "${name} 未得到预期错误 ${expected}：${output}${error}")
+  endif()
+endfunction()
+
+if(backend STREQUAL "WEBGPU")
+  set(wrong VULKAN)
+else()
+  set(wrong WEBGPU)
+endif()
+expect_failure(missing "GRANIT_CAORS_SOURCE_DIR" "-DGRANIT_CAORS_SOURCE_DIR=${work}/absent")
+expect_failure(wrong "GRANIT_GPU_BACKEND" "${dependency}" "-DGRANIT_GPU_BACKEND=${wrong}")
+expect_failure(disabled "GRANIT_GPU_BACKEND" "${dependency}" "-DGRANIT_GPU_BACKEND=OFF")
+if(backend STREQUAL "WEBGPU")
+  expect_failure(shared "Emscripten" "${dependency}" "-DBUILD_SHARED_LIBS=ON")
+endif()

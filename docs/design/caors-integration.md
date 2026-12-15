@@ -18,8 +18,7 @@ GRANIT-000 已核对上游版本记录。发布提交的 Linux、Windows、Emscr
 并单独安装 CaorsBuild 组件。该版本为 MIT 许可的源码预发布，构建模块按此版本消费，
 不会给 GPU Core 增加运行库或 GLM 链接要求。运行库的正式固定及验证留给 GRANIT-003。
 
-GRANIT-002 验证
-`cmake/CaorsBuild.cmake` 与独立安装组件。GRANIT-003 核实实际解析的版本、来源、配置、
+GRANIT-002 已验证 `cmake/CaorsBuild.cmake` 与独立安装组件。GRANIT-003 核实实际解析的版本、来源、配置、
 目标和 ABI。上游按组件暴露接口，但底层可共用一份运行库。分别核对源代码构建依赖、
 链接需求和最终运行闭包，不能只看 Target 名称判定隔离。
 
