@@ -27,15 +27,19 @@ struct dynamic_slot {
   std::size_t index;
   std::uint64_t alignment, maximum;
 };
+bool valid_module(shader_code) noexcept;
 struct module_source {
   explicit module_source(shader_code);
   shader_code view() const noexcept {
-    return words.empty() ? shader_code::wgsl(text) : shader_code::validated_spirv(words);
+    if (!words.empty())
+      return shader_code::validated_spirv(words);
+    auto bytes = text.view();
+    return shader_code::wgsl({reinterpret_cast<const char*>(bytes.data()), bytes.size()});
   }
   std::vector<std::uint32_t> words;
-  std::string text;
+  caors::shared_byte_buffer text;
   std::size_t hash{};
-  bool operator==(const module_source&) const = default;
+  bool operator==(const module_source&) const noexcept;
 };
 struct pipeline_state {
   std::string entry, fragment;

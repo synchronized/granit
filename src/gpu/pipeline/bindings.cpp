@@ -126,9 +126,14 @@ module_source::module_source(shader_code code) {
     words.assign(first, first + count);
     count *= sizeof(std::uint32_t);
   } else {
-    text.assign(static_cast<const char*>(code.data()), count);
+    text = caors::shared_byte_buffer::copy({static_cast<const std::byte*>(code.data()), count});
   }
   hash = std::hash<std::string_view>{}({static_cast<const char*>(code.data()), count});
+}
+
+bool module_source::operator==(const module_source& other) const noexcept {
+  return hash == other.hash && words == other.words &&
+         std::ranges::equal(text.view(), other.text.view());
 }
 
 namespace {
@@ -152,6 +157,8 @@ std::uint64_t pipeline_hash(const resource_record& record) {
 bool equivalent(const resource_record& left, const resource_record& right) {
   if (left.kind != right.kind)
     return false;
+  if (left.kind == request_stage::shader_module)
+    return *left.source == *right.source;
   auto& a = *left.bindings;
   auto& b = *right.bindings;
   if (a.pipeline) {

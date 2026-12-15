@@ -59,6 +59,7 @@ set(gpu_common_sources
   "${CMAKE_CURRENT_SOURCE_DIR}/core/device.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/command/timeline.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/pipeline/bindings.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/pipeline/shader_library.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/command/recording.cpp"
 )
 add_library(granit_gpu ${linkage} core/runtime.cpp ${gpu_common_sources})
@@ -87,6 +88,7 @@ target_sources(granit_gpu PUBLIC FILE_SET HEADERS
   BASE_DIRS "${root}/include" "${generated}"
   FILES "${root}/include/granit/integrations/sdl3/gpu_surface.h"
     "${root}/include/granit/gpu/surface_source.h"
+    "${root}/include/granit/gpu/shader_library.h"
     "${root}/include/granit/gpu/device.h" "${root}/include/granit/gpu/backend.h" "${generated}/granit/gpu/export.h"
 )
 if(backend STREQUAL "VULKAN")

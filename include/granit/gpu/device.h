@@ -1225,7 +1225,7 @@ public:
   [[nodiscard]] sampler_request request_sampler(sampler_desc desc = {}) const noexcept {
     return sampler_request(link_.allocate(request_stage::sampler, {.sampling = desc}));
   }
-  /** 在宿主线程发起请求。通过实例推进，失败不发布模块。 */
+  /** 在宿主线程发起请求。相同代码在设备内复用，独立交付。通过实例推进，失败不发布模块。 */
   [[nodiscard]] shader_module_request request_shader_module(shader_code code) const noexcept {
     return shader_module_request(link_.allocate(request_stage::shader_module, {.shader = code}));
   }

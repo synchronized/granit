@@ -5,6 +5,7 @@
 #include "command/recording.h"
 #include "command/timeline.h"
 #include "pipeline/pipeline_cache.h"
+#include <granit/gpu/shader_library.h>
 #include <granit/gpu/surface_source.h>
 
 #include <catch2/catch_test_macros.hpp>
@@ -105,8 +106,12 @@ caors::result<caors::byte_buffer> export_driver_cache(native_task&) noexcept {
   return caors::unexpected{caors::error{caors::errc::unsupported}};
 }
 shader_format shader_target() noexcept { return shader_format::spirv; }
+unsigned module_creations{};
+native_resource* last_module{};
 native_resource* create_shader(native_task&, shader_code) noexcept {
-  return new (std::nothrow) native_resource;
+  ++module_creations;
+  last_module = new (std::nothrow) native_resource;
+  return last_module;
 }
 unsigned binding_creations{};
 native_resource* last_binding{};
@@ -1341,6 +1346,101 @@ TEST_CASE("强制布局哈希碰撞仍逐字段、逐组判断等价性", "[life
   auto again = pipeline({first, second});
   REQUIRE(cache.reuse_or_track(collision, again));
   CHECK(again == pair);
+}
+
+TEST_CASE("离线反射与制品深复制输入，错误候选不影响当前版本", "[lifecycle]") {
+  using enum shader_stage;
+  shader_library active;
+  {
+    std::string name = "scale", field = "dest", entry = "main";
+    shader_binding bindings[] = {{0, 0, binding_kind::storage_buffer, compute, 16}};
+    shader_member members[] = {{field, 0, 0, 0, 4, 4, 4, 4}};
+    reflected_entry entries[] = {{entry, compute, bindings, members}, {"second", vertex}};
+    auto reflection = shader_reflection::create(entries).value();
+    auto words = std::to_array(comp_words);
+    std::string text = "@compute @workgroup_size(1) fn main() {}";
+    shader_artifact artifacts[] = {{name, shader_code::validated_spirv(words), reflection},
+                                   {name, shader_code::wgsl(text), reflection}};
+    active = shader_library::load(artifacts).value();
+    artifacts[1].code = artifacts[0].code;
+    CHECK(shader_library::load(artifacts).failed());
+    artifacts[1].code = shader_code::wgsl({});
+    CHECK(shader_library::load(artifacts).failed());
+    words[0] = 0;
+    text[0] = 'X';
+    CHECK(shader_library::load(std::span(artifacts).first(1)).failed());
+    members[0].count = UINT64_MAX;
+    CHECK(shader_reflection::create(entries).failed());
+    members[0].count = 4;
+    members[0].stride = 2;
+    CHECK(shader_reflection::create(entries).failed());
+    members[0].stride = 4;
+    members[0].alignment = 3;
+    CHECK(shader_reflection::create(entries).failed());
+    members[0].alignment = 4;
+    members[0].binding = 1;
+    CHECK(shader_reflection::create(entries).failed());
+    members[0].binding = 0;
+    entries[1] = entries[0];
+    CHECK(shader_reflection::create(entries).failed());
+    name[0] = field[0] = entry[0] = 'X';
+    bindings[0].min_size = 8;
+  }
+  REQUIRE_FALSE(active.find("missing", shader_format::wgsl));
+  auto* wgsl = active.find("scale", shader_format::wgsl);
+  auto* spirv = active.find("scale", shader_format::spirv);
+  REQUIRE(wgsl);
+  REQUIRE(spirv);
+  CHECK(*static_cast<const char*>(wgsl->code.data()) == '@');
+  CHECK(*static_cast<const std::uint32_t*>(spirv->code.data()) == comp_words[0]);
+  auto saved = spirv->reflection;
+  active = {};
+  CHECK(saved.entries().size() == 2);
+  CHECK_FALSE(saved.find("main", vertex));
+  auto* info = saved.find("main", compute);
+  REQUIRE(info);
+  CHECK(info->members.front().name == "dest");
+  CHECK(info->bindings.front().min_size == 16);
+}
+
+TEST_CASE("同设备合并模块请求，跨设备隔离且候选失败可重试", "[lifecycle]") {
+  auto root = create_instance().value();
+  auto first = open_ready(root);
+  auto second = open_ready(root);
+  auto count = impl::module_creations;
+  auto code = shader_code::validated_spirv(comp_words);
+  auto abandoned = first.request_shader_module(code);
+  auto* callback = impl::last_module;
+  callback->pending = 1;
+  abandoned.cancel();
+  auto keep = first.request_shader_module(code);
+  auto peer = second.request_shader_module(code);
+  REQUIRE(impl::module_creations == count + 2);
+  root.poll();
+  CHECK_FALSE(keep.try_take());
+  auto other = std::move(*peer.try_take()).value();
+  CHECK_FALSE(first.contains(other.ref()));
+  callback->pending = 0;
+  root.poll();
+  auto current = std::move(*keep.try_take()).value();
+  auto replacement = shader_code::validated_spirv(vert_words);
+  auto failed = first.request_shader_module(replacement);
+  impl::last_module->code = caors::errc::backend_failure;
+  root.poll();
+  REQUIRE(failed.try_take()->failed());
+  auto hit = first.request_shader_module(code);
+  auto retry = first.request_shader_module(replacement);
+  REQUIRE(impl::module_creations == count + 4);
+  root.poll();
+  auto alias = std::move(*hit.try_take()).value();
+  REQUIRE(alias.ref() != current.ref());
+  alias.reset();
+  CHECK(first.contains(current.ref()));
+  CHECK(retry.try_take()->ok());
+  root.request_close();
+  for (int i = 0; i < 6; ++i)
+    root.poll();
+  CHECK(root.close_status().drained());
 }
 
 TEST_CASE("预热按项限额，普通请求和驻留命中共享同一次后端创建", "[lifecycle]") {

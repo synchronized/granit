@@ -7,7 +7,7 @@
 
 namespace granit::gpu::detail {
 
-// 只接收已验证且规范化的布局和管线。哈希仅用于定位候选桶。
+// 只接收已验证且规范化的模块、布局和管线。哈希仅用于定位候选桶。
 std::uint64_t layout_hash(const resource_record& layout) noexcept;
 
 class pipeline_cache {

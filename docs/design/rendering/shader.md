@@ -46,7 +46,7 @@ Core 检查头部、指令边界和必要结构。原生后端私有编入 SPIRV
 从源码构建原生后端需要 C 编译器。安装消费者无需反射头或编译工具链。
 反射无法解析时返回 `unsupported`，不代替完整验证。浏览器等待编译信息与错误作用域。
 目标不符返回 `wrong_shader_target`，代码错误返回 `invalid_shader`。
-失败请求不发布身份。模块缓存属于 087。
+失败请求不发布身份。模块按设备和完整代码复用，详见下文。
 
 [独立消费者](../../../tests/packaging/gpu/lifecycle.cpp)内嵌最小计算模块。
 [源文件](../../../tests/packaging/gpu/shader.comp)用 Vulkan SDK 1.4.321.1 的 glslc
@@ -54,6 +54,42 @@ Core 检查头部、指令边界和必要结构。原生后端私有编入 SPIRV
 再用 SPIRV-Tools 2025.3 执行 `spirv-val --target-env vulkan1.3 shader.spv`。
 小端二进制 SHA256 为 `53f78b6b1fce9e479fc7027b3a6fec54a470ac41058fce4b32111be0a4058acf`。
 WGSL 对照使用同一 `main` 入口和 1×1×1 工作组。此例只验证模块交付。
+
+## 086–087 离线制品与模块复用
+
+包含 `<granit/gpu/shader_library.h>`。不需要实例或设备即可从已解码的目标代码和
+反射记录构建不可变库。反射由制品生产者提供，可单独持有。下例的入口读写由四个
+32 位整数组成的 Storage 数组。示例省略失败处理。
+
+```cpp
+gpu::shader_binding bindings[] = {{0, 0, gpu::binding_kind::storage_buffer,
+                                   gpu::shader_stage::compute, 16}};
+gpu::shader_member members[] = {{"dest", 0, 0, 0, 4, 4, 4, 4}};
+gpu::reflected_entry entries[] = {{"main", gpu::shader_stage::compute, bindings, members}};
+auto reflection = gpu::shader_reflection::create(entries).value();
+gpu::shader_artifact artifacts[] = {{"scale", code, reflection}};
+auto library = gpu::shader_library::load(artifacts).value();
+auto* item = library.find("scale", gpu::target_shader_format());
+if (!item) return;
+auto* entry = item->reflection.find("main", gpu::shader_stage::compute);
+if (!entry) return;
+auto layout = device.request_pipeline_layout(groups, entry->bindings);
+auto module = device.request_shader_module(item->code);
+```
+
+入口按名称与单一阶段区分，绑定可见性须等于该阶段，组内编号唯一。
+成员按所属缓冲区的相对字节偏移描述，要求对齐为二的幂，固定数组步长符合元素对齐。
+同一绑定内的成员名称唯一，覆盖范围不能重叠或超过最小绑定大小。首版只描述平铺成员
+和定长数组，不推导宿主结构布局。
+
+同名制品允许不同目标，查找精确匹配。库复制代码和名称，反射复制所有嵌套记录。
+返回的指针和视图借用对应快照。已提交的模块请求独立保留所选代码，不保活整库。
+同一设备按目标代码内容共享在途或仍存活的模块，每次交付独立身份。失败不缓存。
+
+更新时单独加载候选，再核对入口、布局并在目标设备创建模块和管线。全部成功后由
+应用替换当前快照，任一步失败都可保留旧版本。加载只验证代码结构及反射内部一致性，
+不解析源语言或证明反射与代码相符。实际资源访问仍按录制和提交检查。
+当前输入为内存制品，文件编码、编译和双目标反射比对由后续工具链任务处理。
 
 ## 反射与布局
 

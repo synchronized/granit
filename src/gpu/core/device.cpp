@@ -760,58 +760,6 @@ link link::start(device_desc desc, bool adapter_only) const noexcept {
   return link(item);
 }
 
-namespace {
-// 制品须预先通过目标环境验证。这里拦截截断、错误封装和缺失必要指令。
-bool valid_module(shader_code shader) noexcept {
-  if (!shader.count() || !shader.data())
-    return false;
-  if (shader.format() == shader_format::wgsl) {
-    std::string_view text(static_cast<const char*>(shader.data()),
-                          static_cast<std::size_t>(shader.count()));
-    return text.find(char{}) == text.npos;
-  }
-  auto words = std::span(static_cast<const std::uint32_t*>(shader.data()),
-                         static_cast<std::size_t>(shader.count()));
-  if (words.size() < 5 || words[0] != 0x07230203u || words[1] < 0x10000u || words[1] > 0x10600u ||
-      (words[1] & 255u) || !words[3] || words[4])
-    return false;
-  bool capability = false, memory = false, entry = false, function = false;
-  for (auto rest = words.subspan(5); !rest.empty();) {
-    const auto n = rest.front() >> 16;
-    if (!n || n > rest.size())
-      return false;
-    switch (rest.front() & 0xffffu) {
-    case 17:
-      if (n != 2)
-        return false;
-      capability |= rest[1] == 1;
-      break;
-    case 14:
-      if (n != 3 || memory)
-        return false;
-      memory = true;
-      break;
-    case 15:
-      if (n < 4 || !rest[2] || rest[2] >= words[3])
-        return false;
-      entry = true;
-      break;
-    case 54:
-      if (n != 5 || function)
-        return false;
-      function = true;
-      break;
-    case 56:
-      if (n != 1 || !function)
-        return false;
-      function = false;
-      break;
-    }
-    rest = rest.subspan(n);
-  }
-  return capability && memory && entry && !function && words.back() == 0x10038u;
-}
-}
 link link::allocate(request_stage kind, const resource_params& params) const noexcept {
   auto desc = params.buffer;
   auto image = params.image;
@@ -912,11 +860,6 @@ link link::allocate(request_stage kind, const resource_params& params) const noe
     if (!ptr_->table)
       ptr_->table = std::make_shared<resources>();
     op->creating = std::make_shared<resource_record>();
-    if (kind == request_stage::shader_module) {
-      auto& source = op->creating->source;
-      source = std::make_unique<module_source>(shader);
-      shader = source->view();
-    }
 #if defined(__cpp_exceptions)
   } catch (...) {
     return out;
@@ -931,11 +874,18 @@ link link::allocate(request_stage kind, const resource_params& params) const noe
   record.view = view;
   record.sampling = sampling;
   record.parent = std::move(parent);
-  if (binding_object) {
+  if (binding_object || kind == request_stage::shader_module) {
 #if defined(__cpp_exceptions)
     try {
 #endif
-      code = prepare_bindings(*ptr_->task, *ptr_->table, ptr_->pipelines, params, op->creating);
+      if (kind == request_stage::shader_module) {
+        record.source = std::make_unique<module_source>(shader);
+        if (!ptr_->pipelines)
+          ptr_->pipelines = std::make_unique<pipeline_cache>();
+        if (!ptr_->pipelines->reuse_or_track(record.source->hash, op->creating))
+          record.native.reset(create_shader(*ptr_->task, record.source->view()));
+      } else
+        code = prepare_bindings(*ptr_->task, *ptr_->table, ptr_->pipelines, params, op->creating);
 #if defined(__cpp_exceptions)
     } catch (...) {
       return out;
@@ -952,9 +902,7 @@ link link::allocate(request_stage kind, const resource_params& params) const noe
     record.native.reset(create_texture(*ptr_->task, image, ptr_->memory->resources));
   else if (kind == request_stage::sampler)
     record.native.reset(create_sampler(*ptr_->task, sampling));
-  else if (kind == request_stage::shader_module)
-    record.native.reset(create_shader(*ptr_->task, shader));
-  else
+  else if (kind == request_stage::texture_view)
     record.native.reset(create_view(*ptr_->task, *record.parent->native, view));
   if (!op->creating->native)
     return out;

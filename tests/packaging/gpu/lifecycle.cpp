@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Granit contributors
 
+#include <granit/gpu/shader_library.h>
 #include <granit/gpu/surface_source.h>
 #ifdef GPU_TEST_SDL3
 #include <SDL3/SDL_events.h>
@@ -219,6 +220,7 @@ struct pipeline_case {
   gpu::bind_group binding;
   gpu::texture_view_request colors[2];
   gpu::texture_view targets[2];
+  gpu::shader_reflection reflected;
   gpu::shader_module_request vs, fs, cs;
   gpu::shader_module vertex, fragment, compute;
   gpu::bind_group_layout_request group_requests[2];
@@ -257,17 +259,28 @@ struct pipeline_case {
           let pixel=textureSample(image,filtering,vec2f(0.25,0.75));
           return mix(tint,vec4f(0,1,0,1),pixel.r);
         })"));
-    cs = d.request_shader_module(gpu::shader_code::wgsl(R"(
+    auto code = gpu::shader_code::wgsl(R"(
       @group(0) @binding(0) var<storage,read_write> dest:array<u32,4>;
       @compute @workgroup_size(8) fn main(@builtin(local_invocation_index) i:u32){
         if(i<4u){ dest[i]=dest[i]*3u+i; }
-      })"));
+      })");
 #else
     simple = d.request_shader_module(gpu::shader_code::validated_spirv(compute_words));
     vs = d.request_shader_module(gpu::shader_code::validated_spirv(vert_words));
     fs = d.request_shader_module(gpu::shader_code::validated_spirv(frag_words));
-    cs = d.request_shader_module(gpu::shader_code::validated_spirv(comp_words));
+    auto code = gpu::shader_code::validated_spirv(comp_words);
 #endif
+    gpu::shader_binding requirements[] = {
+        {0, 0, gpu::binding_kind::storage_buffer, gpu::shader_stage::compute, 16}};
+    gpu::shader_member members[] = {{"dest", 0, 0, 0, 4, 4, 4, 4}};
+    gpu::reflected_entry entries[] = {{"main", gpu::shader_stage::compute, requirements, members}};
+    gpu::shader_artifact artifacts[] = {
+        {"scale", code, gpu::shader_reflection::create(entries).value()}};
+    auto library = gpu::shader_library::load(artifacts).value();
+    auto* selected = library.find("scale", gpu::target_shader_format());
+    CHECK_STEP(selected);
+    reflected = selected->reflection;
+    cs = d.request_shader_module(selected->code);
     gpu::binding_layout field[] = {
         {0, gpu::binding_kind::uniform_buffer, gpu::shader_stage::compute, 16, true}};
     dynamic_request = d.request_bind_group_layout(field);
@@ -316,7 +329,12 @@ struct pipeline_case {
     binding_request = d.request_bind_group(groups[0].ref(), entries);
     for (unsigned i = 0; i < 2; ++i) {
       gpu::bind_group_layout_ref refs[] = {groups[i].ref()};
-      layouts[i] = d.request_pipeline_layout(refs);
+      auto* entry = reflected.find("main", gpu::shader_stage::compute);
+      CHECK_STEP(entry && entry->members.front().stride == 4);
+      if (i == 1)
+        CHECK_STEP(d.request_pipeline_layout(refs, entry->bindings).try_take()->failed());
+      layouts[i] = i == 0 ? d.request_pipeline_layout(refs, entry->bindings)
+                          : d.request_pipeline_layout(refs);
       groups[i].reset();
     }
     for (unsigned i = 0; i < 2; ++i) {
