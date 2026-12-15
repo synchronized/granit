@@ -3,7 +3,7 @@
 
 # Granit 文档中心
 
-这里是 Granit 教程、操作指南、参考资料、架构说明和开发计划的统一入口。根 README 只负责项目
+这里是 Granit 教程、操作指南、参考资料、架构说明和目标设计的统一入口。根 README 只负责项目
 介绍与快速开始；具体事实以本页链接的对应文档为准。教程用于从零完成完整目标，指南用于解决已知
 任务，参考文档用于查询当前 API、格式和行为契约。
 
@@ -47,10 +47,9 @@
 1. [开发规范](guides/development.md)
 2. [项目文档规范](../DOCUMENTATION_GUIDE.md)
 3. [路线图](roadmap.md)
-4. [当前版本规划](versions/README.md)，当前正在实施 [v0.74.1](versions/v0.74.1.md)
-5. [开发计划与完成历史](plans/README.md)
-6. [实施记录](records/README.md)
-7. [第三方依赖](../3rd/README.md)
+4. [目标设计](design/README.md)
+5. [版本与验收](versions/README.md)
+6. [第三方依赖](../3rd/README.md)
 
 ## 操作指南
 
@@ -156,16 +155,9 @@
 - [第三方 UI 与字体适配边界](concepts/third-party-ui-adapter-boundary.md)
 - [分阶段路线图](roadmap.md)
 
-## 计划与历史
+## 设计、版本与历史
 
-- [变更记录](../CHANGELOG.md)
-- [版本规划索引](versions/README.md)
-- [开发计划索引](plans/README.md)
-- [已完成计划索引](plans/completed.md)
-- [架构决策索引](decisions/README.md)
-- [实施记录索引](records/README.md)
-- [版本验收模板](templates/version-acceptance.md)
-- 性能结果位于 [`benchmarks/results`](../benchmarks/results/README.md)。
-
-计划描述未来或实施中的方案，不是当前公共能力的使用参考。已经验证的行为应以对应 API 文档和
-仓库实现为准。
+- [目标设计](design/README.md)与[架构决策](decisions/README.md)
+- [变更记录](../CHANGELOG.md)与[版本验收索引](versions/README.md)
+- [版本验收模板](templates/version-acceptance.md)与[性能结果](../benchmarks/results/README.md)
+- [整理前的计划与过程记录](https://github.com/synchronized/granit/tree/2b9a6fd55a21ca07dc1b0bd7d3ba97cc6853647a/docs)

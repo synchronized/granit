@@ -152,16 +152,6 @@ foreach(granit_contract_doc IN LISTS granit_current_contract_docs)
   endforeach()
 endforeach()
 
-file(
-  READ
-  "${granit_docs_root}/docs/plans/S-42-0.24.0-test-architecture-convergence.md"
-  granit_s42_plan
-)
-string(FIND "${granit_s42_plan}" "等待远端验收" granit_s42_pending_position)
-if(NOT granit_s42_pending_position EQUAL -1)
-  list(APPEND granit_docs_errors "S-42: 已发布计划仍标记为等待远端验收")
-endif()
-
 find_package(Git QUIET)
 if(GIT_FOUND AND EXISTS "${granit_docs_root}/.git")
   execute_process(
@@ -199,10 +189,6 @@ endif()
 
 function(granit_check_document_index directory index_file prefix)
   file(READ "${index_file}" granit_index_content)
-  if(ARGC GREATER 3 AND EXISTS "${ARGV3}")
-    file(READ "${ARGV3}" granit_secondary_index_content)
-    string(APPEND granit_index_content "\n" "${granit_secondary_index_content}")
-  endif()
   file(GLOB granit_indexed_docs LIST_DIRECTORIES FALSE "${directory}/*.md")
   foreach(granit_indexed_doc IN LISTS granit_indexed_docs)
     get_filename_component(granit_indexed_name "${granit_indexed_doc}" NAME)
@@ -266,14 +252,8 @@ granit_check_document_index(
   ""
 )
 granit_check_document_index(
-  "${granit_docs_root}/docs/plans"
-  "${granit_docs_root}/docs/plans/README.md"
-  ""
-  "${granit_docs_root}/docs/plans/completed.md"
-)
-granit_check_document_index(
-  "${granit_docs_root}/docs/records"
-  "${granit_docs_root}/docs/records/README.md"
+  "${granit_docs_root}/docs/design"
+  "${granit_docs_root}/docs/design/README.md"
   ""
 )
 get_property(granit_index_errors GLOBAL PROPERTY GRANIT_DOCUMENTATION_INDEX_ERRORS)

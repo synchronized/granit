@@ -63,4 +63,4 @@ Model Viewer 的内容、Core、工具和验收程序均位于 `samples/model_vi
 5. 至少提供一个自动 Smoke；浏览器目标还需检查控制台错误、帧推进和显式资源释放。
 
 目录分层的设计与验收边界见
-[S-36 计划](../docs/plans/S-36-0.20.0-example-framework-and-model-viewer.md)。
+[S-36 计划](https://github.com/synchronized/granit/blob/2b9a6fd55a21ca07dc1b0bd7d3ba97cc6853647a/docs/plans/S-36-0.20.0-example-framework-and-model-viewer.md)。

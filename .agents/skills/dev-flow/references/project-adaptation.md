@@ -5,8 +5,7 @@
 
 路径相对于仓库根目录，授权与提交要求见根 `AGENTS.md` 的推荐工作流。
 
-- 从 `docs/roadmap.md` 定位任务，核对 `docs/versions/`、`docs/plans/` 和 `docs/records/`
-  中对应版本的交付范围、计划与验收记录。
+- 从 `docs/roadmap.md` 定位任务，在 `docs/versions/` 核对版本范围、实施计划和验收证据。
 - 按 `docs/guides/ci.md` 选择验证范围，核对 `.github/workflows/` 中的触发条件。
   仅修改文档时可在仓库根目录运行
   `cmake -DGRANIT_SOURCE_DIR=. -P tests/cmake/check_documentation.cmake`。

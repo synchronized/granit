@@ -32,9 +32,9 @@
 ### 区分现状、未来与历史
 
 - 功能和参考文档只描述仓库当前真实行为。
-- 计划文档描述尚未完成或正在实施的方案。
+- 目标设计描述尚未完成或正在实施的方案。
 - 路线图描述优先级、依赖和状态摘要。
-- 实施记录描述已经发生的过程、验证结果和差异。
+- 验收记录描述已经发生的过程、验证结果和差异。
 - 不把计划能力写成已经实现，也不让历史日志淹没当前使用说明。
 
 ## 文档类型
@@ -51,7 +51,7 @@
 | 概念 Concept | 为什么这样设计，模块如何协作 | 模型、边界、关系、权衡 | 逐次实施日志 |
 | 路线图 Roadmap | 先做什么，现在到哪里 | 阶段、优先级、状态摘要 | 每个任务的详细步骤 |
 | 版本 Version | 某个版本交付什么，何时可以发布 | 固定范围、任务依赖、阶段出口、发布门槛 | 各任务实现细节、当前 API 参考、逐次执行日志 |
-| 计划 Plan | 某项能力准备如何实现 | 目标、非目标、步骤、验收 | 无限追加的完成日志 |
+| 目标设计 Design | 某项能力准备如何实现 | 目标、非目标、步骤、验收 | 无限追加的完成日志 |
 | 决策 ADR | 为什么选择某一方案 | 背景、决策、影响、替代方案 | 使用教程 |
 | 记录 Record | 实际执行和验证结果是什么 | 日期、环境、结果、差异 | 当前 API 的权威定义 |
 
@@ -69,10 +69,10 @@ docs/
 ├─ guides/                   # 面向任务的操作指南
 ├─ reference/                # API、格式与行为参考
 ├─ concepts/                 # 架构与原理说明
-├─ versions/                 # 当前版本范围、依赖和发布门槛
-├─ plans/                    # 未完成或实施中的计划
+├─ versions/                 # 版本范围、依赖和验收证据
+├─ design/                   # 待验证的目标设计
 ├─ decisions/                # 架构决策记录 ADR
-└─ records/                  # 实施、测量与迁移记录
+└─ templates/                # 版本验收模板
 ```
 
 现有项目可以渐进迁移，不应只为匹配目录而进行一次无价值的大规模重命名。
@@ -86,13 +86,13 @@ README.md
   -> docs/README.md
        ├─ Tutorial / Guide
        ├─ Reference / Concept
-       ├─ Roadmap -> Plan
-       └─ ADR / Record
+       ├─ Roadmap -> Design
+       └─ ADR / Version
 ```
 
 - 根 README 原则上只链接文档中心、快速开始所需页面和少量关键入口。
 - `docs/README.md` 负责完整分类索引，根 README 不重复全部链接。
-- Roadmap 链接当前 Version 与详细 Plan；Version 只组合任务范围和出口，Plan 不复制版本清单。
+- Roadmap 链接 Version 和 Design。版本页记录交付范围、实施计划和出口条件。
 - Concept 可以链接 ADR 解释决策来源；ADR 保持不可变历史，不承担当前完整架构说明。
 - Record 可以链接提交、测试或基准结果，但其他文档不应依赖 Record 才能理解当前行为。
 - 使用相对链接；移动文件时必须同步检查入链与出链。
@@ -105,9 +105,9 @@ README.md
 |---|---|
 | 公共 API 或行为变化 | 对应 Reference；必要时同步 Guide 或示例 |
 | 架构边界变化 | ADR；决策稳定后更新 Concept 摘要 |
-| 实施方案变化 | 对应 Plan |
+| 实施方案变化 | Design 或版本页 |
 | 版本范围、任务依赖或发布门槛变化 | 对应 Version；Roadmap 只更新摘要 |
-| 任务状态变化 | Plan 状态与 Roadmap 摘要 |
+| 任务状态变化 | Issue 或 PR，必要时更新版本页 |
 | 构建或操作流程变化 | 对应 Guide |
 | 项目定位或最小入口变化 | 根 README |
 | 测试、性能或迁移结果 | Record 或专用结果目录 |
@@ -149,10 +149,10 @@ README.md
 为了满足行数而截断必要背景、代码或排错内容：
 
 - 根 README 建议不超过 180 行。
-- Tutorial、Guide、Reference 和 Plan 通常控制在 250 行以内，但完整教程可以合理超过该长度。
+- Tutorial、Guide、Reference 和 Design 通常控制在 250 行以内，但完整教程可以合理超过该长度。
 - ADR 建议不超过 100 行。
 - 超过 300 行时应检查是否混合了不同文档类型；如果主题单一且步骤完整，可以保留在同一文档中。
-- 连续新增多个“实现记录”章节时，应拆到 Record，而不是继续扩张 Plan。
+- 连续新增多个“实现记录”章节时，应拆到 Record，而不是继续扩张 Design。
 
 教程中的代码按教学目的分层：保留帮助读者理解当前步骤的最小片段；可直接编译运行的完整程序放在
 `examples/`，教程通过链接引用，避免维护两份会独立演化的实现。若教程本身围绕一个现有示例展开，
@@ -169,46 +169,18 @@ README.md
 3. 选择稳定名称和目录，补充到 `docs/README.md` 的对应分类。
 4. 明确当前能力与未来计划的边界。
 
-### 实施中
+### 实施与交接
 
-- Plan 只维护当前设计、步骤、未决问题和验收状态。
-- 重要且可复用的决策写入 ADR。
-- 大段逐次提交记录、命令输出和性能数据写入 Record 或结果目录。
-
-### 完成
-
-1. 将已经验证的长期事实更新到 Reference、Guide 或 Concept。
-2. 在 Plan 中保留简短完成状态和与原计划的主要差异。
-3. 将详细实施过程迁移到 Record；不要删除仍有价值的历史依据。
-4. Roadmap 只更新状态摘要和下一优先级。
-
-### 失效
-
-- 当前文档不得继续链接已失效方案作为现行规范。
-- ADR 通常不删除，改为“已取代”并链接新决策。
-- 完全失效的 Plan 可以移入归档目录，并注明取代者。
+- 跨会话或多人协作时，在 Issue 或 PR 记录范围、依赖、验收条件和剩余风险。
+- 长期候选设计写入 Design，已接受的重要决策写入 ADR，版本页只保留简短实施计划和完成状态。
+- 将已验证的长期事实更新到 Reference、Guide 或 Concept。路线图只说明方向和重新评估条件。
+- 版本验收记录提交、环境、方法、结果和限制。日常过程通过 Git 历史追溯，性能数据留在结果目录。
+- 失效的方案不得作为现行规范。被取代的 ADR 保留并链接新决策。
 
 ## 文档模板
 
-### Plan
-
-```markdown
-# 任务编号：标题
-
-## 状态
-
-## 背景与目标
-
-## 非目标
-
-## 已确认决策
-
-## 实施顺序
-
-## 测试与验收
-
-## 风险与未决问题
-```
+版本页格式与发布门禁见[发布流程](docs/guides/release.md)，实际证据按
+[版本验收模板](docs/templates/version-acceptance.md)填写。
 
 ### ADR
 
@@ -264,7 +236,7 @@ README.md
 - Markdown 格式和尾随空白检查。
 - 相对链接、标题锚点和孤立文档检查。
 - 根 README 篇幅及直接文档链接数量提示。
-- Plan、ADR 等类型的必要元数据检查。
+- Design、ADR 等类型的必要元数据检查。
 - 公共 API 变化与 Reference 更新提示。
 
 自动化应优先报告明确错误。篇幅、链接数量和文档更新关联通常作为提醒，避免为满足指标进行无意义
@@ -272,21 +244,12 @@ README.md
 
 ## Granit 项目映射
 
-Granit 当前采用渐进整理方式：
+- [文档中心](docs/README.md)提供分类导航和历史快照，根 README 只保留项目入口。
+- [架构与 ABI](docs/concepts/architecture.md)说明当前模型，[目标设计](docs/design/README.md)
+  说明待验证的方案，[决策索引](docs/decisions/README.md)保存长期取舍。
+- [路线图](docs/roadmap.md)记录优先级，[版本索引](docs/versions/README.md)管理范围与验收证据。
+- [性能结果](benchmarks/results/README.md)保存可复现数据。
 
-- 根 `README.md` 后续精简为项目入口，并统一指向 `docs/README.md`。
-- `docs/concepts/architecture.md` 是架构 Concept 的当前权威来源。
-- `docs/roadmap.md` 只保留阶段、优先级、状态摘要和近期顺序。
-- `docs/versions/` 保存当前版本的固定范围、任务依赖、阶段出口和发布门槛。
-- `docs/guides/` 保存操作指南，`docs/reference/` 保存当前 API 与行为参考，
-  `docs/concepts/` 保存架构和原理说明。
-- `docs/plans/*.md` 保存设计和实施计划；大段实现日志后续迁移到 `docs/records/`。
-- `benchmarks/results/` 继续保存可复现性能结果，不复制到计划正文。
-
-Granit 已通过 `tests/cmake/check_documentation.cmake` 和 `granit.documentation` CTest 检查自有
-Markdown 相对文件链接、根 README 篇幅、分类索引、项目版本与发布入口、Git 标签对应的 Changelog
-标题，以及当前文档中已删除 Input component 契约。未来措辞和文档类型判断暂不作为硬错误，避免
-误伤合理的限制与兼容性说明；迁移指南、Plan 和 Record 可以保留历史接口名称。
-
-当前入口、Guide、Reference、Concept、Plan 和 Record 已按职责分层；后续继续拆分 H-07、H-02
-和 H-03 中混合的实现记录。
+`tests/cmake/check_documentation.cmake` 和 `granit.documentation.links` 检查相对文件链接、
+根 README 篇幅、分类索引、版本入口、标签对应的 Changelog 标题和已删除的 Input 契约。
+标题锚点与内容准确性仍需单独核对。发布前另按发布流程检查版本收口。

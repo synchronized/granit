@@ -23,8 +23,8 @@
 - 新增 Texture View 异步回读入口，可读取 1x1 原始整数像素，不做颜色转换或 Y 翻转。
 - 修复 object constants 片元阶段绑定可见性，确保对象 ID 从 GPU uniform 正确传递到 picking attachment。
 - 补充对象 ID 生命周期、无输出回归和真实 GPU 像素回读测试；详见
-  [S-119 计划](docs/plans/S-119-0.74.0-object-picking.md)和
-  [v0.74.0 验收记录](docs/records/2026-11-21-s119-v0.74.0-object-picking-acceptance.md)。
+  [S-119 计划](https://github.com/synchronized/granit/blob/2b9a6fd55a21ca07dc1b0bd7d3ba97cc6853647a/docs/plans/S-119-0.74.0-object-picking.md)和
+  [v0.74.0 验收记录](docs/versions/v0.74.0-acceptance.md)。
 
 ## 0.73.2 - 2026-11-20
 

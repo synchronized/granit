@@ -87,6 +87,11 @@ add_test(
 )
 
 add_test(
+  NAME granit.documentation.release
+  COMMAND "${CMAKE_COMMAND}" -P "${PROJECT_SOURCE_DIR}/tests/cmake/check_release_docs.cmake"
+)
+
+add_test(
   NAME granit.ci.shader_toolchain_contract
   COMMAND
     "${CMAKE_COMMAND}"
@@ -95,6 +100,6 @@ add_test(
 )
 
 set_property(
-  TEST granit.documentation.links granit.ci.shader_toolchain_contract
+  TEST granit.documentation.links granit.documentation.release granit.ci.shader_toolchain_contract
   APPEND PROPERTY LABELS unit
 )
