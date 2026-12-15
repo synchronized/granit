@@ -1,0 +1,212 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Granit contributors
+
+#include "../resource_shape.h"
+#include "definition.h"
+
+namespace granit::render_graph {
+namespace {
+struct allocation {
+  gpu::buffer buffer;
+  gpu::texture texture;
+  gpu::buffer_ref bytes;
+  gpu::texture_ref image;
+  std::optional<gpu::buffer_request> buffer_request;
+  std::optional<gpu::texture_request> image_request;
+};
+struct attachment {
+  gpu::texture_view view;
+  std::optional<gpu::texture_view_request> request;
+};
+template <class T>
+caors::result<bool, issue> collect(std::optional<gpu::request<T>>& pending, T& owner) {
+  if (!pending)
+    return true;
+  auto ready = pending->try_take();
+  if (!ready)
+    return false;
+  if (ready->failed())
+    return caors::unexpected{issue::allocation_failed};
+  owner = std::move(*ready).value();
+  pending.reset();
+  return true;
+}
+bool encode(gpu::command_encoder& encoder, const detail::command& c,
+            const std::vector<allocation>& objects, const attachment& view) {
+  auto src = objects[c.resource].bytes;
+  switch (c.op) {
+  case detail::action::clear:
+    return encoder.clear_buffer(src, c.bytes.offset, c.bytes.size).ok();
+  case detail::action::copy:
+    return encoder.copy_buffer(src, c.bytes.offset, objects[c.target].bytes, c.offset, c.bytes.size)
+        .ok();
+  case detail::action::read:
+    return encoder.read_buffer(src, c.bytes.offset, c.bytes.size).ok();
+  case detail::action::clear_texture:
+    return encoder.begin_render_pass(view.view.ref()).ok() && encoder.end_pass().ok();
+  case detail::action::read_texture:
+    return encoder.read_texture(view.view.ref()).ok();
+  }
+  return false;
+}
+}
+struct execution::state {
+  gpu::queue queue;
+  std::vector<binding> inputs;
+  std::vector<allocation> objects;
+  std::vector<detail::command> operations;
+  std::vector<attachment> views;
+  std::optional<gpu::command_buffer> commands;
+  std::optional<gpu::submission> submitted;
+  std::size_t reused{};
+
+  caors::result<bool, issue> prepare(const gpu::device& device) {
+    if (commands)
+      return true;
+    for (auto& o : objects) {
+      if (o.buffer_request) {
+        auto done = collect(o.buffer_request, o.buffer);
+        if (done.failed() || !done.value())
+          return done;
+        o.bytes = o.buffer.ref();
+      }
+      if (o.image_request) {
+        auto done = collect(o.image_request, o.texture);
+        if (done.failed() || !done.value())
+          return done;
+        o.image = o.texture.ref();
+      }
+    }
+    if (views.empty()) {
+      views.resize(operations.size());
+      for (std::size_t i = 0; i < operations.size(); ++i) {
+        auto& op = operations[i];
+        if (op.op == detail::action::clear_texture || op.op == detail::action::read_texture)
+          views[i].request = device.request_texture_view(objects[op.resource].image, op.view);
+      }
+    }
+    for (auto& v : views) {
+      auto done = collect(v.request, v.view);
+      if (done.failed() || !done.value())
+        return done;
+    }
+    auto encoder = device.create_command_encoder();
+    if (encoder.failed())
+      return caors::unexpected{issue::recording_failed};
+    for (std::size_t i = 0; i < operations.size(); ++i)
+      if (!encode(encoder.value(), operations[i], objects, views[i]))
+        return caors::unexpected{issue::recording_failed};
+    auto result = std::move(encoder).value().finish();
+    if (result.failed())
+      return caors::unexpected{issue::recording_failed};
+    commands = std::move(result).value();
+    return true;
+  }
+};
+execution::execution(compiled_plan plan) : plan_(std::move(plan)) {}
+execution::execution(execution&&) noexcept = default;
+execution& execution::operator=(execution&&) noexcept = default;
+execution::~execution() = default;
+void execution::reset() noexcept { state_.reset(); }
+std::size_t execution::reused() const noexcept { return state_ ? state_->reused : 0; }
+caors::result<void, issue> execution::begin(const gpu::device& device,
+                                            std::span<const binding> inputs, std::uint64_t budget) {
+  if (!plan_.data_ || (state_ && !state_->submitted))
+    return caors::unexpected{issue::invalid_execution};
+  auto& plan = *plan_.data_;
+  auto checked = graph(plan.source).validate_imports(device, inputs);
+  if (checked.failed())
+    return checked;
+  auto batch = std::make_unique<state>();
+  batch->queue = device.default_queue();
+  if (batch->queue.check(device, gpu::queue_operation::transfer).failed())
+    return caors::unexpected{issue::invalid_execution};
+  auto& resources = plan.source->resources;
+  std::vector<bool> required(resources.size());
+  for (auto i : plan.schedule)
+    for (auto& a : plan.source->passes[i].accesses)
+      required[a.resource_index] = resources[a.resource_index].transient;
+  for (std::size_t i = 0; i < resources.size(); ++i) {
+    if (!required[i])
+      continue;
+    auto& desc = resources[i].desc;
+    auto* buffer = std::get_if<gpu::buffer_desc>(&desc);
+    auto bytes =
+        buffer ? buffer->size : gpu::detail::texture_bytes(std::get<gpu::texture_desc>(desc));
+    if (!bytes || bytes > budget)
+      return caors::unexpected{issue::budget_exceeded};
+    budget -= bytes;
+  }
+  batch->inputs.assign(inputs.begin(), inputs.end());
+  auto recorded = plan_.record(batch->operations);
+  if (recorded.failed())
+    return recorded;
+  if (batch->operations.empty())
+    return caors::unexpected{issue::invalid_execution};
+  batch->objects.resize(resources.size());
+  for (auto& b : batch->inputs) {
+    auto& o = batch->objects[b.input_.index_];
+    if (auto* ref = std::get_if<gpu::buffer_ref>(&b.ref_))
+      o.bytes = *ref;
+    else
+      o.image = std::get<gpu::texture_ref>(b.ref_);
+  }
+  // 每个执行对象固定一份计划，只有同一设备且前一批已成功退休时才能整批复用。
+  bool reuse = false;
+  if (state_ && state_->queue.check(device, gpu::queue_operation::transfer).ok()) {
+    auto status = state_->submitted->status();
+    reuse = status && status->ok();
+  }
+  if (!reuse)
+    reset();
+  for (std::size_t i = 0; i < resources.size(); ++i) {
+    if (!required[i])
+      continue;
+    auto& o = batch->objects[i];
+    auto& desc = resources[i].desc;
+    if (reuse) {
+      o = std::move(state_->objects[i]);
+      ++batch->reused;
+    } else if (auto* buffer = std::get_if<gpu::buffer_desc>(&desc))
+      o.buffer_request = device.request_buffer(*buffer);
+    else
+      o.image_request = device.request_texture(std::get<gpu::texture_desc>(desc));
+  }
+  state_ = std::move(batch);
+  return {};
+}
+caors::result<bool, issue> execution::poll(const gpu::device& device) {
+  if (!state_ || state_->submitted)
+    return caors::unexpected{issue::invalid_execution};
+  if (state_->queue.check(device, gpu::queue_operation::transfer).failed()) {
+    reset();
+    return caors::unexpected{issue::invalid_execution};
+  }
+  auto valid = graph(plan_.data_->source).validate_imports(device, state_->inputs);
+  if (valid.failed()) {
+    reset();
+    return caors::unexpected{valid.error()};
+  }
+  auto result = state_->prepare(device);
+  if (result.failed())
+    reset();
+  return result;
+}
+caors::result<gpu::submit_receipt, issue> execution::submit(const gpu::device& device) {
+  if (!state_ || !state_->commands)
+    return caors::unexpected{issue::invalid_execution};
+  auto ready = poll(device);
+  if (ready.failed())
+    return caors::unexpected{ready.error()};
+  auto receipt = state_->queue.submit(*state_->commands);
+  if (receipt.status == gpu::submit_status::accepted) {
+    state_->submitted = receipt.observer;
+    state_->commands.reset();
+    state_->views.clear();
+    state_->inputs.clear();
+    state_->operations.clear();
+  } else if (receipt.status != gpu::submit_status::rejected_reusable)
+    reset();
+  return receipt;
+}
+} // namespace granit::render_graph

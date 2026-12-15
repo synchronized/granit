@@ -34,6 +34,7 @@ enum class issue {
   undeclared_access,
   recording_failed,
   allocation_failed,
+  budget_exceeded,
   invalid_execution
 };
 /** 保留写依赖旧内容，丢弃写不保证完整初始化。 */
@@ -49,6 +50,7 @@ using access_range = std::variant<std::monostate, buffer_range, gpu::texture_vie
 class version {
   friend class builder;
   friend class graph;
+  friend class execution;
   friend class recorder;
   std::weak_ptr<const detail::definition> owner_;
   std::size_t index_{}, revision_{};
@@ -86,6 +88,7 @@ public:
 
 /** 单次执行的外部借用，调用者保活资源。 */
 class binding {
+  friend class execution;
   friend class graph;
   version input_;
   std::variant<gpu::buffer_ref, gpu::texture_ref> ref_;
@@ -147,6 +150,7 @@ public:
 
 /** 冻结的图定义，可共享，不存放执行资源。 */
 class graph {
+  friend class execution;
   friend class builder;
   std::shared_ptr<const detail::definition> data_;
   explicit graph(std::shared_ptr<const detail::definition> data) : data_(std::move(data)) {}
@@ -157,6 +161,31 @@ public:
   /** 设备线程检查完整绑定表，拒绝失效、描述不兼容及槽间别名。只借用至返回。 */
   [[nodiscard]] caors::result<void, issue>
   validate_imports(const gpu::device& device, std::span<const binding> inputs) const noexcept;
+};
+
+/** 单计划的设备线程执行对象。持有一次准备和至多一批可复用临时资源。 */
+class execution {
+  struct state;
+  compiled_plan plan_;
+  std::unique_ptr<state> state_;
+
+public:
+  explicit execution(compiled_plan);
+  execution(execution&&) noexcept;
+  execution& operator=(execution&&) noexcept;
+  ~execution();
+  /** 复制借用标识，宿主保活外部资源至提交完成接纳。预算以逻辑字节计。 */
+  [[nodiscard]] caors::result<void, issue> begin(const gpu::device&,
+                                                 std::span<const binding> inputs = {},
+                                                 std::uint64_t budget = UINT64_MAX);
+  /** 不推进实例。返回 false 时由宿主继续推进，失败丢弃本批工作。 */
+  [[nodiscard]] caors::result<bool, issue> poll(const gpu::device&);
+  /** 仅准备完成后可用。只有本地拒绝且命令仍有效时可重试。 */
+  [[nodiscard]] caors::result<gpu::submit_receipt, issue> submit(const gpu::device&);
+  /** 放弃准备和缓存，不撤销已接纳的提交。 */
+  void reset() noexcept;
+  /** 当前批次从同计划上轮成功提交中复用的资源数。 */
+  [[nodiscard]] std::size_t reused() const noexcept;
 };
 
 /** 单线程定义图，复制名称。失败不修改已有定义。 */

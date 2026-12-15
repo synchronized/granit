@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Granit contributors
 
-add_library(granit_render_graph STATIC graph.cpp ranges.cpp compile.cpp recording.cpp)
+add_library(granit_render_graph STATIC graph.cpp ranges.cpp compile.cpp recording.cpp execution.cpp)
 add_library(granit::render_graph ALIAS granit_render_graph)
 set_target_properties(granit_render_graph PROPERTIES EXPORT_NAME render_graph POSITION_INDEPENDENT_CODE ON)
 target_link_libraries(granit_render_graph PUBLIC granit::gpu)

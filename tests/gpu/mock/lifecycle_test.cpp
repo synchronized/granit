@@ -7,6 +7,7 @@
 #include "pipeline/pipeline_cache.h"
 #include <granit/gpu/shader_library.h>
 #include <granit/gpu/surface_source.h>
+#include <granit/render_graph/graph.h>
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -372,6 +373,72 @@ device open_ready(instance& root) {
   root.poll();
   return std::move(*opening.try_take()).value();
 }
+TEST_CASE("图执行在设备预算不足时回滚，在途资源不回池，完成后复用", "[graph]") {
+  namespace rg = granit::render_graph;
+  auto root = create_instance().value();
+  device_desc options{};
+  options.budget.resources = 64;
+  auto opening = root.request_device(options);
+  latest->ready = latest->quiet = true;
+  root.poll();
+  auto d = std::move(*opening.try_take()).value();
+  auto build = [](unsigned count) {
+    rg::builder b;
+    for (unsigned i = 0; i < count; ++i) {
+      auto name = i ? "second" : "first";
+      auto p = b.add_pass(name).value();
+      auto v = b.create_buffer(name, 64, buffer_usage::copy_dst).value();
+      auto out = b.write(p, v, rg::write_mode::discard, {}, rg::coverage::full).value();
+      REQUIRE(b.side_effect(p).ok());
+      REQUIRE(b.record(p, out, [](const rg::version& dst, rg::recorder& r) {
+                 r.clear_buffer(dst, {0, 64});
+               }).ok());
+    }
+    return rg::execution(std::move(b).finish().value().compile().value());
+  };
+  auto denied = build(2);
+  REQUIRE(denied.begin(d).ok());
+  root.poll();
+  REQUIRE(denied.poll(d).error() == rg::issue::allocation_failed);
+  root.poll();
+  CHECK(d.memory_usage().value().resources.backing == 0);
+  auto run = build(1);
+  REQUIRE(run.begin(d).ok());
+  root.poll();
+  REQUIRE(run.poll(d).value());
+  auto first = run.submit(d).value();
+  REQUIRE(first.observer);
+  auto* slow = impl::latest_commands;
+  REQUIRE(run.begin(d).ok());
+  CHECK(run.reused() == 0);
+  root.poll();
+  CHECK(run.poll(d).error() == rg::issue::allocation_failed);
+  CHECK(d.memory_usage().value().resources.in_flight == 64);
+  slow->safe = true;
+  root.poll();
+  REQUIRE(first.observer->status()->ok());
+  REQUIRE(run.begin(d).ok());
+  root.poll();
+  REQUIRE(run.poll(d).value());
+  auto second = run.submit(d).value();
+  impl::latest_commands->safe = true;
+  root.poll();
+  REQUIRE(second.observer->status()->ok());
+  REQUIRE(run.begin(d).ok());
+  CHECK(run.reused() == 1);
+  CHECK(d.memory_usage().value().resources.backing == 64);
+  REQUIRE(run.poll(d).value());
+  impl::latest_commands->decision = impl::submission_evidence::rejected_consumed;
+  CHECK(run.submit(d).value().status == submit_status::rejected_consumed);
+  CHECK(run.submit(d).failed());
+  root.poll();
+  CHECK(d.memory_usage().value().resources.backing == 0);
+  root.request_close();
+  for (int i = 0; i < 8; ++i)
+    root.poll();
+  CHECK(root.close_status().drained());
+}
+
 TEST_CASE("底层预算跟随分配寿命，多个提交共享同一资源只计一次", "[lifecycle]") {
   auto root = create_instance().value();
   device_desc options{};

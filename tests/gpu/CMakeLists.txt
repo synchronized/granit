@@ -18,7 +18,7 @@ find_package(caors ${granit_caors_version} EXACT CONFIG REQUIRED COMPONENTS core
 add_executable(granit_gpu_contract
   ../render_graph/definition_test.cpp ../render_graph/compile_test.cpp "${root}/src/render_graph/graph.cpp"
   "${root}/src/render_graph/ranges.cpp" "${root}/src/render_graph/compile.cpp"
-  "${root}/src/render_graph/recording.cpp"
+  "${root}/src/render_graph/recording.cpp" "${root}/src/render_graph/execution.cpp"
   core/submission_test.cpp core/resource_test.cpp
   mock/mock_backend_test.cpp mock/fault_test.cpp mock/diagnostics_test.cpp mock/lifecycle_test.cpp
   ${gpu_common_sources}

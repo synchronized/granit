@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Granit contributors
 
 #pragma once
-#include <granit/gpu/device.h>
+#include "../../resource_shape.h"
 #include <mutex>
 
 namespace granit::gpu::detail {
@@ -60,19 +60,4 @@ struct allocation_charge {
     }
   }
 };
-
-inline std::uint64_t texture_bytes(texture_desc d) noexcept {
-  std::uint64_t total{};
-  if (!d.layers || d.mip_levels > 32)
-    return 0;
-  for (std::uint32_t i = 0; i < d.mip_levels; ++i) {
-    auto pixels = std::uint64_t(d.width) * d.height;
-    if (pixels > (UINT64_MAX - total) / 4 / d.layers)
-      return 0;
-    total += pixels * 4 * d.layers;
-    d.width = d.width > 1 ? d.width / 2 : 1;
-    d.height = d.height > 1 ? d.height / 2 : 1;
-  }
-  return total;
-}
 }

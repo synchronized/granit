@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Granit contributors
 
+#include "graph_case.h"
 #include "portable.h"
 #include <granit/gpu/shader_library.h>
 #include <granit/gpu/surface_source.h>
@@ -1183,6 +1184,7 @@ struct window_pair {
   }
 };
 struct session {
+  graph_test::scenario graph_case;
   window_pair windows;
   recording_case recordings;
   transfer_case transfers;
@@ -1224,6 +1226,7 @@ struct session {
     pipelines,
     recording,
     completion,
+    graph_execution,
     display,
     returning,
     local_close,
@@ -1677,6 +1680,13 @@ struct session {
       if (!tail || !pipelines.verified())
         return false;
       CHECK_STEP(tail->ok() && tail->value().bytes.view().back() == std::byte{73});
+      graph_case.start(*first);
+      step = phase::graph_execution;
+      break;
+    }
+    case phase::graph_execution: {
+      if (!graph_case.step(*first, *second))
+        return false;
       step = phase::display;
       break;
     }

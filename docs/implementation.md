@@ -389,11 +389,18 @@ Vulkan 另测映射写入、GPU 复制、冲突拒绝与映射读取。WebGPU �
 100–102 已接入[图定义、逻辑版本与导入预检](design/rendering/render-graph.md#100102-从导入资源开始)。
 [定义测试](../tests/render_graph/definition_test.cpp)覆盖旧读、冲突写、跨图和失败后修正。
 [独立消费者](../tests/packaging/gpu/lifecycle.cpp)用真实资源检查槽位重绑、别名、描述和失效。
-当前预检只检查资源身份与描述，实际内容和录制寿命由 111、113–114 回验。
+预检检查资源身份与描述，实际内容和录制寿命见下方执行验证。
 
 103–110 已接入[临时资源与计划](design/rendering/render-graph.md#103110-临时资源与计划)。
 [编译测试](../tests/render_graph/compile_test.cpp)检查版本、范围、循环、稳定顺序、裁剪、
 寿命和回调所有权。独立消费者从安装包及父工程调用计划检查和录制校验。
+
+111–118 的[执行与复用](design/rendering/render-graph.md#111117-执行与复用)覆盖串行单队列路径。
+[独立消费者](../tests/packaging/gpu/graph_case.h)在 Vulkan 与浏览器上检查未初始化拒绝、
+补写重试、重绑回读、过期引用、单级单层附件和禁止重放。
+[可控测试](../tests/gpu/mock/lifecycle_test.cpp)验证设备预算不足时释放部分分配、
+在途不复用及退休后复用。当前图录制范围为缓冲区传输与颜色附件清除、回读，
+后续绘制接入仍需按实际绑定和访问复验。
 
 | 任务 | 范围 | 验收条件 | 技术输入 | 验收前置 |
 |---|---|---|---|---|

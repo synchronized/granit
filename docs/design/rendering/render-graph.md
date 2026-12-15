@@ -82,6 +82,36 @@ auto plan = std::move(b).finish().value().compile().value();
   附件清除是否越界，检查完整写入承诺后丢弃指令。重复校验会重复调用回调。
   同一图的计划共享函数，重入或并发录制会失败。
 
+## 111–117 执行与复用
+
+执行对象绑定一份不可变计划，宿主保留对象和外部资源。在设备线程启动一次工作，
+在后续事件循环中轮询准备并统一提交。回执中的观察者和回读按 GPU Core 契约使用。
+
+```cpp
+rg::execution run(plan);
+rg::binding bindings[] = {{dst, target.ref()}};
+if (run.begin(device, bindings, 4096).failed()) return;
+
+// 每次宿主推进实例后调用，等待期间保留 run。
+auto ready = run.poll(device);
+if (ready.failed() || !ready.value()) return;
+auto submitted = run.submit(device);
+if (submitted.failed()) return;
+auto receipt = std::move(submitted).value();
+```
+
+- `begin` 复制借用标识，检查完整绑定、预估临时资源逻辑字节并录制符号操作。
+  预算覆盖计划中实际保留的临时资源，实际分配仍受设备预算限制。无保留操作不提交。
+- `poll` 不推进实例，不阻塞。它收取分配和视图请求，重查外部资源，
+  用同一 GPU Encoder 生成命令。提交前失败丢弃本次准备，可重新开始。
+- `submit` 使用启动设备的默认队列，再次核验借用。仅 `rejected_reusable`
+  保留待提交命令，允许修复后重试。接纳或接纳不明后不能重放。提交后的失败由观察者报告。
+- `reset()` 放弃未提交工作和池内所有者，不能撤销已提交工作。再次启动仅在上次提交
+  已成功完成、计划和设备相同时复用同一批临时资源。池内字节仍占用设备预算。
+  池化不继承上轮逻辑初始化状态。宿主关闭前释放执行对象或调用 `reset()`。
+- 首批录制支持缓冲区清零、复制和回读，以及单层单级颜色附件清除和回读。
+  持久输出写入导入资源。当前不提供临时资源所有权移交或任意原生录制入口。
+
 ## 定义与资源
 
 - GRG01：Definition、Compiled Plan、Execution 分离
