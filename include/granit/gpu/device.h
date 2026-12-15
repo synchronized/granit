@@ -21,11 +21,14 @@ struct device_desc {
 };
 struct instance_desc {};
 enum class request_stage : std::uint8_t { instance, adapter, device, queue, delivery };
+/** 补充通用错误码，区分需要重新选择、重新创建实例和修正调用顺序的情况。 */
+enum class request_issue : std::uint8_t { none, closed, empty, already_taken, adapter_consumed };
 struct request_error {
   caors::error reason;
   request_stage stage;
   std::uint64_t required{};
   std::uint64_t available{};
+  request_issue issue{};
 };
 enum class queue_operation : std::uint8_t { graphics, compute, transfer };
 enum class close_blocker : std::uint8_t { none, initialization, callback, cleanup };
@@ -80,6 +83,7 @@ private:
   explicit link(state* ptr) noexcept : ptr_(ptr) {}
   state* ptr_{};
   caors::errc immediate_{caors::errc::invalid_argument};
+  request_issue issue_{request_issue::empty};
 };
 } // namespace detail
 
@@ -157,7 +161,8 @@ inline caors::error queue::check(const device& owner, queue_operation op) const 
   return link_.check(owner.link_, op);
 }
 
-/** 已选适配器。设备请求独立保留所需依赖，发起后可销毁适配器。 */
+/** 已选适配器。请求保留依赖，发起后可销毁适配器。
+ * WebGPU 原生请求会消费适配器。再次创建收到 adapter_consumed 时从实例重新选择。 */
 class adapter {
 public:
   adapter(adapter&&) noexcept = default;

@@ -86,7 +86,7 @@ bool step(state& item) noexcept {
         item.root->fault = info.code;
     } else if (item.failure.reason.ok()) {
       item.failure = {info.code, info.stage, item.desc.required_limits.max_buffer_size,
-                      info.limits.max_buffer_size};
+                      info.limits.max_buffer_size, info.issue};
     }
     item.stop();
   }
@@ -105,19 +105,22 @@ bool step(state& item) noexcept {
 }
 } // namespace
 
-link::link(const link& other) noexcept : ptr_(other.ptr_), immediate_(other.immediate_) {
+link::link(const link& other) noexcept
+    : ptr_(other.ptr_), immediate_(other.immediate_), issue_(other.issue_) {
   if (ptr_)
     ++ptr_->references;
 }
 link::link(link&& other) noexcept
     : ptr_(std::exchange(other.ptr_, nullptr)),
-      immediate_(std::exchange(other.immediate_, caors::errc::invalid_argument)) {}
+      immediate_(std::exchange(other.immediate_, caors::errc::invalid_argument)),
+      issue_(std::exchange(other.issue_, request_issue::empty)) {}
 link& link::operator=(const link& other) noexcept { return *this = link(other); }
 link& link::operator=(link&& other) noexcept {
   if (this != &other) {
     drop(ptr_);
     ptr_ = std::exchange(other.ptr_, nullptr);
     immediate_ = std::exchange(other.immediate_, caors::errc::invalid_argument);
+    issue_ = std::exchange(other.issue_, request_issue::empty);
   }
   return *this;
 }
@@ -132,11 +135,15 @@ link link::create() noexcept {
 
 link link::start(device_desc desc, bool adapter_only) const noexcept {
   link out;
-  if (!ptr_ || ptr_->closing)
+  if (!ptr_)
+    return out;
+  out.issue_ = request_issue::closed;
+  if (ptr_->closing)
     return out;
   auto* root = ptr_->is_root ? ptr_ : ptr_->root;
   if (!root || root->closing)
     return out;
+  out.issue_ = request_issue::none;
   out.immediate_ = caors::errc::out_of_memory;
   auto* item = new (std::nothrow) state;
   if (!item)
@@ -188,15 +195,19 @@ bool link::take(link& output, request_error& error) noexcept {
   if (!ptr_ || ptr_->taken) {
     error = {ptr_ ? caors::errc::invalid_argument
                   : std::exchange(immediate_, caors::errc::invalid_argument),
-             request_stage::delivery};
+             request_stage::delivery, 0, 0,
+             ptr_ ? request_issue::already_taken
+                  : std::exchange(issue_, request_issue::already_taken)};
     return true;
   }
   if (!ptr_->ready && ptr_->failure.reason.ok())
     return false;
   ptr_->taken = true;
   error = ptr_->failure;
-  if (error.reason.ok())
+  if (error.reason.ok()) {
     output = std::move(*this);
+    issue_ = request_issue::already_taken;
+  }
   return true;
 }
 device_limits link::limits() const noexcept { return ptr_ ? ptr_->enabled : device_limits{}; }

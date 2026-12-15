@@ -4,6 +4,7 @@
 #include "device_backend.h"
 #include <granit/gpu/backend.h>
 
+#include <memory>
 #include <new>
 #include <webgpu/webgpu.h>
 
@@ -24,6 +25,8 @@ struct native_task {
   bool watching{};
   bool destroyed{};
   bool lost{};
+  // 由同一显式适配器派生的请求共享。只有进入原生创建调用才消耗资格。
+  std::shared_ptr<bool> consumed;
   caors::errc failure{};
   request_stage stage{request_stage::adapter};
   device_limits limits{};
@@ -62,7 +65,7 @@ void lost_device(WGPUDevice const*, WGPUDeviceLostReason reason, WGPUStringView,
                  void*) noexcept {
   auto& task = *static_cast<native_task*>(data);
   task.watching = false;
-  task.lost = reason != WGPUDeviceLostReason_Destroyed;
+  task.lost = reason == WGPUDeviceLostReason_Unknown;
 }
 
 progress close_task(native_task& task) noexcept {
@@ -107,7 +110,10 @@ native_task* prepare(device_desc desc, bool adapter_only, native_task* selected)
   if (task) {
     task->desc = desc;
     task->adapter_only = adapter_only;
+    if (adapter_only)
+      task->consumed = std::make_shared<bool>(false);
     if (selected) {
+      task->consumed = selected->consumed;
       task->instance = selected->instance;
       task->adapter = selected->adapter;
       wgpuInstanceAddRef(task->instance);
@@ -123,9 +129,14 @@ progress advance(native_task& task, bool closing, bool&) noexcept {
     wgpuInstanceProcessEvents(task.instance);
   if (task.pending)
     return {close_blocker::callback};
-  if (closing)
-    return close_task(task);
-  if (task.failure != caors::errc::success || task.lost) {
+  if (closing) {
+    auto result = close_task(task);
+    // 关闭和故障是独立事实。先前已交付的设备仍须报告同一轮送达的异常丢失。
+    if (task.queue && task.lost)
+      result.code = caors::errc::backend_failure;
+    return result;
+  }
+  if (task.failure != caors::errc::success || std::exchange(task.lost, false)) {
     return {close_blocker::cleanup,
             task.failure != caors::errc::success ? task.failure : caors::errc::backend_failure,
             task.stage};
@@ -157,6 +168,12 @@ progress advance(native_task& task, bool closing, bool&) noexcept {
       return {{}, caors::errc::unsupported, task.stage, task.limits};
     if (task.adapter_only)
       return {{}, {}, task.stage, task.limits};
+    if (task.consumed && std::exchange(*task.consumed, true))
+      return {{},
+              caors::errc::unsupported,
+              request_stage::device,
+              task.limits,
+              request_issue::adapter_consumed};
     return open_device(task);
   }
   if (wgpuDeviceGetLimits(task.device, &limits) != WGPUStatus_Success)

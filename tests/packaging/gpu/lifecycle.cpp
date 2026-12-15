@@ -47,6 +47,9 @@ struct session {
     CHECK_STEP(result->error().reason.code() == caors::make_error_code(caors::errc::cancelled));
     auto repeated = cancelled.try_take();
     CHECK_STEP(repeated && repeated->failed());
+    CHECK_STEP(repeated->error().issue == gpu::request_issue::already_taken);
+    auto empty = gpu::device_request{}.try_take();
+    CHECK_STEP(empty && empty->failed() && empty->error().issue == gpu::request_issue::empty);
     CHECK_STEP(!root.close_status().drained());
     if (!live) {
       opening = root.request_device();
@@ -109,6 +112,7 @@ struct session {
       gpu::device_desc desc{};
       desc.required_limits.max_buffer_size = 256;
       opening = adapter.request_device(desc);
+      duplicate = adapter.request_device(desc);
       step = phase::creating;
       break;
     }
@@ -127,6 +131,9 @@ struct session {
         return false;
       CHECK_STEP(ready->ok());
       second.emplace(std::move(*ready).value());
+      auto repeated = opening.try_take();
+      CHECK_STEP(repeated && repeated->failed() &&
+                 repeated->error().issue == gpu::request_issue::already_taken);
       CHECK_STEP(second->limits().max_buffer_size >= 256);
       CHECK_STEP(borrowed.check(*second, gpu::queue_operation::graphics).failed());
       first->request_close();
@@ -135,6 +142,22 @@ struct session {
       break;
     }
     case phase::local_close:
+      if (!checked_duplicate) {
+        auto result = duplicate.try_take();
+        if (!result)
+          return false;
+#ifdef __EMSCRIPTEN__
+        if (!reselected) {
+          CHECK_STEP(result->failed() &&
+                     result->error().issue == gpu::request_issue::adapter_consumed);
+          duplicate = root.request_device();
+          reselected = true;
+          return false;
+        }
+#endif
+        CHECK_STEP(result->ok());
+        checked_duplicate = true;
+      }
       if (!first->close_status().drained())
         return false;
       CHECK_STEP(second->default_queue().check(*second, gpu::queue_operation::transfer).ok());
@@ -153,10 +176,16 @@ struct session {
       CHECK_STEP(!second || second->close_status().drained());
       auto refused = root.request_device().try_take();
       CHECK_STEP(refused && refused->failed());
+      CHECK_STEP(refused->error().issue == gpu::request_issue::closed);
       return true;
     }
     return false;
   }
+  gpu::device_request duplicate;
+  bool checked_duplicate = false;
+#ifdef __EMSCRIPTEN__
+  bool reselected = false;
+#endif
   gpu::device_request rejected;
   bool checked_limits = false;
   bool retried = false;
