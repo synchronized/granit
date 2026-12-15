@@ -4,7 +4,7 @@
 # 01：纹理立方体
 
 本教程用低层 Renderer 路径绘制一个旋转的纹理立方体，并在同一 Backbuffer 上叠加 ImGui。完整源码
-位于 [`examples/tutorials/01_cube`](../../examples/tutorials/01_cube)。它集中展示组成实时渲染程序所需
+位于 [`legacy/examples/tutorials/01_cube`](../../legacy/examples/tutorials/01_cube)。它集中展示组成实时渲染程序所需
 的基础对象，公共 Application 只省略各示例都会重复的平台生命周期。
 
 ## 程序组成
@@ -31,8 +31,8 @@ Graphics Pipeline。窗口最小化产生零尺寸 framebuffer 时暂停 Acquire
 
 ## Shader 与资源绑定
 
-[`cube.hlsl`](../../examples/tutorials/01_cube/cube.hlsl) 是 HLSL-first 作者输入。CMake 使用
-[`cube.grshlib.json`](../../examples/tutorials/01_cube/cube.grshlib.json) 构建同时包含 Vulkan SPIR-V
+[`cube.hlsl`](../../legacy/examples/tutorials/01_cube/cube.hlsl) 是 HLSL-first 作者输入。CMake 使用
+[`cube.grshlib.json`](../../legacy/examples/tutorials/01_cube/cube.grshlib.json) 构建同时包含 Vulkan SPIR-V
 与 WebGPU WGSL 的 Shader Library。CMake 将归档内嵌到程序，运行时通过 `mesh.vertex` 和
 `mesh.fragment` 查找入口，不依赖外部 Shader 文件。
 
@@ -41,7 +41,7 @@ Bind Group 0 包含动态相机 Uniform、采样纹理和 Sampler。每个 Frame
 保存 Shader、目标格式、深度状态和资源布局。木箱 PNG 通过仓库私有图片解码器转换为 RGBA8 后
 上传。桌面与浏览器都通过逻辑路径 `tutorials/01_cube/wooden_crate.png` 读取；原创资产、生成说明、
 许可和摘要见
-[`资产说明`](../../examples/assets/tutorials/01_cube/README.md)。
+[`资产说明`](../../legacy/examples/assets/tutorials/01_cube/README.md)。
 
 ## ImGui 与 Canvas
 
@@ -73,7 +73,7 @@ python -m http.server 8000 --directory build/emscripten-debug/web
 
 ```powershell
 ctest --preset windows-clang-debug -R "^granit\.tutorial\.01_cube$" --output-on-failure
-npm --prefix tests/web run test:tutorial-01 -- ../../build/emscripten-debug/web
+npm --prefix legacy/tests/web run test:tutorial-01 -- ../../../build/emscripten-debug/web
 ```
 
 Frame 所有权、失败 Cancel 和提交层次见

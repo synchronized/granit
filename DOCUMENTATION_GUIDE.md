@@ -260,7 +260,7 @@ README.md
 - [架构与 ABI](docs/concepts/architecture.md)说明当前模型，[目标设计](docs/design/README.md)
   说明待验证的方案，[决策索引](docs/decisions/README.md)保存长期取舍。
 - [路线图](docs/roadmap.md)记录优先级，[版本索引](docs/versions/README.md)管理范围与验收证据。
-- [性能结果](benchmarks/results/README.md)保存可复现数据。
+- [性能结果](legacy/benchmarks/results/README.md)保存可复现数据。
 
 `tests/cmake/check_documentation.cmake` 和 `granit.documentation.links` 检查相对文件链接、
 根 README 篇幅、分类索引、版本入口、标签对应的 Changelog 标题和已删除的 Input 契约。

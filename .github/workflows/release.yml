@@ -48,7 +48,7 @@ jobs:
       - name: 校验标签与项目版本
         run: >-
           cmake -DGRANIT_SOURCE_DIR="$PWD" -DGRANIT_RELEASE_TAG="$RELEASE_TAG"
-          -P tests/packaging/check_release_version.cmake
+          -P legacy/tests/packaging/check_release_version.cmake
 
   windows-package:
     needs: validate
@@ -92,13 +92,13 @@ jobs:
             -DGRANIT_SOURCE_DIR="$PWD" `
             -DGRANIT_BUILD_DIR="$PWD/build/${{ steps.package.outputs.preset }}" `
             -DGRANIT_INSTALL_PREFIX="$stage" `
-            -P tests/cmake/check_install_exports.cmake
+            -P legacy/tests/cmake/check_install_exports.cmake
           cmake `
             -DGRANIT_SOURCE_DIR="$PWD" `
             -DGRANIT_INSTALL_PREFIX="$stage" `
             -DGRANIT_TEST_BINARY_DIR="$PWD/build/release-package/windows" `
             -DGRANIT_TEST_SHADER_TOOLCHAIN_ROOT="${{ steps.shader-toolchain.outputs.root }}" `
-            -P tests/packaging/check_installed_package.cmake
+            -P legacy/tests/packaging/check_installed_package.cmake
           if ($LASTEXITCODE -ne 0) { throw '安装 SDK 消费验证失败' }
           Compress-Archive -Path $stage -DestinationPath "${{ steps.package.outputs.name }}.zip"
       - uses: actions/upload-artifact@v6
@@ -185,13 +185,13 @@ jobs:
             -DGRANIT_SOURCE_DIR="$PWD" \
             -DGRANIT_BUILD_DIR="$PWD/build/${{ steps.package.outputs.preset }}" \
             -DGRANIT_INSTALL_PREFIX="$stage" \
-            -P tests/cmake/check_install_exports.cmake
+            -P legacy/tests/cmake/check_install_exports.cmake
           cmake \
             -DGRANIT_SOURCE_DIR="$PWD" \
             -DGRANIT_INSTALL_PREFIX="$stage" \
             -DGRANIT_TEST_BINARY_DIR="$PWD/build/release-package/linux" \
             -DGRANIT_TEST_SHADER_TOOLCHAIN_ROOT="${{ steps.shader-toolchain.outputs.root }}" \
-            -P tests/packaging/check_installed_package.cmake
+            -P legacy/tests/packaging/check_installed_package.cmake
           xvfb-run -a ctest --test-dir "$PWD/build/release-package/linux/standalone-window-clear" \
             --output-on-failure
           xvfb-run -a ctest --test-dir "$PWD/build/release-package/linux/standalone-triangle" \

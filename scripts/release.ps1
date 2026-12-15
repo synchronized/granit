@@ -77,7 +77,7 @@ if ($Commit) {
     throw '版本文件存在空白或格式错误'
   }
   cmake "-DGRANIT_SOURCE_DIR=$repoRoot" "-DGRANIT_RELEASE_TAG=v$NewVersion" `
-    -P tests/packaging/check_release_version.cmake
+    -P legacy/tests/packaging/check_release_version.cmake
   if ($LASTEXITCODE -ne 0) {
     throw '发布版本校验失败'
   }

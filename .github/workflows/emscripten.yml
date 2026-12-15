@@ -47,7 +47,7 @@ jobs:
           set -euo pipefail
           source "$EMSDK_DIR/emsdk_env.sh"
           cmake --install build/emscripten-release --prefix "$PWD/build/emscripten-sdk"
-          emcmake cmake -S tests/web/consumer -B build/emscripten-consumer -G Ninja \
+          emcmake cmake -S legacy/tests/web/consumer -B build/emscripten-consumer -G Ninja \
             -Dgranit_DIR="$PWD/build/emscripten-sdk/lib/cmake/granit"
           cmake --build build/emscripten-consumer
           ctest --test-dir build/emscripten-consumer --output-on-failure
@@ -111,66 +111,66 @@ jobs:
         include:
           - name: platform-smoke
             script: test
-            arguments: ../../build/emscripten-release/web
+            arguments: ../../../build/emscripten-release/web
             expect_software_fallback: "0"
           - name: model-viewer
             script: test
             arguments: >-
-              ../../build/emscripten-release/web granit_sample_model_viewer_web.html
+              ../../../build/emscripten-release/web granit_sample_model_viewer_web.html
               model_viewer_fixture.gltf
             expect_software_fallback: "0"
           - name: model-viewer-runtime
             script: test
             arguments: >-
-              ../../build/emscripten-release/web granit_sample_model_viewer_web_test.html
+              ../../../build/emscripten-release/web granit_sample_model_viewer_web_test.html
               model_viewer_fixture.gltf
             expect_software_fallback: "0"
           - name: imgui
             script: test:imgui
-            arguments: ../../build/emscripten-release/web
+            arguments: ../../../build/emscripten-release/web
             expect_software_fallback: "0"
           - name: tutorial-01
             script: test:tutorial-01
-            arguments: ../../build/emscripten-release/web
+            arguments: ../../../build/emscripten-release/web
             expect_software_fallback: "0"
           - name: tutorial-02
             script: test:tutorial-02
-            arguments: ../../build/emscripten-release/web
+            arguments: ../../../build/emscripten-release/web
             expect_software_fallback: "0"
           - name: tutorial-03
             script: test:tutorial-feature
             arguments: >-
-              ../../build/emscripten-release/web granit_tutorial_03_instancing 03
+              ../../../build/emscripten-release/web granit_tutorial_03_instancing 03
             expect_software_fallback: "0"
           - name: tutorial-04
             script: test:tutorial-feature
             arguments: >-
-              ../../build/emscripten-release/web granit_tutorial_04_raymarch 04
+              ../../../build/emscripten-release/web granit_tutorial_04_raymarch 04
             expect_software_fallback: "0"
           - name: tutorial-05
             script: test:tutorial-feature
             arguments: >-
-              ../../build/emscripten-release/web granit_tutorial_05_metaballs 05
+              ../../../build/emscripten-release/web granit_tutorial_05_metaballs 05
             expect_software_fallback: "0"
           - name: tutorial-06
             script: test:tutorial-feature
             arguments: >-
-              ../../build/emscripten-release/web granit_tutorial_06_marching_cubes 06
+              ../../../build/emscripten-release/web granit_tutorial_06_marching_cubes 06
             expect_software_fallback: "0"
           - name: tutorial-07
             script: test:tutorial-feature
             arguments: >-
-              ../../build/emscripten-release/web granit_tutorial_07_deferred 07
+              ../../../build/emscripten-release/web granit_tutorial_07_deferred 07
             expect_software_fallback: "0"
           - name: tutorial-13
             script: test:tutorial-feature
             arguments: >-
-              ../../build/emscripten-release/web granit_tutorial_13_vertex_streams 13
+              ../../../build/emscripten-release/web granit_tutorial_13_vertex_streams 13
             expect_software_fallback: "0"
           - name: tutorial-14
             script: test:tutorial-feature
             arguments: >-
-              ../../build/emscripten-release/web granit_tutorial_14_pbr_attributes 14
+              ../../../build/emscripten-release/web granit_tutorial_14_pbr_attributes 14
             expect_software_fallback: "0"
     steps:
       - uses: actions/checkout@v5
@@ -180,10 +180,10 @@ jobs:
           name: granit-web-examples
           path: build/emscripten-release/web
       - name: 安装浏览器测试驱动
-        working-directory: tests/web
+        working-directory: legacy/tests/web
         run: npm ci
       - name: 验证浏览器 WebGPU 行为
-        working-directory: tests/web
+        working-directory: legacy/tests/web
         env:
           CHROME_PATH: /usr/bin/google-chrome
           GRANIT_EXPECT_SOFTWARE_PIPELINE_FALLBACK: ${{ matrix.expect_software_fallback }}

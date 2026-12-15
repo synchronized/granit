@@ -168,20 +168,20 @@ jobs:
             -DGRANIT_SOURCE_DIR="$PWD" \
             -DGRANIT_BUILD_DIR="$PWD/build/${{ steps.preset.outputs.name }}" \
             -DGRANIT_INSTALL_PREFIX="$prefix" \
-            -P tests/cmake/check_install_exports.cmake
+            -P legacy/tests/cmake/check_install_exports.cmake
           cmake \
             -DGRANIT_SOURCE_DIR="$PWD" \
             -DGRANIT_INSTALL_PREFIX="$prefix" \
             -DGRANIT_TEST_BINARY_DIR="$PWD/build/package/${{ steps.preset.outputs.name }}" \
             -DGRANIT_TEST_SHADER_TOOLCHAIN_ROOT="${{ steps.shader-toolchain.outputs.root }}" \
-            -P tests/packaging/check_installed_package.cmake
+            -P legacy/tests/packaging/check_installed_package.cmake
           xvfb-run -a ctest \
             --test-dir "$PWD/build/package/${{ steps.preset.outputs.name }}/standalone-window-clear" \
             --output-on-failure
           xvfb-run -a ctest \
             --test-dir "$PWD/build/package/${{ steps.preset.outputs.name }}/standalone-triangle" \
             --output-on-failure
-          cmake -S tests/packaging/consumer -B "build/consumer/${{ steps.preset.outputs.name }}" \
+          cmake -S legacy/tests/packaging/consumer -B "build/consumer/${{ steps.preset.outputs.name }}" \
             -G Ninja -DCMAKE_PREFIX_PATH="$prefix" \
             -DCMAKE_C_COMPILER_LAUNCHER=ccache \
             -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
@@ -208,7 +208,7 @@ jobs:
             -DGRANIT_INSTALL_PREFIX="$PWD/build/install/${{ steps.preset.outputs.name }}" \
             -DGRANIT_RUNTIME_ROOT="$runtime_dir" \
             -DGRANIT_RUNTIME_LOADER="$runtime_dir/lib/libvulkan.so.1" \
-            -P tests/packaging/run_vulkan_runtime_consumer.cmake
+            -P legacy/tests/packaging/run_vulkan_runtime_consumer.cmake
       - name: 输出编译缓存统计
         if: always()
         shell: bash
@@ -336,7 +336,7 @@ jobs:
             "build/${{ steps.preset.outputs.name }}/bin/granit_tutorial_08_sdl_imgui" --smoke-test
           xvfb-run -a env SDL_VIDEODRIVER=x11 \
             "build/${{ steps.preset.outputs.name }}/bin/granit_sample_model_viewer" \
-            --asset "$PWD/tests/web/assets/model_viewer_fixture.gltf" \
+            --asset "$PWD/legacy/tests/web/assets/model_viewer_fixture.gltf" \
             --backend=vulkan --validation --smoke-test --present-mode=fifo
       - name: 运行 Wayland SDL3 Surface 与 ImGui 集成测试
         shell: bash
@@ -363,7 +363,7 @@ jobs:
             "build/${{ steps.preset.outputs.name }}/bin/granit_tutorial_08_sdl_imgui" --smoke-test
           SDL_VIDEODRIVER=wayland \
             "build/${{ steps.preset.outputs.name }}/bin/granit_sample_model_viewer" \
-            --asset "$PWD/tests/web/assets/model_viewer_fixture.gltf" \
+            --asset "$PWD/legacy/tests/web/assets/model_viewer_fixture.gltf" \
             --backend=vulkan --validation --smoke-test --present-mode=fifo
       - name: 输出编译缓存统计
         if: always()

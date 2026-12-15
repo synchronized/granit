@@ -5,7 +5,7 @@
 
 本教程绘制一个由 `SV_VertexID` 生成的全屏三角形，并在 Fragment Shader 中完成相机射线、距离场
 步进、法线估计和光照。完整源码位于
-[`examples/tutorials/04_raymarch`](../../examples/tutorials/04_raymarch)。
+[`legacy/examples/tutorials/04_raymarch`](../../legacy/examples/tutorials/04_raymarch)。
 
 ## 全屏绘制
 
@@ -19,7 +19,7 @@ Shader 不再依赖固定观察点。
 
 ## Shader 与资源
 
-[`raymarch.hlsl`](../../examples/tutorials/04_raymarch/raymarch.hlsl) 是唯一作者输入。构建生成同时包含
+[`raymarch.hlsl`](../../legacy/examples/tutorials/04_raymarch/raymarch.hlsl) 是唯一作者输入。构建生成同时包含
 Vulkan SPIR-V 和 WebGPU WGSL 的 Shader Library；运行时只按逻辑名称加载两个入口。资源绑定包含
 尺寸、时间、相机、最大步数与命中阈值。统一面板可控制步数、阈值、动画速度、相机自动环绕和重置；
 Smoke 模式固定时间与参数。

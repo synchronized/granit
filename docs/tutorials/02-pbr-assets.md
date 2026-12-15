@@ -5,14 +5,14 @@
 
 本教程在第一个教程的应用生命周期之上改用 Granit Render Pipeline，展示 Shader Library、Material、
 Scene Snapshot、阴影、HDR、Tone Mapping、FXAA 和 Canvas 合成。完整源码位于
-[`examples/tutorials/02_pbr_assets`](../../examples/tutorials/02_pbr_assets)。
+[`legacy/examples/tutorials/02_pbr_assets`](../../legacy/examples/tutorials/02_pbr_assets)。
 
 ## 模型与构建期资产
 
 教程输入是 Khronos glTF Sample Assets 的 CC0 Suzanne 模型、BIN、Base Color 与
 Metallic/Roughness 纹理。两端都通过 `tutorials/02_pbr_assets/...` 逻辑路径读取；CMake 在桌面复制
 运行时文件，并在浏览器预载同一组文件。来源、许可和摘要见
-[`资产说明`](../../examples/assets/tutorials/02_pbr_assets/README.md)。
+[`资产说明`](../../legacy/examples/assets/tutorials/02_pbr_assets/README.md)。
 
 仓库私有 glTF 支持层解析模型和图片，GPU Scene 支持层将真实顶点、索引、纹理、Sampler 与 PBR
 Material 上传到 Granit。Shader Library 与 Material Archive 仍来自 HLSL-first 的锁定资产快照，
@@ -52,7 +52,7 @@ ctest --preset windows-clang-debug `
 ```powershell
 cmake --preset emscripten-debug
 cmake --build --preset emscripten-debug --target granit_tutorial_02_pbr_assets
-npm --prefix tests/web run test:tutorial-02 -- ../../build/emscripten-debug/web
+npm --prefix legacy/tests/web run test:tutorial-02 -- ../../../build/emscripten-debug/web
 ```
 
 参考管线各阶段和资源所有权见 [Render Pipeline](../reference/render-pipeline.md)、

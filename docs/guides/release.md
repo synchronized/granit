@@ -41,8 +41,8 @@ cmake --build --preset <static-release-preset>
 ctest --preset <static-release-preset>
 ```
 
-随后安装两种链接模式，并运行 `tests/cmake/check_install_exports.cmake`、
-`tests/packaging/check_installed_package.cmake` 和 `tests/packaging/consumer`。稳定发布不得跳过失败
+随后安装两种链接模式，并运行 `legacy/tests/cmake/check_install_exports.cmake`、
+`legacy/tests/packaging/check_installed_package.cmake` 和 `legacy/tests/packaging/consumer`。稳定发布不得跳过失败
 测试、关闭警告或降低
 验证等级。
 

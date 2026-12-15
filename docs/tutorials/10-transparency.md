@@ -5,7 +5,7 @@
 
 本教程使用共享立方体 Mesh 和轨道相机展示 Opaque、Mask、Blend 以及多个透明对象的深度关系，
 完整源码位于
-[`examples/tutorials/10_transparency`](../../examples/tutorials/10_transparency)。
+[`legacy/examples/tutorials/10_transparency`](../../legacy/examples/tutorials/10_transparency)。
 
 教程明确展示当前边界：Granit 提供对象级排序和标准 Alpha 混合，不提供逐三角形排序、透明阴影、
 折射或 OIT。Mask 通过片元 Alpha discard 验证，Blend 使用普通 Alpha 因子；场景使用共享立方体

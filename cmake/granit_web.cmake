@@ -19,7 +19,7 @@ function(granit_target_web_page target shell)
   )
   set_target_properties(${target} PROPERTIES
     SUFFIX ".html"
-    RUNTIME_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}/web"
+    RUNTIME_OUTPUT_DIRECTORY "${granit_legacy_binary_dir}/web"
   )
   set_property(TARGET ${target} APPEND PROPERTY LINK_DEPENDS "${shell}")
 endfunction()

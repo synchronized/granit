@@ -2,14 +2,14 @@
 # Copyright (c) 2026 Granit contributors
 
 if(NOT DEFINED GRANIT_SOURCE_DIR)
-  get_filename_component(GRANIT_SOURCE_DIR "${CMAKE_CURRENT_LIST_DIR}/.." ABSOLUTE)
+  get_filename_component(GRANIT_SOURCE_DIR "${CMAKE_CURRENT_LIST_DIR}/../.." ABSOLUTE)
 endif()
 if(NOT DEFINED GRANIT_FLIGHT_HELMET_OUTPUT_DIR)
   message(FATAL_ERROR "必须通过 GRANIT_FLIGHT_HELMET_OUTPUT_DIR 指定资产输出目录")
 endif()
 
 set(manifest_path
-    "${GRANIT_SOURCE_DIR}/examples/assets/samples/model_viewer/FlightHelmet.manifest.json")
+    "${GRANIT_SOURCE_DIR}/legacy/examples/assets/samples/model_viewer/FlightHelmet.manifest.json")
 file(READ "${manifest_path}" manifest)
 string(JSON schema_version GET "${manifest}" schema_version)
 if(NOT schema_version EQUAL 1)

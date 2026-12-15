@@ -12,11 +12,11 @@
 
 | 证据 | 防止的问题 | 当前入口 |
 |---|---|---|
-| 导出符号快照 | 公共 C 函数遗漏导出、意外删除或私有符号泄漏 | `tests/contracts/abi/snapshots` |
-| C 结构布局快照 | 大小、字段偏移、对齐和版本尺寸漂移 | `tests/contracts/abi/*_layout_h.c` |
+| 导出符号快照 | 公共 C 函数遗漏导出、意外删除或私有符号泄漏 | `legacy/tests/contracts/abi/snapshots` |
+| C 结构布局快照 | 大小、字段偏移、对齐和版本尺寸漂移 | `legacy/tests/contracts/abi/*_layout_h.c` |
 | 公共头等级检查 | 新安装头遗漏长期候选、观察候选或实验性分类 | `granit.contracts.api_stability` |
 | 运行时行为契约 | 错误分类、失败输出、句柄归属和生命周期变化 | `granit.contracts.stable_candidate` 及各 component 测试 |
-| 安装 SDK Consumer | 构建树依赖泄漏、CMake 目标错误和 C/C++ 包装失配 | `tests/packaging/consumer` |
+| 安装 SDK Consumer | 构建树依赖泄漏、CMake 目标错误和 C/C++ 包装失配 | `legacy/tests/packaging/consumer` |
 
 符号快照记录完整公共函数集合；跨版本检查要求稳定候选 component 的当前集合包含历史基线。结构
 布局快照绑定 Granit 版本、平台、架构和编译器范围，当前覆盖 Windows/Linux x86_64 上的 MSVC、

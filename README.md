@@ -11,6 +11,9 @@ Granit 是面向桌面 Vulkan 与浏览器 WebGPU 的 C++20 渲染库，服务�
 > **最新发布版本：0.74.1。** 0.x 不保证 API/ABI 稳定；升级前请阅读
 > [变更记录](CHANGELOG.md)和[兼容策略](docs/reference/compatibility.md)。
 
+现行 SDK 在 [legacy/](legacy/CMakeLists.txt)，仍可使用根目录的构建预设。
+新架构从 [GPU Core](src/gpu/CMakeLists.txt) 独立构建，见[开发指南](docs/guides/development.md)。
+
 ## 项目定位
 
 Granit 不是 Vulkan API 的逐项重命名，而是围绕实际渲染任务提供分层能力：

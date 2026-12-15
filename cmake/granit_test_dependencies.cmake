@@ -49,7 +49,7 @@ function(granit_prepare_catch2_test_dependency)
     endif()
     add_library(
       granit_test_catch2_with_main
-      STATIC "${PROJECT_SOURCE_DIR}/tests/support/catch_main.cpp"
+      STATIC "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../tests/support/catch_main.cpp"
     )
     target_compile_features(granit_test_catch2_with_main PUBLIC cxx_std_20)
     target_link_libraries(granit_test_catch2_with_main PUBLIC Catch2::Catch2)

@@ -20,9 +20,9 @@
 
 ## 现行公共头文件布局
 
-- `include/granit/core`：导出宏、结果码、基础类型和版本信息，不依赖 Renderer。
-- `include/granit/renderer`：Renderer、资源、Pipeline、命令录制、Surface 和 Swapchain。
-- `include/granit/granit.h` 与 `granit.hpp`：面向普通用户的聚合入口。
+- `legacy/include/granit/core`：导出宏、结果码、基础类型和版本信息，不依赖 Renderer。
+- `legacy/include/granit/renderer`：Renderer、资源、Pipeline、命令录制、Surface 和 Swapchain。
+- `legacy/include/granit/granit.h` 与 `granit.hpp`：面向普通用户的聚合入口。
 - Window、Asset、Scene 等高层模块只在实际实现时增加目录，底层模块不得反向依赖高层。
 
 核心库统一通过 `granit::granit` 使用；Window、AssetTools 等独立组件使用各自的目标。输入事件与
@@ -63,22 +63,22 @@
 ```text
 cmake/       CMake package 和辅助模块
 docs/        设计及使用文档
-examples/    面向使用者的完整应用示例
-include/     C 与 C++ 公共头文件
-src/         内部实现，包括 Vulkan 与 WebGPU 后端
-tests/       自动化测试、Smoke 程序及固定输入
+legacy/      现行 SDK 的 include、src、assets、examples、tests、tools 和 benchmarks
+include/     重建公共头及宿主集成
+src/gpu/     新设备域、Vulkan 和 WebGPU 实现
+tests/       重建测试、独立消费者和仓库共用检查
 ```
 
-Vulkan 相关声明只能位于 `src/` 内部目录，不能通过公共头文件间接泄漏。
+两条线的 Vulkan 相关声明只能位于各自的 `src/` 内部目录，不能通过公共头文件间接泄漏。
 
 Vulkan-Headers 与 Volk 必须锁定同一 registry 版本并成对升级，升级时同步更新
 `3rd/README.md` 和编译期版本检查。
 
 ## CMake 配置归属
 
-- 根 `CMakeLists.txt` 声明构建选项并调度目录；平台探测、构建资产和包配置分别由
+- 根 `CMakeLists.txt` 转入 `legacy/CMakeLists.txt`，由后者声明构建选项并调度目录；平台探测、构建资产和包配置分别由
   `cmake/granit_platform.cmake`、`granit_build_assets.cmake`、`granit_package.cmake` 维护。
-- `src/CMakeLists.txt` 统一创建核心目标、版本头和公共头文件集合；后端目录只追加源码和私有配置。
+- `legacy/src/CMakeLists.txt` 统一创建核心目标、版本头和公共头文件集合；后端目录只追加源码和私有配置。
 - 版本查询、结果码、Render Graph 和安装导出跨平台共用；只有尚无浏览器实现的原生组件保持
   平台条件，不用 `EMSCRIPTEN` 代替具体功能的可用性判断。
 - Window、AssetTools、SDL3 与 ImGui 集成的目标和安装规则位于各自源码目录的 `CMakeLists.txt`。
@@ -98,9 +98,9 @@ ctest --preset <preset>
 公开 C API 的行为测试使用 Unity，并由 C 编译器构建，确保 `.h` 公共入口没有意外引入
 C++ 语法。C++20 包装层和内部实现测试使用 Catch2 3。两套测试统一由 CTest 执行。
 
-新增公共 `.h` 或 `.hpp` 时，应在 `tests/contracts/headers/` 增加单独的编译单元，不能只通过
+新增公共 `.h` 或 `.hpp` 时，应在 `legacy/tests/contracts/headers/` 增加单独的编译单元，不能只通过
 总入口头文件间接验证。测试的目录归属和 CTest 命名规则见
-[`tests/README.md`](../../tests/README.md)。
+[`legacy/tests/README.md`](../../legacy/tests/README.md)。
 
 ## 分支、提交与 Actions
 

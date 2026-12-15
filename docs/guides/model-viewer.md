@@ -65,7 +65,7 @@ cmake `
 
 该命令获取 Poly Haven 以 CC0-1.0 发布的 `Studio Small 03` 1K HDR，并同时校验文件大小和
 SHA-256。来源和固定校验值见
-[`studio_small_03.manifest.json`](../../assets/generated/installed/environments/studio_small_03.manifest.json)。
+[`studio_small_03.manifest.json`](../../legacy/assets/generated/installed/environments/studio_small_03.manifest.json)。
 当前文件是后续
 离线预处理的输入，不是 model-viewer 可直接加载的运行时环境包。
 
@@ -96,7 +96,7 @@ build/windows-clang-debug/bin/granit_asset_tool.exe environment build `
 Cube 布局、完整 mip 链和 LUT 尺寸并确定性编码。`--intensity` 和 `--exposure` 写入该环境推荐的
 初始光照参数；查看器加载后采用这些值，用户仍可在 Lighting 面板继续调整。AssetTools 是可选
 安装组件，不会成为应用运行时依赖。
-仓库已提交同一参数生成的 `assets/generated/installed/environments/studio_small_03.grenv`；其大小、SHA-256、采样参数和
+仓库已提交同一参数生成的 `legacy/assets/generated/installed/environments/studio_small_03.grenv`；其大小、SHA-256、采样参数和
 glTF IBL Sampler 修订号记录在 manifest 中。
 
 查看器省略 `--environment` 时会创建一个低分辨率内置摄影棚环境，保证离线首次运行时金属与暗部
@@ -109,9 +109,9 @@ GPU 资源创建仍由拥有 Renderer 的线程执行，但纹理和几何数据
 与处理窗口事件。`--no-ui` 模式不绘制进度界面，但采用相同的异步提交路径。
 
 资产来自 Khronos glTF Sample Assets，模型使用 CC0-1.0。锁定版本和第三方通知见
-[`FlightHelmet 清单`](../../examples/assets/samples/model_viewer/FlightHelmet.manifest.json)
+[`FlightHelmet 清单`](../../legacy/examples/assets/samples/model_viewer/FlightHelmet.manifest.json)
 与
-[`THIRD_PARTY_NOTICES.md`](../../examples/common/gltf/THIRD_PARTY_NOTICES.md)。
+[`THIRD_PARTY_NOTICES.md`](../../legacy/examples/common/gltf/THIRD_PARTY_NOTICES.md)。
 
 ## 运行
 
@@ -120,7 +120,7 @@ GPU 资源创建仍由拥有 Renderer 的线程执行，但纹理和几何数据
 ```powershell
 build/model-viewer/bin/granit_sample_model_viewer.exe `
   --asset build/assets/FlightHelmet/glTF/FlightHelmet.gltf `
-  --environment assets/generated/installed/environments/studio_small_03.grenv `
+  --environment legacy/assets/generated/installed/environments/studio_small_03.grenv `
   --backend=vulkan --validation
 ```
 
@@ -179,7 +179,7 @@ JSON 记录资产、实际后端、Adapter、呈现模式、UI 和 Validation �
 ```powershell
 build/model-viewer/bin/granit_sample_model_viewer_offscreen_acceptance.exe `
   --asset build/assets/FlightHelmet/glTF/FlightHelmet.gltf `
-  --environment assets/generated/installed/environments/studio_small_03.grenv `
+  --environment legacy/assets/generated/installed/environments/studio_small_03.grenv `
   --output build/acceptance/flight-helmet-vulkan.rgba `
   --backend=vulkan --validation
 ```
@@ -215,12 +215,12 @@ Fixture 的 glTF
 ```powershell
 cmake --preset emscripten-release
 cmake --build --preset emscripten-release
-cd tests/web
+cd legacy/tests/web
 npm ci
 $env:CHROME_PATH = "C:\Program Files\Google\Chrome\Application\chrome.exe"
-npm test -- ../../build/emscripten-release/web granit_sample_model_viewer_web.html `
+npm test -- ../../../build/emscripten-release/web granit_sample_model_viewer_web.html `
   model_viewer_fixture.gltf
-npm test -- ../../build/emscripten-release/web granit_sample_model_viewer_web_test.html `
+npm test -- ../../../build/emscripten-release/web granit_sample_model_viewer_web_test.html `
   model_viewer_fixture.gltf
 ```
 

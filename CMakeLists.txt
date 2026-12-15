@@ -12,67 +12,10 @@ project(
   LANGUAGES C CXX
 )
 
-
-include(GNUInstallDirs)
-include(CMakePackageConfigHelpers)
-
-list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake" "${CMAKE_CURRENT_SOURCE_DIR}/cmake/toolchain")
-
-include(granit_options)
-include(granit_platform)
-include(CTest)
-include(granit_features)
-
-include(granit_validation)
-include(granit_utility)
-include(granit_asset_paths)
-include(granit_integration_dependencies)
-
-if(GRANIT_NEEDS_SHADER_TOOLCHAIN)
-  include(granit_shader_toolchain)
-  granit_find_shader_toolchain()
+# 保留已发布产品的根入口和 preset。重建工程从 src/gpu 独立配置。
+set(granit_legacy_top_level ${PROJECT_IS_TOP_LEVEL})
+set(granit_legacy_binary_dir "${CMAKE_CURRENT_BINARY_DIR}")
+add_subdirectory(legacy)
+if(BUILD_TESTING)
+  enable_testing()
 endif()
-
-set(
-  GRANIT_INSTALL_CMAKEDIR
-  "${CMAKE_INSTALL_LIBDIR}/cmake/granit"
-  CACHE STRING
-  "Granit CMake 包配置安装目录"
-)
-
-if(GRANIT_NEEDS_SDL3)
-  granit_prepare_sdl3_dependency()
-endif()
-if(GRANIT_NEEDS_IMGUI)
-  granit_prepare_imgui_dependency()
-endif()
-
-add_subdirectory(3rd)
-include(granit_test_dependencies)
-include(granit_shader_assets)
-include(granit_build_assets)
-add_subdirectory(src)
-
-if(GRANIT_NEEDS_TOOLS)
-  add_subdirectory(tools)
-  if(TARGET granit_asset_tool)
-    granit_prepare_runtime_shader_libraries()
-  endif()
-  if(GRANIT_TESTING_ENABLED OR GRANIT_BUILD_BENCHMARKS)
-    granit_prepare_test_shader_assets()
-  endif()
-endif()
-
-if(GRANIT_BUILD_EXAMPLES)
-  add_subdirectory(examples)
-endif()
-if(GRANIT_TESTING_ENABLED)
-  add_subdirectory(tests)
-endif()
-if(GRANIT_BUILD_BENCHMARKS)
-  add_subdirectory(benchmarks)
-endif()
-
-granit_apply_cmake_target_folder("${CMAKE_CURRENT_SOURCE_DIR}")
-
-include(granit_package)

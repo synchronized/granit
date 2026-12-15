@@ -6,7 +6,7 @@
 ## 定位
 
 Vulkan 是桌面构建的私有 Renderer 后端。公共头、句柄、描述和结果码不暴露 `Vk*` 类型；Registry
-通过 `src/backend/contracts` 中按职责拆分的 HAL 调用 Vulkan 实现。应用可以只使用 Granit 的
+通过 `legacy/src/backend/contracts` 中按职责拆分的 HAL 调用 Vulkan 实现。应用可以只使用 Granit 的
 Renderer、Window 或第三方窗口 Integration，不需要包含 Vulkan SDK 头文件。
 
 Vulkan 后端当前覆盖资源、Shader、Pipeline、命令、传输、Timestamp、提交、延迟回收和窗口呈现
@@ -31,7 +31,7 @@ Surface 或 Swapchain 能力。
 ## HAL 与实现组织
 
 `vulkan_renderer_state` 实现资源、Shader、Pipeline、命令、提交、呈现、Timestamp、调试名称和
-回收等 HAL 职责。声明集中在 `src/backend/vulkan/renderer_state.h`，实现按领域拆分到
+回收等 HAL 职责。声明集中在 `legacy/src/backend/vulkan/renderer_state.h`，实现按领域拆分到
 `renderer_state_*.cpp`，避免单一实现文件同时承担所有后端操作。
 
 Registry 保存不可变的 `backend_interfaces` 能力快照。公共入口先校验句柄类型、generation、

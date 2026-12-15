@@ -100,13 +100,13 @@ if(sanitizer STREQUAL "none")
   run(install "${CMAKE_COMMAND}" --install "${build}" --prefix "${prefix}")
   run(exports "${CMAKE_COMMAND}" "-DGRANIT_SOURCE_DIR=${GRANIT_SOURCE_DIR}"
     "-DGRANIT_BUILD_DIR=${build}" "-DGRANIT_INSTALL_PREFIX=${prefix}"
-    -P "${GRANIT_SOURCE_DIR}/tests/cmake/check_install_exports.cmake")
+    -P "${GRANIT_SOURCE_DIR}/legacy/tests/cmake/check_install_exports.cmake")
   run(package "${CMAKE_COMMAND}" "-DGRANIT_SOURCE_DIR=${GRANIT_SOURCE_DIR}"
     "-DGRANIT_INSTALL_PREFIX=${prefix}" "-DGRANIT_TEST_BINARY_DIR=${build}/package"
     "-DGRANIT_TEST_SHADER_TOOLCHAIN_ROOT=${GRANIT_SHADER_TOOLCHAIN_ROOT}"
     "-DGRANIT_TEST_CONFIGURATION=${config}"
-    -P "${GRANIT_SOURCE_DIR}/tests/packaging/check_installed_package.cmake")
-  run(consumer-configure "${CMAKE_COMMAND}" -S "${GRANIT_SOURCE_DIR}/tests/packaging/consumer"
+    -P "${GRANIT_SOURCE_DIR}/legacy/tests/packaging/check_installed_package.cmake")
+  run(consumer-configure "${CMAKE_COMMAND}" -S "${GRANIT_SOURCE_DIR}/legacy/tests/packaging/consumer"
     -B "${build}/consumer" -G Ninja "-DCMAKE_BUILD_TYPE=${config}"
     "-DCMAKE_PREFIX_PATH=${prefix}" "-DCMAKE_C_COMPILER=${cc}" "-DCMAKE_CXX_COMPILER=${cxx}")
   run(consumer-build "${CMAKE_COMMAND}" --build "${build}/consumer")

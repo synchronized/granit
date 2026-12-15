@@ -5,7 +5,7 @@
 
 本教程把实例化立方体先写入三张 G-buffer，再用全屏 Lighting Pass 合成到交换链，展示 Granit
 如何用现有公共接口表达 MRT、中间纹理采样和多 Pass 渲染。完整源码位于
-[`examples/tutorials/07_deferred`](../../examples/tutorials/07_deferred)。
+[`legacy/examples/tutorials/07_deferred`](../../legacy/examples/tutorials/07_deferred)。
 
 ## G-buffer 与 Pass
 
@@ -38,7 +38,7 @@ Group、View 和 Texture，再为新尺寸完整重建；零尺寸由 Applicatio
 每帧仍由一个 Frame Recording 顺序录制 Geometry、Lighting 和 Canvas，资源状态转换由 Recorder
 处理，不向教程暴露 Vulkan Barrier 或 WebGPU Pass 类型。
 
-[`deferred.hlsl`](../../examples/tutorials/07_deferred/deferred.hlsl) 包含 Geometry 与 Lighting 的四个
+[`deferred.hlsl`](../../legacy/examples/tutorials/07_deferred/deferred.hlsl) 包含 Geometry 与 Lighting 的四个
 入口。Shader Toolchain 从同一 HLSL-first 清单生成 SPIR-V 和 WGSL，桌面 Vulkan 与浏览器 WebGPU
 编译同一个 `main.cpp`。
 

@@ -5,7 +5,7 @@
 
 本教程对应 bgfx 的 `34-mvs` 能力探针，验证同一套位置、法线、UV 和颜色数据在拆分与交错
 Vertex Buffer 布局下都能正确渲染。源码位于
-[`examples/tutorials/13_vertex_streams`](../../examples/tutorials/13_vertex_streams)。
+[`legacy/examples/tutorials/13_vertex_streams`](../../legacy/examples/tutorials/13_vertex_streams)。
 
 ## 验证内容
 
@@ -17,7 +17,7 @@ Vertex Buffer 布局下都能正确渲染。源码位于
 - UI 可实时切换布局和实例流，便于比较顶点绑定和光照结果；
 - 所有 Vertex Buffer 都在 `begin_rendering` 前绑定，Rendering 过程中不切换顶点缓冲区。
 
-教程使用 `examples/common/geometry/primitives.hpp` 的程序化立方体，不新增公共 ABI，
+教程使用 `legacy/examples/common/geometry/primitives.hpp` 的程序化立方体，不新增公共 ABI，
 也不需要外部模型或纹理。
 
 ## 构建与验证

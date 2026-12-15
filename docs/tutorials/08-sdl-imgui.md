@@ -6,7 +6,7 @@
 本教程演示第三方框架拥有窗口和输入循环时，如何接入 Granit。SDL3 创建并持有 Window，ImGui
 官方 SDL3 Platform Backend 接收事件；Granit 根据该 Window 创建 Surface，并通过 ImGui
 Integration 把 Draw Data 转换为 Canvas 命令。完整源码位于
-[`examples/tutorials/08_sdl_imgui`](../../examples/tutorials/08_sdl_imgui)。
+[`legacy/examples/tutorials/08_sdl_imgui`](../../legacy/examples/tutorials/08_sdl_imgui)。
 
 ## 所有权边界
 
@@ -61,4 +61,4 @@ python -m http.server 8000 --directory build/emscripten-release/web
 ```
 
 浏览器打开 `http://localhost:8000/granit_tutorial_08_sdl_imgui.html`。固定画面的 Vulkan 与浏览器
-验收位于 `tests/integrations/imgui` 和 `tests/web/imgui`，不会把测试控制放进正常教程界面。
+验收位于 `legacy/tests/integrations/imgui` 和 `legacy/tests/web/imgui`，不会把测试控制放进正常教程界面。

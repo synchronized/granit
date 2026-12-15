@@ -41,4 +41,4 @@ Graph 可以重复执行。离屏执行时传入空 Frame；输出到窗口时�
 Vulkan input attachment；需要局部读取时拆成独立 Pass，并把前一 Pass 的输出作为 sampled 输入。
 
 执行成功后，调用方应在确认提交完成后销毁返回的 Recorder。录制回调内借用的 Recorder
-只在回调期间有效。执行入口与返回值见[公共头文件](../../include/granit/render_graph/graph.h)。
+只在回调期间有效。执行入口与返回值见[公共头文件](../../legacy/include/granit/render_graph/graph.h)。

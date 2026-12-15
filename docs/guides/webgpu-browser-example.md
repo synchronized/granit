@@ -25,9 +25,9 @@ Windows 已安装但尚未导入 emsdk 环境时，先执行：
 
 ## 构建与运行
 
-核心库由 `src/CMakeLists.txt` 统一定义，浏览器后端由 `src/backend/webgpu/CMakeLists.txt` 配置。
-模型查看器 Web 入口位于 `examples/samples/model_viewer/platform/web/`，共享运行层位于同级
-`app/`、`model/`、`rendering/` 和 `ui/`，平台验证和浏览器测试驱动位于 `tests/web/`。
+核心库由 `legacy/src/CMakeLists.txt` 统一定义，浏览器后端由 `legacy/src/backend/webgpu/CMakeLists.txt` 配置。
+模型查看器 Web 入口位于 `legacy/examples/samples/model_viewer/platform/web/`，共享运行层位于同级
+`app/`、`model/`、`rendering/` 和 `ui/`，平台验证和浏览器测试驱动位于 `legacy/tests/web/`。
 正式示例和测试使用独立入口，测试通过启动回调复用模型加载、输入和渲染循环。
 
 Emscripten preset 默认开启测试和示例。关闭 `GRANIT_BUILD_TESTING` 可排除平台验证目标；
@@ -78,18 +78,18 @@ http://127.0.0.1:8000/granit_sample_model_viewer_web.html?model=https%3A%2F%2Fex
 键盘和鼠标输入转发：
 
 ```powershell
-cd tests/web
+cd legacy/tests/web
 npm ci
 $env:CHROME_PATH = "C:\Program Files\Google\Chrome\Application\chrome.exe"
-npm test -- ../../build/emscripten-release/web
+npm test -- ../../../build/emscripten-release/web
 ```
 
 启用测试构建后，共用产物目录中会部署本地 Fixture，正式目标也可使用它做快速回归：
 
 ```powershell
-npm test -- ../../build/emscripten-release/web granit_sample_model_viewer_web.html `
+npm test -- ../../../build/emscripten-release/web granit_sample_model_viewer_web.html `
   model_viewer_fixture.gltf
-npm test -- ../../build/emscripten-release/web granit_sample_model_viewer_web_test.html `
+npm test -- ../../../build/emscripten-release/web granit_sample_model_viewer_web_test.html `
   model_viewer_fixture.gltf
 ```
 
@@ -104,7 +104,7 @@ npm test -- ../../build/emscripten-release/web granit_sample_model_viewer_web_te
 
 ```powershell
 cmake --install build/emscripten-release --prefix build/emscripten-sdk
-emcmake cmake -S tests/web/consumer -B build/emscripten-consumer -G Ninja `
+emcmake cmake -S legacy/tests/web/consumer -B build/emscripten-consumer -G Ninja `
   -Dgranit_DIR="$PWD/build/emscripten-sdk/lib/cmake/granit"
 cmake --build build/emscripten-consumer
 ctest --test-dir build/emscripten-consumer --output-on-failure

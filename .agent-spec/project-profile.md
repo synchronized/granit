@@ -24,8 +24,10 @@ Granit 是面向桌面 Vulkan 和浏览器 WebGPU 的 C++20 渲染库，服务�
 
 ## 重建任务的适用范围
 
-- 已发布产品和现有入口遵守下文的现行架构约束。重建任务按 `docs/design/README.md`
-  和 `docs/implementation.md` 确定目标与验收，处置策略见 `docs/design/reconstruction.md`。
+- 已发布产品和现有入口遵守下文的现行架构约束。源码、头文件、示例和产品测试位于
+  `legacy/`，仓库根目录仍构建现行产品。新 GPU Core 从 `src/gpu/` 独立配置。
+- 重建任务按 `docs/design/README.md` 和 `docs/implementation.md` 确定目标与验收，
+  处置策略见 `docs/design/reconstruction.md`。
 - 新架构以原生 C++ 为主，C 绑定可选。新设备域管理资源身份和所有权，不通过全局 Renderer
   注册表分派。后端类型继续私有，公共接口保持明确的有效期、错误和线程契约。
 - 目标设计不改变现行 API 的兼容与发布责任，也不自动授权隔离、删除、跨仓库修改或发布。
@@ -37,9 +39,9 @@ Granit 是面向桌面 Vulkan 和浏览器 WebGPU 的 C++20 渲染库，服务�
 
 - `.h` 文件提供 C API 和动态库 ABI，必须能由 C11 编译器独立包含。
 - `.hpp` 文件提供 C++20 包装，内部调用 C API，面向普通 C++ 用户提供强类型、移动语义和 RAII。
-- `include/granit/core` 保存基础句柄、结果码和版本；`include/granit/math` 保存跨 ABI 数学值类型；
-  `include/granit/renderer` 保存 GPU 与渲染接口。
-- 根级 `include/granit/granit.h` 和 `granit.hpp` 只作为聚合入口，不继续堆放功能头文件。
+- `legacy/include/granit/core` 保存基础句柄、结果码和版本；`legacy/include/granit/math` 保存跨 ABI 数学值类型；
+  `legacy/include/granit/renderer` 保存 GPU 与渲染接口。
+- `legacy/include/granit/granit.h` 和 `granit.hpp` 只作为聚合入口，不继续堆放功能头文件。
 - C++ 包装层保持轻量，不建立与 C API 平行的第二套运行时状态。
 - C API 使用 `granit_` 前缀，宏使用 `GRANIT_` 前缀；C++ API 位于 `granit` 命名空间。
 - 普通用户入口不得要求包含或直接调用 Vulkan API。
@@ -48,7 +50,7 @@ Granit 是面向桌面 Vulkan 和浏览器 WebGPU 的 C++20 渲染库，服务�
 
 - `include/` 中不得包含 Vulkan SDK 头文件。
 - 公共 API 不得声明、接收或返回 `Vk*` 类型及 Vulkan 枚举、标志或句柄。
-- Vulkan 相关声明和实现只能位于 `src/` 内部目录。
+- Vulkan 相关声明和实现只能位于各自的 `src/` 内部目录。
 - 公共目标不得将 Vulkan include 目录、编译定义或链接依赖传播给使用者。
 - 如需原生 Vulkan 互操作，必须作为独立且明确标记的不稳定高级接口设计，不能污染基础 API。
 

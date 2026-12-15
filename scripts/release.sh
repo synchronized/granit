@@ -68,7 +68,7 @@ echo ""
 if [ "$commit_changes" -eq 1 ]; then
   git diff --check
   cmake -DGRANIT_SOURCE_DIR="$repo_root" -DGRANIT_RELEASE_TAG="v${new_version}" \
-    -P tests/packaging/check_release_version.cmake
+    -P legacy/tests/packaging/check_release_version.cmake
   git add -- "$version_file" README.md CHANGELOG.md
   git commit -m "chore: 发布 ${new_version}"
   echo "已创建版本提交：$(git rev-parse --short HEAD)"

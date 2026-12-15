@@ -4,7 +4,7 @@
 # 14：PBR 顶点属性
 
 本教程对应 bgfx 的 `06-bump` 所关注的材质/纹理验证方向，但使用 Granit 已有的 CC0 Suzanne
-资产。源码位于 [`examples/tutorials/14_pbr_attributes`](../../examples/tutorials/14_pbr_attributes)。
+资产。源码位于 [`legacy/examples/tutorials/14_pbr_attributes`](../../legacy/examples/tutorials/14_pbr_attributes)。
 
 ## 验证内容
 
@@ -25,7 +25,7 @@ Base Color、Metallic 和 Roughness 仍可通过面板实时修改。
 
 ## 资源与构建
 
-教程复用 `examples/assets/tutorials/02_pbr_assets` 下的 Suzanne 及其两张纹理，不复制 bgfx
+教程复用 `legacy/examples/assets/tutorials/02_pbr_assets` 下的 Suzanne 及其两张纹理，不复制 bgfx
 资源，也不新增公共 API。
 
 ```powershell

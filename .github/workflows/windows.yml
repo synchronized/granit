@@ -103,13 +103,13 @@ jobs:
             -DGRANIT_SOURCE_DIR="$PWD" `
             -DGRANIT_BUILD_DIR="$PWD/build/$preset" `
             -DGRANIT_INSTALL_PREFIX="$prefix" `
-            -P tests/cmake/check_install_exports.cmake
+            -P legacy/tests/cmake/check_install_exports.cmake
           cmake `
             -DGRANIT_SOURCE_DIR="$PWD" `
             -DGRANIT_INSTALL_PREFIX="$prefix" `
             -DGRANIT_TEST_BINARY_DIR="$PWD/build/package/$preset" `
             -DGRANIT_TEST_SHADER_TOOLCHAIN_ROOT="${{ steps.shader-toolchain.outputs.root }}" `
-            -P tests/packaging/check_installed_package.cmake
+            -P legacy/tests/packaging/check_installed_package.cmake
           if ($LASTEXITCODE -ne 0) { throw '安装 SDK 消费验证失败' }
       - name: 构建并运行独立 C 和 C++ Consumer
         shell: pwsh
@@ -117,7 +117,7 @@ jobs:
           $preset = '${{ steps.preset.outputs.name }}'
           $prefix = "$PWD/build/install/$preset"
           $consumer = "$PWD/build/consumer/$preset"
-          cmake -S tests/packaging/consumer -B $consumer -G Ninja -DCMAKE_BUILD_TYPE=Release `
+          cmake -S legacy/tests/packaging/consumer -B $consumer -G Ninja -DCMAKE_BUILD_TYPE=Release `
             -DCMAKE_PREFIX_PATH="$prefix" `
             -DCMAKE_C_COMPILER_LAUNCHER=sccache `
             -DCMAKE_CXX_COMPILER_LAUNCHER=sccache
@@ -156,4 +156,4 @@ jobs:
             "-DGRANIT_INSTALL_PREFIX:PATH=$prefix" `
             "-DGRANIT_RUNTIME_ROOT:PATH=$runtimeDir" `
             "-DGRANIT_RUNTIME_LOADER:FILEPATH=$runtimeDir/bin/vulkan-1.dll" `
-            -P tests/packaging/run_vulkan_runtime_consumer.cmake
+            -P legacy/tests/packaging/run_vulkan_runtime_consumer.cmake

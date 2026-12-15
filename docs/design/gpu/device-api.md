@@ -24,7 +24,7 @@ Device 分离、稳定状态及显式排空。GWP 规定停帧后宿主仍推进
 | 显式 Instance，默认跳过 Adapter | 多保存一个可复用对象 | 宿主继续推进同一 Instance，能在没有 Device 时判断是否可以退出 |
 
 当前使用第二种。首版不引入全局轮询函数、隐式后台线程或强制 Jobs 依赖。
-[已有 WebGPU 实现](../../../src/backend/webgpu/device.cpp)里的 `async_init_context` 保留 Instance
+[已有 WebGPU 实现](../../../legacy/src/backend/webgpu/device.cpp)里的 `async_init_context` 保留 Instance
 并通过回调票据访问状态，说明初始化期间已有独立的寿命需求。现行实现只作调查依据。
 
 ## 默认路径 · 启动、运行和退出

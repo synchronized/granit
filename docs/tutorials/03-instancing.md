@@ -5,7 +5,7 @@
 
 本教程用一次索引实例绘制提交可调整数量的立方体，展示每顶点数据、每实例数据和动态 Uniform
 如何共同组成 Graphics Pipeline。完整源码位于
-[`examples/tutorials/03_instancing`](../../examples/tutorials/03_instancing)。
+[`legacy/examples/tutorials/03_instancing`](../../legacy/examples/tutorials/03_instancing)。
 
 ## 数据组织
 
@@ -20,7 +20,7 @@
 
 ## Shader 与逐帧流程
 
-[`instancing.hlsl`](../../examples/tutorials/03_instancing/instancing.hlsl) 经 Shader Toolchain 同时生成
+[`instancing.hlsl`](../../legacy/examples/tutorials/03_instancing/instancing.hlsl) 经 Shader Toolchain 同时生成
 SPIR-V 与 WGSL，并以逻辑名称 `instancing.vertex`、`instancing.fragment` 从内嵌 Shader Library
 加载。桌面 Vulkan 和浏览器 WebGPU 使用同一份 C++ 与 HLSL 输入。
 

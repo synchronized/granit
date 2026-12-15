@@ -5,7 +5,7 @@
 
 本教程使用 Compute Shader 从动画 Metaballs 密度场提取显式三角形网格，再通过 Indirect Draw
 直接绘制 GPU 生成的顶点。完整源码位于
-[`examples/tutorials/06_marching_cubes`](../../examples/tutorials/06_marching_cubes)。
+[`legacy/examples/tutorials/06_marching_cubes`](../../legacy/examples/tutorials/06_marching_cubes)。
 
 ## GPU 数据流
 
@@ -37,7 +37,7 @@ Indirect Draw，但其内存与计算开销随三维网格分辨率增加。两�
 动画和轨道相机交互，便于比较两种路径。
 
 三角形查表来自固定版本的 VTK Marching Cubes cases，许可证和来源提交记录在
-[`THIRD_PARTY_NOTICES.md`](../../examples/tutorials/06_marching_cubes/THIRD_PARTY_NOTICES.md)。
+[`THIRD_PARTY_NOTICES.md`](../../legacy/examples/tutorials/06_marching_cubes/THIRD_PARTY_NOTICES.md)。
 
 ## 构建与验证
 

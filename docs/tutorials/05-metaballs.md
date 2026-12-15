@@ -4,7 +4,7 @@
 # 05：Metaballs
 
 本教程在全屏 Fragment Raymarch 中组合可调数量的动画球体，通过平滑并集形成连续的隐式曲面。完整源码
-位于 [`examples/tutorials/05_metaballs`](../../examples/tutorials/05_metaballs)。
+位于 [`legacy/examples/tutorials/05_metaballs`](../../legacy/examples/tutorials/05_metaballs)。
 
 ## 隐式曲面
 

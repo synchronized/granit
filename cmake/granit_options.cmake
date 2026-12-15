@@ -7,7 +7,7 @@ option(GRANIT_ENABLE_STRESS_TESTS "显式注册本地长测，默认不进入普
 set(GRANIT_STRESS_SECONDS "3600" CACHE STRING "单项长测时长（秒）")
 set(GRANIT_STRESS_SEED "20261024" CACHE STRING "长测随机种子")
 set(GRANIT_STRESS_ITERATIONS "0" CACHE STRING "长测迭代上限，0 表示仅按时长停止")
-option(GRANIT_BUILD_EXAMPLES "构建 Granit 示例" ${PROJECT_IS_TOP_LEVEL})
+option(GRANIT_BUILD_EXAMPLES "构建 Granit 示例" ${granit_legacy_top_level})
 option(GRANIT_BUILD_BENCHMARKS "构建 Granit benchmark 程序" OFF)
 option(GRANIT_BUILD_TOOLS "构建 Granit 离线工具" OFF)
 option(GRANIT_BUILD_ASSET_TOOLS "构建并安装 AssetTools SDK" OFF)
@@ -41,5 +41,5 @@ set(GRANIT_DEPENDENCY_CATCH2 "" CACHE STRING
 set(GRANIT_DEPENDENCY_UNITY "" CACHE STRING
     "Unity 获取策略覆盖（空 = 跟随 GRANIT_DEPENDENCY_POLICY）")
 option(GRANIT_DEPENDENCY_OFFLINE "只使用已有的第三方源码缓存，不访问网络" OFF)
-set(GRANIT_DEPENDENCY_SOURCE_CACHE_DIR "${PROJECT_SOURCE_DIR}/vendor/cache" CACHE PATH
+set(GRANIT_DEPENDENCY_SOURCE_CACHE_DIR "${granit_repo}/vendor/cache" CACHE PATH
     "下载型第三方依赖的共享源码缓存目录；各 preset 的编译产物仍位于自己的 build 目录")

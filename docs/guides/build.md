@@ -12,6 +12,13 @@
 - 仓库内置 Vulkan-Headers 1.4.350 和 Volk 1.4.350，编译 Granit 不要求安装完整 Vulkan SDK。
 - 运行 Vulkan 后端仍需要操作系统中可用的 Vulkan loader 和显卡驱动。
 
+## 选择源码入口
+
+现行 SDK 的根目录 preset 保持不变。也可以直接配置
+[legacy](../../legacy/CMakeLists.txt)，例如 `cmake -S legacy -B build/legacy`。
+两种入口都生成 `granit::granit`，各用独立构建目录。旧工程从仓库根目录读取共用的
+`cmake/`、`3rd/`、许可证和依赖缓存，需保留完整检出。安装后的头文件路径不变。
+
 ## 单独构建重建中的 GPU Core
 
 根目录继续构建现行 Granit。新入口 [src/gpu](../../src/gpu/CMakeLists.txt) 仅用于重建开发，
@@ -229,7 +236,7 @@ cmake -S consumer -B consumer/build -DCMAKE_PREFIX_PATH=/path/to/granit/install
 仓库提供独立的 C11/C++20 Consumer 验证工程，可用于检查安装包而不访问源码目标：
 
 ```sh
-cmake -S tests/packaging/consumer -B build/consumer -DCMAKE_PREFIX_PATH=/path/to/granit/install
+cmake -S legacy/tests/packaging/consumer -B build/consumer -DCMAKE_PREFIX_PATH=/path/to/granit/install
 cmake --build build/consumer
 ctest --test-dir build/consumer --output-on-failure
 ```
@@ -245,7 +252,7 @@ component 会被拒绝：
 cmake -DGRANIT_SOURCE_DIR=/path/to/granit \
   -DGRANIT_INSTALL_PREFIX=/path/to/granit/install \
   -DGRANIT_TEST_BINARY_DIR=/path/to/granit/build/package-check \
-  -P /path/to/granit/tests/packaging/check_installed_package.cmake
+  -P /path/to/granit/legacy/tests/packaging/check_installed_package.cmake
 ```
 
 安装导出审计用于检查必要文件，并防止源码路径、构建路径、测试库和 Vulkan 私有依赖泄漏：
@@ -254,7 +261,7 @@ cmake -DGRANIT_SOURCE_DIR=/path/to/granit \
 cmake -DGRANIT_SOURCE_DIR=/path/to/granit \
   -DGRANIT_BUILD_DIR=/path/to/granit/build \
   -DGRANIT_INSTALL_PREFIX=/path/to/granit/install \
-  -P /path/to/granit/tests/cmake/check_install_exports.cmake
+  -P /path/to/granit/legacy/tests/cmake/check_install_exports.cmake
 ```
 
 共享库使用者还需要按照目标平台的部署规则，让运行进程能够找到 DLL、SO 或 dylib。

@@ -160,5 +160,5 @@
 - [目标设计](design/README.md)与[架构决策](decisions/README.md)
 - [公共 API 使用与验收](design/public-api.md) · [设备候选接口](design/gpu/device-api.md) · [资源候选接口](design/gpu/resource-api.md)
 - [变更记录](../CHANGELOG.md)与[版本验收索引](versions/README.md)
-- [版本验收模板](templates/version-acceptance.md)与[性能结果](../benchmarks/results/README.md)
+- [版本验收模板](templates/version-acceptance.md)与[性能结果](../legacy/benchmarks/results/README.md)
 - [整理前的计划与过程记录](https://github.com/synchronized/granit/tree/2b9a6fd55a21ca07dc1b0bd7d3ba97cc6853647a/docs)
