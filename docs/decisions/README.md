@@ -15,3 +15,4 @@ Reference 和实现为准。
 - [ADR-007：分离 Window Backend 与 Window Target](ADR-007-window-backend-and-target.md)（已接受）
 - [ADR-008：公共 Render Graph 作为独立 Renderer 扩展层](ADR-008-public-render-graph-boundary.md)（提议）
 - [ADR-009：Vulkan 窗口呈现兼容基础交换链](ADR-009-vulkan-presentation-compatibility.md)（已接受）
+- [ADR-010：Vulkan 基础交换链的退出与重建](ADR-010-vulkan-presentation-retirement.md)（已接受）

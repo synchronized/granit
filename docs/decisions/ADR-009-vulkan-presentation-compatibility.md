@@ -3,7 +3,7 @@
 
 # ADR-009：Vulkan 窗口呈现兼容基础交换链
 
-- 状态：已接受
+- 状态：已接受，基础路径的退休条件由 [ADR-010](ADR-010-vulkan-presentation-retirement.md) 修订
 - 日期：2026-12-15
 
 ## 背景

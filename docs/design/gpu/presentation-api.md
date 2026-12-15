@@ -87,7 +87,7 @@ keep_starting(std::move(instance), std::move(left).value(), std::move(right).val
 基础路径和增强路径共用下列行为。应用只查询具体目标的支持情况。
 缺少可选扩展时继续检查基础路径。只有两条路径都无法满足契约时才因退休能力拒绝目标。
 
-| 调用 | 缺少可靠退休路径时的结果 |
+| 调用 | 缺少可用清理路径时的结果 |
 |---|---|
 | 创建来源和 Surface | 仅验证平台和宿主条件，成功不代表设备能呈现 |
 | Adapter 查询 | 对该目标返回 `caors::errc::unsupported`，允许继续选择其他适配器 |
@@ -138,6 +138,18 @@ M2 只有 `rgba8_unorm`，不能把其他格式伪装成它。实现前验证目
 不能跨代重用。用 `state()` 看进度，`configuration()` 只在就绪时返回实际配置。
 失败通过该结果获取原因。关闭和再次重配须能处理没有可用旧代的情况。
 
+### 共享队列暂忙
+
+原生基础路径在重建或关闭一个窗口时，后端可[等待相关队列空闲](frame-presentation.md#vulkan)。
+共用该队列的其他窗口和离屏工作可能暂缓，宿主继续按事件推进，无需通知进程退出。
+以下仅适用于清理期间仍有效的其他目标，失效资格不能重试。
+
+| 遇到等待的步骤 | 候选返回值 | 宿主希望保留这一帧时 |
+|---|---|---|
+| 尚未取得图像 | `not_ready` | 稍后重新取得 |
+| 提交前被本地拒绝 | `rejected_reusable`、`capacity` 和 Caors `pending` | 保留命令与取得资格，推进后重试提交 |
+| 已接纳提交，呈现尚未入队 | `retained` 和 Caors `pending` | 保留图像和原完成点，仅重试呈现 |
+
 ## 一次宿主事件中的绘制
 
 下例使用现有录制器和队列。调用前已准备好与目标匹配的空布局图形管线。
@@ -171,20 +183,24 @@ next_step draw_target(gpu::device& device, gpu::swapchain& target,
   auto commands = std::move(finished).value();
   auto submitted = device.default_queue().submit(commands);
   if (submitted.status == gpu::submit_status::indeterminate) return next_step::stop_device;
+  if (submitted.status == gpu::submit_status::rejected_reusable &&
+      submitted.issue == gpu::submit_issue::capacity) return next_step::later;
   if (submitted.status != gpu::submit_status::accepted) return next_step::stop_target;
   auto outcome = target.present(image, submitted.observer->point());
   if (outcome.disposition == gpu::present_disposition::indeterminate)
     return next_step::stop_target;
   if (outcome.state == gpu::target_state::lost) return next_step::replace_surface;
   if (outcome.state == gpu::target_state::outdated) return next_step::configure;
+  if (outcome.disposition == gpu::present_disposition::retained &&
+      outcome.error.code() == caors::make_error_code(caors::errc::pending))
+    return next_step::later;
   if (outcome.error.failed()) return next_step::stop_target;
   return next_step::done;
 }
 ```
 
-`done` 只说明本轮已交给呈现路径。宿主继续观察设备故障。此简单示例在提交拒绝时
-保守停止目标。055 的完整消费者还要按[提交诊断](../public-api.md#m2-使用侧复审)
-区分临时容量不足与永久错误。Web 不能把当前图像留到下一次宿主事件再提交。
+`done` 只说明本轮已交给呈现路径。宿主继续观察设备故障。上例在队列暂忙时放弃本帧，
+由析构移交取消，下次事件从新图像开始，可能触发重建。055 还要验证保留原工作重试。Web 不能把当前图像留到下一次宿主事件再提交。
 早退时录制器若仍打开，资格移交清理必须等待该录制器解除借用。
 
 | 呈现处置 | 调用方还持有图像吗 | 可做的下一步 |
@@ -241,5 +257,5 @@ Surface。每次事件继续 `instance.poll()` 并推进其他窗口。即使交
   另测提交后重配、取消、部分目标失败、末次呈现后不再取得和直接退出。
 - 058–059 延迟一个窗口的提交或保留未提交命令，其他窗口继续工作，旧槽不能提前复用。
 - 060 为可选适配。061–063 检查 Web 纹理过期、重配、关闭中回调和原生双窗口独立排空。
-  [后端退休规则](frame-presentation.md#vulkan)必须单独验证。原生缺少可证明的退休路径时
-  不能承诺呈现支持。强制走基础路径时应复用相同的双窗口调用代码和错误处理。
+  [后端退休规则](frame-presentation.md#vulkan)必须单独验证。两条原生路径复用相同的双窗口调用代码。
+  延迟一个目标的清理，验证另一目标暂忙后恢复，无重复提交或呈现。

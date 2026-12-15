@@ -72,7 +72,8 @@ Native Runtime 双窗口分别管理 Surface/Swapchain，验证共享 Device 的
 
 ## A04.8 Window / Surface Shutdown
 
-Window Host 停止该窗口的新呈现请求后，Granit 按 Surface/Swapchain Generation 处理 Acquire 停止、Acquired Image 合法 Present/Cancel、GPU Completion 与 Presentation Release。满足 Backend 安全条件后释放 Swapchain，再释放 Surface，最后释放宿主 Window。顺序按后端能力推进，可异步交错，不要求阻塞等待 Device Idle。一个窗口关闭不关闭共享 GPU Device，也不阻止其他窗口。
+Window Host 停止该窗口的新呈现请求后，Granit 按 Surface/Swapchain Generation 处理 Acquire 停止、Acquired Image 合法 Present/Cancel、GPU Completion 与 Presentation Release。满足 Backend 安全条件后释放 Swapchain，再释放 Surface，最后释放宿主 Window。顺序按后端能力推进，可异步交错，不要求阻塞等待 Device Idle。一个窗口关闭不关闭共享 GPU Device。
+原生基础路径清理时，共享队列的其他窗口可能[暂缓提交或呈现](../gpu/presentation-api.md#共享队列暂忙)。
 
 Device Lost、Surface Lost 与普通窗口关闭是不同故障/生命周期路径。Device Lost 的 Native Resource 清理由 Granit Backend 决定。Surface Lost 不代表 GPU Submission 已完成。Headless 不创建 Window/Surface/Swapchain。
 

@@ -29,9 +29,9 @@
 - GFP17：首版采用简单的最终呈现提交模型
 - GFP18：默认提供非阻塞 Acquire
 - GFP19：区分 Not Ready、Outdated、Surface Lost 等状态
-- GFP20：单个窗口不可呈现不阻塞其他目标
+- GFP20：单目标不可呈现时允许其他目标继续工作，共享队列清理期间可暂缓接纳
 - GFP21：Swapchain 使用 Generation 管理重建
-- GFP22：旧 Generation 停止新接纳后安全退休
+- GFP22：旧 Generation 停止新接纳后按后端条件退休
 - GFP23：新旧 Generation 共存取决于 Backend 能力
 - GFP24：不无条件承诺 Reconfigure Strong Guarantee
 - GFP25：Resize 不隐藏全 Device 阻塞等待
@@ -49,7 +49,7 @@
 - GFP34：Viewport 不等于 Swapchain
 - GFP35：Acquired Image 析构不自动 Present
 - GFP36：放弃 Acquisition 必须执行合法清理
-- GFP37：Presentation 清理不默认等待 Device Idle。单目标关闭不自动关闭 Device，GPU Completion 与 Presentation Release 分别验证，Surface 解除宿主依赖后由宿主销毁 Window
+- GFP37：Presentation 清理不默认等待 Device Idle。单目标关闭不自动关闭 Device，GPU Completion 与呈现清理按各自条件验证，Surface 解除宿主依赖后由宿主销毁 Window
 - GFP38：Web 使用宿主事件驱动及非阻塞推进
 - GFP39：Window Integration 不成为 GPU Core 必需依赖
 - GFP40：Granit 不接管应用全局主循环
@@ -86,6 +86,7 @@
 #### 基础交换链路径（待验证）
 
 [ADR-009](../../decisions/ADR-009-vulkan-presentation-compatibility.md) 确定兼容目标。
+[ADR-010](../../decisions/ADR-010-vulkan-presentation-retirement.md) 允许以下兼容策略。
 以下为候选实现，限定普通交换链。每个目标独立保留代、图像索引、取得同步、
 已接纳提交和未结呈现。不能用另一窗口的进度归还本窗口的资源。
 
@@ -93,16 +94,28 @@
   提交前取消仍须等取得同步完成。提交后取消还要等已接纳工作完成，单独追踪无人等待的
   提交信号，不将已发信号的二值信号量直接用于下一次发信号。旧命令不得重新提交。
   该办法可能触发重建，须验证连续取消不会耗尽图像或无限积累旧代。
-- **重建**。参考 [Khronos 示例](https://docs.vulkan.org/samples/latest/samples/api/swapchain_recreation/README.html)，
-  同一目标、同一呈现队列可尝试把未结旧代挂到新代首次成功呈现，直至再次取得该图像
-  并等到取得同步完成。连续重建需传递未结责任。新代创建失败、零尺寸、目标丢失或
-  没有后续取得时不能使用这项依据。达到保留上限时暂停该目标，不能提前释放。
-- **最终关闭**。无后继呈现时，上述方案缺少最后一笔完成证据。
-  [SDL 3.2.16 的关闭与重建](https://github.com/libsdl-org/SDL/blob/release-3.2.16/src/gpu/vulkan/SDL_gpu_vulkan.c#L9821-L9872)
-  调用[全设备等待](https://github.com/libsdl-org/SDL/blob/release-3.2.16/src/gpu/vulkan/SDL_gpu_vulkan.c#L10469-L10477)。
-  该做法会影响其它窗口，且单独等待空闲不足以证明呈现资源可销毁。
-  057 须依据[交换链销毁条件](https://docs.vulkan.org/refpages/latest/refpages/source/vkDestroySwapchainKHR.html)
-  和同步对象各自的生命周期给出独立证明。验证层无报错、永久保留或超时均不能作为排空成功。
+- **重建和单目标关闭**。停止旧代新工作，解除录制借用，等实际 GPU 使用结束。
+  如仍有未结呈现，串行化对涉及该代的各呈现队列的访问，调用 `vkQueueWaitIdle`。
+  全部成功后按兼容策略清理相关信号量、图像视图和交换链。不能要求下一帧或新代创建成功。
+  正常逐帧呈现、最小化或一次取得未就绪不触发空闲等待。
+- **设备关闭**。停止设备接纳后可合并为一次 `vkDeviceWaitIdle`，仍须解除借用和回调依赖。
+  仅关闭一个窗口不能触发全设备等待。增强路径不能以空闲等待替代呈现 Fence。
+- **等待失败**。保存错误并保留尚未满足清理条件的对象。设备丢失走设备故障路径。
+  不能将超时、等待失败或未查明的入队结果当成成功，也不能重放可能已接纳的工作。
+
+空闲等待仅是基础路径最终回收的兼容依据，不能证明呈现引擎已完成处理，
+也不能据此在逐帧路径复用信号量。验证层没有报告错误不能消除这一风险。
+
+#### 宿主推进与共享队列
+
+候选实现沿用原生创建任务的完成通知方式。后端持有等待涉及的设备、队列和旧代，
+在宿主线程外执行阻塞调用。`instance.poll()` 只推进状态、读取完成通知和安排清理。
+不能持有宿主推进所需的锁等待驱动。关闭、取消、析构和状态查询均不内联等待。
+
+开始等待前先让已进入该队列的宿主调用返回，等待期间禁止并发访问该队列。
+其他目标可暂缓提交或呈现，按[调用方规则](presentation-api.md#共享队列暂忙)处理。
+等待结束后即解除队列占用，不能等另一窗口交还图像才恢复。无关队列可继续推进。
+重复重配合并清理请求，避免持续调整尺寸使其他窗口饥饿。
 
 参考 [vkQueuePresentKHR](https://docs.vulkan.org/refpages/latest/refpages/source/vkQueuePresentKHR.html)、[信号量复用指南](https://docs.vulkan.org/guide/latest/swapchain_semaphore_reuse.html)、[呈现 fence](https://docs.vulkan.org/refpages/latest/refpages/source/VkSwapchainPresentFenceInfoKHR.html)、[释放已取得图像](https://docs.vulkan.org/refpages/latest/refpages/source/vkReleaseSwapchainImagesKHR.html)。
 
@@ -129,7 +142,7 @@ GFP14、GFP27–33 与 GSR09、GSR15–25 协同解释：
 
 - Application Tick、Render Frame、Frame Context、Render View、Submission 是不同概念，不建立一一对应关系。
 - 一个 Render Frame 可以组织多个 Render View。每个 View 独立拥有 Camera、Target、View State / History，并独立处理 Acquire、Present 或离屏输出。
-- View 不可呈现（Not Ready、Outdated、Surface Lost、最小化或 Present 失败）不得阻塞其他 View。局部故障仅影响对应 View / Swapchain Generation。共享设备故障按实际依赖传播。
+- View 不可呈现（Not Ready、Outdated、Surface Lost、最小化或 Present 失败）不得要求其他 View 等它恢复。局部故障仅影响对应 View / Swapchain Generation。共享设备故障按实际依赖传播。
 - Frame Context 是 GPU 执行侧的临时资源与 Encoder Lease，不是 Window、Swapchain、View 或 Application Tick 的别名。多个 View 可共享或独立使用 Frame Context，须满足 Encoder 并发、Lease 生命周期、Transient Resource 可见性及 Submission Retention 条件。不满足时使用独立 Context。
 - 每个成功接纳的 Submission 独立建立 Retention。Frame Context 复用、Swapchain Image 数量和 Submission Capacity 分别管理。
 - Headless 不要求 Window、Surface 或 Swapchain。可执行离屏 Render View、Readback 或其他明确输出。Render Graph 不强制 Presentation Frame。
@@ -137,8 +150,8 @@ GFP14、GFP27–33 与 GSR09、GSR15–25 协同解释：
 
 ## A04.8 Presentation / Window Shutdown 协调
 
-每个 Surface/Swapchain Generation 独立停止新 Acquire。已经取得的 `acquired_image` 必须显式 Present 或走 Backend 合法 Cancel/Abandon 清理。析构不隐式 Present，也不能将窗口关闭当作 Acquisition 自动结束。旧 Swapchain Generation 分别等待实际 GPU 使用完成与 Presentation Release，再按 Backend 能力释放。
+每个 Surface/Swapchain Generation 独立停止新 Acquire。已经取得的 `acquired_image` 必须显式 Present 或走 Backend 合法 Cancel/Abandon 清理。析构不隐式 Present，也不能将窗口关闭当作 Acquisition 自动结束。旧 Swapchain Generation 分别检查实际 GPU 使用完成与[后端呈现清理条件](#vulkan)，再释放。
 
-一个 Window 的 Acquire/Present/Resize/Surface Lost/关闭失败只影响该呈现目标，不阻止其他 View/Window 或离屏任务推进。单窗口关闭不关闭共享 Device。Headless 没有 Presentation Lease、Surface 或 Swapchain，因此不参与这些阶段。
+一个 Window 的 Acquire/Present/Resize/Surface Lost/关闭失败只影响该呈现目标，不要求其他目标随之关闭。共用队列的工作可能在[清理期间](#宿主推进与共享队列)短暂延迟。单窗口关闭不关闭共享 Device。Headless 没有 Presentation Lease、Surface 或 Swapchain，因此不参与这些阶段。
 
 Composition Root 负责继续 pump 必要的 GPU Completion。Granit 负责每个 Acquisition、Swapchain Generation 与 Submission 的合法终态。不得以 Present 返回、Window Destroy、Frame Slot 轮转或 Device Lost 通知替代安全 Retirement。
