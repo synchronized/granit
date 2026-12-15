@@ -8,9 +8,30 @@
 以下为使用侧评审后的候选 C++ 片段，尚未编译。`gpu` 代表 `granit::gpu`。宿主持有可用的 `device` 和
 借用的 `queue`，提供 `report`、`verify` 和完成结果处理函数。描述字段、方法和返回形态均为候选。
 
+## Buffer 交付时点待决
+
+030 的[内部校验](../../../src/gpu/buffer_validation.h)先覆盖复制源和目标。用设备启用上限
+检查非零容量，复制时另查用途、非空区间和四字节对齐。先比较偏移再做减法。
+[资源测试](../../../tests/gpu/resource_test.cpp)覆盖溢出、跨设备、移动和重置。
+目前没有公开 Buffer 创建入口。
+
+Chrome 158.0.8127.108、Emscripten 5.0.6 和 emdawnwebgpu v20251002.162335 下，
+对两个 256 字节描述分别包围独立的 validation 错误作用域，分别传入零用途和 CopyDst。
+直接调用 WebGPU 和经 C++ 桥接都立即拿到两个非空对象。桥接实验在第 19 轮发起创建并
+注册 AllowProcessEvents 回调，第 20 轮才分别读到 Validation 和 NoError。轮次仅为单次观测。
+零用途可在本地拒绝，此对照只说明非空对象不能证明创建成功。
+参见 [WebGPU Buffer 创建](https://www.w3.org/TR/webgpu/#buffer-creation)
+和[错误作用域](https://www.w3.org/TR/webgpu/#error-scopes)。
+
+- 请求式候选为 `auto pending = device.request_buffer(desc)`。保留请求，在宿主事件中
+  `instance.poll()` 后调用 `pending.try_take()`。结果未到就归还控制权，校验通过才交付
+  Owner。允许原生端立即取值，也允许一次发起多个请求。设备丢失仍需独立判断。
+- 下文保留原同步草案供比较。若立即交付 Owner，成功只能覆盖已知的本地校验与接纳，
+  后续使用必须处理迟到错误及派生对象失效。两种模型的取舍尚未确认。
+
 ## 普通路径先看一次借用
 
-建议 `device.create_buffer(desc)` 返回 `caors::result<gpu::buffer>`，
+同步候选 `device.create_buffer(desc)` 返回 `caors::result<gpu::buffer>`，
 `device.create_texture(desc)` 和 `image.create_view(desc)` 同样返回包含对应 Owner 的结果。
 无成功载荷的同步录制操作用 `caors::result<void>`。不额外提供一套输出参数形式。
 以下函数只录制复制，调用方已准备好同设备、用途相符且大小足够的资源。

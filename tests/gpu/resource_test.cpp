@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Granit contributors
 
+#include "buffer_validation.h"
 #include "mock_backend.h"
 #include "resource_owner.h"
 
@@ -155,3 +156,50 @@ TEST_CASE("Owner 析构后既有录制仍可提交，旧引用不能新增依赖
   CHECK(replacements == 1);
 }
 } // namespace
+
+namespace {
+namespace core = granit::gpu::detail;
+TEST_CASE("缓冲区创建限制与复制区间分别校验", "[resource]") {
+  using enum core::buffer_usage;
+  using enum caors::errc;
+  constexpr granit::gpu::device_limits limits{257};
+  CHECK(core::validate_buffer({0, copy_src}, limits) == invalid_argument);
+  CHECK(core::validate_buffer({1, {}}, limits) == invalid_argument);
+  CHECK(core::validate_buffer({1, static_cast<core::buffer_usage>(5)}, limits) == invalid_argument);
+  CHECK(core::validate_buffer({258, copy_dst}, limits) == unsupported);
+  constexpr core::buffer_desc both{257, copy_src | copy_dst};
+  CHECK(core::validate_buffer(both, limits) == success);
+  CHECK(core::allows_copy(both, copy_src, 4, 252));
+  CHECK(core::allows_copy(both, copy_dst, 0, 256));
+  CHECK_FALSE(core::allows_copy(both, copy_src, 0, 0));
+  CHECK_FALSE(core::allows_copy(both, copy_src, 1, 256));
+  CHECK_FALSE(core::allows_copy(both, copy_dst, 0, 255));
+  CHECK_FALSE(core::allows_copy(both, copy_dst, 256, 4));
+  CHECK_FALSE(core::allows_copy(both, copy_dst, 260, 4));
+  CHECK_FALSE(core::allows_copy({256, copy_src}, copy_dst, 0, 4));
+  CHECK_FALSE(core::allows_copy({256, copy_dst}, copy_src, 0, 4));
+  constexpr core::buffer_desc large{UINT64_MAX, copy_src};
+  CHECK(core::allows_copy(large, copy_src, UINT64_MAX - 7, 4));
+  CHECK_FALSE(core::allows_copy(large, copy_src, UINT64_MAX - 3, 4));
+  CHECK_FALSE(core::allows_copy(large, copy_src, 4, UINT64_MAX - 3));
+}
+
+TEST_CASE("复制时按设备取得保活，公开所有者重置后拒绝新使用", "[resource]") {
+  using desc = core::buffer_desc;
+  using enum core::buffer_usage;
+  auto device = std::make_shared<core::resource_table<desc>>();
+  core::resource_table<desc> foreign;
+  auto owner =
+      core::resource_owner<desc>::create(device, std::make_shared<desc>(desc{256, copy_src}));
+  auto id = owner.ref();
+  auto moved = std::move(owner);
+  CHECK(owner.empty());
+  CHECK_FALSE(foreign.retain(id));
+  auto source = device->retain(id);
+  REQUIRE(source);
+  REQUIRE(core::allows_copy(*source, copy_src, 0, 256));
+  moved.reset();
+  CHECK_FALSE(device->retain(id));
+  CHECK(source->size == 256);
+}
+}
