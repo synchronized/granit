@@ -31,7 +31,7 @@ struct request_error {
   request_issue issue{};
 };
 enum class queue_operation : std::uint8_t { graphics, compute, transfer };
-enum class close_blocker : std::uint8_t { none, initialization, callback, cleanup };
+enum class close_blocker : std::uint8_t { none, initialization, callback, execution, cleanup };
 
 class instance;
 class device;
@@ -58,6 +58,8 @@ private:
 
 namespace detail {
 struct state;
+struct timeline;
+struct observation;
 // 导出边界只传递不透明状态和固定宽度值。结果容器在调用方构造。
 class GRANIT_GPU_API link {
 public:
@@ -77,9 +79,11 @@ public:
   device_limits limits() const noexcept;
   caors::errc error() const noexcept;
   close_progress status() const noexcept;
+  caors::errc reached(std::uint64_t, std::uint64_t, bool&) const noexcept;
   caors::errc check(const link&, queue_operation) const noexcept;
 
 private:
+  friend struct timeline;
   explicit link(state* ptr) noexcept : ptr_(ptr) {}
   state* ptr_{};
   caors::errc immediate_{caors::errc::invalid_argument};
@@ -120,14 +124,57 @@ private:
   detail::link link_;
 };
 
+/** 同一队列内的完成位置。不拥有设备，不能跨设备或重建后复用。 */
+class completion_point {
+  friend class queue;
+  friend class submission;
+  completion_point(std::uint64_t domain, std::uint64_t serial) noexcept
+      : domain_(domain), serial_(serial) {}
+  std::uint64_t domain_;
+  std::uint64_t serial_;
+};
+
+/** 可复制的单项结果。宿主串行使用，放弃全部副本不取消在途工作。 */
+class GRANIT_GPU_API submission {
+public:
+  submission(const submission&) noexcept;
+  submission& operator=(const submission&) noexcept;
+  ~submission();
+  [[nodiscard]] completion_point point() const noexcept;
+  /** 空表示等待。读取不推进，终态可在设备关闭后重复读取。 */
+  [[nodiscard]] std::optional<caors::result<void>> status() const noexcept {
+    caors::errc code{};
+    if (!read(code))
+      return std::nullopt;
+    if (code != caors::errc::success)
+      return caors::unexpected{caors::error{code}};
+    return caors::result<void>{};
+  }
+
+private:
+  friend struct detail::timeline;
+  explicit submission(detail::observation* record) noexcept : record_(record) {}
+  bool read(caors::errc&) const noexcept;
+  detail::observation* record_;
+};
+
 /** 借用通用队列。设备移动后仍有效，关闭后不能再接纳工作。 */
 class queue {
 public:
   queue() noexcept = default;
+  /** 仅连续成功才返回真。失效、跨队列或前缀已无法完成时返回错误。 */
+  [[nodiscard]] caors::result<bool> reached(completion_point point) const noexcept {
+    bool done{};
+    auto code = link_.reached(point.domain_, point.serial_, done);
+    if (code != caors::errc::success)
+      return caors::unexpected{caors::error{code}};
+    return done;
+  }
   /** 瞬时检查设备归属和操作支持，不提交工作。 */
   [[nodiscard]] caors::error check(const device& owner, queue_operation op) const noexcept;
 
 private:
+  friend struct detail::timeline;
   friend class device;
   explicit queue(detail::link value) noexcept : link_(std::move(value)) {}
   detail::link link_;

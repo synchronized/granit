@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Granit contributors
 
-#include "device_backend.h"
+#include "timeline.h"
 #include <granit/gpu/backend.h>
 
 #define VOLK_NAMESPACE
@@ -205,6 +205,63 @@ progress advance(native_task& task, bool closing, bool& initializing) noexcept {
   }
   return closing ? progress{} : task.result;
 }
+
+namespace {
+struct probe final : execution {
+  ~probe() override { retire(); }
+
+  native_task* owner{};
+  VkFence fence{};
+  VkCommandPool pool{};
+  submission_evidence start(native_task& task) noexcept override {
+    owner = &task;
+    auto& api = task.functions;
+    VkFenceCreateInfo sync{};
+    sync.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
+    VkCommandPoolCreateInfo desc{};
+    desc.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
+    desc.queueFamilyIndex = task.selected->family;
+    if (api.vkCreateFence(task.device, &sync, nullptr, &fence) != VK_SUCCESS ||
+        api.vkCreateCommandPool(task.device, &desc, nullptr, &pool) != VK_SUCCESS)
+      return submission_evidence::rejected_consumed;
+    VkCommandBufferAllocateInfo allocate{};
+    allocate.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
+    allocate.commandPool = pool;
+    allocate.commandBufferCount = 1;
+    VkCommandBuffer commands{};
+    VkCommandBufferBeginInfo begin{};
+    begin.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
+    begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+    if (api.vkAllocateCommandBuffers(task.device, &allocate, &commands) != VK_SUCCESS ||
+        api.vkBeginCommandBuffer(commands, &begin) != VK_SUCCESS ||
+        api.vkEndCommandBuffer(commands) != VK_SUCCESS)
+      return submission_evidence::rejected_consumed;
+    VkSubmitInfo info{};
+    info.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
+    info.commandBufferCount = 1;
+    info.pCommandBuffers = &commands;
+    if (api.vkQueueSubmit(task.queue, 1, &info, fence) == VK_SUCCESS)
+      return submission_evidence::accepted;
+    return submission_evidence::indeterminate;
+  }
+  evidence inspect() noexcept override {
+    auto result = owner->functions.vkGetFenceStatus(owner->device, fence);
+    if (result == VK_NOT_READY)
+      return {};
+    if (result == VK_SUCCESS)
+      return {caors::errc::success, true};
+    return {caors::errc::backend_failure, false};
+  }
+  void retire() noexcept override {
+    if (pool)
+      owner->functions.vkDestroyCommandPool(owner->device, std::exchange(pool, VkCommandPool{}),
+                                            nullptr);
+    if (fence)
+      owner->functions.vkDestroyFence(owner->device, std::exchange(fence, VkFence{}), nullptr);
+  }
+};
+}
+batch make_probe() noexcept { return std::unique_ptr<execution>(new (std::nothrow) probe); }
 
 void dispose(native_task* task) noexcept { delete task; }
 } // namespace detail

@@ -1,0 +1,50 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Granit contributors
+
+#pragma once
+#include "device_backend.h"
+#include "submission.h"
+#include <array>
+#include <memory>
+
+namespace granit::gpu::detail {
+struct evidence {
+  std::optional<caors::errc> outcome;
+  bool safe{};
+};
+
+// 地址从预留到最后一次回调返回保持稳定。析构在宿主线程执行实际释放。
+struct execution {
+  virtual ~execution() = default;
+  virtual submission_evidence start(native_task&) noexcept = 0;
+  virtual evidence inspect() noexcept = 0;
+  // 安全证明先到时只归还执行载荷，仍保留通知上下文。
+  virtual void retire() noexcept = 0;
+};
+using batch = std::optional<std::unique_ptr<execution>>;
+struct receipt {
+  submission_result decision{admission::rejected, false};
+  std::optional<submission> observer;
+};
+
+struct timeline {
+  static receipt submit(const queue&, batch&) noexcept;
+  receipt admit(native_task&, batch&) noexcept;
+  bool poll(bool failed) noexcept;
+
+  struct slot {
+    batch work;
+    bool retired{};
+    std::optional<submission> result;
+  };
+  std::array<slot, 32> entries{};
+  std::uint64_t domain{};
+  std::uint64_t issued{};
+  std::uint64_t prefix{};
+  std::uint64_t gap{};
+  bool isolated{};
+};
+
+// M1 用后端最小工作验证真实队列进度，无公共空提交入口。
+batch make_probe() noexcept;
+} // namespace granit::gpu::detail

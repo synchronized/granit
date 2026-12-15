@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Granit contributors
 
-#include "device_backend.h"
+#include "timeline.h"
+#include <atomic>
 
 #include <cstdio>
 #include <new>
@@ -15,6 +16,7 @@ struct state {
   state* head{};
   state* tail{};
   native_task* task{};
+  std::unique_ptr<timeline> line;
   std::size_t references{1};
   bool is_root{};
   bool initializing{};
@@ -76,7 +78,8 @@ void drop(state* value) noexcept {
 }
 
 bool step(state& item) noexcept {
-  auto info = advance(*item.task, item.closing, item.root->initializing);
+  // 推进原生通知，但在最后一项释放前不得销毁设备。
+  auto info = advance(*item.task, item.closing && !item.line, item.root->initializing);
   item.blocker = info.waiting;
   if (info.code != caors::errc::success) {
     if (item.taken || item.closing) {
@@ -89,6 +92,15 @@ bool step(state& item) noexcept {
                       info.limits.max_buffer_size, info.issue};
     }
     item.stop();
+  }
+  if (item.line) {
+    bool pending = item.line->poll(item.fault != caors::errc::success);
+    if (item.closing) {
+      item.blocker = pending ? close_blocker::execution : close_blocker::cleanup;
+      if (!pending)
+        item.line.reset();
+      return false;
+    }
   }
   if (info.waiting != close_blocker::none)
     return false;
@@ -234,5 +246,42 @@ caors::errc link::check(const link& owner, queue_operation op) const noexcept {
     return caors::errc::success;
   }
   return caors::errc::unsupported;
+}
+} // namespace granit::gpu::detail
+
+namespace granit::gpu::detail {
+namespace {
+// 默认队列与设备一同创建和失效。全库分配唯一代，耗尽后不复用。
+std::uint64_t next_domain() noexcept {
+  static std::atomic<std::uint64_t> last{};
+  auto value = last.load(std::memory_order_relaxed);
+  while (value != UINT64_MAX) {
+    if (last.compare_exchange_weak(value, value + 1, std::memory_order_relaxed))
+      return value + 1;
+  }
+  return 0;
+}
+}
+receipt timeline::submit(const queue& target, batch& command) noexcept {
+  auto* node = target.link_.ptr_;
+  if (!node || node->closing || !command || !*command)
+    return {};
+  if (!node->line) {
+    node->line.reset(new (std::nothrow) timeline);
+    if (!node->line)
+      return {};
+    node->line->domain = next_domain();
+  }
+  return node->line->admit(*node->task, command);
+}
+caors::errc link::reached(std::uint64_t domain, std::uint64_t serial, bool& done) const noexcept {
+  if (!ptr_ || !ptr_->line || ptr_->line->domain != domain || !serial ||
+      serial > ptr_->line->issued)
+    return caors::errc::invalid_argument;
+  auto& line = *ptr_->line;
+  if (line.gap && serial >= line.gap)
+    return caors::errc::backend_failure;
+  done = serial <= line.prefix;
+  return caors::errc::success;
 }
 } // namespace granit::gpu::detail

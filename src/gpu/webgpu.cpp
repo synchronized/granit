@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Granit contributors
 
-#include "device_backend.h"
+#include "timeline.h"
 #include <granit/gpu/backend.h>
 
 #include <memory>
@@ -186,6 +186,44 @@ progress advance(native_task& task, bool closing, bool&) noexcept {
     return {close_blocker::cleanup, caors::errc::backend_failure, request_stage::queue};
   return {{}, {}, request_stage::device, task.limits};
 }
+
+namespace {
+struct probe final : execution {
+  ~probe() override { retire(); }
+
+  WGPUCommandBuffer commands{};
+  evidence result{};
+  submission_evidence start(native_task& task) noexcept override {
+    auto encoder = wgpuDeviceCreateCommandEncoder(task.device, nullptr);
+    if (!encoder)
+      return submission_evidence::rejected_consumed;
+    commands = wgpuCommandEncoderFinish(encoder, nullptr);
+    wgpuCommandEncoderRelease(encoder);
+    if (!commands)
+      return submission_evidence::rejected_consumed;
+    auto callback = WGPU_QUEUE_WORK_DONE_CALLBACK_INFO_INIT;
+    callback.mode = WGPUCallbackMode_AllowProcessEvents;
+    callback.userdata1 = this;
+    callback.callback = [](WGPUQueueWorkDoneStatus status, WGPUStringView, void* data, void*) {
+      auto& self = *static_cast<probe*>(data);
+      if (status == WGPUQueueWorkDoneStatus_Success)
+        self.result = {caors::errc::success, true};
+      else
+        self.result = {caors::errc::backend_failure, false};
+    };
+    wgpuQueueSubmit(task.queue, 1, &commands);
+    if (!wgpuQueueOnSubmittedWorkDone(task.queue, callback).id)
+      return submission_evidence::indeterminate;
+    return submission_evidence::accepted;
+  }
+  evidence inspect() noexcept override { return result; }
+  void retire() noexcept override {
+    if (commands)
+      wgpuCommandBufferRelease(std::exchange(commands, nullptr));
+  }
+};
+}
+batch make_probe() noexcept { return std::unique_ptr<execution>(new (std::nothrow) probe); }
 
 void dispose(native_task* task) noexcept { delete task; }
 } // namespace detail

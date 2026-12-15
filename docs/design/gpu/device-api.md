@@ -230,7 +230,7 @@ start_compute(std::move(device));
 [独立消费者](../../../tests/packaging/gpu/lifecycle.cpp)展示可编译的两条路径。
 `queue.check(device, operation)` 校验设备归属、设备是否仍开放及通用队列支持的操作。
 它不提交工作。首版选择限制只包含 `max_buffer_size`。`blocked_on()` 当前能报告初始化、
-回调或清理等待。完整关闭仍按[验收矩阵](../diagnostics-testing.md)验证。
+回调、在途执行或清理等待。完整关闭仍按[验收矩阵](../diagnostics-testing.md)验证。
 
 每轮最多处理 32 个操作记录，按轮转顺序继续。原生实例一次最多有一个创建线程，
 选择与创建之间允许取消。已经进入驱动的调用完成后再回收。浏览器使用单线程回调，

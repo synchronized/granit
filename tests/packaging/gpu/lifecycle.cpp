@@ -28,6 +28,14 @@ namespace gpu = granit::gpu;
     }                                                                                              \
   } while (false)
 
+// 独立消费者只依赖安装头。M2 的公开命令生产者就绪后再串联运行。
+[[maybe_unused]] bool observe(gpu::queue target, gpu::submission submitted) {
+  auto ui = submitted;
+  auto done = ui.status();
+  auto prefix = target.reached(submitted.point());
+  return done && !done->failed() && !prefix.failed() && prefix.value();
+}
+
 struct session {
   gpu::instance root;
   gpu::device_request opening;
