@@ -62,7 +62,8 @@ generate_export_header(granit_gpu
 )
 target_sources(granit_gpu PUBLIC FILE_SET HEADERS
   BASE_DIRS "${root}/include" "${generated}"
-  FILES "${root}/include/granit/gpu/device.h" "${root}/include/granit/gpu/backend.h" "${generated}/granit/gpu/export.h"
+  FILES "${root}/include/granit/gpu/surface_source.h"
+    "${root}/include/granit/gpu/device.h" "${root}/include/granit/gpu/backend.h" "${generated}/granit/gpu/export.h"
 )
 if(backend STREQUAL "VULKAN")
   # 仅检查目标模块的入口和资源，不引入宿主编译工具链。

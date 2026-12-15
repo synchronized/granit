@@ -1,7 +1,13 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Granit contributors
 
-#include <granit/gpu/device.h>
+#include <granit/gpu/surface_source.h>
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
 
 #ifndef __EMSCRIPTEN__
 #include "pipeline_words.h"
@@ -531,7 +537,60 @@ struct recording_case {
     return true;
   }
 };
+struct window_pair {
+  std::optional<gpu::surface> left, right;
+#ifdef _WIN32
+  HWND windows[2]{};
+#endif
+  void create(gpu::instance& root) {
+#ifdef _WIN32
+    auto module = GetModuleHandleW(nullptr);
+    CHECK_STEP(root.create_surface(gpu::from_win32(module, nullptr)).failed());
+    for (auto& handle : windows) {
+      handle = CreateWindowExW(0, L"STATIC", L"Granit", WS_OVERLAPPEDWINDOW, 0, 0, 160, 120,
+                               nullptr, nullptr, module, nullptr);
+      CHECK_STEP(handle);
+    }
+    auto a = root.create_surface(gpu::from_win32(module, windows[0]));
+    auto b = root.create_surface(gpu::from_win32(module, windows[1]));
+#elif defined(__EMSCRIPTEN__)
+    CHECK_STEP(root.create_surface(gpu::from_canvas("#missing")).failed());
+    CHECK_STEP(root.create_surface(gpu::from_canvas("[")).failed());
+    auto a = root.create_surface(gpu::from_canvas("#left"));
+    auto b = root.create_surface(gpu::from_canvas("#right"));
+#else
+    (void)root;
+#endif
+#if defined(_WIN32) || defined(__EMSCRIPTEN__)
+    CHECK_STEP(a.ok() && b.ok());
+    left.emplace(std::move(a).value());
+    right.emplace(std::move(b).value());
+#endif
+  }
+  template <class T> void check(T& owner) {
+    if (!left)
+      return;
+    for (auto ref : {left->ref(), right->ref()}) {
+      auto caps = owner.query_surface(ref);
+      CHECK_STEP(caps.ok() && !caps.value().formats().empty());
+      CHECK_STEP(caps.value().modes().front() == gpu::present_mode::fifo);
+    }
+  }
+  void release() {
+    if (!left)
+      return;
+    CHECK_STEP(left->close_status().drained() && right->close_status().drained());
+#ifdef _WIN32
+    for (auto handle : windows)
+      CHECK_STEP(IsWindow(handle) && DestroyWindow(handle));
+#elif defined(__EMSCRIPTEN__)
+    CHECK_STEP(EM_ASM_INT({ return document.querySelector('#right').isConnected; }));
+#endif
+    std::puts("surface-pair-ok");
+  }
+};
 struct session {
+  window_pair windows;
   recording_case recordings;
   pipeline_case pipelines;
   binding_case bindings;
@@ -601,6 +660,20 @@ struct session {
     opening = root.request_device();
   }
 
+#ifdef __EMSCRIPTEN__
+  std::optional<gpu::surface> incompatible;
+  gpu::adapter_request incompatible_request;
+#endif
+  void open_windows() {
+    windows.create(root);
+    gpu::surface_ref refs[] = {windows.left->ref(), windows.right->ref()};
+    opening = root.request_device({.required_surfaces = refs});
+#ifdef __EMSCRIPTEN__
+    incompatible.emplace(root.create_surface(gpu::from_canvas("#occupied")).value());
+    refs[1] = incompatible->ref();
+    incompatible_request = root.request_adapter({.required_surfaces = refs});
+#endif
+  }
   bool startup{};
   bool external_event{};
   void exit_during_startup() {
@@ -637,6 +710,16 @@ struct session {
     root.poll();
     switch (step) {
     case phase::initial: {
+#ifdef __EMSCRIPTEN__
+      if (incompatible) {
+        auto denied = incompatible_request.try_take();
+        if (!denied)
+          return false;
+        CHECK_STEP(denied->failed() && denied->error().reason.code() ==
+                                           caors::make_error_code(caors::errc::unsupported));
+        incompatible.reset();
+      }
+#endif
       auto ready = opening.try_take();
       if (!ready)
         return false;
@@ -647,6 +730,7 @@ struct session {
       }
       borrowed = ready->value().default_queue();
       first.emplace(std::move(*ready).value());
+      windows.check(*first);
       CHECK_STEP(first->limits().max_buffer_size >= 256);
       CHECK_STEP(borrowed.check(*first, gpu::queue_operation::compute).ok());
       CHECK_STEP(borrowed.check(*first, static_cast<gpu::queue_operation>(255)).failed());
@@ -674,18 +758,32 @@ struct session {
         CHECK_STEP(selected->error().reason.code() ==
                    caors::make_error_code(caors::errc::unsupported));
         retried = true;
-        selecting = root.request_adapter({});
+        if (windows.left) {
+          gpu::surface_ref refs[] = {windows.left->ref(), windows.right->ref()};
+          selecting = root.request_adapter({.required_surfaces = refs});
+        } else
+          selecting = root.request_adapter({});
         return false;
       }
       CHECK_STEP(retried);
       auto adapter = std::move(*selected).value();
+      windows.check(adapter);
       CHECK_STEP(adapter.limits().max_buffer_size >= 256);
       gpu::device_desc too_large{};
       too_large.required_limits.max_buffer_size = (std::numeric_limits<std::uint64_t>::max)();
       rejected = adapter.request_device(too_large);
       gpu::device_desc desc{};
       desc.required_limits.max_buffer_size = 256;
+      gpu::surface_ref refs[2];
+      if (windows.left) {
+        refs[0] = windows.left->ref();
+        refs[1] = windows.right->ref();
+        desc.required_surfaces = refs;
+      }
       opening = adapter.request_device(desc);
+      // 第二次请求只依赖右侧目标。左侧关闭不能撤销它。
+      if (windows.right)
+        desc.required_surfaces = std::span(refs).subspan(1);
       duplicate = adapter.request_device(desc);
       step = phase::creating;
       break;
@@ -705,6 +803,19 @@ struct session {
         return false;
       CHECK_STEP(ready->ok());
       second.emplace(std::move(*ready).value());
+      windows.check(*second);
+      if (windows.left) {
+#ifdef __EMSCRIPTEN__
+        EM_ASM({
+          const old = document.querySelector('#left');
+          old.replaceWith(old.cloneNode());
+        });
+        CHECK_STEP(first->query_surface(windows.left->ref()).failed());
+#endif
+        windows.left->request_close();
+        CHECK_STEP(first->query_surface(windows.left->ref()).failed());
+        CHECK_STEP(first->query_surface(windows.right->ref()).ok());
+      }
       auto repeated = opening.try_take();
       CHECK_STEP(repeated && repeated->failed() &&
                  repeated->error().issue == gpu::request_issue::already_taken);
@@ -989,6 +1100,7 @@ struct session {
       CHECK_STEP(root.close_status().blocked_on() == gpu::close_blocker::none);
       CHECK_STEP(root.close_status().first_fault() ==
                  (loss_order ? gpu::close_fault::device_lost : gpu::close_fault::none));
+      windows.release();
       if (startup)
         std::puts("startup-drained");
       auto refused = root.request_device().try_take();
@@ -1019,7 +1131,19 @@ struct session {
 } // namespace
 
 int main(int argc, char** argv) {
-  auto created = gpu::create_instance({});
+  gpu::instance_desc config;
+  bool surfaces = false;
+#if defined(_WIN32) || defined(__EMSCRIPTEN__)
+  surfaces = argc > 2 && std::string_view(argv[2]) == "surfaces";
+#ifdef _WIN32
+  gpu::surface_kind kinds[] = {gpu::surface_kind::win32};
+#else
+  gpu::surface_kind kinds[] = {gpu::surface_kind::canvas};
+#endif
+  if (surfaces)
+    config.presentation_sources = kinds;
+#endif
+  auto created = gpu::create_instance(config);
   CHECK_STEP(created.ok());
   const bool startup = argc > 2 && std::string_view(argv[2]) == "startup";
   const bool live = argc > 1 && std::string_view(argv[1]) == "--live";
@@ -1027,7 +1151,9 @@ int main(int argc, char** argv) {
   if (live) {
     static std::optional<session> app;
     app.emplace(std::move(created).value(), true);
-    if (startup)
+    if (surfaces)
+      app->open_windows();
+    else if (startup)
       app->exit_during_startup();
     else if (argc > 2 && std::string_view(argv[2]) == "buffer-error")
       app->inject_buffer = true;
@@ -1046,9 +1172,18 @@ int main(int argc, char** argv) {
   }
 #endif
   session app_local(std::move(created).value(), live);
+  if (surfaces)
+    app_local.open_windows();
   if (startup)
     app_local.exit_during_startup();
   while (!app_local.tick()) {
+#ifdef _WIN32
+    MSG msg{};
+    while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
+      TranslateMessage(&msg);
+      DispatchMessageW(&msg);
+    }
+#endif
 #ifdef __EMSCRIPTEN__
     // 无设备用例在首次推进前已关闭，不允许依赖浏览器事件。
     return 1;

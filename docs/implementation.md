@@ -256,8 +256,15 @@ Linux 尚未运行。这里不包含运行库接入、设备创建、GPU 完成�
 ## M3 帧与呈现 · GFP/GWP
 
 先核对 [M2 使用侧复审](design/public-api.md#m2-使用侧复审)及
-[呈现公共 API 草案](design/gpu/presentation-api.md)。055 须在录制和提交时校验取得资格，
+[呈现公共 API](design/gpu/presentation-api.md)。055 须在录制和提交时校验取得资格，
 沿用 [M2 的提交诊断](design/public-api.md#m2-使用侧复审)区分拒绝原因和命令处置。
+
+050–052 已接入[独立消费者](../tests/packaging/gpu/lifecycle.cpp)。
+Windows 用 `lifecycle --live surfaces` 运行双窗口探测，浏览器用
+[`lifecycle.html?surfaces`](../tests/packaging/gpu/lifecycle.html) 验证双 Canvas、
+不兼容的第二目标和同名替换。两端都要核对默认与显式选择、局部关闭后继续离屏工作、
+排空后宿主仍持有窗口。[可控后端](../tests/gpu/lifecycle_test.cpp)覆盖跨实例和
+选择过程中关闭。Linux XCB 与 Wayland 实机验收待补。上述探测不计入交换链呈现验收。
 
 | 任务 | 范围 | 验收条件 | 技术输入 | 验收前置 |
 |---|---|---|---|---|

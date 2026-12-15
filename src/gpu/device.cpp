@@ -7,6 +7,7 @@
 #include "timeline.h"
 #include <atomic>
 #include <bit>
+#include <granit/gpu/surface_source.h>
 
 #include <cstdio>
 #include <new>
@@ -27,6 +28,23 @@ struct state {
   native_task* task{};
   std::unique_ptr<timeline> line;
   std::size_t references{1};
+  unsigned kinds{};
+  bool is_surface{};
+  surface_target source{};
+  unsigned probes{};
+  std::vector<state*> dependencies;
+  std::vector<surface_target> targets;
+  bool cancelled_target() const noexcept {
+    for (auto* dependency : dependencies)
+      if (dependency->closing)
+        return true;
+    return false;
+  }
+  void release_targets() noexcept {
+    for (auto* dependency : dependencies)
+      --dependency->probes;
+    dependencies.clear();
+  }
   bool is_root{};
   bool initializing{};
   bool closing{};
@@ -154,6 +172,16 @@ void pump_resources(state& device) noexcept {
 }
 
 bool step(state& item) noexcept {
+  if (item.is_surface) {
+    if (!item.closing || item.probes)
+      return false;
+    unbind_target(item.source);
+    item.drained = true;
+    item.root = nullptr;
+    return true;
+  }
+  if (item.cancelled_target())
+    item.stop();
   // 推进原生通知，但在最后一项释放前不得销毁设备。
   auto info = advance(*item.task, item.closing && !item.line && !item.head && !item.table,
                       item.root->initializing);
@@ -213,6 +241,7 @@ bool step(state& item) noexcept {
     return false;
   }
   dispose(item.task);
+  item.release_targets();
   item.task = nullptr;
   item.root = nullptr;
   item.drained = true;
@@ -241,11 +270,70 @@ link& link::operator=(link&& other) noexcept {
 }
 link::~link() { drop(ptr_); }
 
-link link::create() noexcept {
-  link out(new (std::nothrow) state);
-  if (out.ptr_)
-    out.ptr_->is_root = true;
+link link::create(instance_desc desc) noexcept {
+  link out;
+  unsigned kinds{};
+  for (auto k : desc.presentation_sources) {
+    if (k > surface_kind::canvas)
+      return out;
+    if (!(supported_sources() & bit(k))) {
+      out.immediate_ = caors::errc::unsupported;
+      return out;
+    }
+    kinds |= bit(k);
+  }
+  out.ptr_ = new (std::nothrow) state;
+  if (!out.ptr_) {
+    out.immediate_ = caors::errc::out_of_memory;
+    return out;
+  }
+  out.ptr_->is_root = true;
+  out.ptr_->kinds = kinds;
   return out;
+}
+
+link link::attach(const surface_source& input) const noexcept {
+  link out;
+  if (!ptr_ || !ptr_->is_root || ptr_->closing)
+    return out;
+  if (!(ptr_->kinds & bit(input.kind_))) {
+    out.immediate_ = caors::errc::unsupported;
+    return out;
+  }
+  auto* item = new (std::nothrow) state;
+  if (!item) {
+    out.immediate_ = caors::errc::out_of_memory;
+    return out;
+  }
+  item->source = {input.kind_, input.host_, input.window_, input.id_};
+  out.immediate_ = bind_target(item->source, input.text_);
+  if (out.immediate_ != caors::errc::success) {
+    delete item;
+    return out;
+  }
+  item->is_surface = true;
+  item->taken = true;
+  item->root = ptr_;
+  item->blocker = close_blocker::cleanup;
+  ptr_->append(item);
+  ++item->references;
+  return link(item);
+}
+
+void link::mark_lost() noexcept {
+  if (ptr_ && ptr_->is_surface && !ptr_->closing) {
+    ptr_->fault = caors::errc::backend_failure;
+    ptr_->first = close_fault::backend_failure;
+    ptr_->stop();
+  }
+}
+
+caors::result<surface_caps> link::query(const link& source) const noexcept {
+  auto* s = source.ptr_;
+  if (!ptr_ || ptr_->closing || !ptr_->ready || !ptr_->task || !s || !s->is_surface || s->closing ||
+      s->root != ptr_->root)
+    return caors::unexpected{caors::error{caors::errc::invalid_argument}};
+  return inspect_target(*ptr_->task, s->source);
 }
 
 link link::start(device_desc desc, bool adapter_only) const noexcept {
@@ -263,13 +351,36 @@ link link::start(device_desc desc, bool adapter_only) const noexcept {
   auto* item = new (std::nothrow) state;
   if (!item)
     return out;
-  item->task = prepare(desc, adapter_only, ptr_->task);
+  // 在交给工作线程前复制来源。只在宿主线程维护依赖计数，直到交付或后端退出。
+#if defined(__cpp_exceptions)
+  try {
+#endif
+    for (const auto& ref : desc.required_surfaces) {
+      auto* s = ref.link_.ptr_;
+      if (!s || !s->is_surface || s->root != root || s->closing) {
+        delete item;
+        out.immediate_ = caors::errc::invalid_argument;
+        return out;
+      }
+      item->dependencies.push_back(s);
+      item->targets.push_back(s->source);
+    }
+#if defined(__cpp_exceptions)
+  } catch (...) {
+    delete item;
+    return out;
+  }
+#endif
+  desc.required_surfaces = {};
+  item->task = prepare(desc, adapter_only, ptr_->task, {root->kinds, item->targets});
   if (!item->task) {
     delete item;
     return out;
   }
   item->root = root;
   item->desc = desc;
+  for (auto* s : item->dependencies)
+    ++s->probes;
   root->append(item);
   ++item->references;
   return link(item);
@@ -509,11 +620,14 @@ bool link::take(link& output, request_error& error) noexcept {
                   : std::exchange(issue_, request_issue::already_taken)};
     return true;
   }
+  if (ptr_->cancelled_target())
+    ptr_->stop();
   if (!ptr_->ready && ptr_->failure.reason.ok())
     return false;
   ptr_->taken = true;
   error = ptr_->failure;
   if (error.reason.ok()) {
+    ptr_->release_targets();
     output = std::move(*this);
     issue_ = request_issue::already_taken;
   }
@@ -532,9 +646,7 @@ gpu::binding_limits link::binding_caps() const noexcept {
           caps.range[0], caps.range[1], caps.dynamic[0],   caps.dynamic[1]};
 }
 device_limits link::limits() const noexcept { return ptr_ ? ptr_->enabled : device_limits{}; }
-caors::errc link::error() const noexcept {
-  return ptr_ ? ptr_->fault : caors::errc::invalid_argument;
-}
+caors::errc link::error() const noexcept { return ptr_ ? ptr_->fault : immediate_; }
 close_progress link::status() const noexcept {
   if (!ptr_)
     return {false, error(), close_blocker::none};

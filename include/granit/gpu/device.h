@@ -19,10 +19,19 @@ namespace granit::gpu {
 struct device_limits {
   std::uint64_t max_buffer_size{};
 };
+class surface_ref;
+enum class surface_kind : std::uint8_t { win32, xcb, wayland, canvas };
+/** 宿主对象只借用。平台工厂见 surface_source.h，选择器只借用到创建返回。 */
+class surface_source;
 struct device_desc {
   device_limits required_limits{};
+  /** 发起时复制引用，选择的同一队列必须支持全部目标。 */
+  std::span<const surface_ref> required_surfaces{};
 };
-struct instance_desc {};
+struct instance_desc {
+  /** 仅声明宿主平台，空列表保留离屏路径。 */
+  std::span<const surface_kind> presentation_sources{};
+};
 /** 传输许可，可按位组合。 */
 enum class buffer_usage : std::uint32_t { copy_src = 1, copy_dst = 2, uniform = 4, storage = 8 };
 constexpr buffer_usage operator|(buffer_usage a, buffer_usage b) noexcept {
@@ -34,7 +43,40 @@ struct buffer_desc {
   buffer_usage usage{};
 };
 
-enum class texture_format : std::uint8_t { rgba8_unorm };
+enum class texture_format : std::uint8_t { rgba8_unorm, bgra8_unorm };
+enum class present_mode : std::uint8_t { fifo, mailbox, immediate };
+enum class color_space : std::uint8_t { srgb_nonlinear };
+struct surface_format {
+  texture_format format{};
+  color_space space{};
+};
+namespace detail {
+struct caps_builder;
+}
+/** 可用格式和模式的值快照。视图借用至快照销毁或被覆盖。 */
+class surface_caps {
+public:
+  [[nodiscard]] std::span<const surface_format> formats() const noexcept { return {formats_, nf_}; }
+  [[nodiscard]] std::span<const present_mode> modes() const noexcept { return {modes_, nm_}; }
+
+private:
+  friend struct detail::caps_builder;
+  constexpr surface_caps(bool rgba, bool bgra, bool mailbox, bool immediate) noexcept {
+    if (rgba)
+      formats_[nf_++] = {texture_format::rgba8_unorm};
+    if (bgra)
+      formats_[nf_++] = {texture_format::bgra8_unorm};
+    modes_[nm_++] = present_mode::fifo;
+    if (mailbox)
+      modes_[nm_++] = present_mode::mailbox;
+    if (immediate)
+      modes_[nm_++] = present_mode::immediate;
+  }
+
+  surface_format formats_[2]{};
+  present_mode modes_[3]{};
+  unsigned nf_{}, nm_{};
+};
 enum class texture_usage : std::uint32_t {
   render_attachment = 1,
   copy_src = 2,
@@ -330,7 +372,10 @@ public:
   link(link&&) noexcept;
   link& operator=(link&&) noexcept;
   ~link();
-  static link create() noexcept;
+  static link create(instance_desc) noexcept;
+  link attach(const surface_source&) const noexcept;
+  void mark_lost() noexcept;
+  caors::result<surface_caps> query(const link&) const noexcept;
   [[nodiscard]] bool valid() const noexcept { return ptr_ != nullptr; }
   caors::errc begin_recording(recording*&) const noexcept;
   bool owns(const recording*) const noexcept;
@@ -359,6 +404,44 @@ private:
   request_issue issue_{request_issue::empty};
 };
 } // namespace detail
+
+/** 只保留身份，不延长窗口或呈现资格的寿命。 */
+class surface_ref {
+public:
+  surface_ref() noexcept = default;
+
+private:
+  friend class surface;
+  friend class adapter;
+  friend class device;
+  friend class detail::link;
+  explicit surface_ref(detail::link value) noexcept : link_(std::move(value)) {}
+  detail::link link_;
+};
+
+/** 宿主线程串行操作。关闭后继续推进实例，排空后才可撤销窗口依赖。 */
+class surface {
+public:
+  surface(surface&&) noexcept = default;
+  surface& operator=(surface&& other) noexcept {
+    if (this != &other) {
+      request_close();
+      link_ = std::move(other.link_);
+    }
+    return *this;
+  }
+  ~surface() { request_close(); }
+  [[nodiscard]] surface_ref ref() const noexcept { return surface_ref(link_); }
+  /** 意外失去目标时停止接纳并取消依赖请求。 */
+  void notify_lost() noexcept { link_.mark_lost(); }
+  void request_close() noexcept { link_.stop(); }
+  [[nodiscard]] close_progress close_status() const noexcept { return link_.status(); }
+
+private:
+  friend class instance;
+  explicit surface(detail::link value) noexcept : link_(std::move(value)) {}
+  detail::link link_;
+};
 
 /** 单次结果。宿主线程串行使用。销毁请求仅放弃未交付结果，实例仍需推进。 */
 template <class T> class request {
@@ -751,6 +834,11 @@ public:
   template <request_stage Kind> [[nodiscard]] bool contains(resource_ref<Kind> ref) const noexcept {
     return link_.contains(ref.id_, Kind);
   }
+  /** 在宿主线程查询同实例的有效目标。结果独立于原目标。 */
+  [[nodiscard]] caors::result<surface_caps>
+  query_surface(const surface_ref& target) const noexcept {
+    return link_.query(target.link_);
+  }
   [[nodiscard]] device_limits limits() const noexcept { return link_.limits(); }
   [[nodiscard]] queue default_queue() const noexcept { return queue(link_); }
   [[nodiscard]] caors::error error() const noexcept { return link_.error(); }
@@ -780,6 +868,11 @@ public:
     return *this;
   }
   ~adapter() { link_.stop(); }
+  /** 在宿主线程查询同实例的有效目标。结果独立于原目标。 */
+  [[nodiscard]] caors::result<surface_caps>
+  query_surface(const surface_ref& target) const noexcept {
+    return link_.query(target.link_);
+  }
   [[nodiscard]] device_limits limits() const noexcept { return link_.limits(); }
   [[nodiscard]] device_request request_device(device_desc desc = {}) const noexcept {
     return device_request(link_.start(desc, false));
@@ -791,12 +884,19 @@ private:
   detail::link link_;
 };
 
-/** 单宿主线程推进的无窗口入口。关闭后保留本对象和事件源直至整体排空。 */
+/** 单宿主线程推进的实例入口。关闭后保留本对象和事件源直至整体排空。 */
 class instance {
 public:
   instance(instance&&) noexcept = default;
   instance& operator=(instance&&) = delete;
   ~instance() { request_close(); }
+  /** 绑定已声明的宿主来源，失败不接管窗口。 */
+  [[nodiscard]] caors::result<surface> create_surface(const surface_source& source) const noexcept {
+    auto value = link_.attach(source);
+    if (!value.valid())
+      return caors::unexpected{caors::error{value.error()}};
+    return surface(std::move(value));
+  }
   [[nodiscard]] device_request request_device(device_desc desc = {}) const noexcept {
     return device_request(link_.start(desc, false));
   }
@@ -816,10 +916,10 @@ private:
 };
 
 /** 只建立本地入口。适配器探测和设备初始化由后续请求执行。 */
-[[nodiscard]] inline caors::result<instance> create_instance(instance_desc = {}) noexcept {
-  auto value = detail::link::create();
+[[nodiscard]] inline caors::result<instance> create_instance(instance_desc desc = {}) noexcept {
+  auto value = detail::link::create(desc);
   if (!value.valid())
-    return caors::unexpected{caors::error{caors::errc::out_of_memory}};
+    return caors::unexpected{caors::error{value.error()}};
   return instance(std::move(value));
 }
 

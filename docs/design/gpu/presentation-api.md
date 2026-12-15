@@ -1,13 +1,13 @@
 <!-- SPDX-License-Identifier: MIT -->
 <!-- Copyright (c) 2026 Granit contributors -->
 
-# M3 呈现公共 API 草案
+# M3 呈现公共 API
 
 [设计索引](../README.md) · [窗口归属](../integration/window-platform.md) ·
 [帧与呈现](frame-presentation.md) · [使用侧复审](../public-api.md#m2-使用侧复审)
 
-**050–063 候选，尚不可链接。** 本页设计 C++ 调用方式。GWP、GFP 约定的窗口归属、
-取得资格、提交与呈现边界继续有效。以下签名和首批来源是评审建议。
+**050–052 已有实现，053–063 为候选。** 已可声明窗口来源、绑定宿主对象、
+按目标选择设备和查询能力。成功查询不代表已经创建交换链或呈现过图像。
 现有离屏应用不提供窗口来源，不创建交换链，也不需要帧槽。
 
 ## 调用方先做什么
@@ -18,44 +18,34 @@
 
 ### 050–052 来源与选择
 
-以下声明位于 `granit::gpu`。平台适配头分别声明来源工厂，公共设备头不包含平台 SDK。
-建议 Win32 使用宿主模块和窗口的强类型句柄，XCB 使用连接与窗口编号，Wayland 使用显示与
-Surface 指针，Web 使用宿主指定的 Canvas 选择器。具体平台组合须由 050、061、062 验证。
-可选 060 适配仅把 SDL 窗口转换为相应来源，默认配置不链接 SDL。
+包含 [`<granit/gpu/surface_source.h>`](../../../include/granit/gpu/surface_source.h)，
+它同时引入[设备入口](../../../include/granit/gpu/device.h)，不引入平台 SDK。
+下例以 `namespace gpu = granit::gpu;` 为前提。平台句柄由宿主提供。
 
-```cpp
-enum class surface_kind { win32, xcb, wayland, canvas };
-// 各平台头内的候选工厂，平台类型来自对应宿主。
-surface_source from_win32(HINSTANCE module, HWND window);
-surface_source from_xcb(xcb_connection_t* connection, std::uint32_t window);
-surface_source from_wayland(wl_display* display, wl_surface* window);
-surface_source from_canvas(std::string_view selector);
+| 平台 | 来源工厂 | 绑定与探测条件 |
+|---|---|---|
+| Windows | `from_win32(module, window)` | 同进程的有效 HWND 和所属模块，宿主继续处理窗口消息 |
+| Linux XCB | `from_xcb(connection, id)` | 构建时可见 XCB 头，宿主保证连接和窗口编号有效 |
+| Linux Wayland | `from_wayland(display, window)` | 宿主保证连接和表面匹配并持续有效 |
+| 浏览器 | `from_canvas(selector)` | 选择已连接的 Canvas。探测会请求 WebGPU 上下文，已有不兼容上下文时失败 |
 
-// 现有描述与类的新增成员
-// instance_desc
-std::span<const surface_kind> presentation_sources{};
-// instance
-caors::result<surface> create_surface(surface_source source) const;
-// device_desc，供两条设备请求路径共用
-std::span<const surface_ref> required_surfaces{};
-// adapter 和 device
-caors::result<surface_caps> query_surface(surface_ref target) const;
-// surface
-surface_ref ref() const noexcept;
-void notify_lost() noexcept;
-void request_close() noexcept;
-close_progress close_status() const noexcept;
-```
+`create_surface` 建立实例内的逻辑身份。Vulkan 在选择和查询时临时创建原生表面，
+检查同一图形与计算队列族对所有目标的支持、交换链扩展和颜色附件能力。
+XCB、Wayland 入口仅先检查非空参数，实际平台兼容性在探测时判断。
+`query_surface(ref)` 同步返回 Caors 结果。成功时保留 `surface_caps` 值，
+再借用其 `formats()` 与 `modes()`。浏览器返回首选画布格式和 FIFO 抽象，
+不开放原生模式切换。查询不会配置画布。
 
 来源值借用到 `create_surface` 返回，选择器必须仍有效。成功后固定所选宿主对象，
 不能在同名 Canvas 被替换时静默改绑。窗口、连接和 Canvas 由宿主持有直到该 Surface
-排空。创建失败返回 Caors 错误，不能销毁窗口。宿主意外失去目标时立即通知，
+排空。创建失败返回 Caors 错误，不能销毁窗口。宿主意外失去目标时立即调用 `notify_lost()`，
 停止该目标的新工作，清理仍依赖的对象。不得解引用失效宿主对象。
 
 `presentation_sources` 仅声明平台种类，允许后续增加同类窗口。空列表沿用离屏路径。
 缺少所需种类时返回不支持，宿主可保留原实例并另建声明充分的实例。
 `required_surfaces` 则指定选择时必须同时支持的具体目标，空列表不承诺呈现。
-两个数组只借用到发起调用返回。异步请求保留验证依赖，目标关闭时请求必须失败或取消。
+两个数组只借用到发起调用返回。异步请求保留验证依赖，目标关闭时未交付请求失败或取消。
+已经交付的设备可继续使用。关闭用 `request_close()`，继续推进实例到 `close_status().drained()`。
 跨实例引用本地拒绝。一个目标不支持时，宿主可缩小集合重新请求，不自动拆成多个设备。
 
 ```cpp
@@ -94,13 +84,10 @@ keep_starting(std::move(instance), std::move(left).value(), std::move(right).val
 | 带必需目标请求设备 | 排除不支持全部目标的候选，无匹配时返回不支持 |
 | 已建 Device 查询 | 按实际启用的能力判断，不支持时保留离屏设备和已有工作 |
 
-### 053–057 目标与取得资格
+### 053–057 目标与取得资格（候选）
 
 ```cpp
 struct pixel_extent { std::uint32_t width, height; };
-enum class present_mode { fifo, mailbox, immediate };
-enum class color_space { srgb_nonlinear };
-struct surface_format { texture_format format; color_space space; };
 struct swapchain_desc { surface_format color; pixel_extent pixels; present_mode mode; };
 enum class target_state { ready, paused, reconfiguring, outdated, lost, closing, failed };
 enum class acquire_issue { not_ready, paused, outdated, surface_lost, device_lost, closed, failed };
@@ -111,9 +98,7 @@ struct present_receipt {
   target_state state;
   caors::error error;
 };
-// surface_caps 持有查询结果，以下视图借用至该快照移动或销毁
-std::span<const surface_format> formats() const noexcept;
-std::span<const present_mode> modes() const noexcept;
+// surface_caps 新增成员
 caors::result<swapchain_desc> recommend(pixel_extent pixels) const;
 // device
 request<swapchain> request_swapchain(surface_ref target, swapchain_desc desc) const;
@@ -133,7 +118,7 @@ void cancel() noexcept;
 
 `recommend` 使用像素尺寸，优先可用的常规颜色格式和 FIFO。明确请求的组合不支持时
 返回错误。零尺寸暂停，恢复时重新查询。能力快照不保证后续仍可用。
-M2 只有 `rgba8_unorm`，不能把其他格式伪装成它。实现前验证目标所需 BGRA 和 sRGB
+能力查询可返回 `bgra8_unorm`，当前离屏纹理和管线仍只支持 `rgba8_unorm`。053 须验证 BGRA 和 sRGB
 组合，保证描述、管线与实际附件一致。重配接纳后不再取得旧代图像，已有未提交命令
 不能跨代重用。用 `state()` 看进度，`configuration()` 只在就绪时返回实际配置。
 失败通过该结果获取原因。关闭和再次重配须能处理没有可用旧代的情况。

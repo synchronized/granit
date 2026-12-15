@@ -4,6 +4,18 @@
 #include "recording.h"
 #include <granit/gpu/backend.h>
 
+#if defined(_WIN32)
+#define VK_USE_PLATFORM_WIN32_KHR
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#elif defined(__linux__)
+#define VK_USE_PLATFORM_WAYLAND_KHR
+#if __has_include(<xcb/xcb.h>)
+#define VK_USE_PLATFORM_XCB_KHR
+#endif
+#endif
 #define VOLK_NAMESPACE
 #define VOLK_IMPLEMENTATION
 #include <algorithm>
@@ -24,6 +36,32 @@ namespace granit::gpu {
 backend compiled_backend() noexcept { return backend::vulkan; }
 
 namespace detail {
+unsigned supported_sources() noexcept {
+  unsigned mask{};
+#ifdef VK_USE_PLATFORM_WIN32_KHR
+  mask |= bit(surface_kind::win32);
+#endif
+#ifdef VK_USE_PLATFORM_XCB_KHR
+  mask |= bit(surface_kind::xcb);
+#endif
+#ifdef VK_USE_PLATFORM_WAYLAND_KHR
+  mask |= bit(surface_kind::wayland);
+#endif
+  return mask;
+}
+caors::errc bind_target(surface_target& t, std::string_view) noexcept {
+  if (!t.host || (t.kind == surface_kind::xcb ? !t.id : !t.window))
+    return caors::errc::invalid_argument;
+#ifdef VK_USE_PLATFORM_WIN32_KHR
+  DWORD owner{};
+  auto hwnd = static_cast<HWND>(t.window);
+  if (!GetWindowThreadProcessId(hwnd, &owner) || owner != GetCurrentProcessId() ||
+      reinterpret_cast<void*>(GetWindowLongPtrW(hwnd, GWLP_HINSTANCE)) != t.host)
+    return caors::errc::invalid_argument;
+#endif
+  return caors::errc::success;
+}
+void unbind_target(surface_target&) noexcept {}
 namespace {
 struct selection {
   VkInstance instance{};
@@ -31,6 +69,7 @@ struct selection {
   VkPhysicalDevice physical{};
   std::uint32_t family{};
   device_limits limits{};
+  bool swapchain{};
 
   ~selection() {
     if (instance)
@@ -41,7 +80,129 @@ struct selection {
 // Volk 载入实例表时还会更新全局 vkGetDeviceProcAddr，必须一起串行化。
 std::mutex dispatch_lock;
 
-progress choose(selection& out, device_desc desc) {
+// 选择阶段只临时建立原生表面。公开身份属于宿主实例，各 Vulkan 选择各有实例表。
+struct probe_surface {
+  selection& gpu;
+  VkSurfaceKHR handle{};
+  ~probe_surface() {
+    if (handle)
+      gpu.functions.vkDestroySurfaceKHR(gpu.instance, handle, nullptr);
+  }
+  template <class F, class Info> bool create(F fn, const Info& info) noexcept {
+    VkSurfaceKHR created{};
+    if (!fn || fn(gpu.instance, &info, nullptr, &created) != VK_SUCCESS)
+      return false;
+    handle = created;
+    return true;
+  }
+  bool open(const surface_target& t) noexcept {
+    auto& api = gpu.functions;
+    if (!api.vkDestroySurfaceKHR)
+      return false;
+    switch (t.kind) {
+#ifdef VK_USE_PLATFORM_WIN32_KHR
+    case surface_kind::win32: {
+      auto source = t;
+      if (bind_target(source, {}) != caors::errc::success)
+        return false;
+      VkWin32SurfaceCreateInfoKHR info{};
+      info.sType = VK_STRUCTURE_TYPE_WIN32_SURFACE_CREATE_INFO_KHR;
+      info.hinstance = static_cast<HINSTANCE>(t.host);
+      info.hwnd = static_cast<HWND>(t.window);
+      return create(api.vkCreateWin32SurfaceKHR, info);
+    }
+#endif
+#ifdef VK_USE_PLATFORM_XCB_KHR
+    case surface_kind::xcb: {
+      VkXcbSurfaceCreateInfoKHR info{};
+      info.sType = VK_STRUCTURE_TYPE_XCB_SURFACE_CREATE_INFO_KHR;
+      info.connection = static_cast<xcb_connection_t*>(t.host);
+      info.window = t.id;
+      return create(api.vkCreateXcbSurfaceKHR, info);
+    }
+#endif
+#ifdef VK_USE_PLATFORM_WAYLAND_KHR
+    case surface_kind::wayland: {
+      VkWaylandSurfaceCreateInfoKHR info{};
+      info.sType = VK_STRUCTURE_TYPE_WAYLAND_SURFACE_CREATE_INFO_KHR;
+      info.display = static_cast<wl_display*>(t.host);
+      info.surface = static_cast<wl_surface*>(t.window);
+      return create(api.vkCreateWaylandSurfaceKHR, info);
+    }
+#endif
+    default:
+      return false;
+    }
+  }
+};
+
+bool can_swap(selection& gpu) {
+  auto enumerate = gpu.functions.vkEnumerateDeviceExtensionProperties;
+  std::uint32_t n{};
+  if (enumerate(gpu.physical, nullptr, &n, nullptr) != VK_SUCCESS || !n)
+    return false;
+  std::vector<VkExtensionProperties> extensions(n);
+  if (enumerate(gpu.physical, nullptr, &n, extensions.data()) != VK_SUCCESS)
+    return false;
+  for (const auto& ext : extensions)
+    if (std::strcmp(ext.extensionName, VK_KHR_SWAPCHAIN_EXTENSION_NAME) == 0)
+      return true;
+  return false;
+}
+
+caors::result<surface_caps> probe(selection& gpu, const surface_target& t) {
+  auto unsupported = caors::unexpected{caors::error{caors::errc::unsupported}};
+  if (!gpu.swapchain)
+    return unsupported;
+  probe_surface surface{gpu};
+  if (!surface.open(t))
+    return unsupported;
+  auto& api = gpu.functions;
+  VkBool32 supported{};
+  VkSurfaceCapabilitiesKHR caps{};
+  if (api.vkGetPhysicalDeviceSurfaceSupportKHR(gpu.physical, gpu.family, surface.handle,
+                                               &supported) != VK_SUCCESS ||
+      !supported ||
+      api.vkGetPhysicalDeviceSurfaceCapabilitiesKHR(gpu.physical, surface.handle, &caps) !=
+          VK_SUCCESS ||
+      !(caps.supportedUsageFlags & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT))
+    return unsupported;
+  auto list = [&]<class T>(auto query, std::vector<T>& values) {
+    std::uint32_t count{};
+    if (query(gpu.physical, surface.handle, &count, nullptr) != VK_SUCCESS || !count)
+      return false;
+    values.resize(count);
+    if (query(gpu.physical, surface.handle, &count, values.data()) != VK_SUCCESS)
+      return false;
+    values.resize(count);
+    return true;
+  };
+  std::vector<VkSurfaceFormatKHR> formats;
+  std::vector<VkPresentModeKHR> modes;
+  if (!list(api.vkGetPhysicalDeviceSurfaceFormatsKHR, formats) ||
+      !list(api.vkGetPhysicalDeviceSurfacePresentModesKHR, modes))
+    return unsupported;
+  bool rgba = false, bgra = false;
+  for (auto format : formats) {
+    if (format.colorSpace != VK_COLOR_SPACE_SRGB_NONLINEAR_KHR)
+      continue;
+    rgba |= format.format == VK_FORMAT_R8G8B8A8_UNORM;
+    bgra |= format.format == VK_FORMAT_B8G8R8A8_UNORM;
+  }
+  if (!rgba && !bgra)
+    return unsupported;
+  auto has = [&](auto mode) { return std::find(modes.begin(), modes.end(), mode) != modes.end(); };
+  return caps_builder::make(rgba, bgra, has(VK_PRESENT_MODE_MAILBOX_KHR),
+                            has(VK_PRESENT_MODE_IMMEDIATE_KHR));
+}
+bool matches(selection& gpu, presentation requested) {
+  for (const auto& t : requested.targets)
+    if (probe(gpu, t).failed())
+      return false;
+  return true;
+}
+
+progress choose(selection& out, device_desc desc, presentation requested) {
   static const auto initialized = volkInitialize();
   if (initialized != VK_SUCCESS || volkGetInstanceVersion() < VK_API_VERSION_1_3)
     return {{}, caors::errc::unsupported, request_stage::instance};
@@ -51,8 +212,29 @@ progress choose(selection& out, device_desc desc) {
   VkInstanceCreateInfo info{};
   info.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
   info.pApplicationInfo = &app;
+  const char* extensions[4]{};
+  if (requested.kinds) {
+    extensions[info.enabledExtensionCount++] = VK_KHR_SURFACE_EXTENSION_NAME;
+    if (requested.kinds & bit(surface_kind::win32))
+      extensions[info.enabledExtensionCount++] = "VK_KHR_win32_surface";
+    if (requested.kinds & bit(surface_kind::xcb))
+      extensions[info.enabledExtensionCount++] = "VK_KHR_xcb_surface";
+    if (requested.kinds & bit(surface_kind::wayland))
+      extensions[info.enabledExtensionCount++] = "VK_KHR_wayland_surface";
+    info.ppEnabledExtensionNames = extensions;
+  }
   VkInstance instance{};
-  if (vkCreateInstance(&info, nullptr, &instance) != VK_SUCCESS)
+  auto created = vkCreateInstance(&info, nullptr, &instance);
+  if (created == VK_ERROR_EXTENSION_NOT_PRESENT && requested.kinds) {
+    if (!requested.targets.empty())
+      return {{}, caors::errc::unsupported, request_stage::instance};
+    // 声明可选来源的宿主仍可请求纯离屏设备。
+    requested.kinds = 0;
+    info.enabledExtensionCount = 0;
+    info.ppEnabledExtensionNames = nullptr;
+    created = vkCreateInstance(&info, nullptr, &instance);
+  }
+  if (created != VK_SUCCESS)
     return {{}, caors::errc::backend_failure, request_stage::instance};
   auto& api = out.functions;
   {
@@ -94,6 +276,9 @@ progress choose(selection& out, device_desc desc) {
         continue;
       out.family = i;
       out.physical = physical;
+      out.swapchain = requested.kinds && can_swap(out);
+      if (!matches(out, requested))
+        continue;
       out.limits = {size.maxBufferSize};
       return {{}, {}, request_stage::adapter, out.limits};
     }
@@ -105,6 +290,7 @@ progress choose(selection& out, device_desc desc) {
 struct native_task {
   device_desc desc;
   bool adapter_only;
+  presentation requested{};
   std::shared_ptr<selection> selected;
   VkDevice device{};
   VkQueue queue{};
@@ -121,11 +307,13 @@ struct native_task {
   progress initialize() {
     if (!selected) {
       selected = std::make_shared<selection>();
-      return choose(*selected, desc);
+      return choose(*selected, desc, requested);
     }
     auto& gpu = *selected;
     if (gpu.limits.max_buffer_size < desc.required_limits.max_buffer_size)
       return {{}, caors::errc::unsupported, request_stage::device, gpu.limits};
+    if (!matches(gpu, requested))
+      return {{}, caors::errc::unsupported, request_stage::device};
     constexpr float priority = 1.0f;
     VkDeviceQueueCreateInfo family{};
     family.sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO;
@@ -142,6 +330,11 @@ struct native_task {
     gpu.functions.vkGetPhysicalDeviceFeatures2(gpu.physical, &features);
     rendering = dynamic.dynamicRendering != 0;
     info.pNext = &dynamic;
+    const char* extension = VK_KHR_SWAPCHAIN_EXTENSION_NAME;
+    if (gpu.swapchain) {
+      info.enabledExtensionCount = 1;
+      info.ppEnabledExtensionNames = &extension;
+    }
     info.queueCreateInfoCount = 1;
     info.pQueueCreateInfos = &family;
     VkDevice created{};
@@ -161,10 +354,23 @@ struct native_task {
   }
 };
 
-native_task* prepare(device_desc desc, bool adapter_only, native_task* selected) noexcept {
+caors::result<surface_caps> inspect_target(native_task& task, const surface_target& t) noexcept {
+#if defined(__cpp_exceptions)
+  try {
+#endif
+    return probe(*task.selected, t);
+#if defined(__cpp_exceptions)
+  } catch (...) {
+    return caors::unexpected{caors::error{caors::errc::out_of_memory}};
+  }
+#endif
+}
+native_task* prepare(device_desc desc, bool adapter_only, native_task* selected,
+                     presentation requested) noexcept {
   auto* task = new (std::nothrow) native_task{};
   if (task) {
     task->desc = desc;
+    task->requested = requested;
     task->adapter_only = adapter_only;
     if (selected)
       task->selected = selected->selected;

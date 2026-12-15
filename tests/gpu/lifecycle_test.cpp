@@ -3,6 +3,7 @@
 
 #include "recording.h"
 #include "timeline.h"
+#include <granit/gpu/surface_source.h>
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -84,7 +85,17 @@ native_resource* create_bindings(native_task&, const resource_record&) {
   ++binding_creations;
   return new native_resource;
 }
-native_task* prepare(device_desc, bool, native_task*) noexcept {
+unsigned supported_sources() noexcept { return bit(surface_kind::canvas); }
+caors::errc bind_target(surface_target&, std::string_view name) noexcept {
+  return name.empty() ? caors::errc::invalid_argument : caors::errc::success;
+}
+void unbind_target(surface_target&) noexcept {}
+caors::result<surface_caps> inspect_target(native_task&, const surface_target& t) noexcept {
+  if (t.id)
+    return caors::unexpected{caors::error{caors::errc::unsupported}};
+  return caps_builder::make(true, false, false, false);
+}
+native_task* prepare(device_desc, bool, native_task*, presentation) noexcept {
   latest = new (std::nothrow) native_task{};
   if (latest)
     ++live;
@@ -109,6 +120,47 @@ using namespace granit::gpu;
 using granit::gpu::detail::latest;
 using granit::gpu::detail::live;
 
+static_assert(!std::is_copy_constructible_v<surface>);
+TEST_CASE("来源声明、跨实例引用与异步选取期间的窗口排空", "[lifecycle]") {
+  auto headless = create_instance().value();
+  CHECK(headless.create_surface(from_canvas("#left")).failed());
+  surface_kind wrong[] = {surface_kind::win32};
+  CHECK(create_instance({wrong}).failed());
+  surface_kind kinds[] = {surface_kind::canvas};
+  auto root = create_instance({kinds}).value();
+  kinds[0] = surface_kind::win32;
+  CHECK(root.create_surface(from_canvas("")).failed());
+  auto left = root.create_surface(from_canvas("#left")).value();
+  auto right = root.create_surface(from_canvas("#right")).value();
+  surface_ref refs[] = {left.ref(), right.ref()};
+  CHECK(headless.request_device({.required_surfaces = refs}).try_take()->failed());
+  auto opening = root.request_adapter({.required_surfaces = refs});
+  refs[0] = {};
+  auto* task = latest;
+  left.notify_lost();
+  CHECK(opening.try_take()->failed());
+  root.poll();
+  CHECK_FALSE(left.close_status().drained());
+  task->quiet = true;
+  root.poll();
+  root.poll();
+  CHECK(left.close_status().drained());
+  CHECK_FALSE(right.close_status().drained());
+  CHECK(root.request_adapter({.required_surfaces = refs}).try_take()->failed());
+  refs[0] = left.ref();
+  CHECK(root.request_device({.required_surfaces = refs}).try_take()->failed());
+  auto ready = root.request_device({.required_surfaces = std::span(refs).subspan(1)});
+  latest->ready = true;
+  latest->quiet = true;
+  root.poll();
+  right.request_close();
+  CHECK(ready.try_take()->failed());
+  root.request_close();
+  for (unsigned i = 0; i < 5; ++i)
+    root.poll();
+  CHECK(root.close_status().drained());
+  CHECK(live == 0);
+}
 static_assert(!std::is_copy_constructible_v<device>);
 static_assert(!std::is_copy_constructible_v<instance>);
 static_assert(!std::is_copy_constructible_v<device_request>);

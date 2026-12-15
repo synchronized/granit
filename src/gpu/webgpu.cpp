@@ -5,6 +5,7 @@
 #include <granit/gpu/backend.h>
 
 #include <cstring>
+#include <emscripten.h>
 #include <memory>
 #include <new>
 #include <webgpu/webgpu.h>
@@ -14,9 +15,50 @@ backend compiled_backend() noexcept { return backend::webgpu; }
 
 namespace detail {
 
+// 固定实际 Canvas，不能在异步请求时按同名选择器重新绑定。
+// clang-format off
+EM_JS(int, hold_canvas, (unsigned key, const char* text, unsigned length), {
+  try {
+    const canvas = document.querySelector(UTF8ToString(text, length));
+    if (!(canvas instanceof HTMLCanvasElement) || !canvas.isConnected) return 0;
+    const records = Module['granitCanvas'] || (Module['granitCanvas'] = new Map());
+    records.set(key, canvas);
+    return 1;
+  } catch (_) { return 0; }
+});
+EM_JS(int, inspect_canvas, (unsigned key), {
+  try {
+    const canvas = Module['granitCanvas'].get(key);
+    if (!canvas || !canvas.isConnected) return 0;
+    if (!navigator.gpu || !canvas.getContext('webgpu')) return -1;
+    return navigator.gpu.getPreferredCanvasFormat() === 'bgra8unorm' ? 2 : 1;
+  } catch (_) { return -1; }
+});
+EM_JS(void, drop_canvas, (unsigned key), {
+  Module['granitCanvas'].delete(key);
+});
+// clang-format on
+unsigned supported_sources() noexcept { return bit(surface_kind::canvas); }
+caors::errc bind_target(surface_target& t, std::string_view text) noexcept {
+  t.id = static_cast<unsigned>(reinterpret_cast<std::uintptr_t>(&t));
+  if (text.empty() || text.find(char{}) != text.npos ||
+      !hold_canvas(t.id, text.data(), text.size()))
+    return caors::errc::invalid_argument;
+  return caors::errc::success;
+}
+void unbind_target(surface_target& t) noexcept { drop_canvas(t.id); }
+caors::result<surface_caps> inspect_target(native_task&, const surface_target& t) noexcept {
+  auto format = inspect_canvas(t.id);
+  if (format <= 0)
+    return caors::unexpected{
+        caors::error{format ? caors::errc::unsupported : caors::errc::invalid_argument}};
+  return caps_builder::make(format == 1, format == 2, false, false);
+}
+
 // 浏览器单线程。请求回调只更新稳定记录，公共结果由宿主 poll 发布。
 struct native_task {
   device_desc desc{};
+  presentation requested{};
   bool adapter_only{};
   WGPUInstance instance{};
   WGPUAdapter adapter{};
@@ -107,10 +149,12 @@ progress open_device(native_task& task) noexcept {
 }
 } // namespace
 
-native_task* prepare(device_desc desc, bool adapter_only, native_task* selected) noexcept {
+native_task* prepare(device_desc desc, bool adapter_only, native_task* selected,
+                     presentation requested) noexcept {
   auto* task = new (std::nothrow) native_task{};
   if (task) {
     task->desc = desc;
+    task->requested = requested;
     task->adapter_only = adapter_only;
     if (adapter_only)
       task->consumed = std::make_shared<bool>(false);
@@ -169,6 +213,10 @@ progress advance(native_task& task, bool closing, bool&) noexcept {
     return {{}, {}, request_stage::device, task.limits};
   auto limits = WGPU_LIMITS_INIT;
   if (!task.device) {
+    for (const auto& t : task.requested.targets)
+      if (inspect_target(task, t).failed())
+        return {{}, caors::errc::unsupported, task.stage};
+    task.requested = {};
     if (wgpuAdapterGetLimits(task.adapter, &limits) != WGPUStatus_Success)
       return {{}, caors::errc::backend_failure, task.stage};
     task.limits = {limits.maxBufferSize};
