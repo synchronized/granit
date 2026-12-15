@@ -5,6 +5,8 @@
 
 [目标设计](../README.md) · GMT。以下为重建契约，具体签名和实现以各任务验收为准。
 
+070–075 的调用示例、候选签名和失败处理见[传输公共 API 草案](transfer-api.md)。
+
 ## 分配与资源
 
 - GMT01：GPU Resource 与内部 Allocation 职责分离
