@@ -44,11 +44,28 @@ struct buffer_desc {
 };
 
 enum class texture_format : std::uint8_t { rgba8_unorm, bgra8_unorm };
+struct pixel_extent {
+  std::uint32_t width{}, height{};
+};
 enum class present_mode : std::uint8_t { fifo, mailbox, immediate };
 enum class color_space : std::uint8_t { srgb_nonlinear };
 struct surface_format {
   texture_format format{};
   color_space space{};
+};
+struct swapchain_desc {
+  surface_format color{};
+  pixel_extent pixels{};
+  present_mode mode{};
+};
+enum class target_state : std::uint8_t {
+  ready,
+  paused,
+  reconfiguring,
+  outdated,
+  lost,
+  closing,
+  failed
 };
 namespace detail {
 struct caps_builder;
@@ -56,6 +73,12 @@ struct caps_builder;
 /** 可用格式和模式的值快照。视图借用至快照销毁或被覆盖。 */
 class surface_caps {
 public:
+  /** 按首选格式和 FIFO 推荐，零尺寸表示暂停。 */
+  [[nodiscard]] caors::result<swapchain_desc> recommend(pixel_extent pixels) const noexcept {
+    if (!nf_)
+      return caors::unexpected{caors::error{caors::errc::unsupported}};
+    return swapchain_desc{formats_[0], pixels, present_mode::fifo};
+  }
   [[nodiscard]] std::span<const surface_format> formats() const noexcept { return {formats_, nf_}; }
   [[nodiscard]] std::span<const present_mode> modes() const noexcept { return {modes_, nm_}; }
 
@@ -155,7 +178,8 @@ enum class request_stage : std::uint8_t {
   bind_group,
   pipeline_layout,
   compute_pipeline,
-  graphics_pipeline
+  graphics_pipeline,
+  swapchain
 };
 namespace detail {
 struct binding_access;
@@ -375,6 +399,10 @@ public:
   static link create(instance_desc) noexcept;
   link attach(const surface_source&) const noexcept;
   void mark_lost() noexcept;
+  link configure(const link&, swapchain_desc) const noexcept;
+  target_state phase() const noexcept;
+  caors::result<swapchain_desc> configuration() const noexcept;
+  caors::errc reconfigure(swapchain_desc) noexcept;
   caors::result<surface_caps> query(const link&) const noexcept;
   [[nodiscard]] bool valid() const noexcept { return ptr_ != nullptr; }
   caors::errc begin_recording(recording*&) const noexcept;
@@ -442,6 +470,40 @@ private:
   explicit surface(detail::link value) noexcept : link_(std::move(value)) {}
   detail::link link_;
 };
+
+/** 只移动的窗口配置。宿主线程串行操作，设备或目标关闭时停止接纳。 */
+class swapchain {
+public:
+  swapchain(swapchain&&) noexcept = default;
+  swapchain& operator=(swapchain&& other) noexcept {
+    if (this != &other) {
+      request_close();
+      link_ = std::move(other.link_);
+    }
+    return *this;
+  }
+  ~swapchain() { request_close(); }
+  [[nodiscard]] target_state state() const noexcept { return link_.phase(); }
+  /** 仅就绪时返回实际配置。暂停或等待时返回 pending。 */
+  [[nodiscard]] caors::result<swapchain_desc> configuration() const noexcept {
+    return link_.configuration();
+  }
+  /** 接纳后旧配置立即不可用。后续由所属实例推进，失败后可重试。 */
+  [[nodiscard]] caors::result<void> request_reconfigure(swapchain_desc desc) noexcept {
+    auto code = link_.reconfigure(desc);
+    if (code != caors::errc::success)
+      return caors::unexpected{caors::error{code}};
+    return {};
+  }
+  void request_close() noexcept { link_.stop(); }
+  [[nodiscard]] close_progress close_status() const noexcept { return link_.status(); }
+
+private:
+  friend class request<swapchain>;
+  explicit swapchain(detail::link value) noexcept : link_(std::move(value)) {}
+  detail::link link_;
+};
+using swapchain_request = request<swapchain>;
 
 /** 单次结果。宿主线程串行使用。销毁请求仅放弃未交付结果，实例仍需推进。 */
 template <class T> class request {
@@ -556,7 +618,7 @@ public:
                                                 std::uint64_t size) noexcept {
     return checked(detail::stage_bytes(work_.ptr_, src.id_, offset, size, nullptr, false));
   }
-  /** 读取单层、单 mip 的 RGBA8 颜色附件，返回连续行。 */
+  /** 读取单层、单 mip 的 RGBA8 或 BGRA8 颜色附件，返回连续行。 */
   [[nodiscard]] caors::result<void> read_texture(texture_view_ref view) noexcept {
     return checked(detail::stage_bytes(work_.ptr_, view.id_, 0, 0, nullptr, true));
   }
@@ -629,7 +691,7 @@ private:
     return {};
   }
 };
-/** 拥有型 CPU 数据。纹理按 RGBA8 紧密排列，缓冲区的宽高为零。 */
+/** 拥有型 CPU 数据。纹理按源格式紧密排列，缓冲区的宽高为零。 */
 struct readback_data {
   caors::shared_byte_buffer bytes;
   std::uint32_t width{}, height{};
@@ -745,6 +807,12 @@ using buffer_request = request<buffer>;
 /** 唯一设备所有者。由创建实例的宿主线程使用。销毁请求局部关闭，不等待。 */
 class device {
 public:
+  /** 请求同实例目标的独占配置。目标关闭或请求取消后仍须推进实例。 */
+  [[nodiscard]] swapchain_request request_swapchain(const surface_ref& target,
+                                                    swapchain_desc desc) const noexcept {
+    return swapchain_request(link_.configure(target.link_, desc));
+  }
+
   device(device&&) noexcept = default;
   device& operator=(device&& other) noexcept {
     if (this != &other) {

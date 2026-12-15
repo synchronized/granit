@@ -102,7 +102,7 @@ caors::errc prepare_bindings(native_task& task, resources& table, layout_cache& 
   auto& data = *record->bindings;
   if (kind == request_stage::graphics_pipeline || kind == request_stage::compute_pipeline) {
     const bool graphics = kind == request_stage::graphics_pipeline;
-    if (graphics && (params.samples != 1 || params.color != texture_format::rgba8_unorm))
+    if (graphics && (params.samples != 1 || params.color > texture_format::bgra8_unorm))
       return errc::unsupported;
     auto layout = binding_access::get(table, params.layout);
     if (!layout)

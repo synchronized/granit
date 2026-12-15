@@ -187,7 +187,8 @@ bool capture(recording& op, command_use& use, pass_action action, resource_id fi
     if (op.stopped.load())
       return false;
     if (action == draw) {
-      if (object->kind != request_stage::graphics_pipeline)
+      if (object->kind != request_stage::graphics_pipeline ||
+          object->image.format != op.commands().attachment_format)
         return false;
       auto* declared = op.commands().render_inputs;
       auto& layouts = object->bindings->dependencies.front()->bindings->dependencies;
@@ -281,8 +282,10 @@ caors::errc record_pass(recording* op, pass_action action, resource_id first, re
       return errc::invalid_argument;
     }
   }
-  if (action == clear || action == load)
+  if (action == clear || action == load) {
+    work.attachment_format = use->target->image.format;
     work.render_inputs = use->source.get();
+  }
   if (!work.pass(action, use, x, y, z)) {
     work.active = pass_kind::failed;
     return errc::backend_failure;

@@ -30,6 +30,7 @@ struct recorded_work : execution {
   pass_kind active{};
   // 由开始通道时的访问记录保活，后续绘制不得重新从公开身份查找。
   const resource_record* render_inputs{};
+  texture_format attachment_format{};
   std::uint32_t max_groups[3]{};
   bool rendering{};
   virtual bool stage(command_use&, const std::byte*) noexcept = 0;

@@ -187,6 +187,8 @@ struct pipeline_case {
       return color;
     };
     std::array<std::byte, 4> red{std::byte{255}, {}, {}, std::byte{255}}, black{};
+    if (format == gpu::texture_format::bgra8_unorm)
+      std::swap(red[0], red[2]);
     CHECK_STEP(pixel(8, 12) == red && pixel(8, 3) == black && pixel(31, 15) == black);
     CHECK_STEP(second->ok() && second->value().bytes.view().size() == 32 * 16 * 4);
     auto green = second->value().bytes.view().subspan(4 * (12 * 32 + 8), 4);
@@ -216,7 +218,9 @@ struct pipeline_case {
   gpu::pipeline_layout_request layouts[3];
   gpu::pipeline_layout owners[3];
   gpu::compute_pipeline_request valid, rejected[4];
-  gpu::graphics_pipeline_request draw;
+  gpu::texture_format format{};
+  gpu::graphics_pipeline_request draw, wrong_draw;
+  gpu::graphics_pipeline mismatch;
   gpu::graphics_pipeline graphics;
   gpu::compute_pipeline kernel, empty_kernel;
   gpu::shader_module_request simple;
@@ -349,6 +353,10 @@ struct pipeline_case {
     CHECK_STEP(bad_graphics && bad_graphics->failed() &&
                bad_graphics->error().reason.code() ==
                    caors::make_error_code(caors::errc::unsupported));
+    desc.color = format == gpu::texture_format::rgba8_unorm ? gpu::texture_format::bgra8_unorm
+                                                            : gpu::texture_format::rgba8_unorm;
+    wrong_draw = d.request_graphics_pipeline(desc);
+    desc.color = format;
     draw = d.request_graphics_pipeline(desc);
     desc.samples = 4;
     CHECK_STEP(d.request_graphics_pipeline(desc).try_take()->failed());
@@ -371,7 +379,8 @@ struct pipeline_case {
     if (!collect(sampling_requests[0], sampling[0]) ||
         !collect(sampling_requests[1], sampling[1]) || !collect(binding_request, binding))
       return false;
-    if (!collect(unbound, empty_kernel) || !collect(valid, kernel) || !collect(draw, graphics))
+    if (!collect(unbound, empty_kernel) || !collect(valid, kernel) || !collect(draw, graphics) ||
+        !collect(wrong_draw, mismatch))
       return false;
     CHECK_STEP(d.contains(kernel.ref()) && !peer.contains(kernel.ref()));
     CHECK_STEP(d.contains(graphics.ref()) && !peer.contains(graphics.ref()));
@@ -391,6 +400,7 @@ struct pipeline_case {
       CHECK_STEP(encoder.begin_compute_pass().failed());
       CHECK_STEP(encoder.clear_buffer(storage.ref(), 0, 16).failed());
       CHECK_STEP(encoder.dispatch(kernel.ref(), binding.ref(), 1).failed());
+      CHECK_STEP(encoder.draw(mismatch.ref(), 3).failed());
       CHECK_STEP(encoder.draw(graphics.ref(), 3).ok());
       CHECK_STEP(encoder.end_pass().ok());
       CHECK_STEP(encoder.end_pass().failed());
@@ -576,9 +586,68 @@ struct window_pair {
       CHECK_STEP(caps.value().modes().front() == gpu::present_mode::fifo);
     }
   }
+  gpu::swapchain_request opening;
+  std::optional<gpu::swapchain> chain;
+  gpu::swapchain_desc config{};
+  unsigned pass{};
+  bool configure(gpu::device& owner, gpu::device& peer) {
+    if (!right || pass == 4)
+      return true;
+    if (pass == 0) {
+      auto caps = owner.query_surface(right->ref());
+      CHECK_STEP(caps.ok());
+      config = caps.value().recommend({160, 120}).value();
+      opening = owner.request_swapchain(right->ref(), config);
+      auto rejected = peer.request_swapchain(right->ref(), config).try_take();
+      CHECK_STEP(rejected && rejected->failed());
+      ++pass;
+      return false;
+    }
+    if (!chain) {
+      auto value = opening.try_take();
+      if (!value)
+        return false;
+      CHECK_STEP(value->ok());
+      chain.emplace(std::move(*value).value());
+    }
+    if (chain->state() == gpu::target_state::reconfiguring) {
+      CHECK_STEP(chain->configuration().failed());
+      return false;
+    }
+    if (pass == 2) {
+      CHECK_STEP(chain->state() == gpu::target_state::paused && chain->configuration().failed());
+      config.pixels = {120, 90};
+      CHECK_STEP(chain->request_reconfigure(config).ok());
+    } else {
+      CHECK_STEP(chain->state() == gpu::target_state::ready);
+      auto actual = chain->configuration().value();
+      CHECK_STEP(actual.color.format == config.color.format && actual.mode == config.mode);
+      CHECK_STEP(actual.pixels.width && actual.pixels.height);
+#ifdef __EMSCRIPTEN__
+      CHECK_STEP(actual.pixels.width == config.pixels.width &&
+                 EM_ASM_INT({ return document.querySelector('#right').width; }) ==
+                     static_cast<int>(actual.pixels.width));
+#endif
+      if (pass == 1) {
+        auto bad = config;
+        bad.mode = static_cast<gpu::present_mode>(255);
+        CHECK_STEP(chain->request_reconfigure(bad).failed() && chain->configuration().ok());
+        auto paused = config;
+        paused.pixels.width = 0;
+        CHECK_STEP(chain->request_reconfigure(paused).ok());
+        CHECK_STEP(chain->configuration().failed() && chain->request_reconfigure(config).failed());
+      } else {
+        std::puts("swapchain-ok");
+        chain->request_close();
+        CHECK_STEP(chain->configuration().failed());
+      }
+    }
+    return ++pass == 4;
+  }
   void release() {
     if (!left)
       return;
+    CHECK_STEP(chain && chain->close_status().drained());
     CHECK_STEP(left->close_status().drained() && right->close_status().drained());
 #ifdef _WIN32
     for (auto handle : windows)
@@ -838,6 +907,8 @@ struct session {
       break;
     }
     case phase::buffers: {
+      if (!windows.configure(*first, *second))
+        return false;
       if (inject_buffer) {
         auto rejected_buffer = invalid_native.try_take();
         if (!rejected_buffer)
@@ -863,6 +934,8 @@ struct session {
       td.usage = gpu::texture_usage::render_attachment | gpu::texture_usage::copy_src |
                  gpu::texture_usage::sampled;
       CHECK_STEP(first->request_texture(td).try_take()->failed());
+      if (windows.right)
+        pipelines.format = td.format = gpu::texture_format::bgra8_unorm;
       td.width = 64;
       td.height = 32;
       td.layers = 3;

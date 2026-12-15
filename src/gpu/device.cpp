@@ -30,6 +30,13 @@ struct state {
   std::size_t references{1};
   unsigned kinds{};
   bool is_surface{};
+  bool replace_generation{};
+  state* chain{};
+  state* window{};
+  std::unique_ptr<native_chain> generation;
+  swapchain_desc desired{};
+  target_state phase{target_state::reconfiguring};
+  caors::errc config_error{};
   surface_target source{};
   unsigned probes{};
   std::vector<state*> dependencies;
@@ -82,6 +89,8 @@ struct state {
     if (closing)
       return;
     closing = true;
+    if (chain)
+      chain->stop();
     for (auto& op : recordings)
       op->stopped.store(true);
     for (auto* child = head; child; child = child->next)
@@ -118,6 +127,60 @@ void drop(state* value) noexcept {
   delete value;
 }
 
+bool valid_config(swapchain_desc desc) noexcept {
+  return desc.color.format <= texture_format::bgra8_unorm &&
+         desc.color.space == color_space::srgb_nonlinear && desc.mode <= present_mode::immediate;
+}
+
+// 交换链由设备子队列推进，同时占用 Surface 到最后一个原生操作退出。
+bool pump_chain(state& device, state& item) noexcept {
+  if (device.closing)
+    item.stop();
+  if (item.generation && !item.generation->complete())
+    return false;
+  if (item.generation && item.generation->lost) {
+    device.report(close_fault::device_lost);
+    device.stop();
+    item.stop();
+  }
+  if (!item.closing && item.phase == target_state::reconfiguring) {
+    if (item.replace_generation) {
+      item.generation.reset();
+      item.replace_generation = false;
+    }
+    if (!item.generation) {
+      item.generation.reset(configure_target(*device.task, item.window->source, item.desired));
+      if (item.generation && !item.generation->complete())
+        return false;
+    }
+    auto* gen = item.generation.get();
+    item.config_error = gen ? gen->code : caors::errc::out_of_memory;
+    if (gen && gen->lost) {
+      device.report(close_fault::device_lost);
+      device.stop();
+      item.stop();
+    } else if (item.config_error != caors::errc::success) {
+      item.phase = target_state::failed;
+      item.generation.reset();
+      if (!item.taken) {
+        item.failure = {item.config_error, request_stage::swapchain};
+        item.stop();
+      }
+    } else {
+      item.phase = gen->actual.pixels.width && gen->actual.pixels.height ? target_state::ready
+                                                                         : target_state::paused;
+      item.ready = true;
+    }
+  }
+  if (!item.closing)
+    return false;
+  item.generation.reset();
+  item.window->chain = nullptr;
+  item.window = nullptr;
+  item.drained = true;
+  return true;
+}
+
 // 设备保留未交付请求，已交付的 Owner 只弱引用设备资源表。
 void pump_resources(state& device) noexcept {
   auto* last = device.tail;
@@ -128,6 +191,15 @@ void pump_resources(state& device) noexcept {
     if (!device.head)
       device.tail = nullptr;
     op->next = nullptr;
+    if (op->window) {
+      if (pump_chain(device, *op))
+        drop(op);
+      else
+        device.append(op);
+      if (end)
+        break;
+      continue;
+    }
     if (op->creating && !op->creating->native->pending) {
       auto& native = *op->creating->native;
       if (native.lost) {
@@ -173,7 +245,7 @@ void pump_resources(state& device) noexcept {
 
 bool step(state& item) noexcept {
   if (item.is_surface) {
-    if (!item.closing || item.probes)
+    if (!item.closing || item.probes || item.chain)
       return false;
     unbind_target(item.source);
     item.drained = true;
@@ -320,6 +392,45 @@ link link::attach(const surface_source& input) const noexcept {
   return link(item);
 }
 
+link link::configure(const link& source, swapchain_desc desc) const noexcept {
+  link out;
+  auto* window = source.ptr_;
+  if (!ptr_ || ptr_->closing || !ptr_->ready || !window || !window->is_surface || window->closing ||
+      window->root != ptr_->root || window->chain || !valid_config(desc))
+    return out;
+  auto* op = new (std::nothrow) state;
+  if (!op) {
+    out.immediate_ = caors::errc::out_of_memory;
+    return out;
+  }
+  op->desired = desc;
+  op->window = window;
+  window->chain = op;
+  ptr_->append(op);
+  ++op->references;
+  return link(op);
+}
+target_state link::phase() const noexcept {
+  return !ptr_ || ptr_->closing ? target_state::closing : ptr_->phase;
+}
+caors::result<swapchain_desc> link::configuration() const noexcept {
+  if (phase() == target_state::ready)
+    return ptr_->generation->actual;
+  auto code = phase() == target_state::closing  ? caors::errc::cancelled
+              : phase() == target_state::failed ? ptr_->config_error
+                                                : caors::errc::pending;
+  return caors::unexpected{caors::error{code}};
+}
+caors::errc link::reconfigure(swapchain_desc desc) noexcept {
+  if (phase() == target_state::closing || !valid_config(desc))
+    return caors::errc::invalid_argument;
+  if (phase() == target_state::reconfiguring)
+    return caors::errc::pending;
+  ptr_->desired = desc;
+  ptr_->phase = target_state::reconfiguring;
+  ptr_->replace_generation = true;
+  return caors::errc::success;
+}
 void link::mark_lost() noexcept {
   if (ptr_ && ptr_->is_surface && !ptr_->closing) {
     ptr_->fault = caors::errc::backend_failure;
@@ -483,7 +594,7 @@ link link::allocate(request_stage kind, const resource_params& params) const noe
     const auto bits = static_cast<std::uint32_t>(image.usage);
     if (!image.width || !image.height || !image.layers || !image.mip_levels ||
         image.mip_levels > static_cast<unsigned>(std::bit_width(image.width | image.height)) ||
-        image.format != texture_format::rgba8_unorm || !bits || (bits & ~15u))
+        image.format > texture_format::bgra8_unorm || !bits || (bits & ~15u))
       code = caors::errc::invalid_argument;
   } else if (kind == request_stage::texture_view) {
     if (ptr_->table)
@@ -531,6 +642,8 @@ link link::allocate(request_stage kind, const resource_params& params) const noe
   auto& record = *op->creating;
   record.kind = kind;
   record.image = image;
+  if (kind == request_stage::graphics_pipeline)
+    record.image.format = params.color;
   record.view = view;
   record.sampling = sampling;
   record.parent = std::move(parent);

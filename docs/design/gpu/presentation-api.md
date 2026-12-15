@@ -6,8 +6,8 @@
 [设计索引](../README.md) · [窗口归属](../integration/window-platform.md) ·
 [帧与呈现](frame-presentation.md) · [使用侧复审](../public-api.md#m2-使用侧复审)
 
-**050–052 已有实现，053–063 为候选。** 已可声明窗口来源、绑定宿主对象、
-按目标选择设备和查询能力。成功查询不代表已经创建交换链或呈现过图像。
+**050–053 已有实现，054–063 为候选。** 可按具体宿主目标选择设备，创建、暂停、
+重配和关闭交换链。配置就绪尚未取得图像或呈现画面。
 现有离屏应用不提供窗口来源，不创建交换链，也不需要帧槽。
 
 ## 调用方先做什么
@@ -84,12 +84,35 @@ keep_starting(std::move(instance), std::move(left).value(), std::move(right).val
 | 带必需目标请求设备 | 排除不支持全部目标的候选，无匹配时返回不支持 |
 | 已建 Device 查询 | 按实际启用的能力判断，不支持时保留离屏设备和已有工作 |
 
-### 053–057 目标与取得资格（候选）
+### 053 交换链配置
+
+同一 Surface 只接纳一个活动交换链或创建请求。宿主在窗口线程查询并提交配置，
+把请求保存到下一次事件。以下 `keep_request` 和 `report` 由宿主提供。
 
 ```cpp
-struct pixel_extent { std::uint32_t width, height; };
-struct swapchain_desc { surface_format color; pixel_extent pixels; present_mode mode; };
-enum class target_state { ready, paused, reconfiguring, outdated, lost, closing, failed };
+auto caps = device.query_surface(window.ref());
+if (caps.failed()) return report(caps.error());
+auto choice = caps.value().recommend({width, height});
+if (choice.failed()) return report(choice.error());
+keep_request(device.request_swapchain(window.ref(), choice.value()));
+```
+
+`instance.poll()` 推进后调用请求的 `try_take()`。未完成继续保留，失败检查 Caors
+错误，成功取走只移动的 `swapchain`。任一尺寸为零时为 `paused`，不创建原生交换链。
+重配调用 `request_reconfigure(desc)`。非法枚举、关闭或重配中拒绝接纳。
+接纳后状态为 `reconfiguring`，不再暴露旧配置。只有 `ready` 时 `configuration()`
+返回实际像素尺寸、格式和模式。等待或暂停返回 `pending`，失败返回错误并允许修正后再请求。
+关闭或析构移交清理，宿主继续推进直到 `close_status().drained()`。
+
+`recommend` 取首个可用格式和 FIFO。重配时复核支持情况。Vulkan 按实际窗口尺寸或
+允许范围配置。浏览器配置将写入 Canvas 像素宽高，要求原选择器仍指向同一 Canvas。
+同一个 Canvas 只能绑定一次。宿主须保持窗口有效，并在原生创建期间继续处理消息。
+颜色空间 `srgb_nonlinear` 与像素格式分开，不能据此推断附件进行了 sRGB 编码。
+绘制管线的 `color` 要匹配实际配置。当前重配会释放旧配置再尝试创建，失败不回退。
+
+### 054–057 取得与呈现（候选）
+
+```cpp
 enum class acquire_issue { not_ready, paused, outdated, surface_lost, device_lost, closed, failed };
 struct acquire_error { acquire_issue issue; caors::error reason; };
 enum class present_disposition { retained, queued, consumed, indeterminate };
@@ -98,30 +121,16 @@ struct present_receipt {
   target_state state;
   caors::error error;
 };
-// surface_caps 新增成员
-caors::result<swapchain_desc> recommend(pixel_extent pixels) const;
-// device
-request<swapchain> request_swapchain(surface_ref target, swapchain_desc desc) const;
-// swapchain
-target_state state() const noexcept;
-caors::result<swapchain_desc> configuration() const;
+// swapchain 拟新增成员
 caors::result<acquired_image, acquire_error> try_acquire();
-caors::result<void> request_reconfigure(swapchain_desc desc);
 present_receipt present(acquired_image& image, completion_point rendered);
-void request_close() noexcept;
-close_progress close_status() const noexcept;
 // acquired_image
 texture_view_ref view() const noexcept;
 bool empty() const noexcept;
 void cancel() noexcept;
 ```
 
-`recommend` 使用像素尺寸，优先可用的常规颜色格式和 FIFO。明确请求的组合不支持时
-返回错误。零尺寸暂停，恢复时重新查询。能力快照不保证后续仍可用。
-能力查询可返回 `bgra8_unorm`，当前离屏纹理和管线仍只支持 `rgba8_unorm`。053 须验证 BGRA 和 sRGB
-组合，保证描述、管线与实际附件一致。重配接纳后不再取得旧代图像，已有未提交命令
-不能跨代重用。用 `state()` 看进度，`configuration()` 只在就绪时返回实际配置。
-失败通过该结果获取原因。关闭和再次重配须能处理没有可用旧代的情况。
+取得和提交需要重新核对代次。旧命令不能跨代重用，已接纳的工作仍须完成清理。
 
 ### 共享队列暂忙
 

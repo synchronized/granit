@@ -85,6 +85,13 @@ native_resource* create_bindings(native_task&, const resource_record&) {
   ++binding_creations;
   return new native_resource;
 }
+native_chain* configure_target(native_task&, const surface_target&, swapchain_desc desc) noexcept {
+  auto* gen = new native_chain;
+  gen->actual = desc;
+  if (desc.mode != present_mode::fifo)
+    gen->code = caors::errc::unsupported;
+  return gen;
+}
 unsigned supported_sources() noexcept { return bit(surface_kind::canvas); }
 caors::errc bind_target(surface_target&, std::string_view name) noexcept {
   return name.empty() ? caors::errc::invalid_argument : caors::errc::success;
@@ -303,6 +310,41 @@ device open_ready(instance& root) {
   latest->ready = latest->quiet = true;
   root.poll();
   return std::move(*opening.try_take()).value();
+}
+TEST_CASE("交换链重配失败不恢复旧配置，取消和关闭解除窗口占用", "[lifecycle]") {
+  surface_kind kinds[] = {surface_kind::canvas};
+  auto root = create_instance({kinds}).value();
+  auto d = open_ready(root);
+  auto window = root.create_surface(from_canvas("#stage")).value();
+  auto desc = d.query_surface(window.ref()).value().recommend({64, 32}).value();
+  auto cancelled = d.request_swapchain(window.ref(), desc);
+  root.poll();
+  cancelled.cancel();
+  CHECK(cancelled.try_take()->failed());
+  root.poll();
+  auto request = d.request_swapchain(window.ref(), desc);
+  root.poll();
+  auto owner = std::move(*request.try_take()).value();
+  CHECK(owner.configuration().value().pixels.width == 64);
+  auto bad = desc;
+  bad.mode = present_mode::mailbox;
+  REQUIRE(owner.request_reconfigure(bad).ok());
+  CHECK(owner.configuration().failed());
+  root.poll();
+  CHECK(owner.state() == target_state::failed);
+  CHECK(owner.configuration().error().code() == caors::make_error_code(caors::errc::unsupported));
+  REQUIRE(owner.request_reconfigure(desc).ok());
+  root.poll();
+  CHECK(owner.configuration().ok());
+  d.request_close();
+  CHECK(owner.configuration().failed());
+  root.poll();
+  CHECK(owner.close_status().drained());
+  CHECK_FALSE(window.close_status().drained());
+  root.request_close();
+  for (unsigned i = 0; i < 5; ++i)
+    root.poll();
+  CHECK(root.close_status().drained());
 }
 TEST_CASE("乱序单项完成、前缀缺口和共享保活独立", "[lifecycle]") {
   for (bool fail : {true, false}) {

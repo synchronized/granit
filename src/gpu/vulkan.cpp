@@ -150,11 +150,14 @@ bool can_swap(selection& gpu) {
   return false;
 }
 
-caors::result<surface_caps> probe(selection& gpu, const surface_target& t) {
+caors::result<surface_caps> probe(selection& gpu, const surface_target& t,
+                                  probe_surface* keep = nullptr,
+                                  VkSurfaceCapabilitiesKHR* result = nullptr) {
   auto unsupported = caors::unexpected{caors::error{caors::errc::unsupported}};
   if (!gpu.swapchain)
     return unsupported;
-  probe_surface surface{gpu};
+  probe_surface temporary{gpu};
+  auto& surface = keep ? *keep : temporary;
   if (!surface.open(t))
     return unsupported;
   auto& api = gpu.functions;
@@ -167,6 +170,8 @@ caors::result<surface_caps> probe(selection& gpu, const surface_target& t) {
           VK_SUCCESS ||
       !(caps.supportedUsageFlags & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT))
     return unsupported;
+  if (result)
+    *result = caps;
   auto list = [&]<class T>(auto query, std::vector<T>& values) {
     std::uint32_t count{};
     if (query(gpu.physical, surface.handle, &count, nullptr) != VK_SUCCESS || !count)
@@ -353,6 +358,111 @@ struct native_task {
     return {{}, {}, request_stage::device, gpu.limits};
   }
 };
+
+namespace {
+VkFormat color_format(texture_format format) noexcept {
+  return format == texture_format::bgra8_unorm ? VK_FORMAT_B8G8R8A8_UNORM
+                                               : VK_FORMAT_R8G8B8A8_UNORM;
+}
+struct window_chain final : native_chain {
+  native_task& task;
+  probe_surface surface;
+  VkSwapchainKHR handle{};
+  std::thread worker;
+  std::atomic<bool> done{};
+  explicit window_chain(native_task& owner) : task(owner), surface{*owner.selected} {}
+  ~window_chain() override {
+    if (handle)
+      task.functions.vkDestroySwapchainKHR(task.device, handle, nullptr);
+  }
+  bool complete() noexcept override {
+    if (!done.load(std::memory_order_acquire))
+      return false;
+    if (worker.joinable())
+      worker.join();
+    return true;
+  }
+  caors::errc open(const surface_target& t) {
+    using caors::errc;
+    VkSurfaceCapabilitiesKHR limits{};
+    auto caps = probe(*task.selected, t, &surface, &limits);
+    if (!caps.ok() || !supports(caps.value(), actual))
+      return errc::unsupported;
+    auto& pixels = actual.pixels;
+    if (!pixels.width || !pixels.height)
+      return errc::success;
+    if (limits.currentExtent.width != UINT32_MAX) {
+      pixels = {limits.currentExtent.width, limits.currentExtent.height};
+    } else {
+      pixels.width =
+          std::clamp(pixels.width, limits.minImageExtent.width, limits.maxImageExtent.width);
+      pixels.height =
+          std::clamp(pixels.height, limits.minImageExtent.height, limits.maxImageExtent.height);
+    }
+    if (!pixels.width || !pixels.height)
+      return errc::success;
+    VkSwapchainCreateInfoKHR info{};
+    info.sType = VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR;
+    info.surface = surface.handle;
+    info.minImageCount = limits.minImageCount;
+    if (!limits.maxImageCount || limits.maxImageCount > info.minImageCount)
+      ++info.minImageCount;
+    info.imageFormat = color_format(actual.color.format);
+    info.imageColorSpace = VK_COLOR_SPACE_SRGB_NONLINEAR_KHR;
+    info.imageExtent = {pixels.width, pixels.height};
+    info.imageArrayLayers = 1;
+    info.imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+    info.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
+    info.preTransform = limits.currentTransform;
+    info.compositeAlpha = static_cast<VkCompositeAlphaFlagBitsKHR>(
+        limits.supportedCompositeAlpha & (0u - limits.supportedCompositeAlpha));
+    info.presentMode = actual.mode == present_mode::mailbox     ? VK_PRESENT_MODE_MAILBOX_KHR
+                       : actual.mode == present_mode::immediate ? VK_PRESENT_MODE_IMMEDIATE_KHR
+                                                                : VK_PRESENT_MODE_FIFO_KHR;
+    info.clipped = VK_TRUE;
+    VkSwapchainKHR created{};
+    auto status = task.functions.vkCreateSwapchainKHR(task.device, &info, nullptr, &created);
+    if (status == VK_SUCCESS) {
+      handle = created;
+      return errc::success;
+    }
+    lost = status == VK_ERROR_DEVICE_LOST;
+    if (status == VK_ERROR_OUT_OF_HOST_MEMORY || status == VK_ERROR_OUT_OF_DEVICE_MEMORY)
+      return errc::out_of_memory;
+    return errc::backend_failure;
+  }
+};
+}
+native_chain* configure_target(native_task& task, const surface_target& t,
+                               swapchain_desc desc) noexcept {
+  auto* out = new (std::nothrow) window_chain(task);
+  if (!out)
+    return nullptr;
+  out->actual = desc;
+  // Win32 驱动可能向窗口线程发送消息，宿主必须能继续泵送事件。
+#if defined(__cpp_exceptions)
+  try {
+#endif
+    out->worker = std::thread([out, t] {
+#if defined(__cpp_exceptions)
+      try {
+#endif
+        out->code = out->open(t);
+#if defined(__cpp_exceptions)
+      } catch (...) {
+        out->code = caors::errc::out_of_memory;
+      }
+#endif
+      out->done.store(true, std::memory_order_release);
+    });
+#if defined(__cpp_exceptions)
+  } catch (...) {
+    delete out;
+    return nullptr;
+  }
+#endif
+  return out;
+}
 
 caors::result<surface_caps> inspect_target(native_task& task, const surface_target& t) noexcept {
 #if defined(__cpp_exceptions)
@@ -559,6 +669,7 @@ VkResult allocate_memory(native_task& task, VkMemoryRequirements req, VkDeviceMe
 }
 
 struct image_allocation final : native_resource {
+  VkFormat format{};
   native_task& task;
   VkImage handle{};
   VkDeviceMemory memory{};
@@ -575,7 +686,8 @@ struct image_allocation final : native_resource {
     VkImageCreateInfo info{};
     info.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
     info.imageType = VK_IMAGE_TYPE_2D;
-    info.format = VK_FORMAT_R8G8B8A8_UNORM;
+    format = color_format(d.format);
+    info.format = format;
     info.extent = {d.width, d.height, 1};
     info.mipLevels = d.mip_levels;
     info.arrayLayers = d.layers;
@@ -693,7 +805,7 @@ native_resource* create_view(native_task& task, native_resource& image,
   info.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
   info.image = static_cast<image_allocation&>(image).handle;
   info.viewType = d.layer_count == 1 ? VK_IMAGE_VIEW_TYPE_2D : VK_IMAGE_VIEW_TYPE_2D_ARRAY;
-  info.format = VK_FORMAT_R8G8B8A8_UNORM;
+  info.format = static_cast<image_allocation&>(image).format;
   info.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, d.base_mip, d.mip_count, d.base_layer,
                            d.layer_count};
   VkImageView tmp{};
@@ -1049,7 +1161,7 @@ bool check_entry(const SpvReflectEntryPoint& entry, const binding_data& layout, 
   }
   return false;
 }
-VkResult graphics(native_task& task, VkPipelineLayout layout,
+VkResult graphics(native_task& task, VkFormat format, VkPipelineLayout layout,
                   const VkPipelineShaderStageCreateInfo* stages, VkPipeline& result) {
   VkPipelineVertexInputStateCreateInfo vertex{};
   vertex.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
@@ -1077,7 +1189,6 @@ VkResult graphics(native_task& task, VkPipelineLayout layout,
   dynamic.sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO;
   dynamic.dynamicStateCount = 2;
   dynamic.pDynamicStates = states;
-  VkFormat format = VK_FORMAT_R8G8B8A8_UNORM;
   VkPipelineRenderingCreateInfo rendering{};
   rendering.sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO;
   rendering.colorAttachmentCount = 1;
@@ -1148,7 +1259,7 @@ native_resource* create_pipeline(native_task& task, const resource_record& recor
     result = task.functions.vkCreateComputePipelines(task.device, VK_NULL_HANDLE, 1, &info, nullptr,
                                                      &out->handle);
   } else
-    result = graphics(task, layout, stages, out->handle);
+    result = graphics(task, color_format(params.color), layout, stages, out->handle);
   return finish(out.release(), result);
 }
 

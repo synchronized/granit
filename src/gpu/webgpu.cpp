@@ -22,6 +22,7 @@ EM_JS(int, hold_canvas, (unsigned key, const char* text, unsigned length), {
     const canvas = document.querySelector(UTF8ToString(text, length));
     if (!(canvas instanceof HTMLCanvasElement) || !canvas.isConnected) return 0;
     const records = Module['granitCanvas'] || (Module['granitCanvas'] = new Map());
+    if (Array.from(records.values()).includes(canvas)) return 0;
     records.set(key, canvas);
     return 1;
   } catch (_) { return 0; }
@@ -34,6 +35,10 @@ EM_JS(int, inspect_canvas, (unsigned key), {
     return navigator.gpu.getPreferredCanvasFormat() === 'bgra8unorm' ? 2 : 1;
   } catch (_) { return -1; }
 });
+EM_JS(int, same_canvas, (unsigned key, const char* text), {
+  try { return document.querySelector(UTF8ToString(text)) === Module['granitCanvas'].get(key); }
+  catch (_) { return 0; }
+});
 EM_JS(void, drop_canvas, (unsigned key), {
   Module['granitCanvas'].delete(key);
 });
@@ -44,9 +49,20 @@ caors::errc bind_target(surface_target& t, std::string_view text) noexcept {
   if (text.empty() || text.find(char{}) != text.npos ||
       !hold_canvas(t.id, text.data(), text.size()))
     return caors::errc::invalid_argument;
+  auto* selector = new (std::nothrow) char[text.size() + 1];
+  if (!selector) {
+    drop_canvas(t.id);
+    return caors::errc::out_of_memory;
+  }
+  std::memcpy(selector, text.data(), text.size());
+  selector[text.size()] = 0;
+  t.host = selector;
   return caors::errc::success;
 }
-void unbind_target(surface_target& t) noexcept { drop_canvas(t.id); }
+void unbind_target(surface_target& t) noexcept {
+  delete[] static_cast<char*>(t.host);
+  drop_canvas(t.id);
+}
 caors::result<surface_caps> inspect_target(native_task&, const surface_target& t) noexcept {
   auto format = inspect_canvas(t.id);
   if (format <= 0)
@@ -427,6 +443,63 @@ native_resource* checked_create(native_task& task, T* out, Create create) noexce
 }
 
 }
+namespace {
+WGPUTextureFormat color_format(texture_format format) noexcept {
+  return format == texture_format::bgra8_unorm ? WGPUTextureFormat_BGRA8Unorm
+                                               : WGPUTextureFormat_RGBA8Unorm;
+}
+struct canvas_chain final : native_chain {
+  WGPUSurface handle{};
+  ~canvas_chain() override {
+    if (handle) {
+      wgpuSurfaceUnconfigure(handle);
+      wgpuSurfaceRelease(handle);
+    }
+  }
+};
+}
+native_chain* configure_target(native_task& task, const surface_target& t,
+                               swapchain_desc desc) noexcept {
+  auto* out = new (std::nothrow) canvas_chain;
+  if (!out)
+    return nullptr;
+  out->actual = desc;
+  auto caps = inspect_target(task, t);
+  auto* selector = static_cast<const char*>(t.host);
+  if (!caps.ok() || !same_canvas(t.id, selector) || !supports(caps.value(), desc)) {
+    out->code = caors::errc::unsupported;
+    return out;
+  }
+  if (!desc.pixels.width || !desc.pixels.height)
+    return out;
+  auto limits = WGPU_LIMITS_INIT;
+  if (wgpuDeviceGetLimits(task.device, &limits) != WGPUStatus_Success ||
+      desc.pixels.width > limits.maxTextureDimension2D ||
+      desc.pixels.height > limits.maxTextureDimension2D) {
+    out->code = caors::errc::unsupported;
+    return out;
+  }
+  WGPUEmscriptenSurfaceSourceCanvasHTMLSelector canvas{};
+  canvas.chain.sType = WGPUSType_EmscriptenSurfaceSourceCanvasHTMLSelector;
+  canvas.selector = {selector, std::strlen(selector)};
+  auto source = WGPU_SURFACE_DESCRIPTOR_INIT;
+  source.nextInChain = &canvas.chain;
+  auto config = WGPU_SURFACE_CONFIGURATION_INIT;
+  config.device = task.device;
+  config.format = color_format(desc.color.format);
+  config.usage = WGPUTextureUsage_RenderAttachment;
+  config.width = desc.pixels.width;
+  config.height = desc.pixels.height;
+  config.presentMode = WGPUPresentMode_Fifo;
+  config.alphaMode = WGPUCompositeAlphaMode_Auto;
+  checked_create(task, out, [&] {
+    auto handle = wgpuInstanceCreateSurface(task.instance, &source);
+    if (handle)
+      wgpuSurfaceConfigure(handle, &config);
+    return handle;
+  });
+  return out;
+}
 native_resource* create_buffer(native_task& task, buffer_desc desc) noexcept {
   auto* out = new (std::nothrow) allocation;
   if (!out)
@@ -449,7 +522,7 @@ native_resource* create_texture(native_task& task, texture_desc d) noexcept {
     return nullptr;
   auto info = WGPU_TEXTURE_DESCRIPTOR_INIT;
   info.size = {d.width, d.height, d.layers};
-  info.format = WGPUTextureFormat_RGBA8Unorm;
+  info.format = color_format(d.format);
   info.mipLevelCount = d.mip_levels;
   info.dimension = WGPUTextureDimension_2D;
   auto used = [&](texture_usage u) { return (d.usage | u) == d.usage; };
@@ -690,7 +763,7 @@ native_resource* create_pipeline(native_task& task, const resource_record& recor
     });
   }
   auto target = WGPU_COLOR_TARGET_STATE_INIT;
-  target.format = WGPUTextureFormat_RGBA8Unorm;
+  target.format = color_format(params.color);
   auto fragment = WGPU_FRAGMENT_STATE_INIT;
   fragment.module = module(2);
   fragment.entryPoint = {params.fragment.name.data(), params.fragment.name.size()};

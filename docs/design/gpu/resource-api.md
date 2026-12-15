@@ -139,7 +139,7 @@ auto pending_sampler = device.request_sampler(filtering);
 
 ## 从纹理创建视图
 
-首版为二维、单采样 `rgba8_unorm` 纹理，层数与 mip 级数默认均为 1。
+首版为二维、单采样 `rgba8_unorm` 或 `bgra8_unorm` 纹理，层数与 mip 级数默认均为 1。
 视图沿用原格式。用途至少包含 `sampled` 或 `render_attachment` 才能创建视图。
 `base_mip` 和 `base_layer` 从零开始，两项计数为零时分别选到末尾。
 一层对应二维视图，多层对应二维数组视图。跨设备、失效引用与越界范围都会被拒绝。

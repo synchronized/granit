@@ -264,7 +264,9 @@ Windows 用 `lifecycle --live surfaces` 运行双窗口探测，浏览器用
 [`lifecycle.html?surfaces`](../tests/packaging/gpu/lifecycle.html) 验证双 Canvas、
 不兼容的第二目标和同名替换。两端都要核对默认与显式选择、局部关闭后继续离屏工作、
 排空后宿主仍持有窗口。[可控后端](../tests/gpu/lifecycle_test.cpp)覆盖跨实例和
-选择过程中关闭。Linux XCB 与 Wayland 实机验收待补。上述探测不计入交换链呈现验收。
+选择过程中关闭。Linux XCB 与 Wayland 实机验收待补。053 复用双目标入口检查实际配置、零宽暂停、
+恢复与关闭。另以可控后端验证重配失败后不暴露旧配置。双目标用例还按 BGRA8 离屏绘制、
+采样并核对字节顺序。这些检查不计入取得和呈现验收。
 
 | 任务 | 范围 | 验收条件 | 技术输入 | 验收前置 |
 |---|---|---|---|---|

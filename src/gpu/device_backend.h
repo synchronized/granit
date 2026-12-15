@@ -9,6 +9,16 @@ namespace granit::gpu::detail {
 
 // 任务由实例持有至后端确认回调已结束。只有宿主线程访问这一层。
 struct native_task;
+inline bool supports(const surface_caps& caps, swapchain_desc desc) noexcept {
+  for (auto color : caps.formats()) {
+    if (color.format != desc.color.format || color.space != desc.color.space)
+      continue;
+    for (auto mode : caps.modes())
+      if (mode == desc.mode)
+        return true;
+  }
+  return false;
+}
 struct caps_builder {
   static surface_caps make(bool rgba, bool bgra, bool mailbox, bool immediate) noexcept {
     return surface_caps(rgba, bgra, mailbox, immediate);
@@ -37,6 +47,12 @@ struct native_resource {
   unsigned pending{};
   bool lost{};
 };
+// 一代配置的原生对象。回调或工作线程退出后才可销毁。
+struct native_chain : native_resource {
+  swapchain_desc actual{};
+  virtual bool complete() noexcept { return !pending; }
+};
+native_chain* configure_target(native_task&, const surface_target&, swapchain_desc) noexcept;
 native_resource* create_buffer(native_task&, buffer_desc) noexcept;
 native_resource* create_texture(native_task&, texture_desc) noexcept;
 native_resource* create_view(native_task&, native_resource&, texture_view_desc) noexcept;
