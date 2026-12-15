@@ -13,7 +13,8 @@
 [使用侧评审](public-api.md)。这一决策不改变现行 SDK 的 C ABI，也不把 C++ 对象放进 C 接口。
 
 - 由公开类型决定目标依赖。公开 Base 类型时，`granit::gpu` 应公开传递 `caors::base`
-  的头文件、编译要求和必要链接项。以后若公开数学类型，再核对 `caors::math` 与 GLM 配置。
+  的头文件、编译要求和必要链接项。场景公开 Caors 数学类型与槽位身份，`granit::rendering`
+  传递 `caors::math` 和 `caors::containers`。仅消费 GPU Core 时不引入 GLM 配置。
   内部使用容器、日志或模拟后端不会自动使这些组件成为公开依赖。
 - 应用只链接 `granit::gpu` 即可消费其签名，不必手工补 Caors 路径或宏。独立使用其他
   Caors 能力的应用自行声明对应依赖。安装包仍须解析固定版本与匹配的链接方式。

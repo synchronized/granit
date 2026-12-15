@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <granit/rendering/material.h>
+#include <granit/rendering/scene.h>
 
 namespace material_test {
 namespace rd = granit::rendering;
@@ -47,6 +48,8 @@ inline rd::material_template surface() {
 class scenario {
   enum class phase { image, views, first, pipeline, second, results, complete };
   phase step = phase::image;
+  gpu::buffer_request vertices;
+  gpu::buffer allocation;
   gpu::texture_request image;
   gpu::texture_view_request images[2];
   gpu::texture_view source, target;
@@ -83,6 +86,7 @@ public:
   void start(gpu::device& d) {
     auto usage = gpu::texture_usage::render_attachment | gpu::texture_usage::copy_src |
                  gpu::texture_usage::sampled;
+    vertices = d.request_buffer({36, gpu::buffer_usage::vertex});
     image = d.request_texture({32, 16, 2, 1, {}, usage});
     filter = d.request_sampler();
     instance.emplace(surface());
@@ -102,7 +106,8 @@ public:
       break;
     }
     case phase::views: {
-      if (!collect(images[0], source) || !collect(images[1], target) || !collect(filter, sampler))
+      if (!collect(images[0], source) || !collect(images[1], target) || !collect(filter, sampler) ||
+          !collect(vertices, allocation))
         return false;
       auto encoder = d.create_command_encoder().value();
       MATERIAL_CHECK(encoder.begin_render_pass(source.ref()).ok());
@@ -143,7 +148,34 @@ public:
       } else {
         MATERIAL_CHECK(instance->publish(d, std::move(*late)).error() == rd::material_issue::stale);
         MATERIAL_CHECK(instance->current(d).value().revision() == active.revision());
-        auto current = draw(d, active);
+        auto scene_snapshot = [&]() {
+          auto buffer = rd::geometry_buffer::adopt(d, std::move(allocation)).value();
+          rd::vertex_stream streams[] = {{buffer, 0, 12}};
+          rd::vertex_attribute attrs[] = {{0, 0, 0, rd::vertex_format::float3}};
+          auto geometry = rd::geometry::create(d, 3, streams, attrs).value();
+          rd::primitive parts[] = {{geometry, 0, 3, 0}};
+          auto model = rd::mesh::create(d, parts, 1).value();
+          rd::object item;
+          item.materials = {active};
+          item.levels = {{0, {}}, {10, model}};
+          rd::scene world(1);
+          auto id = world.replace({1, 0}, std::span(&item, 1)).value().front();
+          auto snapshot = world.publish().value();
+          rd::change changes[] = {{rd::operation::remove, id}};
+          MATERIAL_CHECK(world.apply({1, 1}, changes).ok());
+          MATERIAL_CHECK(world.publish().error() == rd::scene_issue::capacity);
+          MATERIAL_CHECK(!world.contains(id));
+          return snapshot;
+        }();
+        rd::view camera;
+        caors::math::frustum clip = {{{1, 0, 0}, 1},  {{-1, 0, 0}, 1}, {{0, 1, 0}, 1},
+                                     {{0, -1, 0}, 1}, {{0, 0, 1}, 1},  {{0, 0, -1}, 1}};
+        MATERIAL_CHECK(camera.consume(scene_snapshot, clip, {0, 0, 0}).ok());
+        MATERIAL_CHECK(camera.visible().size() == 1 && camera.visible()[0].resident == 1);
+        MATERIAL_CHECK(camera.demands().size() == 1 && camera.demands()[0].desired == 0);
+        auto& object = scene_snapshot.objects()[0].value;
+        MATERIAL_CHECK(object.levels[1].resident->primitives()[0].source.valid_for(d));
+        auto current = draw(d, object.materials[0]);
         sampler.reset();
         source.reset();
         instance.reset();

@@ -1,0 +1,281 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Granit contributors
+
+#include <algorithm>
+#include <cmath>
+#include <granit/rendering/scene.h>
+#include <mutex>
+
+namespace granit::rendering {
+namespace {
+using enum scene_issue;
+using table = caors::slot_map<std::size_t>;
+using math_vec = caors::math::vec3_t<float>;
+struct accounting {
+  std::mutex mutex;
+  snapshot_stats stats{};
+};
+bool finite(math_vec v) { return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z); }
+bool valid(const object& item) {
+  if (item.levels.empty() || item.levels.front().distance != 0)
+    return false;
+  for (int col = 0; col < 4; ++col)
+    for (int row = 0; row < 4; ++row)
+      if (!std::isfinite(item.world[col][row]))
+        return false;
+  if (auto* s = std::get_if<caors::math::sphere>(&item.bounds)) {
+    if (!finite(s->center) || !std::isfinite(s->radius) || s->radius < 0)
+      return false;
+  } else {
+    auto& a = std::get<caors::math::aabb>(item.bounds);
+    if (!finite(a.min) || !finite(a.max) || a.min.x > a.max.x || a.min.y > a.max.y ||
+        a.min.z > a.max.z)
+      return false;
+  }
+  float previous = -1;
+  for (auto& level : item.levels) {
+    if (!std::isfinite(level.distance) || level.distance <= previous)
+      return false;
+    previous = level.distance;
+    if (level.resident && (level.resident->primitives().empty() ||
+                           level.resident->material_slots() > item.materials.size()))
+      return false;
+  }
+  return true;
+}
+template <class F> auto guarded(F fn) -> decltype(fn()) {
+#if defined(__cpp_exceptions)
+  try {
+    return fn();
+  } catch (const std::bad_alloc&) {
+    return caors::unexpected{allocation_failed};
+  }
+#else
+  return fn();
+#endif
+}
+}
+struct scene::state {
+  std::unique_ptr<table> ids = std::make_unique<table>();
+  std::vector<snapshot_object> objects;
+  sync_point point{};
+  std::uint64_t revision{};
+  std::shared_ptr<accounting> budget = std::make_shared<accounting>();
+};
+struct snapshot::data {
+  std::shared_ptr<accounting> budget;
+  std::vector<snapshot_object> objects;
+  sync_point point{};
+  std::uint64_t revision{};
+  std::size_t bytes{};
+  ~data() {
+    if (!budget)
+      return;
+    std::lock_guard lock(budget->mutex);
+    --budget->stats.live;
+    budget->stats.bytes -= bytes;
+  }
+};
+sync_point snapshot::applied() const noexcept { return data_->point; }
+std::uint64_t snapshot::revision() const noexcept { return data_->revision; }
+std::span<const snapshot_object> snapshot::objects() const noexcept { return data_->objects; }
+std::size_t snapshot::holders() const noexcept {
+  return static_cast<std::size_t>(data_.use_count());
+}
+scene::scene(std::size_t limit) : data_(std::make_unique<state>()) {
+  data_->budget->stats.capacity = limit;
+}
+scene::scene(scene&&) noexcept = default;
+scene& scene::operator=(scene&&) noexcept = default;
+scene::~scene() = default;
+sync_point scene::applied() const noexcept { return data_->point; }
+std::uint64_t scene::published_revision() const noexcept { return data_->revision; }
+snapshot_stats scene::stats() const noexcept {
+  std::lock_guard lock(data_->budget->mutex);
+  return data_->budget->stats;
+}
+bool scene::contains(object_id id) const noexcept { return data_->ids->get(id.value_) != nullptr; }
+scene_result<std::vector<object_id>> scene::replace(sync_point point,
+                                                    std::span<const object> items) {
+  if (point.epoch <= data_->point.epoch)
+    return caors::unexpected{invalid_epoch};
+  return guarded([&]() -> scene_result<std::vector<object_id>> {
+    auto ids = std::make_unique<table>();
+    std::vector<object_id> created;
+    std::vector<snapshot_object> objects;
+    created.reserve(items.size());
+    objects.reserve(items.size());
+    for (auto& item : items) {
+      if (!valid(item))
+        return caors::unexpected{invalid_object};
+      object_id id;
+      id.value_ = ids->emplace(objects.size());
+      created.push_back(id);
+      objects.push_back({id, item});
+    }
+    data_->ids.swap(ids);
+    data_->objects.swap(objects);
+    data_->point = point;
+    return created;
+  });
+}
+scene_result<std::vector<object_id>> scene::apply(sync_point point,
+                                                  std::span<const change> changes) {
+  if (!point.epoch || point.epoch != data_->point.epoch)
+    return caors::unexpected{invalid_epoch};
+  if (data_->point.sequence == UINT64_MAX || point.sequence != data_->point.sequence + 1)
+    return caors::unexpected{invalid_sequence};
+  return guarded([&]() -> scene_result<std::vector<object_id>> {
+    auto& ids = *data_->ids;
+    std::vector<const change*> edits(data_->objects.size());
+    std::size_t count = 0;
+    for (auto& c : changes) {
+      if (c.op != operation::remove && !valid(c.value))
+        return caors::unexpected{invalid_object};
+      if (c.op == operation::create) {
+        if (c.id != object_id{})
+          return caors::unexpected{invalid_id};
+        ++count;
+      } else {
+        auto* index = ids.get(c.id.value_);
+        if ((c.op != operation::update && c.op != operation::remove) || !index || edits[*index])
+          return caors::unexpected{invalid_id};
+        edits[*index] = &c;
+      }
+    }
+    std::vector<snapshot_object> next;
+    next.reserve(edits.size() + count);
+    for (std::size_t i = 0; i < edits.size(); ++i) {
+      auto& current = data_->objects[i];
+      if (!edits[i])
+        next.push_back(current);
+      else if (edits[i]->op == operation::update)
+        next.push_back({current.id, edits[i]->value});
+    }
+    auto base = next.size();
+    for (auto& c : changes)
+      if (c.op == operation::create)
+        next.push_back({{}, c.value});
+    // 首先完成所有可能失败的复制和插入；旧身份直到提交点才被撤销。
+    std::vector<object_id> created;
+    created.reserve(count);
+    struct rollback {
+      table& ids;
+      std::span<snapshot_object> added;
+      std::size_t inserted{};
+      ~rollback() {
+        for (auto& row : added.first(inserted))
+          ids.erase(row.id.value_);
+      }
+    } undo{ids, std::span(next).subspan(base)};
+    for (std::size_t i = base; i < next.size(); ++i) {
+      next[i].id.value_ = ids.emplace(i);
+      ++undo.inserted;
+      created.push_back(next[i].id);
+    }
+    undo.inserted = 0;
+    for (auto& c : changes)
+      if (c.op == operation::remove)
+        ids.erase(c.id.value_);
+    for (std::size_t i = 0; i < base; ++i)
+      *ids.get(next[i].id.value_) = i;
+    data_->objects.swap(next);
+    data_->point = point;
+    return created;
+  });
+}
+scene_result<snapshot> scene::publish() {
+  if (!data_->point.epoch)
+    return caors::unexpected{invalid_epoch};
+  if (data_->revision == UINT64_MAX)
+    return caors::unexpected{exhausted};
+  return guarded([&]() -> scene_result<snapshot> {
+    auto s = std::make_shared<snapshot::data>();
+    std::size_t bytes = data_->objects.size() * sizeof(snapshot_object);
+    for (auto& row : data_->objects) {
+      auto charge = [&](std::size_t count, std::size_t size) {
+        if (count > (SIZE_MAX - bytes) / size)
+          return false;
+        bytes += count * size;
+        return true;
+      };
+      if (!charge(row.value.levels.size(), sizeof(lod_level)) ||
+          !charge(row.value.materials.size(), sizeof(material)))
+        return caors::unexpected{exhausted};
+    }
+    // 构造中的快照先占槽，失败时由其析构统一归还。读者可从其他线程释放。
+    {
+      std::lock_guard lock(data_->budget->mutex);
+      auto& stats = data_->budget->stats;
+      if (stats.live >= stats.capacity || bytes > SIZE_MAX - stats.bytes)
+        return caors::unexpected{capacity};
+      s->budget = data_->budget;
+      s->bytes = bytes;
+      stats.bytes += bytes;
+      ++stats.live;
+      stats.peak = std::max(stats.peak, stats.live);
+      stats.peak_bytes = std::max(stats.peak_bytes, stats.bytes);
+    }
+    s->objects = data_->objects;
+    s->point = data_->point;
+    s->revision = ++data_->revision;
+    return snapshot(std::move(s));
+  });
+}
+scene_result<void> view::consume(snapshot source, caors::math::frustum f, math_vec eye) {
+  using namespace caors::math;
+  if (!finite(eye))
+    return caors::unexpected{invalid_view};
+  for (auto* plane : {&f.left, &f.right, &f.top, &f.bottom, &f.near_plane, &f.far_plane}) {
+    auto n = plane->normal;
+    if (!finite(n) || !std::isfinite(plane->distance))
+      return caors::unexpected{invalid_view};
+    auto length = std::hypot(double(n.x), double(n.y), double(n.z));
+    if (!length)
+      return caors::unexpected{invalid_view};
+    plane->normal = {float(n.x / length), float(n.y / length), float(n.z / length)};
+    plane->distance = static_cast<float>(plane->distance / length);
+    if (!std::isfinite(plane->distance))
+      return caors::unexpected{invalid_view};
+  }
+  return guarded([&]() -> scene_result<void> {
+    std::vector<visible_object> visible;
+    std::vector<lod_demand> demands;
+    for (std::size_t i = 0; i < source.objects().size(); ++i) {
+      auto& row = source.objects()[i];
+      auto& item = row.value;
+      if (!std::visit([&](auto& bounds) { return intersects(f, bounds); }, item.bounds))
+        continue;
+      vec3_t<double> center{};
+      if (auto* s = std::get_if<sphere>(&item.bounds))
+        center = vec3_t<double>(s->center);
+      else {
+        auto& box = std::get<aabb>(item.bounds);
+        center = (vec3_t<double>(box.min) + vec3_t<double>(box.max)) * 0.5;
+      }
+      auto delta = center - vec3_t<double>(eye);
+      auto distance = std::hypot(delta.x, delta.y, delta.z);
+      auto& levels = item.levels;
+      std::size_t desired = 0;
+      while (desired + 1 < levels.size() && distance >= levels[desired + 1].distance)
+        ++desired;
+      if (!levels[desired].resident)
+        demands.push_back({row.id, desired});
+      std::optional<std::size_t> resident;
+      for (auto j = desired; j < levels.size(); ++j)
+        if (levels[j].resident) {
+          resident = j;
+          break;
+        }
+      for (auto j = desired; !resident && j; --j)
+        if (levels[j - 1].resident)
+          resident = j - 1;
+      visible.push_back({i, desired, resident});
+    }
+    source_ = std::move(source);
+    visible_.swap(visible);
+    demands_.swap(demands);
+    return {};
+  });
+}
+} // namespace granit::rendering

@@ -108,6 +108,7 @@ add_subdirectory("../rendering" rendering)
 set(package_dir "${CMAKE_INSTALL_LIBDIR}/cmake/GranitGPU")
 configure_file(GranitGPUConfig.cmake.in GranitGPUConfig.cmake @ONLY)
 install(FILES "${CMAKE_CURRENT_BINARY_DIR}/GranitGPUConfig.cmake" DESTINATION "${package_dir}")
+install(EXPORT GranitRendering NAMESPACE granit:: FILE GranitRenderingTargets.cmake DESTINATION "${package_dir}")
 install(EXPORT GranitGPU NAMESPACE granit:: FILE GranitGPUTargets.cmake DESTINATION "${package_dir}")
 
 if(PROJECT_IS_TOP_LEVEL)

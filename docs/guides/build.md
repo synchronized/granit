@@ -81,6 +81,14 @@ C++20 调用方包含 `<granit/gpu/backend.h>`，通过 `granit::gpu::compiled_b
 查询库的编译选择。`runtime_version_matches()` 只比较 Caors 运行库与头文件版本。结果为 `backend::vulkan` 或 `backend::webgpu`，不表明驱动或适配器可用。
 [独立消费者](../../tests/packaging/gpu/main.cpp)演示了如何检查结果。
 
+重建的渲染图直接链接 `granit::render_graph`。几何、材质与场景由可选安装组件提供，
+只有场景所在的 `granit::rendering` 目标传递 Caors Math 的 GLM 配置。
+
+```cmake
+find_package(GranitGPU CONFIG REQUIRED COMPONENTS rendering)
+target_link_libraries(app PRIVATE granit::rendering)
+```
+
 ### 验证无窗口设备
 
 包含 `<granit/gpu/device.h>`，仅链接 `granit::gpu` 即可使用公开的 Caors 结果类型。

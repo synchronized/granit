@@ -14,12 +14,13 @@ set(GRANIT_BUILD_TESTING OFF)
 include("${root}/cmake/granit_test_dependencies.cmake")
 granit_prepare_catch2_test_dependency()
 
-find_package(caors ${granit_caors_version} EXACT CONFIG REQUIRED COMPONENTS core containers diagnostics platform)
+find_package(caors ${granit_caors_version} EXACT CONFIG REQUIRED COMPONENTS core containers diagnostics platform math)
 add_executable(granit_gpu_contract
   ../render_graph/definition_test.cpp ../render_graph/compile_test.cpp "${root}/src/render_graph/graph.cpp"
   "${root}/src/render_graph/ranges.cpp" "${root}/src/render_graph/compile.cpp"
   "${root}/src/render_graph/recording.cpp" "${root}/src/render_graph/execution.cpp"
   "${root}/src/rendering/geometry.cpp" "${root}/src/rendering/material.cpp"
+  "${root}/src/rendering/scene.cpp" ../rendering/scene_test.cpp
   ../rendering/material_test.cpp
   core/submission_test.cpp core/resource_test.cpp
   mock/mock_backend_test.cpp mock/fault_test.cpp mock/diagnostics_test.cpp mock/lifecycle_test.cpp
@@ -30,7 +31,7 @@ target_compile_definitions(granit_gpu_contract PRIVATE GRANIT_GPU_STATIC_DEFINE)
 target_include_directories(granit_gpu_contract PRIVATE "${root}/include" "${generated}")
 target_include_directories(granit_gpu_contract PRIVATE "${root}/src/gpu")
 target_link_libraries(granit_gpu_contract PRIVATE granit_test_catch2_with_main
-  caors::core caors::containers caors::diagnostics caors::platform)
+  caors::core caors::containers caors::diagnostics caors::platform caors::math)
 if(gpu_target_SYSTEM STREQUAL "Windows" AND caors_linkage STREQUAL "SHARED_LIBRARY")
   add_custom_command(TARGET granit_gpu_contract POST_BUILD COMMAND "${CMAKE_COMMAND}" -E
     copy_if_different "$<TARGET_FILE:caors_runtime::caors>" "$<TARGET_FILE_DIR:granit_gpu_contract>")

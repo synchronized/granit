@@ -436,6 +436,11 @@ Vulkan 另测映射写入、GPU 复制、冲突拒绝与映射读取。WebGPU �
 [独立消费者](../tests/packaging/gpu/material_case.h)验证同源 Shader 的新旧绑定与像素回读。
 当前管线解析仅覆盖无顶点流的三角列表，几何布局兼容和索引绘制尚未接入。
 
+131–138 已接入[场景增量、快照与视图](design/rendering/render-scene.md#131138-增量快照与可见性)。
+[场景测试](../tests/rendering/scene_test.cpp)覆盖身份失效、强保证、替换、背压和边界裁剪。
+[独立消费者](../tests/packaging/gpu/material_case.h)在场景销毁后保留网格和材质版本，
+验证缺级需求与驻留回退，并从快照读取绑定进行像素验证。
+
 | 任务 | 范围 | 验收条件 | 技术输入 | 验收前置 |
 |---|---|---|---|---|
 | GRANIT-120 | Geometry | GSC/GMS/GRP/GSI：几何布局及范围验证。 | 030 | — |

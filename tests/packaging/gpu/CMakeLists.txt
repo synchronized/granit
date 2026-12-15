@@ -53,6 +53,10 @@ foreach(prop IN ITEMS INTERFACE_COMPILE_OPTIONS INTERFACE_LINK_LIBRARIES
   endif()
 endforeach()
 
+if(NOT DEFINED GPU_SOURCE)
+  # 仅在明确请求场景组件后引入数学依赖。
+  find_package(GranitGPU CONFIG REQUIRED COMPONENTS rendering)
+endif()
 add_executable(lifecycle lifecycle.cpp)
 target_link_libraries(lifecycle PRIVATE granit::render_graph granit::rendering)
 if(GPU_TEST_SDL3)

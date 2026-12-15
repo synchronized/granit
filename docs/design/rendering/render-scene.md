@@ -7,7 +7,7 @@
 
 ## 120–122 几何与网格
 
-从 `GranitGPU` 包链接静态目标 `granit::rendering`，包含
+从 `GranitGPU` 的 `rendering` 组件链接静态目标 `granit::rendering`，包含
 `<granit/rendering/geometry.h>`。下例把宿主已经上传的顶点与 16 位索引放在同一个
 缓冲区中，创建时指定 `vertex | index | copy_dst`。示例省略创建错误处理。
 
@@ -30,6 +30,39 @@ auto mesh = rd::mesh::create(device, parts, 2).value();
 - Primitive 的起点和数量以索引元素计，无索引时以顶点计。材质槽为网格内从零
   开始的编号。构建检查元素范围和槽位，实际索引值由上传方保证在顶点范围内。
   网格不读取 GPU 内容，不冻结缓冲区字节。材质版本和绘制兼容性由后续绑定阶段检查。
+
+## 131–138 增量、快照与可见性
+
+安装包使用 `find_package(GranitGPU CONFIG REQUIRED COMPONENTS rendering)`，
+链接 `granit::rendering` 并包含 `<granit/rendering/scene.h>`。示例省略错误处理。
+`frustum` 为六个平面朝内的 Caors 视锥，包围体和视点都使用世界坐标。
+
+```cpp
+namespace rd = granit::rendering;
+rd::scene world(2); // 同时保留两份完整快照
+rd::object item;
+item.bounds = caors::math::sphere{{0, 0, -5}, 1};
+item.levels = {{0, std::nullopt}, {10, mesh}};
+item.materials = {surface};
+auto ids = world.replace({1, 0}, std::span(&item, 1)).value();
+auto first = world.publish().value();
+rd::view camera;
+if (camera.consume(first, frustum, {0, 0, 0}).failed()) return;
+item.levels[0].resident = mesh;
+rd::change updates[] = {{rd::operation::update, ids[0], item}};
+if (world.apply({1, 1}, updates).failed()) return;
+auto second = world.publish();
+```
+
+- 单控制线程安装新基线和增量。宿主提供 Epoch 和 Sequence，首份基线的 Epoch
+  非零。替换要求更大 Epoch，返回与输入同序的新身份。增量必须紧随已应用序号，
+  只返回新增身份。同批不能重复修改同一对象。失败保留原基线和已应用进度。
+- 快照按发布修订固定内容和依赖，不保留外部输入借用。容量按同时存活的完整版本计，
+  同一版本的多个读者共享计费。满时只重试发布，已接纳的增量不重放。统计为快照
+  自有的逻辑字节，几何、材质及 GPU 分配独立计费。
+- 每个 View 独立持有快照。视锥外剔除，触边保留。LOD 按到世界包围体中心的距离选择，
+  首级从零开始，阈值严格递增。优先选目标级或更粗的驻留级，再尝试更细级。
+  无可用级时只报告需求。宿主负责加载和提交下一次替换，绘制前仍需复核设备归属。
 
 ## 场景与几何
 
