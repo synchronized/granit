@@ -321,9 +321,10 @@ link link::allocate(request_stage kind, const resource_params& params) const noe
   auto view = params.view;
   auto sampling = params.sampling;
   auto shader = params.shader;
-  const bool binding_object = kind == request_stage::bind_group_layout ||
-                              kind == request_stage::bind_group ||
-                              kind == request_stage::pipeline_layout;
+  const bool binding_object =
+      kind == request_stage::bind_group_layout || kind == request_stage::bind_group ||
+      kind == request_stage::pipeline_layout || kind == request_stage::graphics_pipeline ||
+      kind == request_stage::compute_pipeline;
   link out;
   if (!ptr_ || ptr_->closing) {
     out.issue_ = request_issue::closed;

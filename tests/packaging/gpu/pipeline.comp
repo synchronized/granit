@@ -1,0 +1,7 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Granit contributors
+
+#version 450
+layout(local_size_x = 8) in;
+layout(set = 0, binding = 0, std430) buffer Output { uint data[4]; } dest;
+void main() { if (gl_LocalInvocationIndex == 0) dest.data[0] = 5; }

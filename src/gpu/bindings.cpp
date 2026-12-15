@@ -14,8 +14,8 @@ struct binding_access {
   static retained get(resources& table, const binding& value) {
     return get(table, value.id_, value.type_);
   }
-  static retained get(resources& table, bind_group_layout_ref ref) {
-    return get(table, ref.id_, request_stage::bind_group_layout);
+  template <request_stage Stage> static retained get(resources& table, resource_ref<Stage> ref) {
+    return get(table, ref.id_, Stage);
   }
 };
 
@@ -79,6 +79,7 @@ bool matches(const binding_limits& caps, const binding_layout& field, const bind
          (!index || value.size % 4 == 0) && value.offset <= obj.desc.size &&
          value.size <= obj.desc.size - value.offset;
 }
+}
 bool compatible(const binding_data& data, const shader_binding& req) {
   if (req.group >= data.dependencies.size() || !visible(req.visibility))
     return false;
@@ -92,7 +93,6 @@ bool compatible(const binding_data& data, const shader_binding& req) {
   }
   return false;
 }
-}
 
 caors::errc prepare_bindings(native_task& task, resources& table, layout_cache& cache,
                              const resource_params& params, retained& record) {
@@ -100,6 +100,26 @@ caors::errc prepare_bindings(native_task& task, resources& table, layout_cache& 
   auto kind = record->kind;
   record->bindings = std::make_unique<binding_data>();
   auto& data = *record->bindings;
+  if (kind == request_stage::graphics_pipeline || kind == request_stage::compute_pipeline) {
+    const bool graphics = kind == request_stage::graphics_pipeline;
+    if (graphics && (params.samples != 1 || params.color != texture_format::rgba8_unorm))
+      return errc::unsupported;
+    auto layout = binding_access::get(table, params.layout);
+    if (!layout)
+      return invalid;
+    data.dependencies.push_back(layout);
+    auto add = [&](shader_entry entry) {
+      auto module = binding_access::get(table, entry.module);
+      if (!module || entry.name.empty() || entry.name.find('\0') != std::string_view::npos)
+        return false;
+      data.dependencies.push_back(module);
+      return true;
+    };
+    if (!add(params.entry) || (graphics && !add(params.fragment)))
+      return invalid;
+    record->native.reset(create_pipeline(task, *record, params));
+    return errc::success;
+  }
   budget counts;
   if (kind == request_stage::bind_group_layout) {
     if (params.count > caps.bindings)

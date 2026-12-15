@@ -7,6 +7,9 @@
 
 #define VOLK_NAMESPACE
 #define VOLK_IMPLEMENTATION
+#include <algorithm>
+#include <spirv_reflect.h>
+#include <string>
 #include <volk.h>
 
 #include <atomic>
@@ -105,6 +108,7 @@ struct native_task {
   std::shared_ptr<selection> selected;
   VkDevice device{};
   VkQueue queue{};
+  bool rendering{};
   VolkDeviceTable functions{};
   std::thread worker;
   std::atomic<bool> done{};
@@ -130,6 +134,14 @@ struct native_task {
     family.pQueuePriorities = &priority;
     VkDeviceCreateInfo info{};
     info.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
+    VkPhysicalDeviceDynamicRenderingFeatures dynamic{};
+    dynamic.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DYNAMIC_RENDERING_FEATURES;
+    VkPhysicalDeviceFeatures2 features{};
+    features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
+    features.pNext = &dynamic;
+    gpu.functions.vkGetPhysicalDeviceFeatures2(gpu.physical, &features);
+    rendering = dynamic.dynamicRendering != 0;
+    info.pNext = &dynamic;
     info.queueCreateInfoCount = 1;
     info.pQueueCreateInfos = &family;
     VkDevice created{};
@@ -482,8 +494,12 @@ namespace {
 struct module_allocation final : native_resource {
   native_task& task;
   VkShaderModule handle{};
+  SpvReflectShaderModule reflection{};
+  bool reflected{};
   explicit module_allocation(native_task& owner) : task(owner) {}
   ~module_allocation() override {
+    if (reflected)
+      spvReflectDestroyShaderModule(&reflection);
     if (handle)
       task.functions.vkDestroyShaderModule(task.device, handle, nullptr);
   }
@@ -498,6 +514,13 @@ native_resource* create_shader(native_task& task, shader_code code) noexcept {
   info.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
   info.codeSize = static_cast<std::size_t>(code.count()) * sizeof(std::uint32_t);
   info.pCode = static_cast<const std::uint32_t*>(code.data());
+  auto reflection = spvReflectCreateShaderModule(info.codeSize, info.pCode, &out->reflection);
+  if (reflection != SPV_REFLECT_RESULT_SUCCESS) {
+    out->code = reflection == SPV_REFLECT_RESULT_ERROR_ALLOC_FAILED ? caors::errc::out_of_memory
+                                                                    : caors::errc::unsupported;
+    return out;
+  }
+  out->reflected = true;
   VkShaderModule module{};
   auto result = task.functions.vkCreateShaderModule(task.device, &info, nullptr, &module);
   if (result == VK_SUCCESS)
@@ -673,6 +696,202 @@ native_resource* create_bindings(native_task& task, const resource_record& recor
     return obj.release();
   }
   return finish(obj.release(), result);
+}
+
+namespace {
+struct pipeline_allocation final : native_resource {
+  native_task& task;
+  VkPipeline handle{};
+  explicit pipeline_allocation(native_task& t) : task(t) {}
+  ~pipeline_allocation() override {
+    if (handle)
+      task.functions.vkDestroyPipeline(task.device, handle, nullptr);
+  }
+};
+bool check_binding(const SpvReflectDescriptorBinding& b, const binding_data& layout,
+                   shader_stage stage) {
+  if (b.count != 1 || b.array.dims_count)
+    return false;
+  shader_binding req{b.set, b.binding, {}, stage};
+  switch (b.descriptor_type) {
+  case SPV_REFLECT_DESCRIPTOR_TYPE_UNIFORM_BUFFER:
+  case SPV_REFLECT_DESCRIPTOR_TYPE_STORAGE_BUFFER: {
+    bool uniform = b.descriptor_type == SPV_REFLECT_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+    bool readonly = (b.decoration_flags & SPV_REFLECT_DECORATION_NON_WRITABLE) != 0 ||
+                    b.resource_type == SPV_REFLECT_RESOURCE_FLAG_SRV;
+    req.kind = uniform    ? binding_kind::uniform_buffer
+               : readonly ? binding_kind::read_only_storage
+                          : binding_kind::storage_buffer;
+    if (!uniform && !readonly && stage != shader_stage::compute)
+      return false;
+    // 存储块的总大小可能为零。只接受能确定静态范围的成员。
+    for (unsigned i = 0; i < b.block.member_count; ++i) {
+      auto& member = b.block.members[i];
+      if (!member.size || !member.type_description ||
+          member.type_description->op == SpvOpTypeRuntimeArray)
+        return false;
+      req.min_size = std::max(req.min_size, std::uint64_t(member.offset) + member.size);
+    }
+    if (!req.min_size)
+      return false;
+    break;
+  }
+  case SPV_REFLECT_DESCRIPTOR_TYPE_SAMPLER:
+    req.kind = binding_kind::sampler;
+    break;
+  case SPV_REFLECT_DESCRIPTOR_TYPE_SAMPLED_IMAGE:
+    if (b.image.dim != SpvDim2D || b.image.arrayed || b.image.ms || b.image.depth)
+      return false;
+    req.kind = binding_kind::texture_2d;
+    break;
+  default:
+    return false;
+  }
+  return compatible(layout, req);
+}
+// 使用除法比较总线程数，避免过大的维度乘积回绕。
+constexpr bool fits_workgroup(unsigned x, unsigned y, unsigned z, const std::uint32_t (&limit)[3],
+                              std::uint32_t total) {
+  return x && y && z && x <= limit[0] && y <= limit[1] && z <= limit[2] && x <= total / y / z;
+}
+static_assert(fits_workgroup(8, 8, 4, {256, 256, 64}, 256));
+static_assert(!fits_workgroup(1, 1, 65, {256, 256, 64}, 256));
+static_assert(!fits_workgroup(8, 8, 5, {256, 256, 64}, 256));
+static_assert(!fits_workgroup(65536, 65536, 1, {65536, 65536, 1}, 1024));
+static_assert(!fits_workgroup(8, 0, 1, {256, 256, 64}, 256));
+bool check_entry(const SpvReflectEntryPoint& entry, const binding_data& layout, shader_stage stage,
+                 const VkPhysicalDeviceLimits& caps) {
+  if (entry.used_push_constant_count)
+    return false;
+  for (unsigned i = 0; i < entry.descriptor_set_count; ++i) {
+    auto& set = entry.descriptor_sets[i];
+    for (unsigned j = 0; j < set.binding_count; ++j)
+      if (!check_binding(*set.bindings[j], layout, stage))
+        return false;
+  }
+  if (stage == shader_stage::compute) {
+    const auto& s = entry.local_size;
+    return fits_workgroup(s.x, s.y, s.z, caps.maxComputeWorkGroupSize,
+                          caps.maxComputeWorkGroupInvocations);
+  }
+  // 首批图形管线仅接受内建输入，不接收顶点属性或用户跨阶段变量。
+  for (unsigned i = 0; i < entry.input_variable_count; ++i)
+    if (!(entry.input_variables[i]->decoration_flags & SPV_REFLECT_DECORATION_BUILT_IN))
+      return false;
+  if (stage == shader_stage::fragment)
+    return entry.output_variable_count == 1 && entry.output_variables[0]->location == 0 &&
+           entry.output_variables[0]->format == SPV_REFLECT_FORMAT_R32G32B32A32_SFLOAT;
+  for (unsigned i = 0; i < entry.output_variable_count; ++i) {
+    auto& v = *entry.output_variables[i];
+    if (v.built_in == SpvBuiltInPosition)
+      return true;
+    for (unsigned j = 0; j < v.member_count; ++j)
+      if (v.members[j].built_in == SpvBuiltInPosition)
+        return true;
+  }
+  return false;
+}
+VkResult graphics(native_task& task, VkPipelineLayout layout,
+                  const VkPipelineShaderStageCreateInfo* stages, VkPipeline& result) {
+  VkPipelineVertexInputStateCreateInfo vertex{};
+  vertex.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
+  VkPipelineInputAssemblyStateCreateInfo assembly{};
+  assembly.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;
+  assembly.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+  VkPipelineViewportStateCreateInfo viewport{};
+  viewport.sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO;
+  viewport.viewportCount = viewport.scissorCount = 1;
+  VkPipelineRasterizationStateCreateInfo raster{};
+  raster.sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO;
+  raster.lineWidth = 1;
+  raster.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE;
+  VkPipelineMultisampleStateCreateInfo samples{};
+  samples.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO;
+  samples.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
+  VkPipelineColorBlendAttachmentState color{};
+  color.colorWriteMask = 15;
+  VkPipelineColorBlendStateCreateInfo blend{};
+  blend.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
+  blend.attachmentCount = 1;
+  blend.pAttachments = &color;
+  VkDynamicState states[] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
+  VkPipelineDynamicStateCreateInfo dynamic{};
+  dynamic.sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO;
+  dynamic.dynamicStateCount = 2;
+  dynamic.pDynamicStates = states;
+  VkFormat format = VK_FORMAT_R8G8B8A8_UNORM;
+  VkPipelineRenderingCreateInfo rendering{};
+  rendering.sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO;
+  rendering.colorAttachmentCount = 1;
+  rendering.pColorAttachmentFormats = &format;
+  VkGraphicsPipelineCreateInfo info{};
+  info.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
+  info.pNext = &rendering;
+  info.layout = layout;
+  info.stageCount = 2;
+  info.pStages = stages;
+  info.pVertexInputState = &vertex;
+  info.pInputAssemblyState = &assembly;
+  info.pViewportState = &viewport;
+  info.pRasterizationState = &raster;
+  info.pMultisampleState = &samples;
+  info.pColorBlendState = &blend;
+  info.pDynamicState = &dynamic;
+  return task.functions.vkCreateGraphicsPipelines(task.device, VK_NULL_HANDLE, 1, &info, nullptr,
+                                                  &result);
+}
+}
+native_resource* create_pipeline(native_task& task, const resource_record& record,
+                                 const resource_params& params) {
+  auto out = std::make_unique<pipeline_allocation>(task);
+  const auto& deps = record.bindings->dependencies;
+  auto layout = static_cast<binding_allocation&>(*deps[0]->native).pipeline;
+  bool compute = record.kind == request_stage::compute_pipeline;
+  if (!compute && !task.rendering) {
+    out->code = caors::errc::unsupported;
+    return out.release();
+  }
+  VkPhysicalDeviceProperties properties{};
+  task.selected->functions.vkGetPhysicalDeviceProperties(task.selected->physical, &properties);
+  std::string names[] = {std::string(params.entry.name), std::string(params.fragment.name)};
+  VkPipelineShaderStageCreateInfo stages[2]{};
+  for (unsigned i = 0; i < (compute ? 1u : 2u); ++i) {
+    auto& module = static_cast<module_allocation&>(*deps[i + 1]->native);
+    auto stage = compute ? shader_stage::compute
+                 : i     ? shader_stage::fragment
+                         : shader_stage::vertex;
+    auto& info = stages[i];
+    info.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+    info.stage = compute ? VK_SHADER_STAGE_COMPUTE_BIT
+                 : i     ? VK_SHADER_STAGE_FRAGMENT_BIT
+                         : VK_SHADER_STAGE_VERTEX_BIT;
+    info.module = module.handle;
+    info.pName = names[i].c_str();
+    bool found = false;
+    for (unsigned j = 0; j < module.reflection.entry_point_count; ++j) {
+      auto& entry = module.reflection.entry_points[j];
+      if (static_cast<unsigned>(entry.shader_stage) == static_cast<unsigned>(info.stage) &&
+          names[i] == entry.name) {
+        found = check_entry(entry, *deps[0]->bindings, stage, properties.limits);
+        break;
+      }
+    }
+    if (!found) {
+      out->code = caors::errc::invalid_argument;
+      return out.release();
+    }
+  }
+  VkResult result;
+  if (compute) {
+    VkComputePipelineCreateInfo info{};
+    info.sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO;
+    info.stage = stages[0];
+    info.layout = layout;
+    result = task.functions.vkCreateComputePipelines(task.device, VK_NULL_HANDLE, 1, &info, nullptr,
+                                                     &out->handle);
+  } else
+    result = graphics(task, layout, stages, out->handle);
+  return finish(out.release(), result);
 }
 
 void dispose(native_task* task) noexcept { delete task; }

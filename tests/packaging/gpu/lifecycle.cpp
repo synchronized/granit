@@ -3,6 +3,9 @@
 
 #include <granit/gpu/device.h>
 
+#ifndef __EMSCRIPTEN__
+#include "pipeline_words.h"
+#endif
 #include <array>
 #include <cstdio>
 #include <cstdlib>
@@ -141,7 +144,107 @@ struct binding_case {
     return true;
   }
 };
+struct pipeline_case {
+  gpu::shader_module_request vs, fs, cs;
+  gpu::shader_module vertex, fragment, compute;
+  gpu::bind_group_layout_request group_requests[2];
+  gpu::bind_group_layout groups[2];
+  gpu::pipeline_layout_request layouts[3];
+  gpu::pipeline_layout owners[3];
+  gpu::compute_pipeline_request valid, rejected[4];
+  gpu::graphics_pipeline_request draw;
+  gpu::graphics_pipeline graphics;
+  gpu::compute_pipeline kernel;
+  unsigned checked{};
+  void start(gpu::device& d) {
+#ifdef __EMSCRIPTEN__
+    vs = d.request_shader_module(gpu::shader_code::wgsl(R"(
+      @vertex fn main(@builtin(vertex_index) i:u32)->@builtin(position) vec4f {
+        let p=vec2f(f32((i<<1u)&2u),f32(i&2u));
+        return vec4f(p*0.8-vec2f(0.8),0,1);
+      })"));
+    fs = d.request_shader_module(gpu::shader_code::wgsl(
+        "@fragment fn main()->@location(0) vec4f { return vec4f(1,0,0,1); }"));
+    cs = d.request_shader_module(gpu::shader_code::wgsl(R"(
+      @group(0) @binding(0) var<storage,read_write> dest:array<u32,4>;
+      @compute @workgroup_size(8) fn main(@builtin(local_invocation_index) i:u32){
+        if(i==0u){ dest[0]=5u; }
+      })"));
+#else
+    vs = d.request_shader_module(gpu::shader_code::validated_spirv(vert_words));
+    fs = d.request_shader_module(gpu::shader_code::validated_spirv(frag_words));
+    cs = d.request_shader_module(gpu::shader_code::validated_spirv(comp_words));
+#endif
+    for (unsigned i = 0; i < 2; ++i) {
+      gpu::binding_layout fields[] = {
+          {0, gpu::binding_kind::storage_buffer, gpu::shader_stage::compute, 16u >> i}};
+      group_requests[i] = d.request_bind_group_layout(fields);
+    }
+  }
+  bool prepare(gpu::device& d) {
+    for (unsigned i = 0; i < 2; ++i)
+      if (!collect(group_requests[i], groups[i]))
+        return false;
+    for (unsigned i = 0; i < 2; ++i) {
+      gpu::bind_group_layout_ref refs[] = {groups[i].ref()};
+      layouts[i] = d.request_pipeline_layout(refs);
+      groups[i].reset();
+    }
+    layouts[2] = d.request_pipeline_layout({});
+    return true;
+  }
+  bool create(gpu::device& d, gpu::device& peer) {
+    if (!collect(vs, vertex) || !collect(fs, fragment) || !collect(cs, compute))
+      return false;
+    for (unsigned i = 0; i < 3; ++i)
+      if (!collect(layouts[i], owners[i]))
+        return false;
+    auto layout = owners[0].ref();
+    std::string name = "main";
+    gpu::shader_entry entry{compute.ref(), name};
+    CHECK_STEP(peer.request_compute_pipeline(layout, entry).try_take()->failed());
+    CHECK_STEP(d.request_compute_pipeline(layout, {compute.ref(), std::string_view("main\0x", 6)})
+                   .try_take()
+                   ->failed());
+    rejected[0] = d.request_compute_pipeline(layout, {vertex.ref(), name});
+    rejected[1] = d.request_compute_pipeline(layout, {compute.ref(), "missing"});
+    rejected[2] = d.request_compute_pipeline(owners[1].ref(), entry);
+    rejected[3] = d.request_compute_pipeline(owners[2].ref(), entry);
+    auto cancelled = d.request_compute_pipeline(layout, entry);
+    cancelled.cancel();
+    CHECK_STEP(cancelled.try_take()->failed());
+    valid = d.request_compute_pipeline(layout, entry);
+    gpu::graphics_pipeline_desc desc{owners[2].ref(), {vertex.ref(), name}, {fragment.ref(), name}};
+    draw = d.request_graphics_pipeline(desc);
+    desc.samples = 4;
+    CHECK_STEP(d.request_graphics_pipeline(desc).try_take()->failed());
+    name[0] = 'X';
+    for (auto& owner : owners)
+      owner.reset();
+    vertex.reset();
+    fragment.reset();
+    compute.reset();
+    return true;
+  }
+  bool done(gpu::device& d, gpu::device& peer) {
+    while (checked < 4) {
+      auto value = rejected[checked].try_take();
+      if (!value)
+        return false;
+      CHECK_STEP(value->failed() && value->error().stage == gpu::request_stage::compute_pipeline);
+      ++checked;
+    }
+    if (!collect(valid, kernel) || !collect(draw, graphics))
+      return false;
+    CHECK_STEP(d.contains(kernel.ref()) && !peer.contains(kernel.ref()));
+    CHECK_STEP(d.contains(graphics.ref()) && !peer.contains(graphics.ref()));
+    graphics.reset();
+    kernel.reset();
+    return true;
+  }
+};
 struct session {
+  pipeline_case pipelines;
   binding_case bindings;
   gpu::shader_module_request valid_module;
   gpu::shader_module_request invalid_module;
@@ -174,6 +277,9 @@ struct session {
     modules,
     layouts,
     groups,
+    prepare,
+    create,
+    pipelines,
     local_close,
     loss,
     closing
@@ -480,6 +586,23 @@ struct session {
       break;
     case phase::groups: {
       if (!bindings.done(*first, *second))
+        return false;
+      pipelines.start(*first);
+      step = phase::prepare;
+      break;
+    }
+    case phase::prepare:
+      if (!pipelines.prepare(*first))
+        return false;
+      step = phase::create;
+      break;
+    case phase::create:
+      if (!pipelines.create(*first, *second))
+        return false;
+      step = phase::pipelines;
+      break;
+    case phase::pipelines: {
+      if (!pipelines.done(*first, *second))
         return false;
       auto pending = first->request_buffer(desc);
       first->request_close();

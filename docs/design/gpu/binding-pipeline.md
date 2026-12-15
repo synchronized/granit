@@ -35,6 +35,39 @@ auto pipeline_request = device.request_pipeline_layout(groups);
 [独立消费者](../../../tests/packaging/gpu/lifecycle.cpp)覆盖两组布局、交换组号、
 偏移对齐和跨设备拒绝。
 
+## 从入口创建管线
+
+先取回模块和显式管线布局。计算入口和图形入口由参数位置指定阶段。下例的计算布局
+在第 0 组第 0 项声明 16 字节读写 Storage，图形布局以 `request_pipeline_layout({})` 创建。
+
+```cpp
+auto compute = device.request_compute_pipeline(layout.ref(), {kernel.ref(), "main"});
+auto draw = device.request_graphics_pipeline({
+    .layout = empty_layout.ref(),
+    .vertex = {vertex.ref(), "main"},
+    .fragment = {fragment.ref(), "main"},
+});
+```
+
+入口名不能为空或包含零字节。调用返回后可释放输入字符串、模块与布局。
+用 `instance.poll()` 推进并分别 `try_take()`。请求失败不会交付管线。
+浏览器通过 WebGPU 异步创建。原生驱动创建在发起调用内完成，可能耗时。
+取消可阻止结果交付，不能中断已进入驱动的调用。
+
+首批可移植图形用例以顶点编号生成三角列表，片元在位置 0 输出四分量浮点颜色。
+单个 RGBA8 Unorm 附件，单采样，无混合、深度或顶点缓冲。原生端要求动态渲染。
+计算样例使用固定工作组大小。原生端按实际入口检查阶段、设备工作组限制和静态绑定范围，
+暂不支持运行时长度数组、推送常量和用户跨阶段输入。浏览器由 WebGPU 校验实际接口。
+首批样例不保证两端接受的全部着色器特性一致。
+
+[消费者](../../../tests/packaging/gpu/lifecycle.cpp)同时覆盖 WGSL 和
+[固定字序列](../../../tests/packaging/gpu/pipeline_words.h)。原生
+[顶点](../../../tests/packaging/gpu/pipeline.vert)、
+[片元](../../../tests/packaging/gpu/pipeline.frag)和
+[计算](../../../tests/packaging/gpu/pipeline.comp)使用与
+[模块样例](../rendering/shader.md#033-从目标代码请求模块)相同的编译和校验参数。
+计算用例将最小范围从 16 降至 8，或删除整组，均须在管线交付前失败。
+
 ## 布局与绑定
 
 - GBP01：逻辑参数、物理 Binding Plan、GPU Binding Object 分离

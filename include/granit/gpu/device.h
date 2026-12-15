@@ -96,7 +96,9 @@ enum class request_stage : std::uint8_t {
   shader_module,
   bind_group_layout,
   bind_group,
-  pipeline_layout
+  pipeline_layout,
+  compute_pipeline,
+  graphics_pipeline
 };
 namespace detail {
 struct binding_access;
@@ -120,12 +122,26 @@ public:
 };
 using bind_group_layout_ref = resource_ref<request_stage::bind_group_layout>;
 using bind_group_ref = resource_ref<request_stage::bind_group>;
+using compute_pipeline_ref = resource_ref<request_stage::compute_pipeline>;
+using graphics_pipeline_ref = resource_ref<request_stage::graphics_pipeline>;
 using pipeline_layout_ref = resource_ref<request_stage::pipeline_layout>;
 using shader_module_ref = resource_ref<request_stage::shader_module>;
 using sampler_ref = resource_ref<request_stage::sampler>;
 using buffer_ref = resource_ref<request_stage::buffer>;
 using texture_ref = resource_ref<request_stage::texture>;
 using texture_view_ref = resource_ref<request_stage::texture_view>;
+/** 指定模块中的实际入口。名称只借用到请求返回。 */
+struct shader_entry {
+  shader_module_ref module{};
+  std::string_view name{};
+};
+/** 三角列表，无顶点缓冲、深度和混合。单个颜色附件。 */
+struct graphics_pipeline_desc {
+  pipeline_layout_ref layout{};
+  shader_entry vertex{}, fragment{};
+  texture_format color = texture_format::rgba8_unorm;
+  std::uint32_t samples = 1;
+};
 enum class shader_stage : std::uint8_t { vertex = 1, fragment = 2, compute = 4 };
 constexpr shader_stage operator|(shader_stage a, shader_stage b) noexcept {
   return static_cast<shader_stage>(static_cast<unsigned>(a) | static_cast<unsigned>(b));
@@ -266,6 +282,10 @@ struct resource_params {
   std::uint64_t count{};
   const shader_binding* requirements{};
   std::uint64_t requirement_count{};
+  pipeline_layout_ref layout{};
+  shader_entry entry{}, fragment{};
+  texture_format color{};
+  std::uint32_t samples{1};
 };
 class GRANIT_GPU_API link {
 public:
@@ -420,6 +440,10 @@ private:
 using sampler = resource<sampler_ref>;
 using bind_group_layout = resource<bind_group_layout_ref>;
 using bind_group = resource<bind_group_ref>;
+using compute_pipeline = resource<compute_pipeline_ref>;
+using graphics_pipeline = resource<graphics_pipeline_ref>;
+using compute_pipeline_request = request<compute_pipeline>;
+using graphics_pipeline_request = request<graphics_pipeline>;
 using pipeline_layout = resource<pipeline_layout_ref>;
 using bind_group_layout_request = request<bind_group_layout>;
 using bind_group_request = request<bind_group>;
@@ -493,6 +517,22 @@ public:
                                                         .count = groups.size(),
                                                         .requirements = requirements.data(),
                                                         .requirement_count = requirements.size()}));
+  }
+  /** 校验计算入口与显式布局。接纳后可释放模块和布局，失败不发布管线。 */
+  [[nodiscard]] compute_pipeline_request
+  request_compute_pipeline(pipeline_layout_ref layout, shader_entry compute) const noexcept {
+    return compute_pipeline_request(
+        link_.allocate(request_stage::compute_pipeline, {.layout = layout, .entry = compute}));
+  }
+  /** 校验两个图形入口、布局及附件声明。输入寿命同计算管线。 */
+  [[nodiscard]] graphics_pipeline_request
+  request_graphics_pipeline(graphics_pipeline_desc desc) const noexcept {
+    return graphics_pipeline_request(
+        link_.allocate(request_stage::graphics_pipeline, {.layout = desc.layout,
+                                                          .entry = desc.vertex,
+                                                          .fragment = desc.fragment,
+                                                          .color = desc.color,
+                                                          .samples = desc.samples}));
   }
   /** 仅检查当前设备的有效借用，不延长寿命。 */
   template <request_stage Kind> [[nodiscard]] bool contains(resource_ref<Kind> ref) const noexcept {

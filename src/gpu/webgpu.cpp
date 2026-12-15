@@ -510,6 +510,70 @@ native_resource* create_bindings(native_task& task, const resource_record& recor
                         [&] { return wgpuDeviceCreateBindGroup(task.device, &info); });
 }
 
+namespace {
+template <class Object, class Handle>
+void pipeline_ready(WGPUCreatePipelineAsyncStatus status, Handle handle, WGPUStringView, void* data,
+                    void*) {
+  auto& out = *static_cast<Object*>(data);
+  out.handle = handle;
+  if (status != WGPUCreatePipelineAsyncStatus_Success || !handle)
+    out.code = status == WGPUCreatePipelineAsyncStatus_ValidationError
+                   ? caors::errc::invalid_argument
+                   : caors::errc::backend_failure;
+  out.pending = 0;
+}
+template <class Object, class Callback, class Start>
+native_resource* start_pipeline(Callback callback, Start start) {
+  auto* out = new Object;
+  callback.mode = WGPUCallbackMode_AllowProcessEvents;
+  callback.userdata1 = out;
+  callback.callback = pipeline_ready<Object, decltype(out->handle)>;
+  out->pending = 1;
+  if (!start(callback).id) {
+    out->pending = 0;
+    out->code = caors::errc::backend_failure;
+  }
+  return out;
+}
+}
+native_resource* create_pipeline(native_task& task, const resource_record& record,
+                                 const resource_params& params) {
+  const auto& deps = record.bindings->dependencies;
+  auto layout = static_cast<pipeline_object&>(*deps[0]->native).handle;
+  auto module = [&](unsigned i) {
+    return static_cast<module_allocation&>(*deps[i]->native).handle;
+  };
+  WGPUStringView entry{params.entry.name.data(), params.entry.name.size()};
+  if (record.kind == request_stage::compute_pipeline) {
+    auto info = WGPU_COMPUTE_PIPELINE_DESCRIPTOR_INIT;
+    info.layout = layout;
+    info.compute.module = module(1);
+    info.compute.entryPoint = entry;
+    using object = binding_allocation<WGPUComputePipeline, wgpuComputePipelineRelease>;
+    auto callback = WGPU_CREATE_COMPUTE_PIPELINE_ASYNC_CALLBACK_INFO_INIT;
+    return start_pipeline<object>(callback, [&](auto cb) {
+      return wgpuDeviceCreateComputePipelineAsync(task.device, &info, cb);
+    });
+  }
+  auto target = WGPU_COLOR_TARGET_STATE_INIT;
+  target.format = WGPUTextureFormat_RGBA8Unorm;
+  auto fragment = WGPU_FRAGMENT_STATE_INIT;
+  fragment.module = module(2);
+  fragment.entryPoint = {params.fragment.name.data(), params.fragment.name.size()};
+  fragment.targetCount = 1;
+  fragment.targets = &target;
+  auto info = WGPU_RENDER_PIPELINE_DESCRIPTOR_INIT;
+  info.layout = layout;
+  info.vertex.module = module(1);
+  info.vertex.entryPoint = entry;
+  info.fragment = &fragment;
+  info.primitive.topology = WGPUPrimitiveTopology_TriangleList;
+  using object = binding_allocation<WGPURenderPipeline, wgpuRenderPipelineRelease>;
+  auto callback = WGPU_CREATE_RENDER_PIPELINE_ASYNC_CALLBACK_INFO_INIT;
+  return start_pipeline<object>(callback, [&](auto cb) {
+    return wgpuDeviceCreateRenderPipelineAsync(task.device, &info, cb);
+  });
+}
 void dispose(native_task* task) noexcept { delete task; }
 } // namespace detail
 } // namespace granit::gpu

@@ -46,6 +46,9 @@ native_resource* create_shader(native_task&, shader_code) noexcept {
 }
 unsigned binding_creations{};
 binding_limits query_binding_limits(native_task&) noexcept { return {}; }
+native_resource* create_pipeline(native_task&, const resource_record&, const resource_params&) {
+  return new native_resource;
+}
 native_resource* create_bindings(native_task&, const resource_record&) {
   ++binding_creations;
   return new native_resource;
