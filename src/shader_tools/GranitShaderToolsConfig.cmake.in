@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Granit contributors
+
+@PACKAGE_INIT@
+include(CMakeFindDependencyMacro)
+set_and_check(GRANIT_TRANSLATE_SCRIPT "@PACKAGE_CMAKE_INSTALL_DATADIR@/GranitShaderTools/translate.py")
+find_dependency(caors @granit_caors_version@ EXACT CONFIG COMPONENTS base)
+if(NOT TARGET GranitShaderTools::dxc)
+  find_library(GRANIT_DXC_LIBRARY dxcompiler HINTS "${GRANIT_SHADER_TOOLCHAIN_ROOT}/lib"
+    "$ENV{VULKAN_SDK}/Lib" REQUIRED)
+  add_library(GranitShaderTools::dxc UNKNOWN IMPORTED)
+  set_target_properties(GranitShaderTools::dxc PROPERTIES IMPORTED_LOCATION "${GRANIT_DXC_LIBRARY}")
+endif()
+include("${CMAKE_CURRENT_LIST_DIR}/GranitShaderToolsTargets.cmake")

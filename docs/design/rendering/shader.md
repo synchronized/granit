@@ -127,7 +127,7 @@ auto module = device.request_shader_module(item->code);
 
 ## 语言与编译
 
-088–090 使用同一份 HLSL 源码。计划由 DXC 生成 SPIR-V，供 Vulkan 使用，
+088–090 使用同一份 HLSL 源码。由 DXC 生成 SPIR-V，供 Vulkan 使用，
 再由 Tint 将 SPIR-V 转成 WebGPU 所需的 WGSL。GPU Core 仍可直接加载这两种目标制品。
 Definition IR 描述通道、属性、变体与状态，首版无需设计新的源码语法。
 
@@ -156,6 +156,44 @@ Definition IR 描述通道、属性、变体与状态，首版无需设计新的
 - GSL20：真实跨平台验收决定编译器
 - GSL21：DSL 不依赖 AssetManager
 - GSL22：迁移不改变 Material 核心契约
+
+## 宿主编译与定义
+
+宿主在创建设备前调用 `shader_tools::compile_hlsl`，传入逻辑源文件名、HLSL 文本、
+阶段、入口和 Include Resolver。解析器同步返回文本，缺失时返回空值，不回退到宿主文件系统。
+一次编译固定每个逻辑路径的内容，返回实际依赖和独立的 SPIR-V 字序列。诊断保留文件位置。
+Web 交付由离线步骤使用 Tint 翻译同一份 SPIR-V。运行库只消费制品。
+
+`shader_tools::validate_definition` 直接检查内存中的 pass、property、variant 和 state
+关联，调用方提供定位信息。它不解析资产文件，也不生成变体组合。
+
+[独立构建与复验](../../guides/build.md#宿主着色器工具)。
+[编译接口](../../../include/granit/shader_tools/compiler.h)只链接宿主依赖。
+以下示例中的 `sources` 保存本次构建允许读取的逻辑路径和文本。
+
+```cpp
+namespace tools = granit::shader_tools;
+auto shader = tools::compile_hlsl(
+    {"sample.hlsl", source, tools::stage::fragment},
+    [&](std::string_view path) -> std::optional<std::string> {
+      auto it = sources.find(std::string(path));
+      if (it == sources.end()) return std::nullopt;
+      return it->second;
+    });
+if (shader.failed()) return report(shader.error());
+auto interface_info = tools::reflect_portable(shader.value().spirv);
+```
+
+可移植检查针对单入口制品。宿主用 Tint 从实际交付的 WGSL 回译检查用 SPIR-V，
+比较入口、阶段、计算工作组、组与绑定、资源种类和 Uniform 字节布局。
+回译允许物理标量表示变化，不能由相同偏移推断逻辑类型完全一致。
+首版范围为第零组、平铺标量或向量及其一维定长数组、二维颜色纹理和普通采样器。
+Storage 暂不进入该子集。[反例](../../../tests/shader_tools/dynamic.hlsl)的
+`RWStructuredBuffer` 编译为运行时长度数组，两端检查均定位到 `main [0][0]`。
+
+[消费样例](../../../tests/packaging/gpu/lifecycle.cpp)使用同源生成的顶点、片元和无绑定
+计算制品，绘制验证颜色常量、采样与像素回读。原有带 Storage 回写的计算样例仍是
+分目标提供的 086 固定样本，不计入同源生成验收。
 
 ## 实现方向
 

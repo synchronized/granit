@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Granit contributors
 
+#include "portable.h"
 #include <granit/gpu/shader_library.h>
 #include <granit/gpu/surface_source.h>
 #ifdef GPU_TEST_SDL3
@@ -244,30 +245,18 @@ struct pipeline_case {
   unsigned checked{};
   void start(gpu::device& d) {
 #ifdef __EMSCRIPTEN__
-    simple = d.request_shader_module(gpu::shader_code::wgsl(compute_text));
-    vs = d.request_shader_module(gpu::shader_code::wgsl(R"(
-      @vertex fn main(@builtin(vertex_index) i:u32)->@builtin(position) vec4f {
-        let p=vec2f(f32((i<<1u)&2u),f32(i&2u));
-        return vec4f(p*0.8-vec2f(0.8),0,1);
-      })"));
-    fs = d.request_shader_module(gpu::shader_code::wgsl(
-        R"(
-        @group(0) @binding(0) var<uniform> tint:vec4f;
-        @group(0) @binding(1) var image:texture_2d<f32>;
-        @group(0) @binding(2) var filtering:sampler;
-        @fragment fn main()->@location(0) vec4f {
-          let pixel=textureSample(image,filtering,vec2f(0.25,0.75));
-          return mix(tint,vec4f(0,1,0,1),pixel.r);
-        })"));
+    simple = d.request_shader_module(gpu::shader_code::wgsl(portable::empty_text));
+    vs = d.request_shader_module(gpu::shader_code::wgsl(portable::triangle_text));
+    fs = d.request_shader_module(gpu::shader_code::wgsl(portable::sample_text));
     auto code = gpu::shader_code::wgsl(R"(
       @group(0) @binding(0) var<storage,read_write> dest:array<u32,4>;
       @compute @workgroup_size(8) fn main(@builtin(local_invocation_index) i:u32){
         if(i<4u){ dest[i]=dest[i]*3u+i; }
       })");
 #else
-    simple = d.request_shader_module(gpu::shader_code::validated_spirv(compute_words));
-    vs = d.request_shader_module(gpu::shader_code::validated_spirv(vert_words));
-    fs = d.request_shader_module(gpu::shader_code::validated_spirv(frag_words));
+    simple = d.request_shader_module(gpu::shader_code::validated_spirv(portable::empty_words));
+    vs = d.request_shader_module(gpu::shader_code::validated_spirv(portable::triangle_words));
+    fs = d.request_shader_module(gpu::shader_code::validated_spirv(portable::sample_words));
     auto code = gpu::shader_code::validated_spirv(comp_words);
 #endif
     gpu::shader_binding requirements[] = {

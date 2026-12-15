@@ -119,6 +119,32 @@ C++20 调用方包含 `<granit/gpu/backend.h>`，通过 `granit::gpu::compiled_b
 
 设备消费者验证多设备隔离。静态提交程序通过内部入口生成最小工作。
 
+## 宿主着色器工具
+
+[Shader Tools](../../src/shader_tools/CMakeLists.txt) 是独立宿主静态库。
+准备宿主版 Caors 及 CaorsBuild、[锁定的 DXC/Tint 工具包](../reference/shader-toolchain-package.md)
+和与宿主匹配的 DXC 开发文件（`dxcapi.h` 与 `dxcompiler` 链接库）。
+Windows 可通过 `VULKAN_SDK` 指定开发文件，运行时使用工具包的 `dxcompiler.dll`。
+测试还需要 Python 3 和 `spirv-val`。下例的 `package` 为解包根目录。
+
+```sh
+cmake -S src/shader_tools -B build/host -G Ninja -DCMAKE_BUILD_TYPE=Release \
+  "-DCMAKE_PREFIX_PATH=$PWD/build/caors-sdk" "-DGRANIT_SHADER_TOOLCHAIN_ROOT=$package" \
+  -DGRANIT_SHADER_TOOLCHAIN_POLICY=locked \
+  "-DGRANIT_TINT_REVISION=$(python -c 'import json,sys;print(json.load(open(sys.argv[1]))["tint_revision"])' "$package/shader-toolchain.json")"
+cmake --build build/host
+ctest --test-dir build/host --output-on-failure
+cmake --install build/host --prefix build/host-sdk
+```
+
+安装消费者用 `find_package(GranitShaderTools CONFIG REQUIRED)` 和 `granit::shader_tools`。
+需要自行提供 DXC 库和运行时。工具包不复制到 GPU Core 或浏览器。
+用 `python src/shader_tools/translate.py input.spv output.wgsl --tint <路径> --validator <路径>`
+执行翻译和验证，安装后脚本位置由 `GRANIT_TRANSLATE_SCRIPT` 给出。
+[样例检查](../../tests/shader_tools/portable.py)默认不写源码树。需要更新时按
+`ctest --test-dir build/host -N -V` 列出的 portable 命令追加 `--write`，
+核对生成差异，再运行两个后端的独立消费者。
+
 ## CMake 选项
 
 | 选项 | 默认值 | 说明 |

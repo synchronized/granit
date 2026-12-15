@@ -77,7 +77,8 @@ bool check_binding(const SpvReflectDescriptorBinding& b, const binding_data& lay
     req.kind = binding_kind::sampler;
     break;
   case SPV_REFLECT_DESCRIPTOR_TYPE_SAMPLED_IMAGE:
-    if (b.image.dim != SpvDim2D || b.image.arrayed || b.image.ms || b.image.depth)
+    // DXC 对普通 Texture2D 也可输出 Depth=2（未指明）。只有 1 明确声明深度图。
+    if (b.image.dim != SpvDim2D || b.image.arrayed || b.image.ms || b.image.depth == 1)
       return false;
     req.kind = binding_kind::texture_2d;
     break;

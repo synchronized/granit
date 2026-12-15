@@ -1,0 +1,66 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Granit contributors
+
+"""由同一次 DXC 编译生成两种制品。默认只核对，显式指定 --write 才更新样例。"""
+
+from pathlib import Path
+import runpy
+import struct
+import subprocess
+import sys
+import tempfile
+
+
+def run(*args):
+    subprocess.run(args, check=True)
+
+
+def emit(name, spv, wgsl):
+    words = [f"0x{w:08x}u" for (w,) in struct.iter_unpack("<I", spv.read_bytes())]
+    lines = [f"inline constexpr std::uint32_t {name}_words[] = {{"]
+    for start in range(0, len(words), 7):
+        lines.append("  " + ", ".join(words[start:start + 7]) + ",")
+    lines.append("};")
+    lines.append(f'inline constexpr char {name}_text[] = R"wgsl({wgsl.read_text("utf8")})wgsl";')
+    return "\n".join(lines)
+
+
+def main():
+    host, tint, validator = sys.argv[1:4]
+    translate = runpy.run_path(sys.argv[4])["translate"]
+    source = Path(__file__).resolve().parent
+    fixture = source.parent / "packaging/gpu/portable.h"
+    parts = ["// SPDX-License-Identifier: MIT\n// Copyright (c) 2026 Granit contributors",
+             "#pragma once\n#include <cstdint>",
+             "// 由 tests/shader_tools/portable.py 生成。只在宿主机更新。\n"
+             "// clang-format off\nnamespace portable {"]
+    with tempfile.TemporaryDirectory() as temp:
+        run(host, source, temp)
+        for name in ("triangle", "sample", "empty", "dynamic"):
+            spv = Path(temp, name + ".spv")
+            wgsl = spv.with_suffix(".wgsl")
+            back = spv.with_suffix(".rt.spv")
+            back.write_bytes(translate(spv, wgsl, tint, validator))
+            if name != "dynamic":
+                parts.append(emit(name, spv, wgsl))
+        run(host, "--compare", temp)
+        # 输入验证通过后让 Tint 启动失败，既有交付文件仍须可用。
+        saved = wgsl.read_bytes()
+        try:
+            translate(spv, wgsl, Path(temp, "missing-tint"), validator)
+        except FileNotFoundError:
+            pass
+        else:
+            sys.exit("缺失 Tint 时未报告失败")
+        if wgsl.read_bytes() != saved:
+            sys.exit("翻译失败时覆盖了既有 WGSL")
+    parts.append("} // namespace portable\n// clang-format on\n")
+    data = "\n\n".join(parts).encode()
+    if sys.argv[5:] == ["--write"]:
+        fixture.write_bytes(data)
+    elif fixture.read_bytes() != data:
+        sys.exit("交付样例与工具输出不一致，请检查工具版本和源码差异")
+
+
+if __name__ == "__main__":
+    main()
