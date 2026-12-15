@@ -11,22 +11,30 @@
   const order = new URLSearchParams(location.search).get("loss");
   const args = ["--live"];
   let inject, release;
+  const progress = location.pathname.endsWith("progress.html");
+  if (!progress && new URLSearchParams(location.search).has("startup")) args.push("startup");
   if (order === "close-first" || order === "poll-first") {
     args.push(order);
-    // 在途用例只延迟交付真实的完成通知。丢失本身不允许释放命令。
-    const completed = GPUQueue.prototype.onSubmittedWorkDone;
-    const gate = new Promise(resolve => release = resolve);
-    GPUQueue.prototype.onSubmittedWorkDone = function() {
-      return completed.call(this).then(() => gate);
-    };
     const original = Object.getOwnPropertyDescriptor(GPUDevice.prototype, "lost").get;
     Object.defineProperty(GPUDevice.prototype, "lost", { get() {
       return Promise.race([original.call(this), new Promise(resolve => inject = resolve)]);
     } });
   }
+  if (progress) {
+    // 保留真实完成结果，仅让交付等待独立宿主事件。
+    const completed = GPUQueue.prototype.onSubmittedWorkDone;
+    const gate = new Promise(resolve => release = resolve);
+    GPUQueue.prototype.onSubmittedWorkDone = function() {
+      return completed.call(this).then(() => gate);
+    };
+  }
   const statusLine = document.getElementById("status");
   function report(message) {
-    if (message === "release-progress") release();
+    if (message === "hold-progress") setTimeout(() => {
+      report("host-event");
+      release();
+    }, 0);
+    if (message === "release-progress" && release) release();
     if (message === "inject-loss") inject({reason: "unknown", message: "simulated"});
     statusLine.textContent += "\n" + message;
   }

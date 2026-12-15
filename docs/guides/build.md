@@ -79,17 +79,23 @@ C++20 调用方包含 `<granit/gpu/backend.h>`，通过 `granit::gpu::compiled_b
 - 普通 `granit.gpu.packaging` 执行不依赖 GPU 的取消与关闭。Node 只验证这部分生命周期。
 - 原生使用已有 Vulkan 1.3 基线和支持图形、计算的通用队列。配置 GPU Core 时加
   `-DGRANIT_GPU_TEST_LIVE=ON` 后构建，再运行
-  `ctest --test-dir build/gpu -R granit.gpu.packaging -V`。检查两次 `gpu.lifecycle.live`。
+  `ctest --test-dir build/gpu -R granit.gpu.packaging -V`。检查父工程和安装包的 `gpu.lifecycle.live` 与
+  `gpu.lifecycle.startup`。静态配置另跑 `granit.gpu.progress`。可在当前终端为进程设置
+  `VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation` 和 `VK_LOADER_DEBUG=layer,error`，
+  从 Loader 输出确认验证层实际加载并检查错误。
 - Web 构建完成并运行打包测试后，在对应的 `consumer-check/installed` 目录执行
   `python -m http.server 8000 --bind 127.0.0.1`。使用支持 WebGPU 的浏览器打开
   `http://127.0.0.1:8000/lifecycle.html`。只有 `gpu-live-ok` 表示真实设备用例通过。
   在 `lifecycle.html` 或静态测试目录 `contract-tests/progress.html` 的地址后追加
   `?loss=close-first` 或 `?loss=poll-first`，分别复核注入后先关闭或先推进。
   测试页用 Promise 模拟丢失通知，未触发硬件故障。在途程序还会延迟交付队列完成通知，
-  输出 `inject-loss`、`release-progress` 和 `gpu-live-ok` 才算通过。
+  输出 `inject-loss`、`release-progress`、`retired-and-drained` 和 `gpu-live-ok` 才算通过。
+  正常 `progress.html` 的前两项为 `hold-progress`、`host-event`。
+  `lifecycle.html?startup` 测首次启动后立即退出，依次输出 `host-event`、
+  `startup-drained`、`gpu-live-ok`。浏览器使用定时器推进，无需绘制帧。
   用 `consumer-check/parent` 可复查父工程。页面中止或一直等待都不算通过。
 
-真实用例请求两个设备，校验限制、独立关闭及拒绝跨设备队列。当前不提交 GPU 工作。
+设备消费者验证多设备隔离。静态提交程序通过内部入口生成最小工作。
 
 ## CMake 选项
 

@@ -42,6 +42,8 @@ if(linkage STREQUAL "STATIC")
   target_include_directories(granit_gpu_progress PRIVATE "${root}/src/gpu")
   caors_target_warnings(granit_gpu_progress LEVEL STRICT WARNINGS_AS_ERRORS ON)
   if(EMSCRIPTEN)
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+      "${root}/tests/packaging/gpu/lifecycle.html")
     file(READ "${root}/tests/packaging/gpu/lifecycle.html" page)
     string(REPLACE "lifecycle.js" "granit_gpu_progress.js" page "${page}")
     file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/progress.html" CONTENT "${page}")

@@ -77,6 +77,30 @@ struct session {
     opening = root.request_device();
   }
 
+  bool startup{};
+  bool external_event{};
+  void exit_during_startup() {
+    startup = true;
+    root.poll();
+    CHECK_STEP(!opening.try_take());
+    stop();
+    auto cancelled = opening.try_take();
+    CHECK_STEP(cancelled && cancelled->failed());
+    CHECK_STEP(cancelled->error().reason.code() == caors::make_error_code(caors::errc::cancelled));
+    CHECK_STEP(!root.close_status().drained());
+#ifdef __EMSCRIPTEN__
+    // 不依赖绘制帧。用无关定时器确认请求关闭后宿主仍能运行。
+    emscripten_async_call(
+        [](void* data) {
+          static_cast<session*>(data)->external_event = true;
+          std::puts("host-event");
+        },
+        this, 0);
+#else
+    external_event = true;
+#endif
+  }
+
   void stop() {
     root.request_close();
     root.request_close();
@@ -84,6 +108,8 @@ struct session {
   }
 
   bool tick() {
+    if (startup && !external_event)
+      return false;
     root.poll();
     switch (step) {
     case phase::initial: {
@@ -210,6 +236,11 @@ struct session {
         CHECK_STEP(first->error().failed());
       }
       CHECK_STEP(!second || second->close_status().drained());
+      CHECK_STEP(root.close_status().blocked_on() == gpu::close_blocker::none);
+      CHECK_STEP(root.close_status().first_fault() ==
+                 (loss_order ? gpu::close_fault::device_lost : gpu::close_fault::none));
+      if (startup)
+        std::puts("startup-drained");
       auto refused = root.request_device().try_take();
       CHECK_STEP(refused && refused->failed());
       CHECK_STEP(refused->error().issue == gpu::request_issue::closed);
@@ -231,12 +262,15 @@ struct session {
 int main(int argc, char** argv) {
   auto created = gpu::create_instance({});
   CHECK_STEP(created.ok());
+  const bool startup = argc > 2 && std::string_view(argv[2]) == "startup";
   const bool live = argc > 1 && std::string_view(argv[1]) == "--live";
 #ifdef __EMSCRIPTEN__
   if (live) {
     static std::optional<session> app;
     app.emplace(std::move(created).value(), true);
-    if (argc > 2)
+    if (startup)
+      app->exit_during_startup();
+    else if (argc > 2)
       app->loss_order = std::string_view(argv[2]) == "close-first" ? 1 : 2;
     emscripten_set_main_loop(
         [] {
@@ -246,11 +280,13 @@ int main(int argc, char** argv) {
             std::puts("gpu-live-ok");
           }
         },
-        0, 0);
+        100, 0);
     return 0;
   }
 #endif
   session app_local(std::move(created).value(), live);
+  if (startup)
+    app_local.exit_during_startup();
   while (!app_local.tick()) {
 #ifdef __EMSCRIPTEN__
     // 无设备用例在首次推进前已关闭，不允许依赖浏览器事件。

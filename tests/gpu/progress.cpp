@@ -12,7 +12,40 @@
 
 namespace {
 using namespace granit::gpu;
+struct trace {
+  unsigned visits{};
+  unsigned retired{};
+  unsigned destroyed{};
+};
+
+// 包装真实提交，只推迟读取完成证据，不伪造设备忙或完成。
+struct tracked final : detail::execution {
+  std::unique_ptr<detail::execution> native;
+  trace& events;
+  tracked(std::unique_ptr<detail::execution> work, trace& log)
+      : native(std::move(work)), events(log) {}
+  ~tracked() override {
+    native.reset();
+    ++events.destroyed;
+  }
+  detail::submission_evidence start(detail::native_task& task) noexcept override {
+    return native->start(task);
+  }
+  detail::evidence inspect() noexcept override {
+    ++events.visits;
+#ifndef __EMSCRIPTEN__
+    if (events.visits <= 3)
+      return {};
+#endif
+    return native->inspect();
+  }
+  void retire() noexcept override {
+    native->retire();
+    ++events.retired;
+  }
+};
 struct host {
+  trace events;
   instance root = create_instance().value();
   device_request opening = root.request_device();
   std::optional<device> gpu;
@@ -31,6 +64,9 @@ struct host {
       gpu.emplace(std::move(*result).value());
       auto target = gpu->default_queue();
       auto command = detail::make_probe();
+      if (!command || !*command)
+        return 7;
+      *command = std::make_unique<tracked>(std::move(*command), events);
       auto submitted = detail::timeline::submit(target, command);
       if (!submitted.observer || command)
         return 2;
@@ -43,12 +79,22 @@ struct host {
         root.request_close();
       return -1;
     }
+    if (!inject && events.visits <= 3) {
+      if (observed->status() || events.retired || events.destroyed ||
+          root.close_status().drained() ||
+          gpu->close_status().blocked_on() != close_blocker::execution)
+        return 8;
+      if (events.visits == 3)
+        std::puts("hold-progress");
+      return -1;
+    }
     if (inject && !released) {
       auto snapshot = gpu->close_status();
       if (!snapshot.device_lost())
         return -1;
-      if (snapshot.drained() || snapshot.blocked_on() != close_blocker::safety ||
-          !observed->status() || !observed->status()->failed())
+      if (events.retired || events.destroyed || snapshot.drained() ||
+          snapshot.blocked_on() != close_blocker::safety || !observed->status() ||
+          !observed->status()->failed())
         return 6;
       root.request_close();
       released = true;
@@ -56,6 +102,9 @@ struct host {
     }
     if (!root.close_status().drained())
       return -1;
+    if (events.retired != 1 || events.destroyed != 1 || !gpu->close_status().drained())
+      return 9;
+    std::puts("retired-and-drained");
     auto done = observed->status();
     if (!done || done->failed() != inject || root.close_status().error().failed() != inject ||
         root.close_status().device_lost() != inject)
@@ -63,7 +112,9 @@ struct host {
     gpu.reset();
     if (observed->status()->failed() != inject)
       return 5;
+#ifndef __EMSCRIPTEN__
     std::puts("gpu-live-ok");
+#endif
     return 0;
   }
 };
@@ -80,9 +131,11 @@ int main(int argc, char** argv) {
           emscripten_cancel_main_loop();
           if (result)
             std::printf("error:%d\n", result);
+          else
+            std::puts("gpu-live-ok");
         }
       },
-      0, true);
+      100, true);
 #else
   for (;;) {
     auto result = app.tick();

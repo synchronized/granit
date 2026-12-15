@@ -5,7 +5,7 @@
 
 [设计索引](README.md) · [架构与公共边界](architecture.md) · [实施清单](../implementation.md)
 
-从调用方要完成的工作开始评审。本文针对重建中的 C++ GPU Core，设备初始化与队列检查已提供公开入口。资源与提交仍为候选。现行 SDK 请查[文档中心](../README.md)。B01/B02 已确认的名字沿用架构表，
+从调用方要完成的工作开始评审。本文针对重建中的 C++ GPU Core，设备初始化与队列检查已提供公开入口。已提供提交观察类型，公开命令生产者仍为候选。现行 SDK 请查[文档中心](../README.md)。B01/B02 已确认的名字沿用架构表，
 已确认公共 C++ API 直接使用 [Caors 类型](caors-integration.md)。设备用法见[当前入口](gpu/device-api.md)。
 
 ## 今天能调用什么
@@ -30,6 +30,13 @@ int main() {
 
 [设备消费者](../../tests/packaging/gpu/lifecycle.cpp)独立验证默认创建、按能力选择、
 限制不满足后的重试、队列归属与设备独立关闭。运行方式见[构建指南](../guides/build.md)。
+
+M1 复审还覆盖首次启动退出、取值后重复调用、移动、超限后重选和局部关闭。
+独立消费者从 `request_error::issue` 决定是否重新选择，从 `first_fault()` 和
+`device_lost()` 识别故障，只有 `drained()` 为真才撤销事件源。
+`submission.status()` 与 `queue.reached()` 只在独立消费者编译用法，
+运行时由[内部生产者](../../tests/gpu/progress.cpp)和契约测试验证。
+公开录制、提交与业务结果保留到 040–048。
 
 ## 先走通一个离屏工具
 
