@@ -16,7 +16,12 @@ caors::errc end_recording(recording* op) noexcept {
     return caors::errc::invalid_argument;
   if (op->stopped.load())
     return caors::errc::cancelled;
-  return op->commands().finish() ? caors::errc::success : caors::errc::backend_failure;
+  auto& work = op->commands();
+  work.streaming = std::all_of(work.uses.begin(), work.uses.end(), [](const command_use& use) {
+    return use.kind == access_kind::upload || use.kind == access_kind::upload_texture ||
+           use.kind == access_kind::read_buffer || use.kind == access_kind::read_texture;
+  });
+  return work.finish() ? caors::errc::success : caors::errc::backend_failure;
 }
 namespace {
 caors::errc stage(recording* op, resource_id id, std::uint64_t offset, std::uint64_t size,

@@ -19,6 +19,7 @@ struct evidence {
 // 地址从预留到最后一次回调返回保持稳定。析构在宿主线程执行实际释放。
 struct download_state {
   readback_data data{};
+  bool abandoned{};
   std::size_t pitch{}, size{};
   caors::errc code{caors::errc::backend_failure};
   void copy(const void*) noexcept;
@@ -32,6 +33,7 @@ struct frame_slot {
 struct execution {
   std::shared_ptr<frame_slot> frame;
   bool submitted{};
+  bool streaming{};
   std::shared_ptr<download_state> output;
   virtual ~execution() {
     if (frame && submitted)
@@ -58,6 +60,7 @@ struct timeline {
   struct slot {
     batch work;
     bool retired{};
+    bool streaming{};
     evidence current{};
     std::optional<submission> result;
   };

@@ -98,7 +98,9 @@ struct command_execution final : recorded_work {
   evidence inspect() noexcept override {
     if (!quiet())
       return {{}, false, false, false};
-    if (download_buffer && !failed && result.safe && result.outcome == caors::errc::success) {
+    // 尚未发起映射时可省略交付。映射一旦开始，放弃观察也必须等待回调解除借用。
+    if (download_buffer && (mapping || !output->abandoned) && !failed && result.safe &&
+        result.outcome == caors::errc::success) {
       if (!mapping) {
         mapping = true;
         auto cb = WGPU_BUFFER_MAP_CALLBACK_INFO_INIT;

@@ -46,7 +46,8 @@ struct device_desc {
   device_limits required_limits{};
   /** 发起时复制引用，选择的同一队列必须支持全部目标。 */
   std::span<const surface_ref> required_surfaces{};
-  /** 默认队列在途记录上限，取值 1–32，独立于帧槽和交换链。 */
+  /** 默认队列的提交槽数，取值 1–32，独立于帧槽和交换链。
+   * 大于一时，纯上传和回读合计最多占用总数减一的槽。 */
   std::uint32_t submission_capacity{32};
   memory_limits budget{};
 };
@@ -956,14 +957,18 @@ struct readback_data {
   caors::shared_byte_buffer bytes;
   std::uint32_t width{}, height{};
 };
-/** 在宿主线程观察回读。空表示尚未完成，放弃观察不取消在途工作。 */
-class readback {
+/** 宿主串行观察。释放最后一份观察者放弃交付，在途工作仍须推进至安全回收。 */
+class GRANIT_GPU_API readback {
 public:
-  [[nodiscard]] GRANIT_GPU_API std::optional<caors::result<readback_data>> status() const noexcept;
+  readback(const readback&) noexcept;
+  readback& operator=(const readback&) noexcept;
+  ~readback();
+  /** 空表示仍在等待，提交成功不保证回读成功。已取得的数据独立于观察者和设备。 */
+  [[nodiscard]] std::optional<caors::result<readback_data>> status() const noexcept;
 
 private:
   friend class queue;
-  explicit readback(const submission& s) noexcept : work_(s) {}
+  explicit readback(const submission& s) noexcept;
   submission work_;
 };
 /** 失败原因独立于命令处置。capacity 表示等待在途工作或完成通知释放容量。 */

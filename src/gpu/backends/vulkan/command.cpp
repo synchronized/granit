@@ -93,7 +93,7 @@ struct command_execution final : recorded_work {
     if (result == VK_TIMEOUT)
       return {};
     if (result == VK_SUCCESS) {
-      if (download_memory) {
+      if (download_memory && !output->abandoned) {
         auto& api = owner->functions;
         void* data{};
         auto status = api.vkMapMemory(owner->device, download_memory, 0, VK_WHOLE_SIZE, 0, &data);

@@ -1374,6 +1374,73 @@ TEST_CASE("绑定范围、用途和类型在取得保活时校验，绑定组独
 namespace {
 static_assert(!std::is_copy_constructible_v<command_encoder>);
 static_assert(!std::is_copy_constructible_v<command_buffer>);
+TEST_CASE("流式接纳有界，普通提交可用且容量一能轮转", "[lifecycle]") {
+  for (unsigned capacity : {1u, 2u, 4u}) {
+    CAPTURE(capacity);
+    auto root = create_instance().value();
+    auto opening = root.request_device({.submission_capacity = capacity});
+    latest->ready = latest->quiet = true;
+    root.poll();
+    auto gpu = std::move(*opening.try_take()).value();
+    auto q = gpu.default_queue();
+    auto request = gpu.request_buffer({16, buffer_usage::copy_dst | buffer_usage::copy_src});
+    root.poll();
+    auto target = std::move(*request.try_take()).value();
+    auto make = [&](unsigned kind) {
+      auto encoder = gpu.create_command_encoder().value();
+      impl::latest_commands->safe = true;
+      std::array<std::byte, 16> bytes{};
+      if (kind == 0)
+        REQUIRE(encoder.upload_buffer(target.ref(), 0, bytes).ok());
+      else if (kind == 1)
+        REQUIRE(encoder.read_buffer(target.ref(), 0, 16).ok());
+      else
+        REQUIRE(encoder.clear_buffer(target.ref(), 0, 16).ok());
+      return std::move(encoder).finish().value();
+    };
+    for (unsigned round = 0; round < 32; ++round) {
+      auto start = latest->submits;
+      auto limit = capacity == 1 ? 1u : capacity - 1;
+      impl::simulated_commands* delayed = nullptr;
+      for (unsigned i = 0; i < limit; ++i) {
+        auto cmd = make(i % 2);
+        if (limit > 1 && i == 0) {
+          delayed = impl::latest_commands;
+          delayed->safe = false;
+        }
+        REQUIRE(q.submit(cmd).status == submit_status::accepted);
+      }
+      // 后续载荷已退休，等待前缀的记录仍应计入流式配额。
+      if (delayed)
+        root.poll();
+      auto blocked = make(1);
+      auto full = q.submit(blocked);
+      REQUIRE(full.status == submit_status::rejected_reusable);
+      CHECK(full.issue == submit_issue::capacity);
+      CHECK(full.reason.code() == caors::make_error_code(caors::errc::pending));
+      CHECK_FALSE(blocked.empty());
+      CHECK(latest->submits == start + limit);
+      auto ordinary = make(2);
+      if (capacity == 1) {
+        REQUIRE(q.submit(ordinary).issue == submit_issue::capacity);
+        root.poll();
+      }
+      REQUIRE(q.submit(ordinary).status == submit_status::accepted);
+      if (delayed)
+        delayed->safe = true;
+      root.poll();
+      REQUIRE(q.submit(blocked).status == submit_status::accepted);
+      CHECK(latest->submits == start + limit + 2);
+      root.poll();
+    }
+    target.reset();
+    root.request_close();
+    for (unsigned i = 0; i < 6; ++i)
+      root.poll();
+    CHECK(root.close_status().drained());
+  }
+}
+
 TEST_CASE("提交容量耗尽后保留命令并可在推进后重试", "[lifecycle]") {
   auto root = create_instance().value();
   auto gpu = open_ready(root);
@@ -1501,6 +1568,54 @@ TEST_CASE("拒绝整条命令时不发布局部写入，保留前一次接纳的
 }
 
 namespace {
+TEST_CASE("回读副本独立放弃，提交观察者不延长数据寿命", "[lifecycle]") {
+  for (bool abandon : {false, true}) {
+    CAPTURE(abandon);
+    auto root = create_instance().value();
+    auto gpu = open_ready(root);
+    auto request = gpu.request_buffer({16, buffer_usage::copy_src | buffer_usage::copy_dst});
+    root.poll();
+    auto buffer = std::move(*request.try_take()).value();
+    auto encoder = gpu.create_command_encoder().value();
+    auto* work = impl::latest_commands;
+    work->mapping = true;
+    REQUIRE(encoder.clear_buffer(buffer.ref(), 0, 16).ok());
+    REQUIRE(encoder.read_buffer(buffer.ref(), 0, 16).ok());
+    std::weak_ptr<impl::download_state> pending = work->output;
+    auto command = std::move(encoder).finish().value();
+    auto receipt = gpu.default_queue().submit(command);
+    REQUIRE(receipt.download);
+    auto other = receipt.download;
+    *other = *receipt.download;
+    receipt.download.reset();
+    root.poll();
+    REQUIRE(receipt.observer->status()->ok());
+    CHECK_FALSE(other->status());
+    if (abandon)
+      other.reset();
+    root.request_close();
+    root.poll();
+    REQUIRE_FALSE(root.close_status().drained());
+    REQUIRE_FALSE(pending.expired());
+    std::uint32_t words[]{1, 2, 3, 4};
+    work->output->copy(words);
+    CHECK(work->output->data.bytes.view().empty() == abandon);
+    work->mapping = false;
+    work->safe = true;
+    for (unsigned i = 0; i < 6; ++i)
+      root.poll();
+    REQUIRE(root.close_status().drained());
+    if (other) {
+      REQUIRE(other->status()->ok());
+      auto data = other->status()->value();
+      other.reset();
+      CHECK(data.bytes.view().size() == sizeof(words));
+    }
+    CHECK(pending.expired());
+    CHECK(receipt.observer->status()->ok());
+  }
+}
+
 TEST_CASE("回读等待连续成功、映射及回调结束，失败时禁止发布数据", "[lifecycle]") {
   for (unsigned scenario = 0; scenario < 4; ++scenario) {
     CAPTURE(scenario);

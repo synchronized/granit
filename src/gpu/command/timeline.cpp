@@ -12,6 +12,7 @@ struct observation {
   std::optional<caors::errc> code{};
   std::shared_ptr<download_state> output{};
   std::optional<bool> published{};
+  std::size_t readers{};
 };
 
 }
@@ -35,6 +36,21 @@ bool submission::read(caors::errc& code) const noexcept {
   code = *record_->code;
   return true;
 }
+readback::readback(const submission& s) noexcept : work_(s) { ++work_.record_->readers; }
+readback::readback(const readback& other) noexcept : readback(other.work_) {}
+readback& readback::operator=(const readback& other) noexcept {
+  readback copy(other);
+  std::swap(work_.record_, copy.work_.record_);
+  return *this;
+}
+readback::~readback() {
+  auto& record = *work_.record_;
+  if (!--record.readers) {
+    // 后端仍保留映射上下文。仅观察提交结果时无需继续保留 CPU 副本。
+    record.output->abandoned = true;
+    record.output.reset();
+  }
+}
 std::optional<caors::result<readback_data>> readback::status() const noexcept {
   auto& record = *work_.record_;
   if (record.code && *record.code != caors::errc::success)
@@ -49,7 +65,7 @@ std::optional<caors::result<readback_data>> readback::status() const noexcept {
 }
 namespace detail {
 void download_state::copy(const void* source) noexcept {
-  if (!source)
+  if (abandoned || !source)
     return;
   caors::byte_buffer bytes;
   auto rows = data.height ? data.height : 1u;
@@ -83,7 +99,17 @@ receipt timeline::admit(native_task& task, batch& command) noexcept {
     return {{admission::rejected, false}, {}, submit_issue::closed};
   if (!domain || issued == UINT64_MAX)
     return {{admission::rejected, false}, {}, submit_issue::sequence_exhausted};
-  for (auto& entry : std::span(entries).first(capacity)) {
+  auto slots = std::span(entries).first(capacity);
+  if ((*command)->streaming && capacity > 1) {
+    // 在调用后端前拒绝。已退休但仍等待连续前缀的结果也占用提交槽。
+    unsigned occupied = 0;
+    for (const auto& slot : slots)
+      if (slot.streaming && (slot.work || slot.result))
+        ++occupied;
+    if (occupied >= capacity - 1)
+      return {{admission::rejected, false}, {}, submit_issue::capacity};
+  }
+  for (auto& entry : slots) {
     if (entry.work || entry.result)
       continue;
     auto* record = new (std::nothrow) observation{domain, issued + 1};
@@ -92,6 +118,7 @@ receipt timeline::admit(native_task& task, batch& command) noexcept {
     record->output = (*command)->output;
     submission reserved(record);
     entry.retired = false;
+    entry.streaming = (*command)->streaming;
     auto decision = submit_once(submission_check::ready, command, entry.work,
                                 [&task](const auto& work) noexcept { return work->start(task); });
     if (entry.work)
