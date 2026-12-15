@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include "diagnostics.h"
 #include "submission.h"
 
 #include <array>
@@ -42,9 +43,20 @@ inline command create_command(int& releases, fault inject = fault::none) {
 enum class outcome { pending, success, lost, unknown, callback_failed };
 
 struct observation {
+  operation_id id{};
+  std::optional<backend_error> error;
   command retained;
   outcome result = outcome::pending;
   int notifications = 0;
+
+  void fail(outcome value, backend_failure reason, const caors::logger* logger) noexcept {
+    if (result != outcome::pending) {
+      return;
+    }
+    error.emplace(id, reason);
+    settle(value);
+    error->log_to(logger);
+  }
 
   void settle(outcome value) noexcept {
     if (result == outcome::pending) {
@@ -62,8 +74,13 @@ struct mock_queue {
   bool stopped = false;
 
   int calls = 0;
+  // 测试中两条队列分别使用奇偶操作号。日志入口由测试持有至设备停止。
+  operation_id next{1, 1};
+  const caors::logger* logger = nullptr;
+  std::optional<backend_error> rejection;
 
   submission_result submit(command& cmd, fault inject = fault::none) noexcept {
+    rejection.reset();
     if (stopped || submitted == history.size() || !cmd || !*cmd) {
       return {admission::rejected, false};
     }
@@ -71,6 +88,8 @@ struct mock_queue {
     const auto check =
         inject == fault::reserve ? submission_check::invalid : submission_check::ready;
     auto result = submit_once(check, cmd, entry.retained, [&](const auto&) noexcept {
+      entry.id = next;
+      next.operation += 2;
       ++calls;
       if (inject == fault::reject_reusable) {
         return submission_evidence::rejected_reusable;
@@ -83,15 +102,18 @@ struct mock_queue {
       }
       return submission_evidence::accepted;
     });
-    if (result.update() == queue_update::quarantine) {
+    if (result.update() == queue_update::rollback && check == submission_check::ready) {
+      rejection.emplace(entry.id, backend_failure::rejected);
+      rejection->log_to(logger);
+    } else if (result.update() == queue_update::quarantine) {
       // 未发布序号的记录仍占据预留槽，直到故障清理取得安全证据。
       stopped = true;
-      entry.settle(outcome::unknown);
+      entry.fail(outcome::unknown, backend_failure::admission_unknown, logger);
     } else if (result.update() == queue_update::schedule) {
       ++submitted;
       if (inject == fault::registration) {
-        entry.settle(outcome::callback_failed);
         stopped = true;
+        entry.fail(outcome::callback_failed, backend_failure::registration_failed, logger);
       }
     }
     return result;
@@ -106,8 +128,8 @@ struct mock_queue {
       return;
     }
     if (inject == fault::delivery) {
-      entry.settle(outcome::callback_failed);
       stopped = true;
+      entry.fail(outcome::callback_failed, backend_failure::delivery_failed, logger);
       return;
     }
     entry.settle(outcome::success);
@@ -121,11 +143,18 @@ struct mock_queue {
 struct mock_backend {
   std::array<mock_queue, 2> queues{};
 
+  explicit mock_backend(std::uint64_t device = 1, const caors::logger* logger = nullptr) {
+    for (std::size_t i = 0; i < queues.size(); ++i) {
+      queues[i].next = {device, i + 1};
+      queues[i].logger = logger;
+    }
+  }
+
   void lose_device() noexcept {
     for (auto& queue : queues) {
       queue.stopped = true;
       for (std::size_t i = 0; i < queue.submitted; ++i) {
-        queue.history[i].settle(outcome::lost);
+        queue.history[i].fail(outcome::lost, backend_failure::device_lost, queue.logger);
       }
     }
   }
