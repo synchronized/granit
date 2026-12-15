@@ -39,6 +39,16 @@ EM_JS(int, same_canvas, (unsigned key, const char* text), {
   try { return document.querySelector(UTF8ToString(text)) === Module['granitCanvas'].get(key); }
   catch (_) { return 0; }
 });
+EM_JS(void, begin_canvas_use, (unsigned key), {
+  const active = Module['granitAcquired'] || (Module['granitAcquired'] = new Map());
+  const lease = {};
+  active.set(key,lease);
+  queueMicrotask(() => {if (active.get(key) === lease) active.delete(key);});
+});
+EM_JS(int, current_canvas, (unsigned key), {
+  const canvas = Module['granitCanvas'].get(key);
+  return !!canvas && canvas.isConnected && Module['granitAcquired'].has(key);
+});
 EM_JS(void, drop_canvas, (unsigned key), {
   Module['granitCanvas'].delete(key);
 });
@@ -450,6 +460,41 @@ WGPUTextureFormat color_format(texture_format format) noexcept {
 }
 struct canvas_chain final : native_chain {
   WGPUSurface handle{};
+  unsigned key{};
+  bool current() const noexcept override { return current_canvas(key); }
+  acquire_error acquire(resource_record& view) noexcept override {
+    using caors::errc;
+    if (inspect_canvas(key) <= 0)
+      return {acquire_issue::surface_lost, errc::backend_failure};
+    auto image = std::unique_ptr<image_allocation>(new (std::nothrow) image_allocation);
+    auto target = std::unique_ptr<view_allocation>(new (std::nothrow) view_allocation);
+    if (!image || !target)
+      return {acquire_issue::failed, errc::out_of_memory};
+    WGPUSurfaceTexture next{};
+    wgpuSurfaceGetCurrentTexture(handle, &next);
+    image->handle = next.texture;
+    if (next.status == WGPUSurfaceGetCurrentTextureStatus_Timeout)
+      return {acquire_issue::not_ready, errc::pending};
+    if (!next.texture || (next.status != WGPUSurfaceGetCurrentTextureStatus_SuccessOptimal &&
+                          next.status != WGPUSurfaceGetCurrentTextureStatus_SuccessSuboptimal))
+      return {next.status == WGPUSurfaceGetCurrentTextureStatus_Lost ? acquire_issue::surface_lost
+                                                                     : acquire_issue::outdated,
+              errc::backend_failure};
+    if (wgpuTextureGetWidth(next.texture) != actual.pixels.width ||
+        wgpuTextureGetHeight(next.texture) != actual.pixels.height)
+      return {acquire_issue::outdated, errc::backend_failure};
+    target->handle = wgpuTextureCreateView(next.texture, nullptr);
+    if (!target->handle)
+      return {acquire_issue::failed, errc::backend_failure};
+    view.native = std::move(target);
+    view.parent->native = std::move(image);
+    begin_canvas_use(key);
+    return {};
+  }
+  present_receipt present() noexcept override {
+    // 浏览器在事件结束后合成，无显式交换调用。
+    return {present_disposition::consumed, target_state::ready, {}};
+  }
   ~canvas_chain() override {
     if (handle) {
       wgpuSurfaceUnconfigure(handle);
@@ -458,11 +503,13 @@ struct canvas_chain final : native_chain {
   }
 };
 }
+bool presentation_busy(native_task&) noexcept { return false; }
 native_chain* configure_target(native_task& task, const surface_target& t,
                                swapchain_desc desc) noexcept {
   auto* out = new (std::nothrow) canvas_chain;
   if (!out)
     return nullptr;
+  out->key = t.id;
   out->actual = desc;
   auto caps = inspect_target(task, t);
   auto* selector = static_cast<const char*>(t.host);

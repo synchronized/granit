@@ -33,10 +33,21 @@ struct state {
   bool replace_generation{};
   state* chain{};
   state* window{};
+  state* parent_device{};
+  retained current_image;
+  std::weak_ptr<resource_record> previous;
+  void end_image() noexcept {
+    if (!current_image)
+      return;
+    current_image->expired.store(true);
+    previous = current_image;
+    owned.reset();
+    current_image.reset();
+  }
   std::unique_ptr<native_chain> generation;
   swapchain_desc desired{};
   target_state phase{target_state::reconfiguring};
-  caors::errc config_error{};
+  caors::error config_error{};
   surface_target source{};
   unsigned probes{};
   std::vector<state*> dependencies;
@@ -91,6 +102,8 @@ struct state {
     closing = true;
     if (chain)
       chain->stop();
+    if (window)
+      end_image();
     for (auto& op : recordings)
       op->stopped.store(true);
     for (auto* child = head; child; child = child->next)
@@ -138,6 +151,23 @@ bool pump_chain(state& device, state& item) noexcept {
     item.stop();
   if (item.generation && !item.generation->complete())
     return false;
+  if (item.current_image && !item.generation->current()) {
+    item.end_image();
+    item.phase = target_state::reconfiguring;
+    item.replace_generation = true;
+  }
+  if ((item.closing || item.replace_generation) && item.generation) {
+    if (!item.previous.expired()) {
+      item.blocker = close_blocker::recording;
+      return false;
+    }
+    if (!item.generation->retire()) {
+      item.blocker = close_blocker::safety;
+      if (item.generation->code != caors::errc::success && item.fault == caors::errc::success)
+        item.report(close_fault::backend_failure);
+      return false;
+    }
+  }
   if (item.generation && item.generation->lost) {
     device.report(close_fault::device_lost);
     device.stop();
@@ -159,7 +189,7 @@ bool pump_chain(state& device, state& item) noexcept {
       device.report(close_fault::device_lost);
       device.stop();
       item.stop();
-    } else if (item.config_error != caors::errc::success) {
+    } else if (item.config_error.failed()) {
       item.phase = target_state::failed;
       item.generation.reset();
       if (!item.taken) {
@@ -177,6 +207,7 @@ bool pump_chain(state& device, state& item) noexcept {
   item.generation.reset();
   item.window->chain = nullptr;
   item.window = nullptr;
+  item.parent_device = nullptr;
   item.drained = true;
   return true;
 }
@@ -405,17 +436,120 @@ link link::configure(const link& source, swapchain_desc desc) const noexcept {
   }
   op->desired = desc;
   op->window = window;
+  op->parent_device = ptr_;
   window->chain = op;
   ptr_->append(op);
   ++op->references;
   return link(op);
 }
+acquire_error link::acquire(resource_id& id) const noexcept {
+  using caors::errc;
+  using enum acquire_issue;
+  switch (phase()) {
+  case target_state::ready:
+    break;
+  case target_state::closing:
+    return {closed, errc::cancelled};
+  case target_state::paused:
+    return {paused, errc::pending};
+  case target_state::outdated:
+    return {outdated, errc::backend_failure};
+  case target_state::lost:
+    return {surface_lost, errc::backend_failure};
+  case target_state::failed:
+    return {failed, ptr_->config_error};
+  default:
+    return {not_ready, errc::pending};
+  }
+  auto& item = *ptr_;
+  auto& device = *item.parent_device;
+  if (item.current_image || !item.previous.expired() || presentation_busy(*device.task))
+    return {not_ready, errc::pending};
+  retained view;
+#if defined(__cpp_exceptions)
+  try {
+#endif
+    if (!device.table)
+      device.table = std::make_shared<resources>();
+    view = std::make_shared<resource_record>();
+    view->parent = std::make_shared<resource_record>();
+    view->parent->kind = request_stage::texture;
+    view->kind = request_stage::texture_view;
+    auto& desc = item.generation->actual;
+    view->image = view->parent->image = {desc.pixels.width,
+                                         desc.pixels.height,
+                                         1,
+                                         1,
+                                         desc.color.format,
+                                         texture_usage::render_attachment};
+    view->view = {0, 1, 0, 1};
+    view->chain = item.generation.get();
+    item.owned = resource_owner<resource_record>::create(device.table, view);
+#if defined(__cpp_exceptions)
+  } catch (...) {
+    return {failed, errc::out_of_memory};
+  }
+#endif
+  if (item.owned.empty())
+    return {failed, errc::out_of_memory};
+  auto error = item.generation->acquire(*view);
+  if (error.reason.failed()) {
+    item.owned.reset();
+    if (error.issue != not_ready) {
+      item.config_error = error.reason;
+      item.phase = error.issue == outdated       ? target_state::outdated
+                   : error.issue == surface_lost ? target_state::lost
+                                                 : target_state::failed;
+      if (error.issue == device_lost) {
+        device.report(close_fault::device_lost);
+        device.stop();
+      }
+    }
+    return error;
+  }
+  item.current_image = std::move(view);
+  id = identity();
+  return {};
+}
+bool link::current(resource_id id) const noexcept {
+  return ptr_ && ptr_->current_image && id == identity() && ptr_->generation->current();
+}
+void link::discard(resource_id id) noexcept {
+  if (!ptr_ || !ptr_->current_image || id != identity())
+    return;
+  ptr_->end_image();
+  ptr_->replace_generation = true;
+  ptr_->phase = target_state::reconfiguring;
+}
+present_receipt link::present(const link& source, resource_id id, completion_point point) noexcept {
+  using caors::errc;
+  if (ptr_ != source.ptr_ || !current(id) || ptr_->current_image->rendered != point)
+    return {source.current(id) ? present_disposition::retained : present_disposition::consumed,
+            phase(), errc::invalid_argument};
+  auto& device = *ptr_->parent_device;
+  if (presentation_busy(*device.task))
+    return {present_disposition::retained, phase(), errc::pending};
+  auto result = ptr_->generation->present();
+  if (result.disposition != present_disposition::retained) {
+    ptr_->end_image();
+    ptr_->phase = result.state;
+    ptr_->config_error = result.error;
+    if (ptr_->generation->lost) {
+      device.report(close_fault::device_lost);
+      device.stop();
+    }
+  }
+  return result;
+}
+
 target_state link::phase() const noexcept {
   return !ptr_ || ptr_->closing ? target_state::closing : ptr_->phase;
 }
 caors::result<swapchain_desc> link::configuration() const noexcept {
   if (phase() == target_state::ready)
     return ptr_->generation->actual;
+  if (phase() == target_state::lost || phase() == target_state::outdated)
+    return caors::unexpected{caors::error{caors::errc::backend_failure}};
   auto code = phase() == target_state::closing  ? caors::errc::cancelled
               : phase() == target_state::failed ? ptr_->config_error
                                                 : caors::errc::pending;
@@ -426,6 +560,7 @@ caors::errc link::reconfigure(swapchain_desc desc) noexcept {
     return caors::errc::invalid_argument;
   if (phase() == target_state::reconfiguring)
     return caors::errc::pending;
+  ptr_->end_image();
   ptr_->desired = desc;
   ptr_->phase = target_state::reconfiguring;
   ptr_->replace_generation = true;
@@ -686,7 +821,8 @@ bool link::contains(resource_id ref, request_stage kind) const noexcept {
   if (!ptr_ || ptr_->closing || !ptr_->table)
     return false;
   auto retained = ptr_->table->retain(std::bit_cast<resources::ref>(ref));
-  return retained && retained->kind == kind;
+  return retained && retained->kind == kind &&
+         (!retained->chain || (!retained->expired.load() && retained->chain->current()));
 }
 void link::release_resource() noexcept {
   if (ptr_)
@@ -829,6 +965,8 @@ receipt timeline::submit(const queue& target, batch& command) noexcept {
   auto* node = target.link_.ptr_;
   if (!node || node->closing || !command || !*command)
     return {{admission::rejected, false}, {}, submit_issue::closed};
+  if (presentation_busy(*node->task))
+    return {{admission::rejected, false}, {}, submit_issue::capacity};
   if (!node->line) {
     node->line.reset(new (std::nothrow) timeline);
     if (!node->line)

@@ -51,6 +51,21 @@
   }
   const statusLine = document.getElementById("status");
   function report(message) {
+    if (message === "window-draw-ok") {
+      // 在交回事件循环前复制实际画布，检查三角形内部和清除区域。
+      const target = document.querySelector("#right");
+      const copy = document.createElement("canvas");
+      copy.width = target.width;
+      copy.height = target.height;
+      const ctx = copy.getContext("2d");
+      ctx.drawImage(target, 0, 0);
+      const inside = ctx.getImageData(30, 67, 1, 1).data;
+      const outside = ctx.getImageData(118, 4, 1, 1).data;
+      if (copy.width !== 120 || copy.height !== 90 ||
+          inside[0] !== 255 || inside[1] || inside[2] || outside[0] || outside[1] || outside[2]) {
+        throw new Error("Canvas 三角形像素不符合预期");
+      }
+    }
     if (message === "hold-progress") setTimeout(() => {
       report("host-event");
       release();

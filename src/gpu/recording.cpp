@@ -213,6 +213,9 @@ bool capture(recording& op, command_use& use, pass_action action, resource_id fi
           object->view.layer_count != 1 ||
           (object->image.usage | texture_usage::render_attachment) != object->image.usage)
         return false;
+      if (object->chain && (action != clear || op.commands().acquired || object->expired.load() ||
+                            !object->chain->current()))
+        return false;
       if (inputs) {
         if (!render_group(*object, group))
           return false;
@@ -283,6 +286,8 @@ caors::errc record_pass(recording* op, pass_action action, resource_id first, re
     }
   }
   if (action == clear || action == load) {
+    if (use->target->chain)
+      work.acquired = use->target.get();
     work.attachment_format = use->target->image.format;
     work.render_inputs = use->source.get();
   }
@@ -414,6 +419,11 @@ submit_receipt queue::submit(command_buffer& commands) const noexcept {
     return reject(submit_issue::wrong_queue);
   if (op->stopped.load())
     return reject(submit_issue::closed);
+  auto* image = op->commands().acquired;
+  if (image && (image->expired.load() || !image->chain->current())) {
+    commands.reset();
+    return reject(submit_issue::expired_image, submit_status::rejected_consumed);
+  }
   detail::access_candidate candidate;
 #if defined(__cpp_exceptions)
   try {
@@ -432,6 +442,10 @@ submit_receipt queue::submit(command_buffer& commands) const noexcept {
   commands.reset();
   if (receipt.decision.status == detail::admission::accepted) {
     candidate.commit();
+    if (image) {
+      image->rendered = receipt.observer->point();
+      image->expired.store(true);
+    }
     submit_receipt answer{submit_status::accepted, receipt.observer};
     if (download)
       answer.download = readback(*receipt.observer);

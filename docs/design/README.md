@@ -12,7 +12,7 @@
 1. [架构与公共边界](architecture.md)说明分层、所有权、后端和公共符号。
 2. [重建策略与审计](reconstruction.md)说明现有模块处置、复用限制和数据保护。
 3. [Caors 接入](caors-integration.md)与[构建和平台](build-platform.md)说明消费和交接条件。
-4. 从[公共 API 使用与验收](public-api.md)走读[设备启动与退出](gpu/device-api.md)和[资源创建、借用与提交](gpu/resource-api.md)。无窗口消费者已覆盖绘制、计算与回读。窗口来源、能力查询和交换链配置已接入，图像取得与呈现仍为草案。
+4. 从[公共 API 使用与验收](public-api.md)走读[设备启动与退出](gpu/device-api.md)和[资源创建、借用与提交](gpu/resource-api.md)。无窗口消费者已覆盖绘制、计算与回读。窗口来源、能力查询、交换链配置和呈现已接入，帧租约仍为草案。
 5. 按[路线图](../roadmap.md)选择阶段，在[实施清单](../implementation.md)核对输入和验收。
 
 ## 领域契约

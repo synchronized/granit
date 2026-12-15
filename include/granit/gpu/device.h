@@ -192,6 +192,7 @@ struct resource_id {
 template <request_stage Kind> class resource_ref {
   friend struct binding;
   friend class command_encoder;
+  friend class acquired_image;
   friend struct detail::binding_access;
   friend class device;
   template <class> friend class resource;
@@ -354,6 +355,40 @@ private:
   bool lost_;
 };
 
+/** 同一队列内的完成位置。不拥有设备，不能跨设备或重建后复用。 */
+class completion_point {
+public:
+  friend bool operator==(completion_point, completion_point) noexcept = default;
+
+private:
+  friend class queue;
+  friend class submission;
+  completion_point(std::uint64_t domain, std::uint64_t serial) noexcept
+      : domain_(domain), serial_(serial) {}
+  std::uint64_t domain_;
+  std::uint64_t serial_;
+};
+
+enum class acquire_issue : std::uint8_t {
+  not_ready,
+  paused,
+  outdated,
+  surface_lost,
+  device_lost,
+  closed,
+  failed
+};
+struct acquire_error {
+  acquire_issue issue{};
+  caors::error reason{};
+};
+enum class present_disposition : std::uint8_t { retained, queued, consumed, indeterminate };
+struct present_receipt {
+  present_disposition disposition{};
+  target_state state{};
+  caors::error error{};
+};
+class acquired_image;
 namespace detail {
 struct state;
 struct recording;
@@ -401,6 +436,10 @@ public:
   void mark_lost() noexcept;
   link configure(const link&, swapchain_desc) const noexcept;
   target_state phase() const noexcept;
+  acquire_error acquire(resource_id&) const noexcept;
+  bool current(resource_id) const noexcept;
+  void discard(resource_id) noexcept;
+  present_receipt present(const link&, resource_id, completion_point) noexcept;
   caors::result<swapchain_desc> configuration() const noexcept;
   caors::errc reconfigure(swapchain_desc) noexcept;
   caors::result<surface_caps> query(const link&) const noexcept;
@@ -471,6 +510,36 @@ private:
   detail::link link_;
 };
 
+/** 仅本次取得有效。取消或析构归还资格，不隐式提交或呈现。 */
+class acquired_image {
+public:
+  acquired_image(acquired_image&&) noexcept = default;
+  acquired_image& operator=(acquired_image&& other) noexcept {
+    if (this != &other) {
+      cancel();
+      link_ = std::move(other.link_);
+      id_ = other.id_;
+    }
+    return *this;
+  }
+  ~acquired_image() { cancel(); }
+  [[nodiscard]] bool empty() const noexcept { return !link_.current(id_); }
+  [[nodiscard]] texture_view_ref view() const noexcept {
+    return empty() ? texture_view_ref{} : texture_view_ref(id_);
+  }
+  void cancel() noexcept {
+    link_.discard(id_);
+    link_ = {};
+  }
+
+private:
+  friend class swapchain;
+  acquired_image(detail::link link, detail::resource_id id) noexcept
+      : link_(std::move(link)), id_(id) {}
+  detail::link link_;
+  detail::resource_id id_;
+};
+
 /** 只移动的窗口配置。宿主线程串行操作，设备或目标关闭时停止接纳。 */
 class swapchain {
 public:
@@ -483,6 +552,18 @@ public:
     return *this;
   }
   ~swapchain() { request_close(); }
+  /** 非阻塞取得。暂不可用时返回宿主事件循环再试。 */
+  [[nodiscard]] caors::result<acquired_image, acquire_error> try_acquire() const noexcept {
+    detail::resource_id id{};
+    auto error = link_.acquire(id);
+    if (error.reason.failed())
+      return caors::unexpected{error};
+    return acquired_image(link_, id);
+  }
+  /** 仅接受写入该图像的提交点。按处置判断能否重试，不能重提命令。 */
+  [[nodiscard]] present_receipt present(acquired_image& image, completion_point point) noexcept {
+    return link_.present(image.link_, image.id_, point);
+  }
   [[nodiscard]] target_state state() const noexcept { return link_.phase(); }
   /** 仅就绪时返回实际配置。暂停或等待时返回 pending。 */
   [[nodiscard]] caors::result<swapchain_desc> configuration() const noexcept {
@@ -537,16 +618,6 @@ private:
   friend class device;
   explicit request(detail::link value) noexcept : link_(std::move(value)) {}
   detail::link link_;
-};
-
-/** 同一队列内的完成位置。不拥有设备，不能跨设备或重建后复用。 */
-class completion_point {
-  friend class queue;
-  friend class submission;
-  completion_point(std::uint64_t domain, std::uint64_t serial) noexcept
-      : domain_(domain), serial_(serial) {}
-  std::uint64_t domain_;
-  std::uint64_t serial_;
 };
 
 /** 可复制的单项结果。宿主串行使用，放弃全部副本不取消在途工作。 */
@@ -716,6 +787,7 @@ enum class submit_issue : std::uint8_t {
   allocation_failed,
   sequence_exhausted,
   uninitialized_read,
+  expired_image,
   backend_failure,
   device_lost,
   admission_unknown

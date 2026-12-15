@@ -48,9 +48,15 @@ struct native_resource {
   bool lost{};
 };
 // 一代配置的原生对象。回调或工作线程退出后才可销毁。
+struct resource_record;
+bool presentation_busy(native_task&) noexcept;
 struct native_chain : native_resource {
   swapchain_desc actual{};
   virtual bool complete() noexcept { return !pending; }
+  virtual acquire_error acquire(resource_record&) noexcept = 0;
+  virtual bool current() const noexcept { return true; }
+  virtual present_receipt present() noexcept = 0;
+  virtual bool retire() noexcept { return true; }
 };
 native_chain* configure_target(native_task&, const surface_target&, swapchain_desc) noexcept;
 native_resource* create_buffer(native_task&, buffer_desc) noexcept;

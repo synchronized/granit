@@ -15,6 +15,7 @@ namespace granit::gpu::detail {
 // 仅测试目标链接此实现。生产状态机使用相同的后端边界。
 struct native_task {
   bool ready{};
+  bool busy{};
   bool quiet{};
   bool failed{};
 };
@@ -52,6 +53,8 @@ struct simulated_commands final : recorded_work {
 simulated_commands* latest_commands{};
 std::unique_ptr<recorded_work> begin_commands(native_task&) noexcept {
   latest_commands = new (std::nothrow) simulated_commands;
+  if (latest_commands)
+    latest_commands->rendering = true;
   return std::unique_ptr<recorded_work>(latest_commands);
 }
 native_resource* create_buffer(native_task&, buffer_desc) noexcept {
@@ -86,12 +89,19 @@ native_resource* create_bindings(native_task&, const resource_record&) {
   return new native_resource;
 }
 native_chain* configure_target(native_task&, const surface_target&, swapchain_desc desc) noexcept {
-  auto* gen = new native_chain;
+  struct test_chain final : native_chain {
+    acquire_error acquire(resource_record&) noexcept override { return {}; }
+    present_receipt present() noexcept override {
+      return {present_disposition::queued, target_state::ready, {}};
+    }
+  };
+  auto* gen = new test_chain;
   gen->actual = desc;
   if (desc.mode != present_mode::fifo)
     gen->code = caors::errc::unsupported;
   return gen;
 }
+bool presentation_busy(native_task& task) noexcept { return task.busy; }
 unsigned supported_sources() noexcept { return bit(surface_kind::canvas); }
 caors::errc bind_target(surface_target&, std::string_view name) noexcept {
   return name.empty() ? caors::errc::invalid_argument : caors::errc::success;
@@ -343,6 +353,59 @@ TEST_CASE("交换链重配失败不恢复旧配置，取消和关闭解除窗口
   CHECK_FALSE(window.close_status().drained());
   root.request_close();
   for (unsigned i = 0; i < 5; ++i)
+    root.poll();
+  CHECK(root.close_status().drained());
+}
+TEST_CASE("取得资格绑定目标和一次提交，未释放录制阻止退休", "[lifecycle]") {
+  surface_kind kinds[] = {surface_kind::canvas};
+  auto root = create_instance({kinds}).value();
+  auto d = open_ready(root);
+  auto a = root.create_surface(from_canvas("#left")).value();
+  auto b = root.create_surface(from_canvas("#right")).value();
+  auto desc = d.query_surface(a.ref()).value().recommend({64, 32}).value();
+  auto left = d.request_swapchain(a.ref(), desc);
+  auto right = d.request_swapchain(b.ref(), desc);
+  root.poll();
+  auto first = std::move(*left.try_take()).value();
+  auto second = std::move(*right.try_take()).value();
+  auto img = first.try_acquire().value();
+  auto record = [&] {
+    auto encoder = d.create_command_encoder().value();
+    REQUIRE(encoder.begin_render_pass(img.view()).ok());
+    REQUIRE(encoder.end_pass().ok());
+    granit::gpu::detail::latest_commands->safe = true;
+    return std::move(encoder).finish().value();
+  };
+  auto cmd = record();
+  auto duplicate = record();
+  latest->busy = true;
+  auto deferred = d.default_queue().submit(cmd);
+  CHECK(deferred.issue == submit_issue::capacity);
+  CHECK(deferred.status == submit_status::rejected_reusable);
+  CHECK_FALSE(cmd.empty());
+  CHECK(second.try_acquire().error().issue == acquire_issue::not_ready);
+  latest->busy = false;
+  auto receipt = d.default_queue().submit(cmd);
+  REQUIRE(receipt.observer);
+  auto point = receipt.observer->point();
+  CHECK(second.present(img, point).disposition == present_disposition::retained);
+  CHECK_FALSE(img.empty());
+  latest->busy = true;
+  auto retry = first.present(img, point);
+  CHECK(retry.disposition == present_disposition::retained);
+  CHECK(retry.error.code() == caors::make_error_code(caors::errc::pending));
+  latest->busy = false;
+  CHECK(first.present(img, point).disposition == present_disposition::queued);
+  CHECK(d.default_queue().submit(duplicate).issue == submit_issue::expired_image);
+  root.poll();
+  img = second.try_acquire().value();
+  auto old = record();
+  b.request_close();
+  root.poll();
+  CHECK_FALSE(b.close_status().drained());
+  CHECK(d.default_queue().submit(old).issue == submit_issue::expired_image);
+  root.request_close();
+  for (unsigned i = 0; i < 8; ++i)
     root.poll();
   CHECK(root.close_status().drained());
 }

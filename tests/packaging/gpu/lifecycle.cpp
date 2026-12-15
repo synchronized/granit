@@ -420,11 +420,13 @@ struct pipeline_case {
     auto unrelated = std::move(init).finish().value();
     auto sample = render(targets[1].ref(), gpu::attachment_load::clear);
     auto write = render(target, gpu::attachment_load::clear);
-    sampling[0].reset();
+    if (format == gpu::texture_format::rgba8_unorm)
+      sampling[0].reset();
     sampling[1].reset();
     targets[0].reset();
     targets[1].reset();
-    graphics.reset();
+    if (format == gpu::texture_format::rgba8_unorm)
+      graphics.reset();
     CHECK_STEP(q.submit(write).issue == gpu::submit_issue::uninitialized_read);
     CHECK_STEP(q.submit(unrelated).status == gpu::submit_status::accepted);
     CHECK_STEP(q.submit(read).issue == gpu::submit_issue::uninitialized_read && !read.empty());
@@ -589,10 +591,24 @@ struct window_pair {
   gpu::swapchain_request opening;
   std::optional<gpu::swapchain> chain;
   gpu::swapchain_desc config{};
-  unsigned pass{};
+  unsigned pass{}, presented{};
+  bool cancelled{};
+  std::optional<gpu::completion_point> previous;
+  std::optional<gpu::acquired_image> expired;
+  std::optional<gpu::command_buffer> stale;
+  bool tested_expiry{};
   bool configure(gpu::device& owner, gpu::device& peer) {
-    if (!right || pass == 4)
+    if (!right)
       return true;
+    if (pass == 4)
+      return true;
+    if (expired) {
+      CHECK_STEP(expired->empty());
+      auto refused = owner.default_queue().submit(*stale);
+      CHECK_STEP(refused.issue == gpu::submit_issue::expired_image && stale->empty());
+      expired.reset();
+      stale.reset();
+    }
     if (pass == 0) {
       auto caps = owner.query_surface(right->ref());
       CHECK_STEP(caps.ok());
@@ -616,6 +632,7 @@ struct window_pair {
     }
     if (pass == 2) {
       CHECK_STEP(chain->state() == gpu::target_state::paused && chain->configuration().failed());
+      CHECK_STEP(chain->try_acquire().error().issue == gpu::acquire_issue::paused);
       config.pixels = {120, 90};
       CHECK_STEP(chain->request_reconfigure(config).ok());
     } else {
@@ -628,6 +645,21 @@ struct window_pair {
                  EM_ASM_INT({ return document.querySelector('#right').width; }) ==
                      static_cast<int>(actual.pixels.width));
 #endif
+      auto got = chain->try_acquire();
+      if (got.failed()) {
+        CHECK_STEP(got.error().issue == gpu::acquire_issue::not_ready);
+        return false;
+      }
+      auto image = std::move(got).value();
+      auto ref = image.view();
+      CHECK_STEP(owner.contains(ref) && !peer.contains(ref));
+      CHECK_STEP(chain->try_acquire().error().issue == gpu::acquire_issue::not_ready);
+      auto encoder = owner.create_command_encoder().value();
+      CHECK_STEP(encoder.begin_render_pass(ref, gpu::attachment_load::load).failed());
+      CHECK_STEP(encoder.begin_render_pass(ref).ok());
+      CHECK_STEP(encoder.end_pass().ok());
+      auto cmd = std::move(encoder).finish().value();
+      auto q = owner.default_queue();
       if (pass == 1) {
         auto bad = config;
         bad.mode = static_cast<gpu::present_mode>(255);
@@ -636,13 +668,51 @@ struct window_pair {
         paused.pixels.width = 0;
         CHECK_STEP(chain->request_reconfigure(paused).ok());
         CHECK_STEP(chain->configuration().failed() && chain->request_reconfigure(config).failed());
+        CHECK_STEP(image.empty() && !owner.contains(ref));
+        auto refused = q.submit(cmd);
+        CHECK_STEP(refused.issue == gpu::submit_issue::expired_image && cmd.empty());
       } else {
+#ifdef __EMSCRIPTEN__
+        if (!tested_expiry) {
+          tested_expiry = true;
+          expired.emplace(std::move(image));
+          stale.emplace(std::move(cmd));
+          return false;
+        }
+#endif
+        auto receipt = q.submit(cmd);
+        CHECK_STEP(receipt.status == gpu::submit_status::accepted && receipt.observer);
+        auto point = receipt.observer->point();
+        if (!cancelled) {
+          cancelled = true;
+          image.cancel();
+          image.cancel();
+          CHECK_STEP(image.empty());
+          previous = point;
+          return false;
+        }
+        auto wrong = chain->present(image, *previous);
+        CHECK_STEP(wrong.disposition == gpu::present_disposition::retained &&
+                   wrong.error.failed() && !image.empty());
+        auto result = chain->present(image, point);
+        CHECK_STEP(result.error.ok() && image.empty() && !owner.contains(ref));
+#ifdef __EMSCRIPTEN__
+        CHECK_STEP(result.disposition == gpu::present_disposition::consumed);
+#else
+        CHECK_STEP(result.disposition == gpu::present_disposition::queued);
+#endif
+        CHECK_STEP(chain->present(image, point).error.failed());
+        previous = point;
+        if (++presented < 6) {
+          if (presented == 3 || result.state == gpu::target_state::outdated)
+            CHECK_STEP(chain->request_reconfigure(config).ok());
+          return false;
+        }
         std::puts("swapchain-ok");
-        chain->request_close();
-        CHECK_STEP(chain->configuration().failed());
       }
     }
-    return ++pass == 4;
+    ++pass;
+    return false;
   }
   void release() {
     if (!left)
@@ -699,6 +769,7 @@ struct session {
     pipelines,
     recording,
     completion,
+    display,
     returning,
     local_close,
     loss,
@@ -1097,6 +1168,41 @@ struct session {
       CHECK_STEP(observe(borrowed, *recordings.completed));
       if (!pipelines.verified())
         return false;
+      step = phase::display;
+      break;
+    }
+    case phase::display: {
+      if (windows.chain) {
+        auto& chain = *windows.chain;
+        if (chain.state() == gpu::target_state::outdated) {
+          CHECK_STEP(chain.request_reconfigure(windows.config).ok());
+          return false;
+        }
+        auto acquired = chain.try_acquire();
+        if (acquired.failed()) {
+          CHECK_STEP(acquired.error().issue == gpu::acquire_issue::not_ready);
+          return false;
+        }
+        auto image = std::move(acquired).value();
+        auto encoder = first->create_command_encoder().value();
+        auto color = chain.configuration().value().color.format;
+        auto pipeline =
+            color == pipelines.format ? pipelines.graphics.ref() : pipelines.mismatch.ref();
+        CHECK_STEP(encoder
+                       .begin_render_pass(image.view(), gpu::attachment_load::clear,
+                                          pipelines.sampling[0].ref())
+                       .ok());
+        CHECK_STEP(encoder.draw(pipeline, 3).ok());
+        CHECK_STEP(encoder.end_pass().ok());
+        auto commands = std::move(encoder).finish().value();
+        auto submitted = borrowed.submit(commands);
+        CHECK_STEP(submitted.observer);
+        auto result = chain.present(image, submitted.observer->point());
+        CHECK_STEP(result.error.ok() && image.empty());
+        std::puts("window-draw-ok");
+        chain.request_close();
+        CHECK_STEP(chain.configuration().failed());
+      }
       auto pending = first->request_buffer(desc);
       first->request_close();
       CHECK_STEP(first->pipeline_limits().max_bind_groups == 0);

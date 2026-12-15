@@ -6,8 +6,8 @@
 [设计索引](../README.md) · [窗口归属](../integration/window-platform.md) ·
 [帧与呈现](frame-presentation.md) · [使用侧复审](../public-api.md#m2-使用侧复审)
 
-**050–053 已有实现，054–063 为候选。** 可按具体宿主目标选择设备，创建、暂停、
-重配和关闭交换链。配置就绪尚未取得图像或呈现画面。
+**050–057 已接入，058–063 仍有待验证项。** 现在可以配置目标、取得图像、提交并呈现。
+基础交换链和增强路径的验收分开记录，见[实施清单](../../implementation.md#m3-帧与呈现--gfpgwp)。
 现有离屏应用不提供窗口来源，不创建交换链，也不需要帧槽。
 
 ## 调用方先做什么
@@ -110,25 +110,19 @@ keep_request(device.request_swapchain(window.ref(), choice.value()));
 颜色空间 `srgb_nonlinear` 与像素格式分开，不能据此推断附件进行了 sRGB 编码。
 绘制管线的 `color` 要匹配实际配置。当前重配会释放旧配置再尝试创建，失败不回退。
 
-### 054–057 取得与呈现（候选）
+### 054–057 图像取得与呈现
 
-```cpp
-enum class acquire_issue { not_ready, paused, outdated, surface_lost, device_lost, closed, failed };
-struct acquire_error { acquire_issue issue; caors::error reason; };
-enum class present_disposition { retained, queued, consumed, indeterminate };
-struct present_receipt {
-  present_disposition disposition;
-  target_state state;
-  caors::error error;
-};
-// swapchain 拟新增成员
-caors::result<acquired_image, acquire_error> try_acquire();
-present_receipt present(acquired_image& image, completion_point rendered);
-// acquired_image
-texture_view_ref view() const noexcept;
-bool empty() const noexcept;
-void cancel() noexcept;
-```
+`swapchain::try_acquire()` 返回 `caors::result<acquired_image, acquire_error>`。
+成功时从只移动的图像取得 `view()`，用同一台设备的录制器写入。
+提交接纳后将 `observer->point()` 交给 `swapchain::present(image, point)`。
+没有提交或决定不呈现时调用 `image.cancel()`。取消不撤回已接纳的提交。
+用 `image.empty()` 检查资格是否已经结束。
+
+首版每个目标同时保留一份资格。上一份录制或执行仍持有该视图时，下一次取得可返回
+`not_ready`。当前图像仅用作一次清除开始的颜色通道，不允许直接采样、回读或加载旧内容。
+提交接纳后立即停止新增录制。视图的有效期与原生命令保活分开，取消、关闭和重配立即撤销
+公开身份。旧命令提交以 `expired_image` 拒绝并消费命令。跨目标、错误完成点的呈现
+不消费仍有效的资格。取消后目标自动重配，期间继续推进实例。
 
 取得和提交需要重新核对代次。旧命令不能跨代重用，已接纳的工作仍须完成清理。
 
@@ -138,7 +132,7 @@ void cancel() noexcept;
 共用该队列的其他窗口和离屏工作可能暂缓，宿主继续按事件推进，无需通知进程退出。
 以下仅适用于清理期间仍有效的其他目标，失效资格不能重试。
 
-| 遇到等待的步骤 | 候选返回值 | 宿主希望保留这一帧时 |
+| 遇到等待的步骤 | 返回值 | 宿主希望保留这一帧时 |
 |---|---|---|
 | 尚未取得图像 | `not_ready` | 稍后重新取得 |
 | 提交前被本地拒绝 | `rejected_reusable`、`capacity` 和 Caors `pending` | 保留命令与取得资格，推进后重试提交 |
@@ -194,7 +188,9 @@ next_step draw_target(gpu::device& device, gpu::swapchain& target,
 ```
 
 `done` 只说明本轮已交给呈现路径。宿主继续观察设备故障。上例在队列暂忙时放弃本帧，
-由析构移交取消，下次事件从新图像开始，可能触发重建。055 还要验证保留原工作重试。Web 不能把当前图像留到下一次宿主事件再提交。
+由析构移交取消，下次事件从新图像开始，可能触发重建。保留工作时按上表重试。
+Web 从取得到提交和结束资格须在同一次同步调用中完成，不能跨微任务或宿主事件。
+浏览器自动合成，提交后取消不能保证浏览器不显示已提交内容。
 早退时录制器若仍打开，资格移交清理必须等待该录制器解除借用。
 
 | 呈现处置 | 调用方还持有图像吗 | 可做的下一步 |
@@ -209,7 +205,7 @@ next_step draw_target(gpu::device& device, gpu::swapchain& target,
 不能用同队列其他提交的完成点替代。宿主无需同步等 GPU 完成。
 仅交付一个布尔值会丢失错误时的归还责任。组合提交与呈现可后续提供，仍须保留两份结果。
 
-## 058–063 帧资源与退出
+## 058–063 帧资源与退出（候选）
 
 ```cpp
 struct frame_context_desc { std::uint32_t slots; };
