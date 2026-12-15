@@ -53,10 +53,13 @@ GPU Core 私有链接 `caors::platform` 和 `caors::containers`。静态包通�
 
 ## 上游交接基线
 
-[Caors v0.13.0 验收记录](https://github.com/synchronized/caors-core/blob/06f7622a217ae150ea28468edef4379ab725cf74/docs/versions/v0.13.0-acceptance.md)
-对应的发布提交、版本和[源码归档](https://github.com/synchronized/caors-core/releases/tag/v0.13.0)
+[Caors v0.14.0 验收记录](https://github.com/synchronized/caors-core/blob/62c7957d82b723132d4486d957f0f556cb587dc7/docs/versions/v0.14.0-acceptance.md)
+对应的发布提交、版本和[源码归档](https://github.com/synchronized/caors-core/releases/tag/v0.14.0)
 摘要统一维护在[依赖固定文件](../../src/gpu/caors_pin.cmake)。该 MIT 许可预发布为
-GRANIT-003 的消费基线。源码包校验独立于配置，安装包按版本精确查找，无法仅凭版本证明来源。
+当前 GPU Core 的消费基线。源码包校验独立于配置，安装包按版本精确查找，无法仅凭版本证明来源。
+
+本次升级保持公开与私有组件边界。Granit GPU Core 未使用此次变更涉及的 Meta 登记、
+持久类型声明和序列化后端接口。
 
 GRANIT-000 核对了上游记录的 Linux、Windows、Emscripten、ASan/TSan 和独立消费者结果。
 GRANIT-002 验证了 CaorsBuild 源码与安装入口。GRANIT-003 从已核对摘要的源码包、

@@ -24,15 +24,16 @@
 根目录继续构建现行 Granit。新入口 [src/gpu](../../src/gpu/CMakeLists.txt) 仅用于重建开发，
 支持查询编译后端、检查运行库、无窗口创建设备和校验默认队列。它不打包进现行 SDK。
 
-下载 [Caors 源码包](../design/caors-integration.md) 到 `build/deps`。先用仓库中的
+下载 [Caors 源码包](https://github.com/synchronized/caors-core/releases/download/v0.14.0/caors-0.14.0.tar.gz) 到 `build/deps`。先用仓库中的
 [固定版本与摘要](../../src/gpu/caors_pin.cmake)校验，再解包和准备依赖。以下为原生共享示例。
+升级时使用新的构建和安装目录，确保 CaorsBuild、运行库和下游消费者使用相同版本。
 预置上游 GLM 1.0.3 源码缓存后可加 `-DCAORS_DEPENDENCY_OFFLINE=ON` 离线构建。
 缓存位置由 `CAORS_DEPENDENCY_SOURCE_CACHE_DIR` 指定。首次联网准备依赖时使用上游锁定版本。
 
 ```sh
-cmake "-Darchive=build/deps/caors-0.13.0.tar.gz" -P src/gpu/caors_pin.cmake
-tar -xf build/deps/caors-0.13.0.tar.gz -C build/deps
-cmake -S build/deps/caors-0.13.0 -B build/caors -G Ninja -DCMAKE_BUILD_TYPE=Release \
+cmake "-Darchive=build/deps/caors-0.14.0.tar.gz" -P src/gpu/caors_pin.cmake
+tar -xf build/deps/caors-0.14.0.tar.gz -C build/deps
+cmake -S build/deps/caors-0.14.0 -B build/caors -G Ninja -DCMAKE_BUILD_TYPE=Release \
   -DCAORS_BUILD_TESTING=OFF -DCAORS_BUILD_EXAMPLES=OFF -DCAORS_LIBRARY_TYPE=SHARED
 cmake --build build/caors
 cmake --install build/caors --prefix build/caors-sdk
