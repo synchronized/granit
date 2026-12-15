@@ -23,7 +23,7 @@ struct device_desc {
 };
 struct instance_desc {};
 /** 传输许可，可按位组合。 */
-enum class buffer_usage : std::uint32_t { copy_src = 1, copy_dst = 2 };
+enum class buffer_usage : std::uint32_t { copy_src = 1, copy_dst = 2, uniform = 4, storage = 8 };
 constexpr buffer_usage operator|(buffer_usage a, buffer_usage b) noexcept {
   return static_cast<buffer_usage>(static_cast<std::uint32_t>(a) | static_cast<std::uint32_t>(b));
 }
@@ -93,9 +93,13 @@ enum class request_stage : std::uint8_t {
   texture,
   texture_view,
   sampler,
-  shader_module
+  shader_module,
+  bind_group_layout,
+  bind_group,
+  pipeline_layout
 };
 namespace detail {
+struct binding_access;
 struct resource_id {
   std::uint64_t data[2]{};
   friend bool operator==(resource_id, resource_id) noexcept = default;
@@ -103,6 +107,8 @@ struct resource_id {
 }
 /** 借用不延长资源寿命。移动所有者不改变借用，重置后不能建立新依赖。 */
 template <request_stage Kind> class resource_ref {
+  friend struct binding;
+  friend struct detail::binding_access;
   friend class device;
   template <class> friend class resource;
   detail::resource_id id_{};
@@ -112,11 +118,69 @@ public:
   resource_ref() noexcept = default;
   friend bool operator==(resource_ref, resource_ref) noexcept = default;
 };
+using bind_group_layout_ref = resource_ref<request_stage::bind_group_layout>;
+using bind_group_ref = resource_ref<request_stage::bind_group>;
+using pipeline_layout_ref = resource_ref<request_stage::pipeline_layout>;
 using shader_module_ref = resource_ref<request_stage::shader_module>;
 using sampler_ref = resource_ref<request_stage::sampler>;
 using buffer_ref = resource_ref<request_stage::buffer>;
 using texture_ref = resource_ref<request_stage::texture>;
 using texture_view_ref = resource_ref<request_stage::texture_view>;
+enum class shader_stage : std::uint8_t { vertex = 1, fragment = 2, compute = 4 };
+constexpr shader_stage operator|(shader_stage a, shader_stage b) noexcept {
+  return static_cast<shader_stage>(static_cast<unsigned>(a) | static_cast<unsigned>(b));
+}
+/** 当前逻辑设备可用的绑定范围和偏移对齐，大小均以字节计。 */
+struct binding_limits {
+  std::uint32_t max_groups{};
+  std::uint32_t max_bindings_per_group{};
+  std::uint64_t uniform_offset_alignment{};
+  std::uint64_t storage_offset_alignment{};
+  std::uint64_t max_uniform_binding_size{};
+  std::uint64_t max_storage_binding_size{};
+  std::uint32_t max_dynamic_uniform_buffers{};
+  std::uint32_t max_dynamic_storage_buffers{};
+};
+enum class binding_kind : std::uint8_t {
+  uniform_buffer,
+  read_only_storage,
+  storage_buffer,
+  texture_2d,
+  sampler
+};
+/** 单个绑定。仅缓冲区接受最小字节数和动态偏移。 */
+struct binding_layout {
+  std::uint32_t binding{};
+  binding_kind kind{};
+  shader_stage visibility{};
+  std::uint64_t min_size{};
+  bool dynamic{};
+  friend bool operator==(const binding_layout&, const binding_layout&) noexcept = default;
+};
+/** 显式绑定。缓冲区范围非空，以字节计。 */
+struct binding {
+  std::uint32_t number;
+  std::uint64_t offset{}, size{};
+  binding(std::uint32_t n, buffer_ref ref, std::uint64_t start, std::uint64_t bytes) noexcept
+      : number(n), offset(start), size(bytes), id_(ref.id_), type_(request_stage::buffer) {}
+  binding(std::uint32_t n, texture_view_ref ref) noexcept
+      : number(n), id_(ref.id_), type_(request_stage::texture_view) {}
+  binding(std::uint32_t n, sampler_ref ref) noexcept
+      : number(n), id_(ref.id_), type_(request_stage::sampler) {}
+
+private:
+  friend struct detail::binding_access;
+  detail::resource_id id_;
+  request_stage type_;
+};
+/** 显式着色器接口需求。组号对应管线布局数组下标。 */
+struct shader_binding {
+  std::uint32_t group{};
+  std::uint32_t binding{};
+  binding_kind kind{};
+  shader_stage visibility{};
+  std::uint64_t min_size{};
+};
 /** 补充通用错误码，区分需要重新选择、重新创建实例和修正调用顺序的情况。 */
 enum class request_issue : std::uint8_t {
   none,
@@ -196,6 +260,12 @@ struct resource_params {
   texture_view_desc view{};
   sampler_desc sampling{};
   shader_code shader = shader_code::wgsl({});
+  const binding_layout* fields{};
+  const binding* entries{};
+  const bind_group_layout_ref* groups{};
+  std::uint64_t count{};
+  const shader_binding* requirements{};
+  std::uint64_t requirement_count{};
 };
 class GRANIT_GPU_API link {
 public:
@@ -217,6 +287,7 @@ public:
   void cancel() noexcept;
   bool take(link& output, request_error& error) noexcept;
   device_limits limits() const noexcept;
+  binding_limits binding_caps() const noexcept;
   caors::errc error() const noexcept;
   close_progress status() const noexcept;
   caors::errc reached(std::uint64_t, std::uint64_t, bool&) const noexcept;
@@ -347,6 +418,12 @@ private:
   detail::link link_;
 };
 using sampler = resource<sampler_ref>;
+using bind_group_layout = resource<bind_group_layout_ref>;
+using bind_group = resource<bind_group_ref>;
+using pipeline_layout = resource<pipeline_layout_ref>;
+using bind_group_layout_request = request<bind_group_layout>;
+using bind_group_request = request<bind_group>;
+using pipeline_layout_request = request<pipeline_layout>;
 using shader_module = resource<shader_module_ref>;
 using shader_module_request = request<shader_module>;
 using sampler_request = request<sampler>;
@@ -390,6 +467,32 @@ public:
   /** 在宿主线程发起请求。通过实例推进，失败不发布模块。 */
   [[nodiscard]] shader_module_request request_shader_module(shader_code code) const noexcept {
     return shader_module_request(link_.allocate(request_stage::shader_module, {.shader = code}));
+  }
+  /** 在分配子区间前读取设备对齐要求。关闭后返回零值。 */
+  [[nodiscard]] gpu::binding_limits binding_limits() const noexcept { return link_.binding_caps(); }
+  /** 组内按编号匹配。所有描述仅借用到发起请求返回。 */
+  [[nodiscard]] bind_group_layout_request
+  request_bind_group_layout(std::span<const binding_layout> fields) const noexcept {
+    return bind_group_layout_request(link_.allocate(
+        request_stage::bind_group_layout, {.fields = fields.data(), .count = fields.size()}));
+  }
+  /** 创建不可变绑定组。请求保留布局和全部资源，调用方可随后重置所有者。 */
+  [[nodiscard]] bind_group_request
+  request_bind_group(bind_group_layout_ref layout,
+                     std::span<const binding> entries) const noexcept {
+    return bind_group_request(
+        link_.allocate(request_stage::bind_group,
+                       {.parent = layout.id_, .entries = entries.data(), .count = entries.size()}));
+  }
+  /** 组号由下标确定，按需核对显式接口声明。 */
+  [[nodiscard]] pipeline_layout_request
+  request_pipeline_layout(std::span<const bind_group_layout_ref> groups,
+                          std::span<const shader_binding> requirements = {}) const noexcept {
+    return pipeline_layout_request(
+        link_.allocate(request_stage::pipeline_layout, {.groups = groups.data(),
+                                                        .count = groups.size(),
+                                                        .requirements = requirements.data(),
+                                                        .requirement_count = requirements.size()}));
   }
   /** 仅检查当前设备的有效借用，不延长寿命。 */
   template <request_stage Kind> [[nodiscard]] bool contains(resource_ref<Kind> ref) const noexcept {

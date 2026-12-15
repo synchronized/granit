@@ -12,7 +12,8 @@ using granit::gpu::buffer_usage;
 [[nodiscard]] constexpr caors::errc validate_buffer(buffer_desc desc,
                                                     device_limits limits) noexcept {
   constexpr auto known =
-      static_cast<std::uint32_t>(buffer_usage::copy_src | buffer_usage::copy_dst);
+      static_cast<std::uint32_t>(buffer_usage::copy_src | buffer_usage::copy_dst |
+                                 buffer_usage::uniform | buffer_usage::storage);
   auto bits = static_cast<std::uint32_t>(desc.usage);
   if (!desc.size || !bits || (bits & ~known))
     return caors::errc::invalid_argument;

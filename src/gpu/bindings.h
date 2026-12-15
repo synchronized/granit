@@ -1,0 +1,46 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Granit contributors
+
+#pragma once
+#include "device_backend.h"
+#include "resource_table.h"
+#include <array>
+#include <vector>
+
+namespace granit::gpu::detail {
+struct binding_limits {
+  std::uint32_t groups{4}, bindings{1000};
+  std::uint64_t alignment[2]{256, 256};
+  std::uint64_t range[2]{16384, 134217728};
+  // 顺序为 uniform、storage、采样纹理、采样器。
+  std::array<std::uint32_t, 4> stage{12, 8, 16, 16};
+  std::array<std::uint32_t, 4> total{UINT32_MAX, UINT32_MAX, UINT32_MAX, UINT32_MAX};
+  std::uint32_t dynamic[2]{8, 4};
+  std::uint32_t stage_resources{UINT32_MAX};
+};
+struct resource_record;
+using retained = std::shared_ptr<resource_record>;
+struct binding_data {
+  std::vector<binding_layout> fields;
+  std::vector<binding> entries;
+  std::vector<retained> dependencies;
+};
+struct resource_record {
+  request_stage kind{};
+  buffer_desc desc{};
+  texture_desc image{};
+  texture_view_desc view{};
+  sampler_desc sampling{};
+  // 逆序析构，先释放原生视图，再撤销父纹理保活。
+  std::shared_ptr<resource_record> parent;
+  std::unique_ptr<binding_data> bindings;
+  std::unique_ptr<native_resource> native;
+};
+using resources = resource_table<resource_record>;
+
+using layout_cache = std::vector<std::weak_ptr<resource_record>>;
+binding_limits query_binding_limits(native_task&) noexcept;
+native_resource* create_bindings(native_task&, const resource_record&);
+caors::errc prepare_bindings(native_task&, resources&, layout_cache&, const resource_params&,
+                             retained&);
+} // namespace granit::gpu::detail

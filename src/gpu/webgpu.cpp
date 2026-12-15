@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Granit contributors
 
+#include "bindings.h"
 #include "timeline.h"
 #include <granit/gpu/backend.h>
 
@@ -30,6 +31,7 @@ struct native_task {
   caors::errc failure{};
   request_stage stage{request_stage::adapter};
   device_limits limits{};
+  binding_limits caps;
   ~native_task() {
     if (queue)
       wgpuQueueRelease(queue);
@@ -187,6 +189,17 @@ progress advance(native_task& task, bool closing, bool&) noexcept {
   task.limits = {limits.maxBufferSize};
   if (task.limits.max_buffer_size < task.desc.required_limits.max_buffer_size)
     return {close_blocker::cleanup, caors::errc::unsupported, request_stage::device, task.limits};
+  auto& caps = task.caps;
+  caps.groups = limits.maxBindGroups;
+  caps.bindings = limits.maxBindingsPerBindGroup;
+  caps.alignment[0] = limits.minUniformBufferOffsetAlignment;
+  caps.alignment[1] = limits.minStorageBufferOffsetAlignment;
+  caps.range[0] = limits.maxUniformBufferBindingSize;
+  caps.range[1] = limits.maxStorageBufferBindingSize;
+  caps.stage = {limits.maxUniformBuffersPerShaderStage, limits.maxStorageBuffersPerShaderStage,
+                limits.maxSampledTexturesPerShaderStage, limits.maxSamplersPerShaderStage};
+  caps.dynamic[0] = limits.maxDynamicUniformBuffersPerPipelineLayout;
+  caps.dynamic[1] = limits.maxDynamicStorageBuffersPerPipelineLayout;
   task.queue = wgpuDeviceGetQueue(task.device);
   if (!task.queue)
     return {close_blocker::cleanup, caors::errc::backend_failure, request_stage::queue};
@@ -295,6 +308,10 @@ native_resource* create_buffer(native_task& task, buffer_desc desc) noexcept {
     info.usage |= WGPUBufferUsage_CopySrc;
   if ((desc.usage | buffer_usage::copy_dst) == desc.usage)
     info.usage |= WGPUBufferUsage_CopyDst;
+  if ((desc.usage | buffer_usage::uniform) == desc.usage)
+    info.usage |= WGPUBufferUsage_Uniform;
+  if ((desc.usage | buffer_usage::storage) == desc.usage)
+    info.usage |= WGPUBufferUsage_Storage;
   return checked_create(task, out, [&] { return wgpuDeviceCreateBuffer(task.device, &info); });
 }
 native_resource* create_texture(native_task& task, texture_desc d) noexcept {
@@ -411,6 +428,86 @@ native_resource* create_shader(native_task& task, shader_code code) noexcept {
     out->code = caors::errc::backend_failure;
   }
   return out;
+}
+
+binding_limits query_binding_limits(native_task& task) noexcept { return task.caps; }
+namespace {
+template <class T, auto Release> struct binding_allocation final : native_resource {
+  T handle{};
+  ~binding_allocation() override {
+    if (handle)
+      Release(handle);
+  }
+};
+using group_layout = binding_allocation<WGPUBindGroupLayout, wgpuBindGroupLayoutRelease>;
+using group_object = binding_allocation<WGPUBindGroup, wgpuBindGroupRelease>;
+using pipeline_object = binding_allocation<WGPUPipelineLayout, wgpuPipelineLayoutRelease>;
+WGPUBindGroupLayout get_layout(const retained& record) noexcept {
+  return static_cast<group_layout&>(*record->native).handle;
+}
+}
+native_resource* create_bindings(native_task& task, const resource_record& record) {
+  auto& data = *record.bindings;
+  if (record.kind == request_stage::bind_group_layout) {
+    std::vector<WGPUBindGroupLayoutEntry> fields;
+    for (auto& field : data.fields) {
+      auto item = WGPU_BIND_GROUP_LAYOUT_ENTRY_INIT;
+      item.binding = field.binding;
+      item.visibility = static_cast<WGPUShaderStage>(field.visibility);
+      if (field.kind == binding_kind::texture_2d) {
+        item.texture.sampleType = WGPUTextureSampleType_Float;
+        item.texture.viewDimension = WGPUTextureViewDimension_2D;
+      } else if (field.kind == binding_kind::sampler)
+        item.sampler.type = WGPUSamplerBindingType_Filtering;
+      else {
+        item.buffer.type =
+            field.kind == binding_kind::uniform_buffer   ? WGPUBufferBindingType_Uniform
+            : field.kind == binding_kind::storage_buffer ? WGPUBufferBindingType_Storage
+                                                         : WGPUBufferBindingType_ReadOnlyStorage;
+        item.buffer.hasDynamicOffset = field.dynamic;
+        item.buffer.minBindingSize = field.min_size;
+      }
+      fields.push_back(item);
+    }
+    auto info = WGPU_BIND_GROUP_LAYOUT_DESCRIPTOR_INIT;
+    info.entryCount = fields.size();
+    info.entries = fields.data();
+    return checked_create(task, new group_layout,
+                          [&] { return wgpuDeviceCreateBindGroupLayout(task.device, &info); });
+  }
+  if (record.kind == request_stage::pipeline_layout) {
+    std::vector<WGPUBindGroupLayout> groups;
+    for (auto& layout : data.dependencies)
+      groups.push_back(get_layout(layout));
+    auto info = WGPU_PIPELINE_LAYOUT_DESCRIPTOR_INIT;
+    info.bindGroupLayoutCount = groups.size();
+    info.bindGroupLayouts = groups.data();
+    return checked_create(task, new pipeline_object,
+                          [&] { return wgpuDeviceCreatePipelineLayout(task.device, &info); });
+  }
+  std::vector<WGPUBindGroupEntry> entries;
+  for (std::size_t i = 0; i < data.entries.size(); ++i) {
+    auto& entry = data.entries[i];
+    auto& obj = *data.dependencies[i];
+    auto item = WGPU_BIND_GROUP_ENTRY_INIT;
+    item.binding = entry.number;
+    if (obj.kind == request_stage::sampler)
+      item.sampler = static_cast<sampler_allocation&>(*obj.native).handle;
+    else if (obj.kind == request_stage::texture_view)
+      item.textureView = static_cast<view_allocation&>(*obj.native).handle;
+    else {
+      item.buffer = static_cast<allocation&>(*obj.native).handle;
+      item.offset = entry.offset;
+      item.size = entry.size;
+    }
+    entries.push_back(item);
+  }
+  auto info = WGPU_BIND_GROUP_DESCRIPTOR_INIT;
+  info.layout = get_layout(record.parent);
+  info.entryCount = entries.size();
+  info.entries = entries.data();
+  return checked_create(task, new group_object,
+                        [&] { return wgpuDeviceCreateBindGroup(task.device, &info); });
 }
 
 void dispose(native_task* task) noexcept { delete task; }

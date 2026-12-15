@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Granit contributors
 
+#include "bindings.h"
 #include "timeline.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -42,6 +43,12 @@ native_resource* create_sampler(native_task&, sampler_desc) noexcept {
 shader_format shader_target() noexcept { return shader_format::spirv; }
 native_resource* create_shader(native_task&, shader_code) noexcept {
   return new (std::nothrow) native_resource;
+}
+unsigned binding_creations{};
+binding_limits query_binding_limits(native_task&) noexcept { return {}; }
+native_resource* create_bindings(native_task&, const resource_record&) {
+  ++binding_creations;
+  return new native_resource;
 }
 native_task* prepare(device_desc, bool, native_task*) noexcept {
   latest = new (std::nothrow) native_task{};
@@ -538,6 +545,114 @@ TEST_CASE("模块目标不符和损坏指令在调用后端前拒绝", "[lifecyc
     CHECK(failed->error().issue == request_issue::invalid_shader);
   }
   root.request_close();
+  root.poll();
+  CHECK(root.close_status().drained());
+}
+}
+
+namespace {
+TEST_CASE("布局按完整内容复用，公开身份独立，组号按输入顺序验证", "[lifecycle]") {
+  auto root = create_instance().value();
+  auto gpu = open_ready(root);
+  auto peer = open_ready(root);
+  using K = binding_kind;
+  using S = shader_stage;
+  binding_layout fields[] = {{4, K::sampler, S::fragment},
+                             {1, K::uniform_buffer, S::vertex, 64, true}};
+  auto count = impl::binding_creations;
+  auto a = gpu.request_bind_group_layout(fields);
+  std::swap(fields[0], fields[1]);
+  auto b = gpu.request_bind_group_layout(fields);
+  auto c = peer.request_bind_group_layout(fields);
+  CHECK(impl::binding_creations == count + 2);
+  fields[0].dynamic = false;
+  auto changed = gpu.request_bind_group_layout(fields);
+  CHECK(impl::binding_creations == count + 3);
+  fields[0].visibility = {};
+  CHECK(gpu.request_bind_group_layout(fields).try_take()->failed());
+  fields[0] = {1, K::storage_buffer, S::vertex};
+  CHECK(gpu.request_bind_group_layout(fields).try_take()->failed());
+  fields[0] = {1, K::texture_2d, S::fragment, 0, true};
+  CHECK(gpu.request_bind_group_layout(fields).try_take()->failed());
+  root.poll();
+  auto first = std::move(*a.try_take()).value();
+  auto second = std::move(*b.try_take()).value();
+  auto foreign = std::move(*c.try_take()).value();
+  auto plain = std::move(*changed.try_take()).value();
+  CHECK(first.ref() != second.ref());
+  first.reset();
+  CHECK(gpu.contains(second.ref()));
+  bind_group_layout_ref layouts[] = {second.ref(), plain.ref()};
+  shader_binding req[] = {{0, 1, K::uniform_buffer, S::vertex, 64}};
+  auto good = gpu.request_pipeline_layout(layouts, req);
+  req[0].min_size = 128;
+  CHECK(gpu.request_pipeline_layout(layouts, req).try_take()->failed());
+  req[0].min_size = 64;
+  req[0].visibility = S::fragment;
+  CHECK(gpu.request_pipeline_layout(layouts, req).try_take()->failed());
+  layouts[1] = foreign.ref();
+  CHECK(gpu.request_pipeline_layout(layouts).try_take()->failed());
+  bind_group_layout_ref too_many[5]{};
+  auto rejected = gpu.request_pipeline_layout(too_many).try_take();
+  REQUIRE(rejected);
+  CHECK(rejected->error().reason.code() == caors::make_error_code(caors::errc::unsupported));
+  root.poll();
+  CHECK(good.try_take()->ok());
+  root.request_close();
+  root.poll();
+  root.poll();
+  CHECK(root.close_status().drained());
+}
+
+TEST_CASE("绑定范围、用途和类型在取得保活时校验，绑定组独立持有视图", "[lifecycle]") {
+  auto root = create_instance().value();
+  auto gpu = open_ready(root);
+  auto peer = open_ready(root);
+  binding_layout fields[] = {{0, binding_kind::uniform_buffer, shader_stage::vertex, 16},
+                             {1, binding_kind::texture_2d, shader_stage::fragment}};
+  auto layout_request = gpu.request_bind_group_layout(fields);
+  auto buffer_request_a = gpu.request_buffer({512, buffer_usage::uniform});
+  auto buffer_request_b = gpu.request_buffer({512, buffer_usage::copy_src});
+  auto other = peer.request_buffer({512, buffer_usage::uniform});
+  texture_desc d{};
+  d.width = d.height = 8;
+  d.usage = texture_usage::sampled;
+  auto image_request = gpu.request_texture(d);
+  root.poll();
+  auto image = std::move(*image_request.try_take()).value();
+  auto pending = gpu.request_texture_view(image.ref());
+  image.reset();
+  root.poll();
+  auto view = std::move(*pending.try_take()).value();
+  auto layout = std::move(*layout_request.try_take()).value();
+  auto uniform = std::move(*buffer_request_a.try_take()).value();
+  auto wrong = std::move(*buffer_request_b.try_take()).value();
+  auto foreign = std::move(*other.try_take()).value();
+  auto fails = [&](binding entry) {
+    binding entries[] = {entry, {1, view.ref()}};
+    auto rejected = gpu.request_bind_group(layout.ref(), entries).try_take();
+    REQUIRE(rejected);
+    CHECK(rejected->failed());
+  };
+  fails({0, foreign.ref(), 0, 16});
+  fails({0, wrong.ref(), 0, 16});
+  fails({0, uniform.ref(), 1, 16});
+  fails({0, uniform.ref(), 256, UINT64_MAX});
+  fails({0, uniform.ref(), 0, 8});
+  fails({0, view.ref()});
+  fails({1, view.ref()});
+  binding entries[] = {{1, view.ref()}, {0, uniform.ref(), 256, 256}};
+  auto group_request = gpu.request_bind_group(layout.ref(), entries);
+  view.reset();
+  uniform.reset();
+  layout.reset();
+  root.poll();
+  auto group = std::move(*group_request.try_take()).value();
+  CHECK(impl::textures == 1);
+  group.reset();
+  CHECK(impl::textures == 0);
+  root.request_close();
+  root.poll();
   root.poll();
   CHECK(root.close_status().drained());
 }

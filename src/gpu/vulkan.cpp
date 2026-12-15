@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Granit contributors
 
+#include "bindings.h"
 #include "timeline.h"
 #include <granit/gpu/backend.h>
 
@@ -380,6 +381,10 @@ struct allocation final : native_resource {
       info.usage |= VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
     if ((desc.usage | buffer_usage::copy_dst) == desc.usage)
       info.usage |= VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+    if ((desc.usage | buffer_usage::uniform) == desc.usage)
+      info.usage |= VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT;
+    if ((desc.usage | buffer_usage::storage) == desc.usage)
+      info.usage |= VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
     VkBuffer tmp{};
     auto result = f.vkCreateBuffer(task.device, &info, nullptr, &tmp);
     if (result != VK_SUCCESS)
@@ -498,6 +503,176 @@ native_resource* create_shader(native_task& task, shader_code code) noexcept {
   if (result == VK_SUCCESS)
     out->handle = module;
   return finish(out, result);
+}
+
+binding_limits query_binding_limits(native_task& task) noexcept {
+  auto& gpu = *task.selected;
+  VkPhysicalDeviceProperties properties{};
+  gpu.functions.vkGetPhysicalDeviceProperties(gpu.physical, &properties);
+  auto& p = properties.limits;
+  binding_limits caps;
+  caps.groups = p.maxBoundDescriptorSets;
+  caps.alignment[0] = p.minUniformBufferOffsetAlignment;
+  caps.alignment[1] = p.minStorageBufferOffsetAlignment;
+  caps.range[0] = p.maxUniformBufferRange;
+  caps.range[1] = p.maxStorageBufferRange;
+  caps.stage = {p.maxPerStageDescriptorUniformBuffers, p.maxPerStageDescriptorStorageBuffers,
+                p.maxPerStageDescriptorSampledImages, p.maxPerStageDescriptorSamplers};
+  caps.total = {p.maxDescriptorSetUniformBuffers, p.maxDescriptorSetStorageBuffers,
+                p.maxDescriptorSetSampledImages, p.maxDescriptorSetSamplers};
+  caps.dynamic[0] = p.maxDescriptorSetUniformBuffersDynamic;
+  caps.dynamic[1] = p.maxDescriptorSetStorageBuffersDynamic;
+  caps.stage_resources = p.maxPerStageResources;
+  return caps;
+}
+
+namespace {
+VkDescriptorType descriptor_type(const binding_layout& field) noexcept {
+  switch (field.kind) {
+  case binding_kind::uniform_buffer:
+    return field.dynamic ? VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC
+                         : VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+  case binding_kind::storage_buffer:
+  case binding_kind::read_only_storage:
+    return field.dynamic ? VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC
+                         : VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+  case binding_kind::texture_2d:
+    return VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
+  case binding_kind::sampler:
+    return VK_DESCRIPTOR_TYPE_SAMPLER;
+  }
+  return VK_DESCRIPTOR_TYPE_MAX_ENUM;
+}
+
+struct binding_allocation final : native_resource {
+  native_task& task;
+  VkDescriptorSetLayout layout{};
+  VkPipelineLayout pipeline{};
+  VkDescriptorPool pool{};
+  VkDescriptorSet set{};
+  explicit binding_allocation(native_task& t) : task(t) {}
+  ~binding_allocation() override {
+    auto& f = task.functions;
+    if (pool)
+      f.vkDestroyDescriptorPool(task.device, pool, nullptr);
+    if (pipeline)
+      f.vkDestroyPipelineLayout(task.device, pipeline, nullptr);
+    if (layout)
+      f.vkDestroyDescriptorSetLayout(task.device, layout, nullptr);
+  }
+  VkResult init_layout(const binding_data& data) {
+    std::vector<VkDescriptorSetLayoutBinding> fields;
+    for (auto& field : data.fields) {
+      auto visibility = static_cast<unsigned>(field.visibility);
+      VkShaderStageFlags stages{};
+      if (visibility & 1u)
+        stages |= VK_SHADER_STAGE_VERTEX_BIT;
+      if (visibility & 2u)
+        stages |= VK_SHADER_STAGE_FRAGMENT_BIT;
+      if (visibility & 4u)
+        stages |= VK_SHADER_STAGE_COMPUTE_BIT;
+      fields.push_back({field.binding, descriptor_type(field), 1, stages, nullptr});
+    }
+    VkDescriptorSetLayoutCreateInfo info{};
+    info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
+    info.bindingCount = static_cast<std::uint32_t>(fields.size());
+    info.pBindings = fields.data();
+    VkDescriptorSetLayoutSupport support{};
+    support.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_SUPPORT;
+    task.functions.vkGetDescriptorSetLayoutSupport(task.device, &info, &support);
+    if (!support.supported)
+      return VK_ERROR_FEATURE_NOT_PRESENT;
+    VkDescriptorSetLayout tmp{};
+    auto result = task.functions.vkCreateDescriptorSetLayout(task.device, &info, nullptr, &tmp);
+    if (result == VK_SUCCESS)
+      layout = tmp;
+    return result;
+  }
+  static VkDescriptorSetLayout get_layout(const retained& obj) {
+    return static_cast<binding_allocation&>(*obj->native).layout;
+  }
+  VkResult init_pipeline(const binding_data& data) {
+    std::vector<VkDescriptorSetLayout> groups;
+    for (auto& layout_record : data.dependencies)
+      groups.push_back(get_layout(layout_record));
+    VkPipelineLayoutCreateInfo info{};
+    info.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
+    info.setLayoutCount = static_cast<std::uint32_t>(groups.size());
+    info.pSetLayouts = groups.data();
+    VkPipelineLayout tmp{};
+    auto result = task.functions.vkCreatePipelineLayout(task.device, &info, nullptr, &tmp);
+    if (result == VK_SUCCESS)
+      pipeline = tmp;
+    return result;
+  }
+  VkResult init_group(const resource_record& record) {
+    auto& fields = record.parent->bindings->fields;
+    auto& data = *record.bindings;
+    std::vector<VkDescriptorPoolSize> sizes;
+    for (auto& field : fields)
+      sizes.push_back({descriptor_type(field), 1});
+    VkDescriptorPoolCreateInfo info{};
+    info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
+    info.maxSets = 1;
+    info.poolSizeCount = static_cast<std::uint32_t>(sizes.size());
+    info.pPoolSizes = sizes.data();
+    auto& f = task.functions;
+    VkDescriptorPool tmp{};
+    auto result = f.vkCreateDescriptorPool(task.device, &info, nullptr, &tmp);
+    if (result != VK_SUCCESS)
+      return result;
+    pool = tmp;
+    auto source = get_layout(record.parent);
+    VkDescriptorSetAllocateInfo allocate{};
+    allocate.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
+    allocate.descriptorPool = pool;
+    allocate.descriptorSetCount = 1;
+    allocate.pSetLayouts = &source;
+    result = f.vkAllocateDescriptorSets(task.device, &allocate, &set);
+    if (result != VK_SUCCESS)
+      return result;
+    std::vector<VkDescriptorBufferInfo> buffer_infos(fields.size());
+    std::vector<VkDescriptorImageInfo> images(fields.size());
+    std::vector<VkWriteDescriptorSet> writes(fields.size());
+    for (std::size_t i = 0; i < fields.size(); ++i) {
+      auto& write = writes[i];
+      auto& entry = data.entries[i];
+      auto& obj = *data.dependencies[i]->native;
+      write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+      write.dstSet = set;
+      write.dstBinding = entry.number;
+      write.descriptorCount = 1;
+      write.descriptorType = descriptor_type(fields[i]);
+      if (fields[i].kind == binding_kind::sampler) {
+        images[i].sampler = static_cast<sampler_allocation&>(obj).handle;
+        write.pImageInfo = &images[i];
+      } else if (fields[i].kind == binding_kind::texture_2d) {
+        images[i].imageView = static_cast<view_allocation&>(obj).handle;
+        images[i].imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+        write.pImageInfo = &images[i];
+      } else {
+        buffer_infos[i] = {static_cast<allocation&>(obj).handle, entry.offset, entry.size};
+        write.pBufferInfo = &buffer_infos[i];
+      }
+    }
+    if (!writes.empty())
+      f.vkUpdateDescriptorSets(task.device, static_cast<std::uint32_t>(writes.size()),
+                               writes.data(), 0, nullptr);
+    return VK_SUCCESS;
+  }
+};
+}
+native_resource* create_bindings(native_task& task, const resource_record& record) {
+  auto obj = std::make_unique<binding_allocation>(task);
+  auto result = record.kind == request_stage::bind_group_layout ? obj->init_layout(*record.bindings)
+                : record.kind == request_stage::pipeline_layout
+                    ? obj->init_pipeline(*record.bindings)
+                    : obj->init_group(record);
+  if (result == VK_ERROR_FEATURE_NOT_PRESENT) {
+    obj->code = caors::errc::unsupported;
+    return obj.release();
+  }
+  return finish(obj.release(), result);
 }
 
 void dispose(native_task* task) noexcept { delete task; }

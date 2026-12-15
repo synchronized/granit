@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Granit contributors
 
+#include "bindings.h"
 #include "buffer_validation.h"
 #include "resource_owner.h"
 #include "timeline.h"
@@ -12,19 +13,9 @@
 
 namespace granit::gpu::detail {
 
-struct resource_record {
-  request_stage kind{};
-  buffer_desc desc{};
-  texture_desc image{};
-  texture_view_desc view{};
-  sampler_desc sampling{};
-  // 逆序析构，先释放原生视图，再撤销父纹理保活。
-  std::shared_ptr<resource_record> parent;
-  std::unique_ptr<native_resource> native;
-};
-using resources = resource_table<resource_record>;
 struct state {
   std::shared_ptr<resources> table;
+  layout_cache layouts;
   std::shared_ptr<resource_record> creating;
   resource_owner<resource_record> owned;
   // root 为空且 is_root 为假时，该记录已脱离实例，仅保留结果和身份。
@@ -324,7 +315,15 @@ bool valid_module(shader_code shader) noexcept {
 }
 }
 link link::allocate(request_stage kind, const resource_params& params) const noexcept {
-  auto [desc, image, id, view, sampling, shader] = params;
+  auto desc = params.buffer;
+  auto image = params.image;
+  auto id = params.parent;
+  auto view = params.view;
+  auto sampling = params.sampling;
+  auto shader = params.shader;
+  const bool binding_object = kind == request_stage::bind_group_layout ||
+                              kind == request_stage::bind_group ||
+                              kind == request_stage::pipeline_layout;
   link out;
   if (!ptr_ || ptr_->closing) {
     out.issue_ = request_issue::closed;
@@ -382,7 +381,7 @@ link link::allocate(request_stage kind, const resource_params& params) const noe
           !range(view.base_layer, view.layer_count, image.layers))
         code = caors::errc::invalid_argument;
     }
-  } else
+  } else if (!binding_object)
     code = caors::errc::invalid_argument;
   if (code != caors::errc::success) {
     op->failure = {code, kind};
@@ -410,7 +409,22 @@ link link::allocate(request_stage kind, const resource_params& params) const noe
   record.view = view;
   record.sampling = sampling;
   record.parent = std::move(parent);
-  if (kind == request_stage::buffer)
+  if (binding_object) {
+#if defined(__cpp_exceptions)
+    try {
+#endif
+      code = prepare_bindings(*ptr_->task, *ptr_->table, ptr_->layouts, params, op->creating);
+#if defined(__cpp_exceptions)
+    } catch (...) {
+      return out;
+    }
+#endif
+    if (code != caors::errc::success) {
+      op->creating.reset();
+      op->failure = {code, kind};
+      return link(op.release());
+    }
+  } else if (kind == request_stage::buffer)
     record.native.reset(create_buffer(*ptr_->task, desc));
   else if (kind == request_stage::texture)
     record.native.reset(create_texture(*ptr_->task, image));
@@ -490,6 +504,13 @@ bool link::take(link& output, request_error& error) noexcept {
     issue_ = request_issue::already_taken;
   }
   return true;
+}
+gpu::binding_limits link::binding_caps() const noexcept {
+  if (!ptr_ || ptr_->closing || !ptr_->task || !ptr_->ready)
+    return {};
+  const auto caps = query_binding_limits(*ptr_->task);
+  return {caps.groups,   caps.bindings, caps.alignment[0], caps.alignment[1],
+          caps.range[0], caps.range[1], caps.dynamic[0],   caps.dynamic[1]};
 }
 device_limits link::limits() const noexcept { return ptr_ ? ptr_->enabled : device_limits{}; }
 caors::errc link::error() const noexcept {

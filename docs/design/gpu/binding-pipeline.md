@@ -5,6 +5,36 @@
 
 [目标设计](../README.md) · GBP。以下为重建契约，具体签名和实现以各任务验收为准。
 
+## 显式绑定的调用路径
+
+调用方先描述绑定编号、种类、可见阶段与最小字节数。通过实例推进，每个请求成功取值后
+再发起依赖它的操作。描述数组只借用到请求返回。下例省略取值和错误处理。
+
+```cpp
+gpu::binding_layout fields[] = {
+    {0, gpu::binding_kind::uniform_buffer, gpu::shader_stage::vertex, 64}};
+auto layout_request = device.request_bind_group_layout(fields);
+// layout 为取回的所有者，constants 以 uniform 用途创建
+gpu::binding entries[] = {{0, constants.ref(), 0, 64}};
+auto group_request = device.request_bind_group(layout.ref(), entries);
+gpu::bind_group_layout_ref groups[] = {layout.ref()};
+auto pipeline_request = device.request_pipeline_layout(groups);
+```
+
+组内按编号匹配，管线布局按数组下标确定组号。绑定组保留具体资源，管线布局仅保留布局。
+释放公开所有者后，旧引用不能建立新绑定。已建立的依赖继续有效。
+
+`device.binding_limits()` 给出组数、每组上限、Uniform 和 Storage 的偏移对齐、
+最大绑定范围和动态绑定数量。偏移和大小以字节计。创建时检查静态基址与范围，
+动态偏移在实际编码时另行叠加验证。首版支持普通 Uniform、只读及读写 Storage、
+可过滤的二维颜色视图和普通采样器。读写 Storage 不接受顶点可见性。
+
+`request_pipeline_layout(groups, requirements)` 的第二项可选，使用 `shader_binding`
+逐项核对组号、编号、类型、可见阶段和最小范围。调用方提供显式声明，
+接口不从着色器二进制自动推导。实际入口与 Pipeline 的匹配仍由管线创建验证。
+[独立消费者](../../../tests/packaging/gpu/lifecycle.cpp)覆盖两组布局、交换组号、
+偏移对齐和跨设备拒绝。
+
 ## 布局与绑定
 
 - GBP01：逻辑参数、物理 Binding Plan、GPU Binding Object 分离

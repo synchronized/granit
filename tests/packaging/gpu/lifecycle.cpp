@@ -48,7 +48,101 @@ constexpr std::uint32_t compute_words[] = {
     0x00000002u, 0x00030021u, 0x00000003u, 0x00000002u, 0x00050036u, 0x00000002u, 0x00000004u,
     0x00000000u, 0x00000003u, 0x000200f8u, 0x00000005u, 0x000100fdu, 0x00010038u};
 constexpr std::string_view compute_text = "@compute @workgroup_size(1) fn main() {}";
+// 分多轮取值，先到的结果保留到其余请求完成。
+template <class T> bool collect(gpu::request<T>& pending, T& owner) {
+  if (!owner.empty())
+    return true;
+  auto value = pending.try_take();
+  if (!value)
+    return false;
+  CHECK_STEP(value->ok());
+  owner = std::move(*value).value();
+  return true;
+}
+struct binding_case {
+  gpu::texture_view_request view_request;
+  gpu::texture_view view;
+  gpu::sampler_request sampler_request;
+  gpu::sampler sampler;
+  gpu::buffer_request buffer_request;
+  gpu::buffer buffer;
+  gpu::bind_group_layout_request first_request, second_request;
+  gpu::bind_group_layout first, second;
+  gpu::bind_group_request graphics_request, compute_request;
+  gpu::bind_group graphics, compute;
+  gpu::pipeline_layout_request pipeline_request;
+  gpu::pipeline_layout pipeline;
+  std::uint64_t uniform_offset{};
+  void start(gpu::device& device) {
+    auto limits = device.binding_limits();
+    CHECK_STEP(limits.max_groups >= 2 && limits.max_bindings_per_group > 3);
+    CHECK_STEP(limits.max_uniform_binding_size >= 64 && limits.max_storage_binding_size >= 512);
+    CHECK_STEP(limits.uniform_offset_alignment && limits.storage_offset_alignment);
+    uniform_offset = limits.uniform_offset_alignment;
+    gpu::binding_layout fields[] = {
+        {3, gpu::binding_kind::texture_2d, gpu::shader_stage::fragment},
+        {0, gpu::binding_kind::uniform_buffer, gpu::shader_stage::vertex, 64, true},
+        {1, gpu::binding_kind::sampler, gpu::shader_stage::fragment}};
+    first_request = device.request_bind_group_layout(fields);
+    fields[0].binding = 0;
+    auto duplicate = device.request_bind_group_layout(fields).try_take();
+    CHECK_STEP(duplicate && duplicate->failed());
+    gpu::binding_layout storage[] = {
+        {0, gpu::binding_kind::storage_buffer, gpu::shader_stage::compute, 16}};
+    second_request = device.request_bind_group_layout(storage);
+    sampler_request = device.request_sampler();
+    buffer_request = device.request_buffer(
+        {512 + uniform_offset, gpu::buffer_usage::uniform | gpu::buffer_usage::storage});
+  }
+  bool bind(gpu::device& device, gpu::device& peer) {
+    if (!collect(first_request, first) || !collect(second_request, second) ||
+        !collect(sampler_request, sampler) || !collect(buffer_request, buffer) ||
+        !collect(view_request, view))
+      return false;
+    gpu::binding entries[] = {
+        {1, sampler.ref()}, {3, view.ref()}, {0, buffer.ref(), uniform_offset, 64}};
+    CHECK_STEP(peer.request_bind_group(first.ref(), entries).try_take()->failed());
+    CHECK_STEP(device.request_bind_group(first.ref(), {}).try_take()->failed());
+    graphics_request = device.request_bind_group(first.ref(), entries);
+    if (uniform_offset > 1) {
+      entries[2] = {0, buffer.ref(), uniform_offset - 1, 64};
+      CHECK_STEP(device.request_bind_group(first.ref(), entries).try_take()->failed());
+    }
+    entries[2] = {0, buffer.ref(), 0, 32};
+    CHECK_STEP(device.request_bind_group(first.ref(), entries).try_take()->failed());
+    gpu::binding storage[] = {{0, buffer.ref(), 0, 512}};
+    compute_request = device.request_bind_group(second.ref(), storage);
+    gpu::bind_group_layout_ref groups[] = {first.ref(), second.ref()};
+    gpu::shader_binding required[] = {
+        {1, 0, gpu::binding_kind::storage_buffer, gpu::shader_stage::compute, 16}};
+    pipeline_request = device.request_pipeline_layout(groups, required);
+    std::swap(groups[0], groups[1]);
+    auto wrong = device.request_pipeline_layout(groups, required).try_take();
+    CHECK_STEP(wrong && wrong->failed() &&
+               wrong->error().stage == gpu::request_stage::pipeline_layout);
+    buffer.reset();
+    CHECK_STEP(device.request_bind_group(second.ref(), storage).try_take()->failed());
+    sampler.reset();
+    view.reset();
+    first.reset();
+    second.reset();
+    return true;
+  }
+  bool done(gpu::device& device, gpu::device& peer) {
+    if (!collect(graphics_request, graphics) || !collect(compute_request, compute) ||
+        !collect(pipeline_request, pipeline))
+      return false;
+    CHECK_STEP(device.contains(graphics.ref()) && !peer.contains(graphics.ref()));
+    CHECK_STEP(device.contains(compute.ref()) && !peer.contains(pipeline.ref()));
+    graphics.reset();
+    compute.reset();
+    CHECK_STEP(device.contains(pipeline.ref()));
+    pipeline.reset();
+    return true;
+  }
+};
 struct session {
+  binding_case bindings;
   gpu::shader_module_request valid_module;
   gpu::shader_module_request invalid_module;
   bool saw_invalid{};
@@ -78,6 +172,8 @@ struct session {
     views,
     sampling,
     modules,
+    layouts,
+    groups,
     local_close,
     loss,
     closing
@@ -255,7 +351,8 @@ struct session {
       survivor.reset();
       CHECK_STEP(!first->contains(id));
       gpu::texture_desc td{};
-      td.usage = gpu::texture_usage::render_attachment | gpu::texture_usage::copy_src;
+      td.usage = gpu::texture_usage::render_attachment | gpu::texture_usage::copy_src |
+                 gpu::texture_usage::sampled;
       CHECK_STEP(first->request_texture(td).try_take()->failed());
       td.width = 64;
       td.height = 32;
@@ -280,6 +377,7 @@ struct session {
       CHECK_STEP(rejected && rejected->failed() &&
                  rejected->error().stage == gpu::request_stage::texture_view);
       CHECK_STEP(first->request_texture_view(id, {0, 1, 2, UINT32_MAX}).try_take()->failed());
+      bindings.view_request = first->request_texture_view(id, {0, 1, 0, 1});
       full_request = first->request_texture_view(id);
       view_request = first->request_texture_view(id, {6, 1, 2, 1});
       image.reset();
@@ -371,6 +469,18 @@ struct session {
 #endif
       cancelled.cancel();
       CHECK_STEP(cancelled.try_take()->failed());
+      bindings.start(*first);
+      step = phase::layouts;
+      break;
+    }
+    case phase::layouts:
+      if (!bindings.bind(*first, *second))
+        return false;
+      step = phase::groups;
+      break;
+    case phase::groups: {
+      if (!bindings.done(*first, *second))
+        return false;
       auto pending = first->request_buffer(desc);
       first->request_close();
       CHECK_STEP(pending.try_take()->failed());
