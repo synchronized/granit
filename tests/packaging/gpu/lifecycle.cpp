@@ -379,7 +379,7 @@ struct pipeline_case {
     auto cancelled = d.request_compute_pipeline(layout, entry);
     cancelled.cancel();
     CHECK_STEP(cancelled.try_take()->failed());
-    valid = d.request_compute_pipeline(layout, entry);
+    valid = d.request_compute_pipeline(layout, entry, gpu::pipeline_use::warmup);
     duplicate = d.request_compute_pipeline(layout, entry);
     gpu::graphics_pipeline_desc desc{owners[2].ref(), {vertex.ref(), name}, {fragment.ref(), name}};
     auto writable = desc;
@@ -393,7 +393,7 @@ struct pipeline_case {
     wrong_draw = d.request_graphics_pipeline(desc);
     desc.color = format;
     draw = d.request_graphics_pipeline(desc);
-    duplicate_draw = d.request_graphics_pipeline(desc);
+    duplicate_draw = d.request_graphics_pipeline(desc, gpu::pipeline_use::warmup);
     desc.samples = 4;
     CHECK_STEP(d.request_graphics_pipeline(desc).try_take()->failed());
     name[0] = 'X';
@@ -419,6 +419,26 @@ struct pipeline_case {
         !collect(wrong_draw, mismatch) || !collect(duplicate, extra_kernel) ||
         !collect(duplicate_draw, extra_graphics))
       return false;
+    if (d.pipeline_limits().driver_cache) {
+      auto snapshot = d.export_driver_cache();
+      CHECK_STEP(snapshot.ok());
+      auto bytes = snapshot.value().view();
+      CHECK_STEP(!bytes.empty() && d.import_driver_cache(bytes).ok());
+      if (peer.pipeline_limits().driver_cache) {
+        // 两次适配器选择可能落在不同物理设备上。
+        auto merged = peer.import_driver_cache(bytes);
+        CHECK_STEP(merged.ok() ||
+                   merged.error().code() == caors::make_error_code(caors::errc::invalid_argument));
+        if (merged.ok())
+          std::puts("driver-cache-peer-ok");
+      }
+      std::puts("driver-cache-ok");
+    } else {
+      auto unavailable = d.export_driver_cache();
+      CHECK_STEP(unavailable.failed() &&
+                 unavailable.error().code() == caors::make_error_code(caors::errc::unsupported));
+      std::puts("driver-cache-unavailable");
+    }
     auto stale_kernel = extra_kernel.ref();
     auto stale_graphics = extra_graphics.ref();
     CHECK_STEP(stale_kernel != kernel.ref() && stale_graphics != graphics.ref());
@@ -1525,6 +1545,27 @@ struct session {
     case phase::groups: {
       if (!bindings.done(*first, *second))
         return false;
+      if (first->pipeline_limits().driver_cache) {
+        auto snapshot = first->export_driver_cache();
+        CHECK_STEP(snapshot.ok());
+        auto bytes = snapshot.value().view();
+        CHECK_STEP(bytes.size() >= 56);
+        CHECK_STEP(first->import_driver_cache(bytes.first(bytes.size() - 1)).failed());
+        // 分别破坏封装、驱动版本、校验值、设备标识与最后一个负载字节。
+        for (std::size_t i :
+             {std::size_t{0}, std::size_t{8}, std::size_t{16}, std::size_t{36}, bytes.size() - 1}) {
+          bytes[i] ^= std::byte{1};
+          auto rejected_cache = first->import_driver_cache(bytes);
+          CHECK_STEP(rejected_cache.failed() &&
+                     rejected_cache.error().code() ==
+                         caors::make_error_code(caors::errc::invalid_argument));
+          bytes[i] ^= std::byte{1};
+        }
+      } else {
+        auto unavailable = first->import_driver_cache({});
+        CHECK_STEP(unavailable.failed() &&
+                   unavailable.error().code() == caors::make_error_code(caors::errc::unsupported));
+      }
       pipelines.start(*first);
       step = phase::prepare;
       break;
@@ -1611,6 +1652,7 @@ struct session {
       auto pending = first->request_buffer(desc);
       first->request_close();
       CHECK_STEP(first->pipeline_limits().max_bind_groups == 0);
+      CHECK_STEP(first->export_driver_cache().failed() && first->import_driver_cache({}).failed());
       CHECK_STEP(first->create_command_encoder().failed());
       auto closed = borrowed.submit(recordings.held);
       CHECK_STEP(closed.status == gpu::submit_status::rejected_reusable &&

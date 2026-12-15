@@ -14,6 +14,12 @@ struct module_allocation final : native_resource {
   }
 };
 }
+caors::errc import_driver_cache(native_task&, std::span<const std::byte>) noexcept {
+  return caors::errc::unsupported;
+}
+caors::result<caors::byte_buffer> export_driver_cache(native_task&) noexcept {
+  return caors::unexpected{caors::error{caors::errc::unsupported}};
+}
 shader_format shader_target() noexcept { return shader_format::wgsl; }
 native_resource* create_shader(native_task& task, shader_code code) noexcept {
   auto* out = new (std::nothrow) module_allocation;

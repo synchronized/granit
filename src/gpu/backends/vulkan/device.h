@@ -61,6 +61,7 @@ struct native_task {
   presentation requested{};
   std::shared_ptr<selection> selected;
   VkDevice device{};
+  VkPipelineCache cache{};
   VkQueue queue{};
   bool rendering{};
   bool maintenance{}, khr_release{}, waiting_queue{};
@@ -69,6 +70,8 @@ struct native_task {
   std::atomic<bool> done{};
   progress result{};
   ~native_task() {
+    if (cache)
+      functions.vkDestroyPipelineCache(device, cache, nullptr);
     if (device)
       functions.vkDestroyDevice(device, nullptr);
   }

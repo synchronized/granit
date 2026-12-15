@@ -50,6 +50,8 @@ struct device_desc {
    * 大于一时，纯上传和回读合计最多占用总数减一的槽。 */
   std::uint32_t submission_capacity{32};
   memory_limits budget{};
+  /** 未取值的管线预热请求上限，零禁用。取消后须推进至排空。 */
+  std::uint32_t warmup_capacity{8};
 };
 struct instance_desc {
   /** 仅声明宿主平台，空列表保留离屏路径。 */
@@ -274,6 +276,8 @@ struct pipeline_limits {
   bool dynamic_offsets{};
   bool graphics{};
   std::uint32_t max_workgroups[3]{};
+  /** 是否可显式合并和导出驱动快照。 */
+  bool driver_cache{};
 };
 enum class binding_kind : std::uint8_t {
   uniform_buffer,
@@ -315,6 +319,8 @@ struct shader_binding {
   shader_stage visibility{};
   std::uint64_t min_size{};
 };
+/** 预热走同一创建路径。取值后持有管线以驻留，仅预热驱动时释放。 */
+enum class pipeline_use : std::uint8_t { normal, warmup };
 /** 补充通用错误码，区分需要重新选择、重新创建实例和修正调用顺序的情况。 */
 enum class request_issue : std::uint8_t {
   none,
@@ -325,7 +331,9 @@ enum class request_issue : std::uint8_t {
   wrong_shader_target,
   invalid_shader,
   /** 所需分配超过设备预算，required 和 available 均以字节计。 */
-  budget_limit
+  budget_limit,
+  /** 预热额度已满，本项未排队。 */
+  warmup_full
 };
 struct request_error {
   caors::error reason;
@@ -498,6 +506,7 @@ struct resource_params {
   std::uint64_t requirement_count{};
   pipeline_layout_ref layout{};
   shader_entry entry{}, fragment{};
+  pipeline_use use{};
   texture_format color{};
   std::uint32_t samples{1};
 };
@@ -546,6 +555,8 @@ public:
   device_limits limits() const noexcept;
   binding_limits binding_caps() const noexcept;
   pipeline_limits pipeline_caps() const noexcept;
+  caors::result<void> import_cache(std::span<const std::byte>) const noexcept;
+  caors::result<caors::byte_buffer> export_cache() const noexcept;
   caors::errc error() const noexcept;
   close_progress status() const noexcept;
   caors::errc reached(std::uint64_t, std::uint64_t, bool&) const noexcept;
@@ -1218,6 +1229,15 @@ public:
   [[nodiscard]] shader_module_request request_shader_module(shader_code code) const noexcept {
     return shader_module_request(link_.allocate(request_stage::shader_module, {.shader = code}));
   }
+  /** 宿主线程合并本应用导出的可信快照。只借用到返回，损坏或不兼容时可继续普通创建。 */
+  [[nodiscard]] caors::result<void>
+  import_driver_cache(std::span<const std::byte> bytes) const noexcept {
+    return link_.import_cache(bytes);
+  }
+  /** 宿主线程导出独立快照。无显式驱动缓存时，导入与导出均返回 unsupported。 */
+  [[nodiscard]] caors::result<caors::byte_buffer> export_driver_cache() const noexcept {
+    return link_.export_cache();
+  }
   /** 在分配子区间前读取设备对齐要求。关闭后返回零值。 */
   [[nodiscard]] gpu::binding_limits binding_limits() const noexcept { return link_.binding_caps(); }
   /** 关闭后返回零能力。布局描述能力另见 binding_limits()。 */
@@ -1252,17 +1272,20 @@ public:
    * 同设备等价请求共享在途创建或存活管线。取消和取值相互独立，失败不发布管线。
    */
   [[nodiscard]] compute_pipeline_request
-  request_compute_pipeline(pipeline_layout_ref layout, shader_entry compute) const noexcept {
-    return compute_pipeline_request(
-        link_.allocate(request_stage::compute_pipeline, {.layout = layout, .entry = compute}));
+  request_compute_pipeline(pipeline_layout_ref layout, shader_entry compute,
+                           pipeline_use use = pipeline_use::normal) const noexcept {
+    return compute_pipeline_request(link_.allocate(
+        request_stage::compute_pipeline, {.layout = layout, .entry = compute, .use = use}));
   }
   /** 校验两个图形入口、布局及附件声明。输入寿命、复用和取消同计算管线。 */
   [[nodiscard]] graphics_pipeline_request
-  request_graphics_pipeline(graphics_pipeline_desc desc) const noexcept {
+  request_graphics_pipeline(graphics_pipeline_desc desc,
+                            pipeline_use use = pipeline_use::normal) const noexcept {
     return graphics_pipeline_request(
         link_.allocate(request_stage::graphics_pipeline, {.layout = desc.layout,
                                                           .entry = desc.vertex,
                                                           .fragment = desc.fragment,
+                                                          .use = use,
                                                           .color = desc.color,
                                                           .samples = desc.samples}));
   }

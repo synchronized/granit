@@ -98,6 +98,12 @@ native_resource* create_view(native_task&, native_resource&, texture_view_desc) 
 native_resource* create_sampler(native_task&, sampler_desc) noexcept {
   return new (std::nothrow) native_resource;
 }
+caors::errc import_driver_cache(native_task&, std::span<const std::byte>) noexcept {
+  return caors::errc::unsupported;
+}
+caors::result<caors::byte_buffer> export_driver_cache(native_task&) noexcept {
+  return caors::unexpected{caors::error{caors::errc::unsupported}};
+}
 shader_format shader_target() noexcept { return shader_format::spirv; }
 native_resource* create_shader(native_task&, shader_code) noexcept {
   return new (std::nothrow) native_resource;
@@ -1335,6 +1341,61 @@ TEST_CASE("强制布局哈希碰撞仍逐字段、逐组判断等价性", "[life
   auto again = pipeline({first, second});
   REQUIRE(cache.reuse_or_track(collision, again));
   CHECK(again == pair);
+}
+
+TEST_CASE("预热按项限额，普通请求和驻留命中共享同一次后端创建", "[lifecycle]") {
+  auto root = create_instance().value();
+  auto opening = root.request_device({.warmup_capacity = 1});
+  latest->ready = latest->quiet = true;
+  root.poll();
+  auto gpu = std::move(*opening.try_take()).value();
+  auto layout_request = gpu.request_pipeline_layout({});
+  auto module_request = gpu.request_shader_module(shader_code::validated_spirv(comp_words));
+  root.poll();
+  auto layout = std::move(*layout_request.try_take()).value();
+  auto module = std::move(*module_request.try_take()).value();
+  auto warm = [&] {
+    return gpu.request_compute_pipeline(layout.ref(), {module.ref(), "main"}, pipeline_use::warmup);
+  };
+  auto count = impl::pipeline_creations;
+  auto discarded = warm();
+  auto* callback = impl::last_pipeline;
+  callback->pending = 1;
+  discarded.cancel();
+  REQUIRE(discarded.try_take()->failed());
+  root.poll();
+  auto full = warm().try_take();
+  REQUIRE(full);
+  REQUIRE(full->failed());
+  CHECK(full->error().issue == request_issue::warmup_full);
+  auto normal = gpu.request_compute_pipeline(layout.ref(), {module.ref(), "main"});
+  REQUIRE(impl::pipeline_creations == count + 1);
+  callback->pending = 0;
+  root.poll();
+  auto owner = std::move(*normal.try_take()).value();
+  auto hit = warm();
+  root.poll();
+  REQUIRE(warm().try_take()->error().issue == request_issue::warmup_full);
+  auto resident = std::move(*hit.try_take()).value();
+  owner.reset();
+  auto again = warm();
+  REQUIRE(impl::pipeline_creations == count + 1);
+  root.poll();
+  REQUIRE(again.try_take()->ok());
+  resident.reset();
+  auto failed = warm();
+  REQUIRE(impl::pipeline_creations == count + 2);
+  impl::last_pipeline->code = caors::errc::backend_failure;
+  root.poll();
+  REQUIRE(failed.try_take()->failed());
+  auto retry = warm();
+  REQUIRE(impl::pipeline_creations == count + 3);
+  root.poll();
+  REQUIRE(retry.try_take()->ok());
+  root.request_close();
+  for (int i = 0; i < 6; ++i)
+    root.poll();
+  CHECK(root.close_status().drained());
 }
 
 TEST_CASE("管线索引碰撞仍需比较模块原文与固定状态", "[lifecycle]") {

@@ -53,6 +53,8 @@ native_resource* create_buffer(native_task&, buffer_desc, memory_account&) noexc
 native_resource* create_texture(native_task&, texture_desc, memory_account&) noexcept;
 native_resource* create_view(native_task&, native_resource&, texture_view_desc) noexcept;
 native_resource* create_sampler(native_task&, sampler_desc) noexcept;
+caors::errc import_driver_cache(native_task&, std::span<const std::byte>) noexcept;
+caors::result<caors::byte_buffer> export_driver_cache(native_task&) noexcept;
 shader_format shader_target() noexcept;
 // 代码由模块记录持有，直到返回的原生资源完成析构。
 native_resource* create_shader(native_task&, shader_code) noexcept;

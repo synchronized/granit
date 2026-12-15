@@ -194,6 +194,12 @@ progress native_task::initialize() {
   functions.vkGetDeviceQueue(device, gpu.family, 0, &queue);
   if (!queue)
     return {{}, caors::errc::backend_failure, request_stage::queue};
+  // 可选加速。创建失败时图形与计算仍可用空句柄正常创建。
+  VkPipelineCacheCreateInfo cache_info{};
+  cache_info.sType = VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO;
+  VkPipelineCache created_cache{};
+  if (functions.vkCreatePipelineCache(device, &cache_info, nullptr, &created_cache) == VK_SUCCESS)
+    cache = created_cache;
   return {{}, {}, request_stage::device, gpu.limits};
 }
 native_task* prepare(device_desc desc, bool adapter_only, native_task* selected,

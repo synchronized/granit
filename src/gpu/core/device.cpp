@@ -94,7 +94,7 @@ struct state {
   std::unique_ptr<timeline> line;
   std::size_t references{1};
   unsigned kinds{};
-  bool is_surface{};
+  bool is_surface{}, warmup{};
   bool replace_generation{};
   state* chain{};
   state* window{};
@@ -835,6 +835,22 @@ link link::allocate(request_stage kind, const resource_params& params) const noe
     return out;
   std::shared_ptr<resource_record> parent;
   auto code = caors::errc::success;
+  if (params.use > pipeline_use::warmup) {
+    op->failure = {caors::errc::invalid_argument, kind};
+    return link(op.release());
+  }
+  if (params.use == pipeline_use::warmup) {
+    // 复用宿主维护的请求队列。取消者在后端结束前继续占位，避免反复取消绕过上限。
+    auto remaining = ptr_->desc.warmup_capacity;
+    for (auto* current = ptr_->head; current && remaining; current = current->next)
+      if (current->warmup && (!current->taken || current->creating))
+        --remaining;
+    if (!remaining) {
+      op->failure = {caors::errc::pending, kind, 0, 0, request_issue::warmup_full};
+      return link(op.release());
+    }
+    op->warmup = true;
+  }
   if (kind == request_stage::shader_module) {
     if (shader.format() != shader_target()) {
       op->failure = {caors::errc::unsupported, kind, 0, 0, request_issue::wrong_shader_target};
@@ -1128,6 +1144,19 @@ bool link::take(link& output, request_error& error) noexcept {
     issue_ = request_issue::already_taken;
   }
   return true;
+}
+caors::result<void> link::import_cache(std::span<const std::byte> bytes) const noexcept {
+  if (!ptr_ || ptr_->closing || !ptr_->task)
+    return caors::unexpected{caors::error{caors::errc::cancelled}};
+  auto code = import_driver_cache(*ptr_->task, bytes);
+  if (code != caors::errc::success)
+    return caors::unexpected{caors::error{code}};
+  return {};
+}
+caors::result<caors::byte_buffer> link::export_cache() const noexcept {
+  if (!ptr_ || ptr_->closing || !ptr_->task)
+    return caors::unexpected{caors::error{caors::errc::cancelled}};
+  return export_driver_cache(*ptr_->task);
 }
 gpu::pipeline_limits link::pipeline_caps() const noexcept {
   if (!ptr_ || ptr_->closing || !ptr_->task || !ptr_->ready)

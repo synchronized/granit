@@ -173,7 +173,7 @@ VkResult graphics(native_task& task, VkFormat format, VkPipelineLayout layout,
   info.pMultisampleState = &samples;
   info.pColorBlendState = &blend;
   info.pDynamicState = &dynamic;
-  return task.functions.vkCreateGraphicsPipelines(task.device, VK_NULL_HANDLE, 1, &info, nullptr,
+  return task.functions.vkCreateGraphicsPipelines(task.device, task.cache, 1, &info, nullptr,
                                                   &result);
 }
 }
@@ -223,7 +223,7 @@ native_resource* create_pipeline(native_task& task, const resource_record& recor
     info.sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO;
     info.stage = stages[0];
     info.layout = layout;
-    result = task.functions.vkCreateComputePipelines(task.device, VK_NULL_HANDLE, 1, &info, nullptr,
+    result = task.functions.vkCreateComputePipelines(task.device, task.cache, 1, &info, nullptr,
                                                      &out->handle);
   } else
     result = graphics(task, color_format(params.color), layout, stages, out->handle);

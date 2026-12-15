@@ -127,7 +127,31 @@ first.cancel();
 完整输入。模块保留代码，管线保留入口名与依赖。每个成功请求获得独立身份。
 已接纳的创建即使没有等待者也会排空。失败由各请求分别观察，下一次请求可以重试。
 关闭阻止新请求和未完成的交付，仍等待后端回调。索引只持有弱引用，最后一个所有者、
-命令和在途工作释放后不保证驻留。此处不涉及驱动缓存或预热。
+命令和在途工作释放后不保证驻留。
+
+### 驱动缓存与预热
+
+在设备宿主线程上用 `device.pipeline_limits().driver_cache` 查询显式驱动缓存。
+支持时，可用 `device.import_driver_cache(bytes)` 合并同一应用此前保存的可信快照，
+用 `device.export_driver_cache()` 取得独立的 `caors::byte_buffer`。文件和存储策略
+由应用管理。导入只借用到返回。格式、设备、驱动版本或完整性检查失败时返回
+`invalid_argument`，保留原缓存，可继续创建。校验用于发现意外损坏，不能鉴别来源。
+浏览器不提供快照，两项操作返回 `unsupported`。成功导入不保证后续驱动命中。
+
+```cpp
+auto warm = device.request_compute_pipeline(layout.ref(), {module.ref(), "main"},
+                                            pipeline_use::warmup);
+auto draw = device.request_graphics_pipeline(desc, pipeline_use::warmup);
+```
+
+按项保存请求，通过实例推进后分别调用 `try_take()`。仅预热驱动时检查结果后释放
+管线，有显式缓存时可导出快照。需要驻留时把成功的管线移入应用自己的集合，
+保留至使用完毕。两种方式都走普通创建路径，支持在途合并与独立取消。无显式缓存
+时也可以预先创建并持有管线，释放后不保证加速。预热不改变原生创建可能阻塞的约定。
+
+`device_desc::warmup_capacity` 默认 8，零禁用预热。每个已接纳的预热观察者占一项，
+取走结果后释放，取消仍需推进至该请求排空。满额立即返回 `request_issue::warmup_full`，
+本项未排队，可稍后重试。普通请求不占用或受限于该额度。
 
 首批可移植图形用例以顶点编号生成三角列表，片元在位置 0 输出四分量浮点颜色。
 单个 RGBA8 或 BGRA8 Unorm 附件，单采样，无混合、深度或顶点缓冲。原生端要求动态渲染。
