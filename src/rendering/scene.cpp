@@ -278,4 +278,51 @@ scene_result<void> view::consume(snapshot source, caors::math::frustum f, math_v
     return {};
   });
 }
+
+scene_result<feedback> demand_source::make_batch(const view* v, feedback_kind kind,
+                                                 std::span<const object_id> ids) {
+  if (!origin_ || (v && !v->source()))
+    return caors::unexpected{invalid_view};
+  if (v && serial_ == UINT64_MAX - 1)
+    return caors::unexpected{exhausted};
+  return guarded([&]() -> scene_result<feedback> {
+    feedback f;
+    f.origin_ = origin_;
+    f.kind_ = kind;
+    if (v) {
+      auto& s = *v->source();
+      f.scene_ = s.data_->budget;
+      f.point_ = s.applied();
+      f.revision_ = s.revision();
+      f.scope_.assign(ids.begin(), ids.end());
+      for (auto& row : v->visible()) {
+        auto id = s.objects()[row.index].id;
+        if (kind == feedback_kind::full || std::find(ids.begin(), ids.end(), id) != ids.end())
+          f.entries_.push_back({id, row.desired});
+      }
+    } else
+      origin_.reset();
+    f.serial_ = ++serial_;
+    return f;
+  });
+}
+bool feedback_cursor::accept(const feedback& f, const scene& world) noexcept {
+  if (!origin_ || origin_ != f.origin_ || f.serial_ <= serial_)
+    return false;
+  if (f.kind_ == feedback_kind::closed) {
+    origin_.reset();
+    scene_.reset();
+    return true;
+  }
+  if (world.data_->budget != f.scene_ || world.applied() != f.point_ ||
+      world.published_revision() != f.revision_)
+    return false;
+  if (f.kind_ == feedback_kind::partial &&
+      (serial_ + 1 != f.serial_ || scene_ != f.scene_ || epoch_ != f.point_.epoch))
+    return false;
+  serial_ = f.serial_;
+  scene_ = f.scene_;
+  epoch_ = f.point_.epoch;
+  return true;
+}
 } // namespace granit::rendering

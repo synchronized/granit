@@ -104,4 +104,48 @@ TEST_CASE("空绘制批次及实例布局拒绝越界", "[lifecycle]") {
   CHECK(list.pack_instances({65, 0, 65}).failed());
   CHECK(list.pack_instances({64, 0, 0}).value().view().empty());
 }
+
+TEST_CASE("反馈区分局部撤销、空集、丢包与来源关闭", "[lifecycle]") {
+  scene world(1), peer(1);
+  object rows[] = {placeholder(0), placeholder(4)};
+  auto ids = world.replace({1, 0}, rows).value();
+  REQUIRE(peer.replace({1, 0}, rows).ok());
+  REQUIRE(peer.publish().ok());
+  demand_source a, b;
+  auto cursor = a.cursor(), second = b.cursor();
+  view v;
+  CHECK(a.full(v).failed());
+  REQUIRE(v.consume(world.publish().value(), box(), {0, 0, 0}).ok());
+  auto batch = a.full(v).value();
+  REQUIRE(batch.entries().size() == 1);
+  CHECK(batch.entries()[0].id == ids[0]);
+  CHECK_FALSE(cursor.accept(batch, peer));
+  CHECK_FALSE(second.accept(batch, world));
+  REQUIRE(cursor.accept(batch, world));
+  CHECK_FALSE(cursor.accept(batch, world));
+  auto patch = a.partial(v, std::span(ids).last(1)).value();
+  CHECK(patch.scope().size() == 1);
+  CHECK(patch.entries().empty());
+  REQUIRE(cursor.accept(patch, world));
+  REQUIRE(a.partial(v, ids).ok());
+  CHECK_FALSE(cursor.accept(a.partial(v, ids).value(), world));
+  auto late = a.full(v).value();
+  v = {};
+  CHECK(world.stats().live == 0);
+  REQUIRE(world.apply({1, 1}, {}).ok());
+  CHECK_FALSE(cursor.accept(late, world));
+  REQUIRE(world.replace({2, 0}, {}).ok());
+  REQUIRE(v.consume(world.publish().value(), box(), {0, 0, 0}).ok());
+  CHECK_FALSE(cursor.accept(a.partial(v, ids).value(), world));
+  auto empty = a.full(v).value();
+  CHECK(empty.entries().empty());
+  CHECK(empty.kind() == feedback_kind::full);
+  REQUIRE(cursor.accept(empty, world));
+  auto delayed = a.full(v).value();
+  auto closed = a.close().value();
+  CHECK(cursor.accept(closed, peer));
+  CHECK_FALSE(cursor.accept(delayed, world));
+  CHECK_FALSE(a.close().ok());
+  CHECK(second.accept(b.full(v).value(), world));
+}
 } // namespace granit::rendering

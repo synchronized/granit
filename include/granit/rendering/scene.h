@@ -59,6 +59,7 @@ struct snapshot_object {
 };
 /** 只读版本，副本共享底层存储，可跨视图持有。 */
 class snapshot {
+  friend class demand_source;
   friend class scene;
   struct data;
   std::shared_ptr<const data> data_;
@@ -73,6 +74,7 @@ public:
 };
 /** 单线程控制域，增量应用和快照发布独立推进。 */
 class scene {
+  friend class feedback_cursor;
   struct state;
   std::unique_ptr<state> data_;
 
@@ -116,5 +118,60 @@ public:
   [[nodiscard]] const snapshot* source() const noexcept { return source_ ? &*source_ : nullptr; }
   [[nodiscard]] std::span<const visible_object> visible() const noexcept { return visible_; }
   [[nodiscard]] std::span<const lod_demand> demands() const noexcept { return demands_; }
+};
+
+enum class feedback_kind { full, partial, closed };
+/** 独立传递的需求批次。对象身份需结合场景和版本解释。 */
+class feedback {
+  friend class demand_source;
+  friend class feedback_cursor;
+  std::shared_ptr<const void> origin_, scene_;
+  feedback_kind kind_{};
+  sync_point point_{};
+  std::uint64_t revision_{}, serial_{};
+  std::vector<object_id> scope_;
+  std::vector<lod_demand> entries_;
+  feedback() = default;
+
+public:
+  [[nodiscard]] feedback_kind kind() const noexcept { return kind_; }
+  [[nodiscard]] sync_point applied() const noexcept { return point_; }
+  [[nodiscard]] std::uint64_t revision() const noexcept { return revision_; }
+  [[nodiscard]] std::uint64_t serial() const noexcept { return serial_; }
+  /** 返回的范围和条目借用至批次修改或销毁。 */
+  [[nodiscard]] std::span<const object_id> scope() const noexcept { return scope_; }
+  [[nodiscard]] std::span<const lod_demand> entries() const noexcept { return entries_; }
+};
+/** 单接收者按来源保管，成功时推进已接收序号。 */
+class feedback_cursor {
+  friend class demand_source;
+  std::shared_ptr<const void> origin_, scene_;
+  std::uint64_t serial_{}, epoch_{};
+  explicit feedback_cursor(std::shared_ptr<const void> p) : origin_(std::move(p)) {}
+
+public:
+  [[nodiscard]] bool accept(const feedback&, const scene&) noexcept;
+};
+/** 每个视图独占一个来源。跳帧不生成批次，关闭后不可复用。 */
+class demand_source {
+  std::shared_ptr<const void> origin_ = std::make_shared<int>();
+  std::uint64_t serial_{};
+  scene_result<feedback> make_batch(const view*, feedback_kind, std::span<const object_id>);
+
+public:
+  demand_source() = default;
+  demand_source(const demand_source&) = delete;
+  demand_source& operator=(const demand_source&) = delete;
+  [[nodiscard]] feedback_cursor cursor() const { return feedback_cursor(origin_); }
+  [[nodiscard]] scene_result<feedback> full(const view& v) {
+    return make_batch(&v, feedback_kind::full, {});
+  }
+  /** 仅替换指定对象。范围内没有条目的对象撤销需求。 */
+  [[nodiscard]] scene_result<feedback> partial(const view& v, std::span<const object_id> ids) {
+    return make_batch(&v, feedback_kind::partial, ids);
+  }
+  [[nodiscard]] scene_result<feedback> close() {
+    return make_batch(nullptr, feedback_kind::closed, {});
+  }
 };
 } // namespace granit::rendering
