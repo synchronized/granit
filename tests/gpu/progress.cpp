@@ -3,6 +3,7 @@
 
 #include "timeline.h"
 #include <cstdio>
+#include <string_view>
 #ifdef __EMSCRIPTEN__
 #include <emscripten.h>
 #else
@@ -16,6 +17,9 @@ struct host {
   device_request opening = root.request_device();
   std::optional<device> gpu;
   std::optional<submission> observed;
+  bool inject{};
+  bool close_first{};
+  bool released{};
   int tick() {
     root.poll();
     if (!gpu) {
@@ -33,24 +37,41 @@ struct host {
       observed = submitted.observer;
       if (observed->status() || target.reached(observed->point()).value())
         return 3;
-      root.request_close();
+      if (inject)
+        std::puts("inject-loss");
+      if (!inject || close_first)
+        root.request_close();
       return -1;
+    }
+    if (inject && !released) {
+      auto snapshot = gpu->close_status();
+      if (!snapshot.device_lost())
+        return -1;
+      if (snapshot.drained() || snapshot.blocked_on() != close_blocker::safety ||
+          !observed->status() || !observed->status()->failed())
+        return 6;
+      root.request_close();
+      released = true;
+      std::puts("release-progress");
     }
     if (!root.close_status().drained())
       return -1;
     auto done = observed->status();
-    if (!done || done->failed() || root.close_status().error().failed())
+    if (!done || done->failed() != inject || root.close_status().error().failed() != inject ||
+        root.close_status().device_lost() != inject)
       return 4;
     gpu.reset();
-    if (observed->status()->failed())
+    if (observed->status()->failed() != inject)
       return 5;
     std::puts("gpu-live-ok");
     return 0;
   }
 };
 }
-int main() {
+int main(int argc, char** argv) {
   static host app;
+  app.inject = argc > 2;
+  app.close_first = app.inject && std::string_view(argv[2]) == "close-first";
 #ifdef __EMSCRIPTEN__
   emscripten_set_main_loop(
       [] {

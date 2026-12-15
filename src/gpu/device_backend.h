@@ -15,6 +15,7 @@ struct progress {
   request_stage stage{request_stage::adapter};
   device_limits limits{};
   request_issue issue{};
+  bool lost{};
 };
 
 // selected 仅在调用内借用。任务必须自行持有所需的适配器依赖。

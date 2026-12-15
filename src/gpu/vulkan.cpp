@@ -240,13 +240,19 @@ struct probe final : execution {
     info.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
     info.commandBufferCount = 1;
     info.pCommandBuffers = &commands;
-    if (api.vkQueueSubmit(task.queue, 1, &info, fence) == VK_SUCCESS)
+    const auto result = api.vkQueueSubmit(task.queue, 1, &info, fence);
+    if (result == VK_ERROR_DEVICE_LOST)
+      return submission_evidence::device_lost;
+    if (result == VK_SUCCESS)
       return submission_evidence::accepted;
     return submission_evidence::indeterminate;
   }
   evidence inspect() noexcept override {
-    auto result = owner->functions.vkGetFenceStatus(owner->device, fence);
-    if (result == VK_NOT_READY)
+    // 仅该次 fence 等待覆盖的使用在丢失时可解除。提交返回丢失本身没有此保证。
+    auto result = owner->functions.vkWaitForFences(owner->device, 1, &fence, VK_TRUE, 0);
+    if (result == VK_ERROR_DEVICE_LOST)
+      return {caors::errc::backend_failure, true, true};
+    if (result == VK_TIMEOUT)
       return {};
     if (result == VK_SUCCESS)
       return {caors::errc::success, true};

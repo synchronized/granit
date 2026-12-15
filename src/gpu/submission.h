@@ -16,6 +16,7 @@ enum class submission_evidence {
   rejected_consumed,
   accepted,
   indeterminate,
+  device_lost,
 };
 
 enum class submission_check { unsupported, invalid, ready };
@@ -32,6 +33,7 @@ enum class queue_update { rollback, schedule, quarantine };
 struct submission_result {
   admission status;
   bool command_consumed;
+  bool device_lost{};
 
   [[nodiscard]] constexpr queue_update update() const noexcept {
     switch (status) {
@@ -77,6 +79,8 @@ template <class Record, class Submit>
     return {admission::rejected, true};
   case submission_evidence::accepted:
     return {admission::accepted, true};
+  case submission_evidence::device_lost:
+    return {admission::indeterminate, true, true};
   case submission_evidence::indeterminate:
     break;
   }

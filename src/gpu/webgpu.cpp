@@ -132,14 +132,20 @@ progress advance(native_task& task, bool closing, bool&) noexcept {
   if (closing) {
     auto result = close_task(task);
     // 关闭和故障是独立事实。先前已交付的设备仍须报告同一轮送达的异常丢失。
-    if (task.queue && task.lost)
+    if (task.queue && task.lost) {
       result.code = caors::errc::backend_failure;
+      result.lost = true;
+    }
     return result;
   }
-  if (task.failure != caors::errc::success || std::exchange(task.lost, false)) {
+  const bool lost = std::exchange(task.lost, false);
+  if (task.failure != caors::errc::success || lost) {
     return {close_blocker::cleanup,
             task.failure != caors::errc::success ? task.failure : caors::errc::backend_failure,
-            task.stage};
+            task.stage,
+            {},
+            {},
+            lost};
   }
   if (!task.instance) {
     task.instance = wgpuCreateInstance(nullptr);

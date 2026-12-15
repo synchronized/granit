@@ -60,11 +60,21 @@ receipt timeline::admit(native_task& task, batch& command) noexcept {
 }
 
 bool timeline::poll(bool failed) noexcept {
+  // 先收齐本轮证据，避免槽位遍历顺序决定同轮丢失时哪些提交被误报成功。
+  for (auto& entry : entries) {
+    if (!entry.work)
+      continue;
+    entry.current = (*entry.work)->inspect();
+    lost |= entry.current.lost;
+  }
+  failed |= lost;
+  awaiting_safety = false;
+  awaiting_callback = false;
   bool pending = false;
   for (auto& entry : entries) {
     if (!entry.work)
       continue;
-    auto progress = (*entry.work)->inspect();
+    const auto& progress = entry.current;
     auto* record = entry.result ? entry.result->record_ : nullptr;
     if (record && !record->code) {
       record->code = failed ? caors::errc::backend_failure : progress.outcome;
@@ -75,7 +85,12 @@ bool timeline::poll(bool failed) noexcept {
       (*entry.work)->retire();
       entry.retired = true;
     }
-    if (entry.retired && (!record || record->code))
+    if (!entry.retired &&
+        (failed || !record || (record->code && *record->code != caors::errc::success)))
+      awaiting_safety = true;
+    if (entry.retired && !progress.quiet)
+      awaiting_callback = true;
+    if (entry.retired && progress.quiet && (!record || record->code))
       entry.work.reset();
     else
       pending = true;

@@ -26,6 +26,18 @@ struct state {
   bool ready{};
   request_error failure{};
   caors::errc fault{};
+  close_fault first{};
+  bool lost{};
+
+  void report(close_fault reason, caors::errc code = caors::errc::backend_failure) noexcept {
+    if (first == close_fault::none) {
+      fault = code;
+      first = reason;
+    }
+    lost |= reason == close_fault::device_lost;
+    if (root)
+      root->report(reason, code);
+  }
   device_desc desc{};
   device_limits enabled{};
   close_blocker blocker{close_blocker::initialization};
@@ -83,10 +95,7 @@ bool step(state& item) noexcept {
   item.blocker = info.waiting;
   if (info.code != caors::errc::success) {
     if (item.taken || item.closing) {
-      if (item.fault == caors::errc::success)
-        item.fault = info.code;
-      if (item.root->fault == caors::errc::success)
-        item.root->fault = info.code;
+      item.report(info.lost ? close_fault::device_lost : close_fault::backend_failure, info.code);
     } else if (item.failure.reason.ok()) {
       item.failure = {info.code, info.stage, item.desc.required_limits.max_buffer_size,
                       info.limits.max_buffer_size, info.issue};
@@ -94,9 +103,20 @@ bool step(state& item) noexcept {
     item.stop();
   }
   if (item.line) {
-    bool pending = item.line->poll(item.fault != caors::errc::success);
+    // 接纳不明只隔离后续工作。已接纳的独立提交仍按自身证据结算。
+    bool pending = item.line->poll(item.lost);
+    if (item.line->lost)
+      item.report(close_fault::device_lost);
+    if (item.line->gap)
+      item.report(close_fault::completion_failed);
+    if (item.line->lost || item.line->gap)
+      item.stop();
     if (item.closing) {
       item.blocker = pending ? close_blocker::execution : close_blocker::cleanup;
+      if (item.line->awaiting_callback)
+        item.blocker = close_blocker::callback;
+      if (item.line->awaiting_safety)
+        item.blocker = close_blocker::safety;
       if (!pending)
         item.line.reset();
       return false;
@@ -234,7 +254,7 @@ close_progress link::status() const noexcept {
   if (ptr_->closing && item && !ptr_->drained) {
     blocker = item->blocker == close_blocker::none ? close_blocker::cleanup : item->blocker;
   }
-  return {ptr_->drained, ptr_->fault, blocker};
+  return {ptr_->drained, ptr_->fault, blocker, ptr_->first, ptr_->lost};
 }
 caors::errc link::check(const link& owner, queue_operation op) const noexcept {
   if (!ptr_ || ptr_ != owner.ptr_ || ptr_->closing)
@@ -272,7 +292,14 @@ receipt timeline::submit(const queue& target, batch& command) noexcept {
       return {};
     node->line->domain = next_domain();
   }
-  return node->line->admit(*node->task, command);
+  auto receipt = node->line->admit(*node->task, command);
+  if (receipt.decision.status == admission::indeterminate) {
+    node->report(receipt.decision.device_lost ? close_fault::device_lost
+                                              : close_fault::admission_unknown);
+    node->stop();
+    node->blocker = close_blocker::safety;
+  }
+  return receipt;
 }
 caors::errc link::reached(std::uint64_t domain, std::uint64_t serial, bool& done) const noexcept {
   if (!ptr_ || !ptr_->line || ptr_->line->domain != domain || !serial ||

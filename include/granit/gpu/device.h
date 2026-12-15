@@ -31,7 +31,14 @@ struct request_error {
   request_issue issue{};
 };
 enum class queue_operation : std::uint8_t { graphics, compute, transfer };
-enum class close_blocker : std::uint8_t { none, initialization, callback, execution, cleanup };
+enum class close_blocker : std::uint8_t {
+  none,
+  initialization,
+  callback,
+  execution,
+  cleanup,
+  safety
+};
 
 class instance;
 class device;
@@ -41,11 +48,24 @@ template <class T> class request;
 using device_request = request<device>;
 using adapter_request = request<adapter>;
 
+/** 首个故障。接纳不明时命令可能已执行，禁止直接重试。 */
+enum class close_fault : std::uint8_t {
+  none,
+  backend_failure,
+  admission_unknown,
+  device_lost,
+  completion_failed
+};
+
 /** 关闭快照。失败与排空独立，只有 drained 为真才可撤销相应设施。 */
 class close_progress {
 public:
-  constexpr close_progress(bool done, caors::errc code, close_blocker blocker) noexcept
-      : done_(done), code_(code), blocker_(blocker) {}
+  constexpr close_progress(bool done, caors::errc code, close_blocker blocker,
+                           close_fault first = close_fault::none, bool lost = false) noexcept
+      : done_(done), code_(code), blocker_(blocker), first_(first), lost_(lost) {}
+  [[nodiscard]] close_fault first_fault() const noexcept { return first_; }
+  /** 首个故障之后发生的设备丢失也保留。实例范围覆盖全部子设备。 */
+  [[nodiscard]] bool device_lost() const noexcept { return lost_; }
   [[nodiscard]] bool drained() const noexcept { return done_; }
   [[nodiscard]] caors::error error() const noexcept { return code_; }
   [[nodiscard]] close_blocker blocked_on() const noexcept { return blocker_; }
@@ -54,6 +74,8 @@ private:
   bool done_;
   caors::errc code_;
   close_blocker blocker_;
+  close_fault first_;
+  bool lost_;
 };
 
 namespace detail {

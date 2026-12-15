@@ -11,6 +11,9 @@ namespace granit::gpu::detail {
 struct evidence {
   std::optional<caors::errc> outcome;
   bool safe{};
+  bool lost{};
+  // 原生使用结束和通知上下文解除借用可分别到达。
+  bool quiet{true};
 };
 
 // 地址从预留到最后一次回调返回保持稳定。析构在宿主线程执行实际释放。
@@ -35,6 +38,7 @@ struct timeline {
   struct slot {
     batch work;
     bool retired{};
+    evidence current{};
     std::optional<submission> result;
   };
   std::array<slot, 32> entries{};
@@ -43,6 +47,9 @@ struct timeline {
   std::uint64_t prefix{};
   std::uint64_t gap{};
   bool isolated{};
+  bool lost{};
+  bool awaiting_safety{};
+  bool awaiting_callback{};
 };
 
 // M1 用后端最小工作验证真实队列进度，无公共空提交入口。

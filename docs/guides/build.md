@@ -83,6 +83,10 @@ C++20 调用方包含 `<granit/gpu/backend.h>`，通过 `granit::gpu::compiled_b
 - Web 构建完成并运行打包测试后，在对应的 `consumer-check/installed` 目录执行
   `python -m http.server 8000 --bind 127.0.0.1`。使用支持 WebGPU 的浏览器打开
   `http://127.0.0.1:8000/lifecycle.html`。只有 `gpu-live-ok` 表示真实设备用例通过。
+  在 `lifecycle.html` 或静态测试目录 `contract-tests/progress.html` 的地址后追加
+  `?loss=close-first` 或 `?loss=poll-first`，分别复核注入后先关闭或先推进。
+  测试页用 Promise 模拟丢失通知，未触发硬件故障。在途程序还会延迟交付队列完成通知，
+  输出 `inject-loss`、`release-progress` 和 `gpu-live-ok` 才算通过。
   用 `consumer-check/parent` 可复查父工程。页面中止或一直等待都不算通过。
 
 真实用例请求两个设备，校验限制、独立关闭及拒绝跨设备队列。当前不提交 GPU 工作。

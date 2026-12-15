@@ -7,13 +7,32 @@
 <title>Granit WebGPU 设备生命周期</title>
 <pre id="status">正在检查设备…</pre>
 <script>
+  // 仅测试页注入通知，原生设备本身仍可用。
+  const order = new URLSearchParams(location.search).get("loss");
+  const args = ["--live"];
+  let inject, release;
+  if (order === "close-first" || order === "poll-first") {
+    args.push(order);
+    // 在途用例只延迟交付真实的完成通知。丢失本身不允许释放命令。
+    const completed = GPUQueue.prototype.onSubmittedWorkDone;
+    const gate = new Promise(resolve => release = resolve);
+    GPUQueue.prototype.onSubmittedWorkDone = function() {
+      return completed.call(this).then(() => gate);
+    };
+    const original = Object.getOwnPropertyDescriptor(GPUDevice.prototype, "lost").get;
+    Object.defineProperty(GPUDevice.prototype, "lost", { get() {
+      return Promise.race([original.call(this), new Promise(resolve => inject = resolve)]);
+    } });
+  }
   const statusLine = document.getElementById("status");
   function report(message) {
+    if (message === "release-progress") release();
+    if (message === "inject-loss") inject({reason: "unknown", message: "simulated"});
     statusLine.textContent += "\n" + message;
   }
   window.addEventListener("error", event => report(event.message));
   window.addEventListener("unhandledrejection", event => report(event.reason));
-  var Module = { arguments: ["--live"], print: report, printErr: report,
+  var Module = { arguments: args, print: report, printErr: report,
                  onAbort: reason => report("测试中止 " + reason) };
 </script>
 <script src="lifecycle.js"></script>

@@ -37,13 +37,21 @@ namespace gpu = granit::gpu;
 }
 
 struct session {
+  int loss_order{};
   gpu::instance root;
   gpu::device_request opening;
   gpu::adapter_request selecting;
   std::optional<gpu::device> first;
   std::optional<gpu::device> second;
   gpu::queue borrowed;
-  enum class phase { initial, selecting, creating, local_close, closing } step = phase::initial;
+  enum class phase {
+    initial,
+    selecting,
+    creating,
+    local_close,
+    loss,
+    closing
+  } step = phase::initial;
 
   explicit session(gpu::instance instance, bool live) : root(std::move(instance)) {
     auto cancelled = root.request_device();
@@ -93,6 +101,14 @@ struct session {
       CHECK_STEP(borrowed.check(*first, gpu::queue_operation::compute).ok());
       CHECK_STEP(borrowed.check(*first, static_cast<gpu::queue_operation>(255)).failed());
       CHECK_STEP(first->error().ok());
+      if (loss_order) {
+        std::puts("inject-loss");
+        if (loss_order == 1)
+          stop();
+        else
+          step = phase::loss;
+        break;
+      }
       gpu::device_desc impossible{};
       impossible.required_limits.max_buffer_size = (std::numeric_limits<std::uint64_t>::max)();
       selecting = root.request_adapter(impossible);
@@ -177,10 +193,22 @@ struct session {
       }
       stop();
       break;
+    case phase::loss:
+      if (!first->close_status().device_lost())
+        return false;
+      CHECK_STEP(first->error().failed());
+      stop();
+      break;
     case phase::closing:
       if (!root.close_status().drained())
         return false;
-      CHECK_STEP(root.close_status().error().ok());
+      CHECK_STEP(root.close_status().error().failed() == (loss_order != 0));
+      CHECK_STEP(root.close_status().device_lost() == (loss_order != 0));
+      if (loss_order) {
+        CHECK_STEP(first->close_status().first_fault() == gpu::close_fault::device_lost);
+        CHECK_STEP(first->close_status().drained());
+        CHECK_STEP(first->error().failed());
+      }
       CHECK_STEP(!second || second->close_status().drained());
       auto refused = root.request_device().try_take();
       CHECK_STEP(refused && refused->failed());
@@ -208,6 +236,8 @@ int main(int argc, char** argv) {
   if (live) {
     static std::optional<session> app;
     app.emplace(std::move(created).value(), true);
+    if (argc > 2)
+      app->loss_order = std::string_view(argv[2]) == "close-first" ? 1 : 2;
     emscripten_set_main_loop(
         [] {
           if (app->tick()) {
