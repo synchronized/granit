@@ -371,9 +371,9 @@ Vulkan 另测映射写入、GPU 复制、冲突拒绝与映射读取。WebGPU �
 | GRANIT-085 | Warmup | 分开验证驱动预热与驻留预热，容量受限时逐项报告，普通创建与预热共享设施且不重复创建。 | 083 | — |
 | GRANIT-086 | Reflection | GSH11–15：独立不可变 Reflection、Entry/Binding/Layout，不替代 Access Tracking。 | 004 | — |
 | GRANIT-087 | Shader Library | 无 Device 加载 CPU Library，验证多设备 Module Cache 隔离，更新失败不替换可用版本。 | 086, 033 | — |
-| GRANIT-088 | Compiler | GSH01–08/GSL：Host Compiler 不依赖 Device，注入 Include Resolver，验证实际目标格式。 | 003 | — |
+| GRANIT-088 | Compiler | GSH01–08/GSL：按[HLSL 编译基线](design/rendering/shader.md#语言与编译)实现独立于 Device 的宿主编译器，注入 Include Resolver，验证实际目标格式。 | 003 | — |
 | GRANIT-089 | Definition IR | 从 Definition IR 验证 pass、property、variant 与 state 的关联。错误引用给出可定位诊断，避免依赖特定文件语法。 | 003 | — |
-| GRANIT-090 | Portable Profile | 用同一逻辑接口在声明的 Native 与 Web 目标编译并核对反射和布局。越过 portable 限制应诊断，未运行目标单列。对照 Native Vulkan 的 SPIR-V 与浏览器 WebGPU 的 WGSL 实际输出。 | 086, 088, 089 | — |
+| GRANIT-090 | Portable Profile | 用同一份 HLSL 源码在声明的 Native 与 Web 目标编译并核对反射和布局。越过 portable 限制应诊断，未运行目标单列。对照 Native Vulkan 的 SPIR-V 与浏览器 WebGPU 的 WGSL 实际输出。 | 086, 088, 089 | — |
 | GRANIT-091 | Resource Table | GBP18–29：可选 Resource Table，版本保活、容量、Slot Generation 与保守访问。不阻塞 Explicit Binding。 | 035, 020 | — |
 | GRANIT-092 | Timestamp | 可选。验证时间戳支持探测、可用性和时钟域。不可用时继续渲染，不以 CPU 时间填补 GPU 结果。 | 039, 019 | — |
 | GRANIT-093 | Profiler | 可选。延迟查询结果并关闭分析，验证异步交付和安全回收，不强制普通帧等待。缺失样本明确标识。 | 092, 076 | — |

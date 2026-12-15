@@ -14,7 +14,7 @@
 - GSH05：Gneiss 负责 Asset Pipeline 与 Build Dependency
 - GSH06：可注入 Include Resolver
 - GSH07：Source Language 与 Target Format 分离
-- GSH08：不提前冻结主力语言
+- GSH08：首版源码入口遵循[语言与编译](#语言与编译)的约定
 - GSH09：Module 与 Entry 分离
 - GSH10：允许单或多 Entry
 - GSH11：Reflection 不等同 Caors Meta
@@ -127,16 +127,23 @@ auto module = device.request_shader_module(item->code);
 
 ## 语言与编译
 
-- GSL01：统一主力源语言
+088–090 使用同一份 HLSL 源码。计划由 DXC 生成 SPIR-V，供 Vulkan 使用，
+再由 Tint 将 SPIR-V 转成 WebGPU 所需的 WGSL。GPU Core 仍可直接加载这两种目标制品。
+Definition IR 描述通道、属性、变体与状态，首版无需设计新的源码语法。
+
+只有后期出现 HLSL 路线难以满足的实际需求时，才评估 Slang 或自定义着色器语言。
+两者都不纳入本阶段依赖、公共 API 或验收条件。
+
+- GSL01：首版只接受 HLSL 作为用户着色器源码
 - GSL02：不按 Backend 重复维护完整源码
 - GSL03：Source 与 Target 分离
 - GSL04：Portable 与 Native Extended Profile
 - GSL05：HLSL/DXC/Tint 基线
-- GSL06：优先验证 Slang
+- GSL06：后期按需评估 Slang
 - GSL07：不长期维护两套主力源码
 - GSL08：窄编译边界
 - GSL09：首版不自研通用编译器
-- GSL10：允许 Granit DSL
+- GSL10：后期按需评估自定义着色器语言
 - GSL11：领域 DSL 与 GPU 语言分离
 - GSL12：独立 Definition IR
 - GSL13：IR 不绑定文件语法
@@ -152,7 +159,7 @@ auto module = device.request_shader_module(item->code);
 
 ## 实现方向
 
-CPU library 拥有 shared_byte_buffer，Device cache 独立。编译输入与异步描述拥有实际所需数据。Definition IR 表达 pass/property/variant/state。Interface IR 表达 entry/binding/offset/stride/alignment。通用编译 IR 交给工具链。逻辑接口、物理绑定、buffer layout、代码分别计算身份。哈希相同仍须满足兼容契约。Include 由固定 build session 解析，记录依赖。Gneiss 管理 GUID/CAS/package。Granit 提供领域 codec。候选热重载验证后发布，旧命令保活旧资源。Slang 需实际验证 PBR、skin、shadow、compute、array、WGSL、反射与诊断。不预设迁移成功。
+CPU library 拥有 shared_byte_buffer，Device cache 独立。编译输入与异步描述拥有实际所需数据。Definition IR 表达 pass/property/variant/state。Interface IR 表达 entry/binding/offset/stride/alignment。通用编译 IR 交给工具链。逻辑接口、物理绑定、buffer layout、代码分别计算身份。哈希相同仍须满足兼容契约。Include 由固定 build session 解析，记录依赖。Gneiss 管理 GUID/CAS/package。Granit 提供领域 codec。候选热重载验证后发布，旧命令保活旧资源。
 
 ## GSH02–09、30–34 与 GSL01–08 的最小依赖
 
@@ -164,6 +171,6 @@ CPU library 拥有 shared_byte_buffer，Device cache 独立。编译输入与异
 
 建议将最小样例随测试提供或在独立宿主步骤生成，记录源文件、工具版本、选项与摘要。Native 构建工具可以产出 WGSL，Emscripten 目标只消费目标内容。显式描述与反射生成的布局应经过同一兼容性检查。前期样例验证模块消费，不能替代正式工具链的双目标生成与运行验收。
 
-区分源语言、宿主工具与交付格式。保留 GSL05 的基线和 GSL06 的候选验证顺序，不因移除 Native WebGPU 而禁止离线翻译或校验工具。比较两个目标的逻辑接口、入口、资源种类、可见阶段与数据读写结果。物理位置允许合法重映射，必须能追踪到实际布局。工具链未冻结。
+区分源语言、宿主工具与交付格式。宿主工具可离线翻译和校验 WGSL。比较两个目标的逻辑接口、入口、资源种类、可见阶段与数据读写结果。物理位置允许合法重映射，必须能追踪到实际布局。
 
 构建键要能区分目标格式、Profile、入口、变体、编译选项、工具版本和实际依赖。代码改变但接口相同时，可重新核对布局兼容性，不能沿用旧代码创建的 Pipeline。见[Binding 与 Pipeline](../gpu/binding-pipeline.md)。
