@@ -4,6 +4,7 @@
 #pragma once
 
 #include <caors/base/result.h>
+#include <caors/core/byte_buffer.h>
 #include <granit/gpu/export.h>
 
 #include <cstdint>
@@ -274,6 +275,8 @@ struct recording;
 GRANIT_GPU_API void abandon(recording*) noexcept;
 GRANIT_GPU_API caors::errc transfer(recording*, const resource_id*, std::uint64_t, resource_id,
                                     std::uint64_t, std::uint64_t) noexcept;
+GRANIT_GPU_API caors::errc stage_bytes(recording*, resource_id, std::uint64_t, std::uint64_t,
+                                       const std::byte*, bool) noexcept;
 enum class pass_action : std::uint8_t { clear, load, compute, draw, dispatch, end };
 GRANIT_GPU_API caors::errc record_pass(recording*, pass_action, resource_id = {}, resource_id = {},
                                        std::uint32_t = 1, std::uint32_t = 1,
@@ -400,6 +403,7 @@ public:
 
 private:
   friend struct detail::timeline;
+  friend class readback;
   explicit submission(detail::observation* record) noexcept : record_(record) {}
   bool read(caors::errc&) const noexcept;
   detail::observation* record_;
@@ -432,6 +436,27 @@ class command_encoder {
 public:
   command_encoder(command_encoder&&) noexcept = default;
   command_encoder& operator=(command_encoder&&) noexcept = default;
+  /** 返回前复制输入，字节偏移和非零长度须四字节对齐。 */
+  [[nodiscard]] caors::result<void> upload_buffer(buffer_ref dst, std::uint64_t offset,
+                                                  std::span<const std::byte> bytes) noexcept {
+    if (bytes.empty())
+      return checked(caors::errc::invalid_argument);
+    return checked(
+        detail::stage_bytes(work_.ptr_, dst.id_, offset, bytes.size(), bytes.data(), false));
+  }
+  [[nodiscard]] caors::result<void> upload_buffer(buffer_ref dst, std::uint64_t offset,
+                                                  const caors::shared_byte_buffer& bytes) noexcept {
+    return upload_buffer(dst, offset, bytes.view());
+  }
+  /** 每条命令至多一次回读。接纳后从提交回执取得观察者。 */
+  [[nodiscard]] caors::result<void> read_buffer(buffer_ref src, std::uint64_t offset,
+                                                std::uint64_t size) noexcept {
+    return checked(detail::stage_bytes(work_.ptr_, src.id_, offset, size, nullptr, false));
+  }
+  /** 读取单层、单 mip 的 RGBA8 颜色附件，返回连续行。 */
+  [[nodiscard]] caors::result<void> read_texture(texture_view_ref view) noexcept {
+    return checked(detail::stage_bytes(work_.ptr_, view.id_, 0, 0, nullptr, true));
+  }
   /** 将目标范围清零。偏移和非零大小均以字节计且为四的倍数。 */
   [[nodiscard]] caors::result<void> clear_buffer(buffer_ref dst, std::uint64_t offset,
                                                  std::uint64_t size) noexcept {
@@ -492,6 +517,21 @@ private:
     return {};
   }
 };
+/** 拥有型 CPU 数据。纹理按 RGBA8 紧密排列，缓冲区的宽高为零。 */
+struct readback_data {
+  caors::shared_byte_buffer bytes;
+  std::uint32_t width{}, height{};
+};
+/** 在宿主线程观察回读。空表示尚未完成，放弃观察不取消在途工作。 */
+class readback {
+public:
+  [[nodiscard]] GRANIT_GPU_API std::optional<caors::result<readback_data>> status() const noexcept;
+
+private:
+  friend class queue;
+  explicit readback(const submission& s) noexcept : work_(s) {}
+  submission work_;
+};
 enum class submit_status : std::uint8_t {
   rejected_reusable,
   rejected_consumed,
@@ -504,6 +544,7 @@ struct submit_receipt {
   std::optional<submission> observer;
   /** 本地拒绝时是否缺少先前写入。补齐写入后可重交原命令。 */
   bool uninitialized_read{};
+  std::optional<readback> download{};
 };
 /** 借用通用队列。设备移动后仍有效，关闭后不能再接纳工作。 */
 class queue {

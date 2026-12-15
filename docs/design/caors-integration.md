@@ -23,9 +23,10 @@
 
 ### 设备接口的安装边界
 
-[GPU Core](../../src/gpu/CMakeLists.txt)公开链接 `caors::base`。
+[GPU Core](../../src/gpu/CMakeLists.txt)公开链接 `caors::base` 和 `caors::core`。
+[传输接口](gpu/memory-transfer.md#基础上传与回读)使用 Core 的 `caors::shared_byte_buffer`。
 [包配置](../../src/gpu/GranitGPUConfig.cmake.in)解析固定版本和链接方式。
-[目标检查](../../tests/packaging/gpu/CMakeLists.txt)要求公开传递 Base，
+[目标检查](../../tests/packaging/gpu/CMakeLists.txt)要求公开传递 Base 和 Core，
 拒绝聚合目标、无关组件、后端 SDK 和私有警告选项。
 [消费程序](../../tests/packaging/gpu/main.cpp)按 Caors 实际链接模式检查
 `CAORS_STATIC_DEFINE`，并检查没有无关的 GLM 配置。

@@ -9,6 +9,7 @@
 #include <array>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <limits>
 #include <optional>
 #include <string>
@@ -145,6 +146,33 @@ struct binding_case {
   }
 };
 struct pipeline_case {
+  std::optional<gpu::readback> pixels, values;
+  caors::shared_byte_buffer saved;
+  bool verified() {
+    auto image = pixels->status();
+    auto result = values->status();
+    if (!image || !result)
+      return false;
+    CHECK_STEP(image->ok() && result->ok());
+    auto& data = image->value();
+    CHECK_STEP(data.width == 32 && data.height == 16 && data.bytes.view().size() == 32 * 16 * 4);
+    auto pixel = [&](unsigned x, unsigned y) {
+      std::array<std::byte, 4> color{};
+      std::memcpy(color.data(), data.bytes.view().data() + 4 * (y * 32 + x), 4);
+      return color;
+    };
+    std::array<std::byte, 4> red{std::byte{255}, {}, {}, std::byte{255}}, black{};
+    CHECK_STEP(pixel(8, 12) == red && pixel(8, 3) == black && pixel(31, 15) == black);
+    saved = result->value().bytes;
+    CHECK_STEP(saved.view().size() == 16);
+    std::uint32_t words[4]{};
+    std::memcpy(words, saved.view().data(), 16);
+    for (unsigned i = 0; i < 4; ++i)
+      CHECK_STEP(words[i] == (i + 7) * 3 + i);
+    pixels.reset();
+    values.reset();
+    return true;
+  }
   gpu::buffer_request allocating;
   gpu::buffer storage;
   gpu::bind_group_request binding_request;
@@ -174,14 +202,15 @@ struct pipeline_case {
     cs = d.request_shader_module(gpu::shader_code::wgsl(R"(
       @group(0) @binding(0) var<storage,read_write> dest:array<u32,4>;
       @compute @workgroup_size(8) fn main(@builtin(local_invocation_index) i:u32){
-        if(i==0u){ dest[0]=5u; }
+        if(i<4u){ dest[i]=dest[i]*3u+i; }
       })"));
 #else
     vs = d.request_shader_module(gpu::shader_code::validated_spirv(vert_words));
     fs = d.request_shader_module(gpu::shader_code::validated_spirv(frag_words));
     cs = d.request_shader_module(gpu::shader_code::validated_spirv(comp_words));
 #endif
-    allocating = d.request_buffer({64, gpu::buffer_usage::storage | gpu::buffer_usage::copy_dst});
+    allocating = d.request_buffer({64, gpu::buffer_usage::storage | gpu::buffer_usage::copy_dst |
+                                           gpu::buffer_usage::copy_src});
     for (unsigned i = 0; i < 2; ++i) {
       gpu::binding_layout fields[] = {
           {0, gpu::binding_kind::storage_buffer, gpu::shader_stage::compute, 16u >> i}};
@@ -270,6 +299,8 @@ struct pipeline_case {
       CHECK_STEP(encoder.end_pass().ok());
       CHECK_STEP(encoder.end_pass().failed());
       CHECK_STEP(encoder.draw(graphics.ref(), 3).failed());
+      CHECK_STEP(encoder.read_texture(view).ok());
+      CHECK_STEP(encoder.read_texture(view).failed());
       return std::move(encoder).finish().value();
     };
     auto read = render(target, gpu::attachment_load::load);
@@ -281,7 +312,8 @@ struct pipeline_case {
     CHECK_STEP(q.submit(unrelated).status == gpu::submit_status::accepted);
     CHECK_STEP(q.submit(read).uninitialized_read && !read.empty());
     CHECK_STEP(q.submit(write).status == gpu::submit_status::accepted);
-    CHECK_STEP(q.submit(read).status == gpu::submit_status::accepted);
+    pixels = q.submit(read).download;
+    CHECK_STEP(pixels && !pixels->status());
     auto encoder = d.create_command_encoder().value();
     CHECK_STEP(encoder.begin_compute_pass().ok());
     CHECK_STEP(encoder.begin_compute_pass().failed());
@@ -289,12 +321,22 @@ struct pipeline_case {
     CHECK_STEP(encoder.dispatch(kernel.ref(), binding.ref(), 1).ok());
     CHECK_STEP(encoder.end_pass().ok());
     CHECK_STEP(encoder.dispatch(kernel.ref(), binding.ref(), 1).failed());
+    CHECK_STEP(encoder.read_buffer(storage.ref(), 2, 16).failed());
+    CHECK_STEP(encoder.read_buffer(storage.ref(), 0, 16).ok());
     auto dispatch = std::move(encoder).finish().value();
     binding.reset();
     kernel.reset();
     auto initialize = [&](unsigned base) {
       auto c = d.create_command_encoder().value();
-      CHECK_STEP(c.clear_buffer(storage.ref(), base, 8).ok());
+      std::uint32_t input[]{7 + base / 4, 8 + base / 4};
+      auto bytes = std::as_bytes(std::span(input));
+      CHECK_STEP(c.upload_buffer(storage.ref(), base, bytes.first(7)).failed());
+      if (base)
+        CHECK_STEP(
+            c.upload_buffer(storage.ref(), base, caors::shared_byte_buffer::copy(bytes)).ok());
+      else
+        CHECK_STEP(c.upload_buffer(storage.ref(), base, bytes).ok());
+      std::memset(input, 0, sizeof input);
       auto cmd = std::move(c).finish().value();
       CHECK_STEP(q.submit(cmd).status == gpu::submit_status::accepted);
     };
@@ -302,7 +344,8 @@ struct pipeline_case {
     CHECK_STEP(q.submit(dispatch).uninitialized_read);
     initialize(0);
     storage.reset();
-    CHECK_STEP(q.submit(dispatch).status == gpu::submit_status::accepted);
+    values = q.submit(dispatch).download;
+    CHECK_STEP(values && !values->status());
     return true;
   }
 };
@@ -611,7 +654,7 @@ struct session {
       CHECK_STEP(rejected && rejected->failed() &&
                  rejected->error().stage == gpu::request_stage::texture_view);
       CHECK_STEP(first->request_texture_view(id, {0, 1, 2, UINT32_MAX}).try_take()->failed());
-      pipelines.colors[0] = first->request_texture_view(id, {0, 1, 0, 1});
+      pipelines.colors[0] = first->request_texture_view(id, {1, 1, 0, 1});
       pipelines.colors[1] = first->request_texture_view(id, {1, 1, 1, 1});
       bindings.view_request = first->request_texture_view(id, {0, 1, 0, 1});
       full_request = first->request_texture_view(id);
@@ -747,6 +790,8 @@ struct session {
       if (!recordings.completed->status())
         return false;
       CHECK_STEP(observe(borrowed, *recordings.completed));
+      if (!pipelines.verified())
+        return false;
       auto pending = first->request_buffer(desc);
       first->request_close();
       CHECK_STEP(first->create_command_encoder().failed());
@@ -788,6 +833,7 @@ struct session {
       }
       if (!first->close_status().drained())
         return false;
+      CHECK_STEP(pipelines.saved.view().size() == 16 && pipelines.saved.view()[0] == std::byte{21});
       CHECK_STEP(second->default_queue().check(*second, gpu::queue_operation::transfer).ok());
       CHECK_STEP(!second->close_status().drained());
       CHECK_STEP(!first->contains(full.ref()));

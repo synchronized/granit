@@ -18,6 +18,71 @@ caors::errc end_recording(recording* op) noexcept {
     return caors::errc::cancelled;
   return op->commands().finish() ? caors::errc::success : caors::errc::backend_failure;
 }
+caors::errc stage_bytes(recording* op, resource_id id, std::uint64_t offset, std::uint64_t size,
+                        const std::byte* input, bool image) noexcept {
+  using caors::errc;
+  if (!op || op->commands().active != pass_kind::outside || (!input && op->commands().output) ||
+      (!image && (!size || ((offset | size) & 3u) || size > SIZE_MAX)))
+    return errc::invalid_argument;
+  if (op->stopped.load())
+    return errc::cancelled;
+  auto& work = op->commands();
+  std::shared_ptr<download_state> output;
+#if defined(__cpp_exceptions)
+  try {
+#endif
+    if (!input)
+      output = std::make_shared<download_state>();
+    work.uses.emplace_back();
+#if defined(__cpp_exceptions)
+  } catch (...) {
+    return errc::out_of_memory;
+  }
+#endif
+  auto& use = work.uses.back();
+  auto ref = std::bit_cast<resources::ref>(id);
+  bool ok = op->table->retain_pair(ref, ref, [&](const retained& obj, const retained&) {
+    if (op->stopped.load())
+      return false;
+    if (image) {
+      if (input || obj->kind != request_stage::texture_view || obj->view.mip_count != 1 ||
+          obj->view.layer_count != 1 ||
+          (obj->image.usage | texture_usage::copy_src) != obj->image.usage)
+        return false;
+      output->data.width = std::max(1u, obj->image.width >> obj->view.base_mip);
+      output->data.height = std::max(1u, obj->image.height >> obj->view.base_mip);
+      auto pitch = (std::uint64_t(output->data.width) * 4 + 255) & ~std::uint64_t(255);
+      if (pitch > UINT32_MAX || pitch > SIZE_MAX / output->data.height)
+        return false;
+      output->pitch = static_cast<std::size_t>(pitch);
+      size = pitch * output->data.height;
+      use.kind = access_kind::read_texture;
+    } else {
+      auto usage = input ? buffer_usage::copy_dst : buffer_usage::copy_src;
+      if (obj->kind != request_stage::buffer || (obj->desc.usage | usage) != obj->desc.usage ||
+          offset > obj->desc.size || size > obj->desc.size - offset)
+        return false;
+      use.kind = input ? access_kind::upload : access_kind::read_buffer;
+    }
+    use.target = obj;
+    return true;
+  });
+  if (!ok) {
+    work.uses.pop_back();
+    return errc::invalid_argument;
+  }
+  if (output) {
+    output->size = static_cast<std::size_t>(size);
+    work.output = std::move(output);
+  }
+  use.offset = offset;
+  use.size = size;
+  if (!work.stage(use, input)) {
+    work.active = pass_kind::failed;
+    return errc::backend_failure;
+  }
+  return errc::success;
+}
 caors::errc transfer(recording* op, const resource_id* src, std::uint64_t start, resource_id dst,
                      std::uint64_t offset, std::uint64_t size) noexcept {
   using caors::errc;
@@ -210,19 +275,26 @@ public:
   bool prepare(const recorded_work& work) {
     for (auto& use : work.uses) {
       switch (use.kind) {
+      case access_kind::read_buffer:
+        if (!readable(use.target, use.offset, use.size))
+          return false;
+        break;
+      case access_kind::upload:
       case access_kind::transfer:
         if (use.source && !readable(use.source, use.start, use.size))
           return false;
         write(use.target, use.offset, use.size);
         break;
+      case access_kind::read_texture:
       case access_kind::clear_attachment:
       case access_kind::load_attachment: {
         auto& view = *use.target;
         auto index =
             std::uint64_t(view.view.base_layer) * view.image.mip_levels + view.view.base_mip;
-        if (use.kind == access_kind::load_attachment && !readable(view.parent, index, 1))
+        if (use.kind != access_kind::clear_attachment && !readable(view.parent, index, 1))
           return false;
-        write(view.parent, index, 1);
+        if (use.kind == access_kind::clear_attachment)
+          write(view.parent, index, 1);
         break;
       }
       case access_kind::dispatch: {
@@ -265,13 +337,17 @@ submit_receipt queue::submit(command_buffer& commands) const noexcept {
     return {};
   }
 #endif
+  bool download = bool(op->commands().output);
   auto receipt = detail::timeline::submit(*this, op->work);
   if (!receipt.decision.command_consumed)
     return {};
   commands.reset();
   if (receipt.decision.status == detail::admission::accepted) {
     candidate.commit();
-    return {submit_status::accepted, receipt.observer};
+    submit_receipt answer{submit_status::accepted, receipt.observer};
+    if (download)
+      answer.download = readback(*receipt.observer);
+    return answer;
   }
   if (receipt.decision.status == detail::admission::indeterminate)
     return {submit_status::indeterminate, {}};

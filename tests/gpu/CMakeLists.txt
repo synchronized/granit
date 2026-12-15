@@ -14,14 +14,14 @@ set(GRANIT_BUILD_TESTING OFF)
 include("${root}/cmake/granit_test_dependencies.cmake")
 granit_prepare_catch2_test_dependency()
 
-find_package(caors ${granit_caors_version} EXACT CONFIG REQUIRED COMPONENTS containers diagnostics)
+find_package(caors ${granit_caors_version} EXACT CONFIG REQUIRED COMPONENTS core containers diagnostics)
 add_executable(granit_gpu_contract submission_test.cpp mock_backend_test.cpp fault_test.cpp
   diagnostics_test.cpp resource_test.cpp lifecycle_test.cpp "${root}/src/gpu/device.cpp" "${root}/src/gpu/timeline.cpp" "${root}/src/gpu/bindings.cpp" "${root}/src/gpu/recording.cpp")
 target_compile_definitions(granit_gpu_contract PRIVATE GRANIT_GPU_STATIC_DEFINE)
 target_include_directories(granit_gpu_contract PRIVATE "${root}/include" "${generated}")
 target_include_directories(granit_gpu_contract PRIVATE "${root}/src/gpu")
 target_link_libraries(granit_gpu_contract PRIVATE granit_test_catch2_with_main
-  caors::containers caors::diagnostics)
+  caors::core caors::containers caors::diagnostics)
 if(WIN32 AND caors_linkage STREQUAL "SHARED_LIBRARY")
   add_custom_command(TARGET granit_gpu_contract POST_BUILD COMMAND "${CMAKE_COMMAND}" -E
     copy_if_different "$<TARGET_FILE:caors_runtime::caors>" "$<TARGET_FILE_DIR:granit_gpu_contract>")

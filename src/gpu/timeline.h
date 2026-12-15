@@ -17,7 +17,14 @@ struct evidence {
 };
 
 // 地址从预留到最后一次回调返回保持稳定。析构在宿主线程执行实际释放。
+struct download_state {
+  readback_data data{};
+  std::size_t pitch{}, size{};
+  caors::errc code{caors::errc::backend_failure};
+  void copy(const void*) noexcept;
+};
 struct execution {
+  std::shared_ptr<download_state> output;
   virtual ~execution() = default;
   virtual submission_evidence start(native_task&) noexcept = 0;
   virtual evidence inspect() noexcept = 0;

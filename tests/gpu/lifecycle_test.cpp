@@ -26,6 +26,10 @@ struct simulated_commands final : recorded_work {
   submission_evidence decision{submission_evidence::accepted};
   bool safe{};
   bool fail_pass{};
+  bool mapping{};
+  bool lost{};
+  bool invalid{};
+  bool stage(command_use&, const std::byte*) noexcept override { return true; }
   bool pass(pass_action, const command_use*, std::uint32_t, std::uint32_t,
             std::uint32_t) noexcept override {
     return !fail_pass;
@@ -34,6 +38,10 @@ struct simulated_commands final : recorded_work {
   bool finish() noexcept override { return true; }
   submission_evidence start(native_task&) noexcept override { return decision; }
   evidence inspect() noexcept override {
+    if (mapping)
+      return {caors::errc::success, false, lost, false};
+    if (invalid)
+      return {caors::errc::backend_failure, true};
     if (safe && decision == submission_evidence::accepted)
       return {caors::errc::success, true};
     return {{}, safe};
@@ -775,5 +783,58 @@ TEST_CASE("拒绝整条命令时不发布局部写入，保留前一次接纳的
   for (unsigned i = 0; i < 6; ++i)
     root.poll();
   CHECK(root.close_status().drained());
+}
+}
+
+namespace {
+TEST_CASE("回读等待连续成功、映射及回调结束，失败时禁止发布数据", "[lifecycle]") {
+  for (unsigned scenario = 0; scenario < 4; ++scenario) {
+    CAPTURE(scenario);
+    auto root = create_instance().value();
+    auto gpu = open_ready(root);
+    auto q = gpu.default_queue();
+    auto request = gpu.request_buffer({16, buffer_usage::copy_src | buffer_usage::copy_dst});
+    root.poll();
+    auto buffer = std::move(*request.try_take()).value();
+    auto write = gpu.create_command_encoder().value();
+    auto* producer = impl::latest_commands;
+    REQUIRE(write.clear_buffer(buffer.ref(), 0, 16).ok());
+    auto before = std::move(write).finish().value();
+    REQUIRE(q.submit(before).status == submit_status::accepted);
+    auto read = gpu.create_command_encoder().value();
+    auto* copy = impl::latest_commands;
+    copy->mapping = true;
+    REQUIRE(read.read_buffer(buffer.ref(), 0, 16).ok());
+    auto command = std::move(read).finish().value();
+    auto receipt = q.submit(command);
+    REQUIRE(receipt.download);
+    root.poll();
+    REQUIRE(receipt.observer->status()->ok());
+    CHECK_FALSE(receipt.download->status());
+    if (scenario == 3) {
+      copy->lost = true;
+      root.poll();
+      CHECK(receipt.download->status()->failed());
+    }
+    std::uint32_t words[]{1, 2, 3, 4};
+    if (scenario != 2)
+      copy->output->copy(words);
+    copy->mapping = false;
+    copy->safe = true;
+    root.poll();
+    if (scenario != 3)
+      CHECK_FALSE(receipt.download->status());
+    producer->safe = true;
+    producer->invalid = scenario == 1;
+    root.request_close();
+    for (unsigned i = 0; i < 6; ++i)
+      root.poll();
+    REQUIRE(root.close_status().drained());
+    auto result = receipt.download->status();
+    REQUIRE(result);
+    CHECK(result->ok() == (scenario == 0));
+    if (result->ok())
+      CHECK(result->value().bytes.view().size() == 16);
+  }
 }
 }

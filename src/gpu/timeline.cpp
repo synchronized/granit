@@ -10,6 +10,8 @@ struct observation {
   std::uint64_t serial;
   std::size_t refs{1};
   std::optional<caors::errc> code{};
+  std::shared_ptr<download_state> output{};
+  std::optional<bool> published{};
 };
 
 }
@@ -33,7 +35,47 @@ bool submission::read(caors::errc& code) const noexcept {
   code = *record_->code;
   return true;
 }
+std::optional<caors::result<readback_data>> readback::status() const noexcept {
+  auto& record = *work_.record_;
+  if (record.code && *record.code != caors::errc::success)
+    return caors::unexpected{caors::error{*record.code}};
+  if (!record.published)
+    return std::nullopt;
+  if (!*record.published || !record.output)
+    return caors::unexpected{caors::error{caors::errc::backend_failure}};
+  if (record.output->code != caors::errc::success)
+    return caors::unexpected{caors::error{record.output->code}};
+  return record.output->data;
+}
 namespace detail {
+void download_state::copy(const void* source) noexcept {
+  if (!source)
+    return;
+  caors::byte_buffer bytes;
+  auto rows = data.height ? data.height : 1u;
+  auto stride = data.width ? std::size_t(data.width) * 4 : size;
+  if (!bytes.try_reserve(rows * stride)) {
+    code = caors::errc::out_of_memory;
+    return;
+  }
+#if defined(__cpp_exceptions)
+  try {
+#endif
+    for (std::size_t row = 0; row < rows; ++row)
+      bytes.append({static_cast<const std::byte*>(source) + row * pitch, stride});
+    auto frozen = std::move(bytes).freeze();
+    if (frozen.failed()) {
+      code = caors::errc::out_of_memory;
+      return;
+    }
+    data.bytes = std::move(frozen).value();
+    code = caors::errc::success;
+#if defined(__cpp_exceptions)
+  } catch (...) {
+    code = caors::errc::out_of_memory;
+  }
+#endif
+}
 receipt timeline::admit(native_task& task, batch& command) noexcept {
   if (!command || !*command || !domain || isolated || gap || issued == UINT64_MAX)
     return {};
@@ -43,6 +85,7 @@ receipt timeline::admit(native_task& task, batch& command) noexcept {
     auto* record = new (std::nothrow) observation{domain, issued + 1};
     if (!record)
       return {};
+    record->output = (*command)->output;
     submission reserved(record);
     entry.retired = false;
     auto decision = submit_once(submission_check::ready, command, entry.work,
@@ -76,6 +119,9 @@ bool timeline::poll(bool failed) noexcept {
       continue;
     const auto& progress = entry.current;
     auto* record = entry.result ? entry.result->record_ : nullptr;
+    // 设备在映射期间丢失时，保留已确定的提交结果，禁止再发布尚未交付的数据。
+    if (failed && record && record->output)
+      record->published = false;
     if (record && !record->code) {
       record->code = failed ? caors::errc::backend_failure : progress.outcome;
       if (record->code && *record->code != caors::errc::success && (!gap || record->serial < gap))
@@ -88,7 +134,7 @@ bool timeline::poll(bool failed) noexcept {
     if (!entry.retired &&
         (failed || !record || (record->code && *record->code != caors::errc::success)))
       awaiting_safety = true;
-    if (entry.retired && !progress.quiet)
+    if ((entry.retired || (record && record->code)) && !progress.quiet)
       awaiting_callback = true;
     if (entry.retired && progress.quiet && (!record || record->code))
       entry.work.reset();
@@ -108,8 +154,11 @@ bool timeline::poll(bool failed) noexcept {
         ++prefix;
         changed = true;
       }
-      if (!entry.work && (record.serial <= prefix || (gap && record.serial >= gap)))
+      if (!entry.work && (record.serial <= prefix || (gap && record.serial >= gap))) {
+        if (!record.published)
+          record.published = record.serial <= prefix;
         entry.result.reset();
+      }
     }
   } while (changed);
   return pending;
