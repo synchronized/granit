@@ -477,8 +477,8 @@ GRANIT_GPU_API caors::errc stage_bytes(recording*, resource_id, std::uint64_t, s
                                        const std::byte*, bool) noexcept;
 enum class pass_action : std::uint8_t { clear, load, compute, draw, dispatch, end };
 GRANIT_GPU_API caors::errc record_pass(recording*, pass_action, resource_id = {}, resource_id = {},
-                                       std::uint32_t = 1, std::uint32_t = 1,
-                                       std::uint32_t = 1) noexcept;
+                                       std::uint32_t = 1, std::uint32_t = 1, std::uint32_t = 1,
+                                       std::span<const std::uint32_t> = {}) noexcept;
 GRANIT_GPU_API caors::errc end_recording(recording*) noexcept;
 struct timeline;
 struct observation;
@@ -892,7 +892,7 @@ public:
                                                 std::uint64_t offset, std::uint64_t size) noexcept {
     return checked(detail::transfer(work_.ptr_, &src.id_, start, dst.id_, offset, size));
   }
-  /** 开始单颜色附件渲染，结束时保存。单层单 mip，输入组仅支持静态只读资源。 */
+  /** 开始单颜色附件渲染，结束时保存。单层单 mip，输入组仅支持只读资源。 */
   [[nodiscard]] caors::result<void> begin_render_pass(texture_view_ref view,
                                                       attachment_load load = attachment_load::clear,
                                                       bind_group_ref inputs = {}) noexcept {
@@ -903,11 +903,13 @@ public:
                                                                       : detail::pass_action::load,
                                        view.id_, inputs.id_));
   }
-  /** 使用通道声明的第零组绘制三角列表，顶点编号从零开始。 */
-  [[nodiscard]] caors::result<void> draw(graphics_pipeline_ref pipeline,
-                                         std::uint32_t vertices) noexcept {
-    return checked(
-        detail::record_pass(work_.ptr_, detail::pass_action::draw, pipeline.id_, {}, vertices));
+  /** 使用通道声明的第零组绘制三角列表，顶点编号从零开始。
+   * 按绑定编号升序传入所有动态字节偏移，返回前复制。数量、对齐或范围错误可修正重试。
+   */
+  [[nodiscard]] caors::result<void> draw(graphics_pipeline_ref pipeline, std::uint32_t vertices,
+                                         std::span<const std::uint32_t> offsets = {}) noexcept {
+    return checked(detail::record_pass(work_.ptr_, detail::pass_action::draw, pipeline.id_, {},
+                                       vertices, 1, 1, offsets));
   }
   /** 开始独立计算通道。不能与渲染通道嵌套。 */
   [[nodiscard]] caors::result<void> begin_compute_pass() noexcept {
@@ -919,14 +921,15 @@ public:
     return checked(
         detail::record_pass(work_.ptr_, detail::pass_action::dispatch, pipeline.id_, {}, x, y, z));
   }
-  /** 在计算通道分派工作组。仅接受第零组的静态缓冲区绑定。 */
+  /** 在计算通道分派工作组。第零组仅接受缓冲区，动态偏移规则与 draw 相同。 */
   [[nodiscard]] caors::result<void> dispatch(compute_pipeline_ref pipeline, bind_group_ref group,
                                              std::uint32_t x, std::uint32_t y = 1,
-                                             std::uint32_t z = 1) noexcept {
+                                             std::uint32_t z = 1,
+                                             std::span<const std::uint32_t> offsets = {}) noexcept {
     if (group == bind_group_ref{})
       return checked(caors::errc::invalid_argument);
     return checked(detail::record_pass(work_.ptr_, detail::pass_action::dispatch, pipeline.id_,
-                                       group.id_, x, y, z));
+                                       group.id_, x, y, z, offsets));
   }
   /** 结束当前通道。仍有通道打开时不能完成录制。 */
   [[nodiscard]] caors::result<void> end_pass() noexcept {

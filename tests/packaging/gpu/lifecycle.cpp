@@ -225,7 +225,7 @@ struct pipeline_case {
   gpu::bind_group_layout groups[2];
   gpu::pipeline_layout_request layouts[3];
   gpu::pipeline_layout owners[3];
-  gpu::compute_pipeline_request valid, rejected[4];
+  gpu::compute_pipeline_request valid, rejected[5];
   gpu::texture_format format{};
   gpu::graphics_pipeline_request draw, wrong_draw;
   gpu::graphics_pipeline mismatch;
@@ -233,6 +233,7 @@ struct pipeline_case {
   gpu::compute_pipeline kernel, empty_kernel;
   gpu::shader_module_request simple;
   gpu::shader_module simple_shader;
+  std::uint32_t tint_offset[1]{}, storage_offset{};
   gpu::bind_group_layout_request dynamic_request;
   gpu::bind_group_layout dynamic_group;
   gpu::pipeline_layout_request extra[3];
@@ -270,10 +271,14 @@ struct pipeline_case {
     gpu::binding_layout field[] = {
         {0, gpu::binding_kind::uniform_buffer, gpu::shader_stage::compute, 16, true}};
     dynamic_request = d.request_bind_group_layout(field);
-    tint_request = d.request_buffer({16, gpu::buffer_usage::uniform | gpu::buffer_usage::copy_dst});
+    auto limits = d.binding_limits();
+    tint_offset[0] = static_cast<std::uint32_t>(limits.uniform_offset_alignment) * 16;
+    storage_offset = static_cast<std::uint32_t>(limits.storage_offset_alignment) * 16;
+    tint_request = d.request_buffer(
+        {tint_offset[0] + 16, gpu::buffer_usage::uniform | gpu::buffer_usage::copy_dst});
     filter_request = d.request_sampler();
     gpu::binding_layout fields[] = {
-        {0, gpu::binding_kind::uniform_buffer, gpu::shader_stage::fragment, 16},
+        {0, gpu::binding_kind::uniform_buffer, gpu::shader_stage::fragment, 16, true},
         {1, gpu::binding_kind::texture_2d, gpu::shader_stage::fragment},
         {2, gpu::binding_kind::sampler, gpu::shader_stage::fragment}};
     auto abandoned = d.request_bind_group_layout(fields);
@@ -281,11 +286,13 @@ struct pipeline_case {
     std::swap(fields[0], fields[2]);
     reordered_request = d.request_bind_group_layout(fields);
     abandoned.cancel();
-    allocating = d.request_buffer({64, gpu::buffer_usage::storage | gpu::buffer_usage::copy_dst |
-                                           gpu::buffer_usage::copy_src});
+    allocating = d.request_buffer({storage_offset + 16, gpu::buffer_usage::storage |
+                                                            gpu::buffer_usage::copy_dst |
+                                                            gpu::buffer_usage::copy_src});
     for (unsigned i = 0; i < 2; ++i) {
       gpu::binding_layout fields[] = {
-          {0, gpu::binding_kind::storage_buffer, gpu::shader_stage::compute, 16u >> i}};
+          {3, gpu::binding_kind::uniform_buffer, gpu::shader_stage::compute, 16, true},
+          {0, gpu::binding_kind::storage_buffer, gpu::shader_stage::compute, 16u >> i, true}};
       group_requests[i] = d.request_bind_group_layout(fields);
     }
   }
@@ -299,7 +306,7 @@ struct pipeline_case {
       return false;
     if (!collect(dynamic_request, dynamic_group) || !collect(allocating, storage))
       return false;
-    gpu::binding entries[] = {{0, storage.ref(), 0, 16}};
+    gpu::binding entries[] = {{3, tint.ref(), tint_offset[0], 16}, {0, storage.ref(), 0, 16}};
     gpu::bind_group_layout_ref two[] = {groups[0].ref(), groups[1].ref()},
                                dyn[] = {dynamic_group.ref()};
     extra[0] = d.request_pipeline_layout({});
@@ -359,7 +366,8 @@ struct pipeline_case {
     rejected[1] = d.request_compute_pipeline(layout, {compute.ref(), "missing"});
     rejected[2] = d.request_compute_pipeline(owners[1].ref(), entry);
     rejected[3] = d.request_compute_pipeline(additional[0].ref(), entry);
-    for (auto ref : {additional[1].ref(), additional[2].ref(), owners[2].ref()}) {
+    rejected[4] = d.request_compute_pipeline(additional[2].ref(), entry);
+    for (auto ref : {additional[1].ref(), owners[2].ref()}) {
       auto bad = d.request_compute_pipeline(ref, entry).try_take();
       CHECK_STEP(bad && bad->failed() &&
                  bad->error().reason.code() == caors::make_error_code(caors::errc::unsupported));
@@ -395,7 +403,7 @@ struct pipeline_case {
     return true;
   }
   bool done(gpu::device& d, gpu::device& peer) {
-    while (checked < 4) {
+    while (checked < 5) {
       auto value = rejected[checked].try_take();
       if (!value)
         return false;
@@ -426,8 +434,15 @@ struct pipeline_case {
       CHECK_STEP(encoder.begin_compute_pass().failed());
       CHECK_STEP(encoder.clear_buffer(storage.ref(), 0, 16).failed());
       CHECK_STEP(encoder.dispatch(kernel.ref(), binding.ref(), 1).failed());
-      CHECK_STEP(encoder.draw(mismatch.ref(), 3).failed());
-      CHECK_STEP(encoder.draw(graphics.ref(), 3).ok());
+      CHECK_STEP(encoder.draw(mismatch.ref(), 3, tint_offset).failed());
+      CHECK_STEP(encoder.draw(graphics.ref(), 3).failed());
+      std::uint32_t offsets[]{tint_offset[0] * 2};
+      CHECK_STEP(encoder.draw(graphics.ref(), 3, offsets).failed());
+      offsets[0] = 0;
+      CHECK_STEP(encoder.draw(graphics.ref(), 3, offsets).ok());
+      offsets[0] = tint_offset[0];
+      CHECK_STEP(encoder.draw(graphics.ref(), 3, offsets).ok());
+      offsets[0] = 0;
       CHECK_STEP(encoder.end_pass().ok());
       CHECK_STEP(encoder.end_pass().failed());
       CHECK_STEP(encoder.draw(graphics.ref(), 3).failed());
@@ -438,7 +453,11 @@ struct pipeline_case {
     auto read = render(target, gpu::attachment_load::load);
     auto init = d.create_command_encoder().value();
     const float red[]{1, 0, 0, 1};
-    CHECK_STEP(init.upload_buffer(tint.ref(), 0, std::as_bytes(std::span(red))).ok());
+    CHECK_STEP(init.upload_buffer(tint.ref(), tint_offset[0], std::as_bytes(std::span(red))).ok());
+    auto fill = d.create_command_encoder().value();
+    const float blue[]{0, 0, 1, 1};
+    CHECK_STEP(fill.upload_buffer(tint.ref(), 0, std::as_bytes(std::span(blue))).ok());
+    auto first_slice = std::move(fill).finish().value();
     tint.reset();
     CHECK_STEP(init.begin_render_pass(targets[1].ref()).ok());
     CHECK_STEP(init.draw(graphics.ref(), 3).failed());
@@ -455,6 +474,9 @@ struct pipeline_case {
       graphics.reset();
     CHECK_STEP(q.submit(write).issue == gpu::submit_issue::uninitialized_read);
     CHECK_STEP(q.submit(unrelated).status == gpu::submit_status::accepted);
+    // 第二次绘制已可读，第一次仍缺少基址处的蓝色常量。补写后重试同一命令。
+    CHECK_STEP(q.submit(write).issue == gpu::submit_issue::uninitialized_read && !write.empty());
+    CHECK_STEP(q.submit(first_slice).status == gpu::submit_status::accepted);
     CHECK_STEP(q.submit(read).issue == gpu::submit_issue::uninitialized_read && !read.empty());
     CHECK_STEP(q.submit(write).status == gpu::submit_status::accepted);
     pixels = q.submit(read).download;
@@ -465,7 +487,7 @@ struct pipeline_case {
     CHECK_STEP(encoder.begin_compute_pass().ok());
     CHECK_STEP(encoder.begin_compute_pass().failed());
     auto caps = d.pipeline_limits();
-    CHECK_STEP(caps.graphics && caps.max_bind_groups == 1 && !caps.dynamic_offsets);
+    CHECK_STEP(caps.graphics && caps.max_bind_groups == 1 && caps.dynamic_offsets);
     CHECK_STEP(encoder.dispatch(kernel.ref(), 1).failed());
     CHECK_STEP(encoder.dispatch(empty_kernel.ref(), binding.ref(), 1).failed());
     for (unsigned i = 0; i < 3; ++i) {
@@ -478,11 +500,21 @@ struct pipeline_case {
     }
     CHECK_STEP(encoder.dispatch(empty_kernel.ref(), 1).ok());
     empty_kernel.reset();
-    CHECK_STEP(encoder.dispatch(kernel.ref(), binding.ref(), 1).ok());
+    CHECK_STEP(encoder.dispatch(kernel.ref(), binding.ref(), 1).failed());
+    std::uint32_t offsets[]{0, storage_offset};
+    CHECK_STEP(encoder.dispatch(kernel.ref(), binding.ref(), 1, 1, 1, offsets).failed());
+    offsets[1] = 0;
+    if (d.binding_limits().storage_offset_alignment > 1) {
+      offsets[0] = 1;
+      CHECK_STEP(encoder.dispatch(kernel.ref(), binding.ref(), 1, 1, 1, offsets).failed());
+    }
+    offsets[0] = storage_offset;
+    CHECK_STEP(encoder.dispatch(kernel.ref(), binding.ref(), 1, 1, 1, offsets).ok());
+    offsets[0] = 0;
     CHECK_STEP(encoder.end_pass().ok());
     CHECK_STEP(encoder.dispatch(kernel.ref(), binding.ref(), 1).failed());
     CHECK_STEP(encoder.read_buffer(storage.ref(), 2, 16).failed());
-    CHECK_STEP(encoder.read_buffer(storage.ref(), 0, 16).ok());
+    CHECK_STEP(encoder.read_buffer(storage.ref(), storage_offset, 16).ok());
     auto dispatch = std::move(encoder).finish().value();
     binding.reset();
     kernel.reset();
@@ -490,12 +522,13 @@ struct pipeline_case {
       auto c = d.create_command_encoder().value();
       std::uint32_t input[]{7 + base / 4, 8 + base / 4};
       auto bytes = std::as_bytes(std::span(input));
-      CHECK_STEP(c.upload_buffer(storage.ref(), base, bytes.first(7)).failed());
+      CHECK_STEP(c.upload_buffer(storage.ref(), storage_offset + base, bytes.first(7)).failed());
       if (base)
-        CHECK_STEP(
-            c.upload_buffer(storage.ref(), base, caors::shared_byte_buffer::copy(bytes)).ok());
+        CHECK_STEP(c.upload_buffer(storage.ref(), storage_offset + base,
+                                   caors::shared_byte_buffer::copy(bytes))
+                       .ok());
       else
-        CHECK_STEP(c.upload_buffer(storage.ref(), base, bytes).ok());
+        CHECK_STEP(c.upload_buffer(storage.ref(), storage_offset + base, bytes).ok());
       std::memset(input, 0, sizeof input);
       auto cmd = std::move(c).finish().value();
       CHECK_STEP(q.submit(cmd).status == gpu::submit_status::accepted);
@@ -1555,7 +1588,7 @@ struct session {
                        .begin_render_pass(image.view(), gpu::attachment_load::clear,
                                           pipelines.sampling[0].ref())
                        .ok());
-        CHECK_STEP(encoder.draw(pipeline, 3).ok());
+        CHECK_STEP(encoder.draw(pipeline, 3, pipelines.tint_offset).ok());
         CHECK_STEP(encoder.end_pass().ok());
         auto commands = std::move(encoder).finish().value();
         auto submitted = borrowed.submit(commands);

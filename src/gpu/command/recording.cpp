@@ -221,7 +221,7 @@ bool compatible_group(const retained& pipeline, const retained& group) noexcept 
   auto& fields = group->parent->bindings->fields;
   auto& buffers = group->bindings->dependencies;
   for (std::size_t i = 0; i < fields.size(); ++i) {
-    if (fields[i].dynamic || buffers[i]->kind != request_stage::buffer)
+    if (buffers[i]->kind != request_stage::buffer)
       return false;
     // 首版保守拒绝同一缓冲区同时写入和别名访问。
     for (std::size_t j = 0; j < i; ++j)
@@ -237,7 +237,7 @@ bool render_group(const resource_record& target, const retained& group) {
   auto& fields = group->parent->bindings->fields;
   auto& deps = group->bindings->dependencies;
   for (std::size_t i = 0; i < fields.size(); ++i) {
-    if (fields[i].dynamic || fields[i].kind == binding_kind::storage_buffer)
+    if (fields[i].kind == binding_kind::storage_buffer)
       return false;
     if (fields[i].kind != binding_kind::texture_2d)
       continue;
@@ -309,7 +309,8 @@ bool capture(recording& op, command_use& use, pass_action action, resource_id fi
 }
 }
 caors::errc record_pass(recording* op, pass_action action, resource_id first, resource_id second,
-                        std::uint32_t x, std::uint32_t y, std::uint32_t z) noexcept {
+                        std::uint32_t x, std::uint32_t y, std::uint32_t z,
+                        std::span<const std::uint32_t> offsets) noexcept {
   if (!op)
     return errc::invalid_argument;
   if (op->stopped.load())
@@ -351,19 +352,30 @@ caors::errc record_pass(recording* op, pass_action action, resource_id first, re
   }
   command_use* use = nullptr;
   if (action != compute && action != end) {
+    command_use pending;
+    if (!capture(*op, pending, action, first, second))
+      return errc::invalid_argument;
+    if (action == draw || action == dispatch) {
+      auto* group = action == draw ? work.render_inputs : pending.source.get();
+      if (offsets.size() != (group ? group->bindings->dynamic.size() : 0))
+        return errc::invalid_argument;
+      for (std::size_t i = 0; i < offsets.size(); ++i) {
+        auto& slot = group->bindings->dynamic[i];
+        if (offsets[i] % slot.alignment || offsets[i] > slot.maximum)
+          return errc::invalid_argument;
+      }
+    }
 #if defined(__cpp_exceptions)
     try {
 #endif
-      use = &work.uses.emplace_back();
+      if (!offsets.empty())
+        pending.offsets.assign(offsets.begin(), offsets.end());
+      use = &work.uses.emplace_back(std::move(pending));
 #if defined(__cpp_exceptions)
     } catch (...) {
       return errc::out_of_memory;
     }
 #endif
-    if (!capture(*op, *use, action, first, second)) {
-      work.uses.pop_back();
-      return errc::invalid_argument;
-    }
   }
   if (action == clear || action == load) {
     if (use->target->chain)
@@ -391,7 +403,10 @@ class access_candidate {
     return std::ranges::any_of(
         valid, [&](auto span) { return span.begin <= start && start + size <= span.end; });
   }
-  bool inputs_ready(const binding_data& group) const {
+  // 通道开始时只检查静态输入。动态区间由各次绘制或分派选择。
+  bool static_ready(const resource_record& inputs) const {
+    auto& group = *inputs.bindings;
+    auto& fields = inputs.parent->bindings->fields;
     for (std::size_t i = 0; i < group.entries.size(); ++i) {
       auto& obj = group.dependencies[i];
       if (obj->kind == request_stage::texture_view) {
@@ -399,8 +414,18 @@ class access_candidate {
             std::uint64_t(obj->view.base_layer) * obj->image.mip_levels + obj->view.base_mip;
         if (!readable(obj->parent, index, 1))
           return false;
-      } else if (obj->kind == request_stage::buffer &&
+      } else if (obj->kind == request_stage::buffer && !fields[i].dynamic &&
                  !readable(obj, group.entries[i].offset, group.entries[i].size))
+        return false;
+    }
+    return true;
+  }
+  bool dynamic_ready(const resource_record& inputs, std::span<const std::uint32_t> offsets) const {
+    auto& group = *inputs.bindings;
+    for (std::size_t i = 0; i < offsets.size(); ++i) {
+      auto slot = group.dynamic[i].index;
+      auto& entry = group.entries[slot];
+      if (!readable(group.dependencies[slot], entry.offset + offsets[i], entry.size))
         return false;
     }
     return true;
@@ -422,6 +447,7 @@ class access_candidate {
 
 public:
   bool prepare(const recorded_work& work) {
+    const resource_record* inputs = nullptr;
     for (auto& use : work.uses) {
       switch (use.kind) {
       case access_kind::read_buffer:
@@ -445,7 +471,8 @@ public:
       case access_kind::read_texture:
       case access_kind::clear_attachment:
       case access_kind::load_attachment: {
-        if (use.source && !inputs_ready(*use.source->bindings))
+        inputs = use.source.get();
+        if (inputs && !static_ready(*inputs))
           return false;
         auto& view = *use.target;
         auto index =
@@ -458,11 +485,13 @@ public:
       }
       case access_kind::dispatch: {
         // 可写 Storage 也可能先读，只靠分派不能证明完整覆盖。
-        if (use.source && !inputs_ready(*use.source->bindings))
+        if (use.source && (!static_ready(*use.source) || !dynamic_ready(*use.source, use.offsets)))
           return false;
         break;
       }
       case access_kind::draw:
+        if (inputs && !dynamic_ready(*inputs, use.offsets))
+          return false;
         break;
       }
     }

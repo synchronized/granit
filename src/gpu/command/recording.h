@@ -22,6 +22,7 @@ enum class access_kind {
 };
 enum class pass_kind { outside, render, compute, failed };
 struct command_use {
+  std::vector<std::uint32_t> offsets;
   std::unique_ptr<upload_slice> slice;
   bool in_flight{};
   command_use() = default;

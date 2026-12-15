@@ -219,6 +219,10 @@ caors::errc prepare_bindings(native_task& task, resources& table,
       auto obj = binding_access::get(table, value);
       if (value.number != fields[i].binding || !obj || !matches(caps, fields[i], value, *obj))
         return invalid;
+      if (fields[i].dynamic) {
+        auto alignment = caps.alignment[fields[i].kind == binding_kind::uniform_buffer ? 0 : 1];
+        data.dynamic.push_back({i, alignment, obj->desc.size - value.offset - value.size});
+      }
       data.dependencies.push_back(std::move(obj));
     }
   } else {

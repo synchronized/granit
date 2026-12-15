@@ -26,7 +26,7 @@ auto pipeline_request = device.request_pipeline_layout(groups);
 
 `device.binding_limits()` 给出组数、每组上限、Uniform 和 Storage 的偏移对齐、
 最大绑定范围和动态绑定数量。偏移和大小以字节计。创建时检查静态基址与范围，
-动态绑定可声明，当前录制器不接受动态偏移。首版支持普通 Uniform、只读及读写 Storage、
+录制时检查动态偏移。首版支持普通 Uniform、只读及读写 Storage、
 可过滤的二维颜色视图和普通采样器。读写 Storage 不接受顶点可见性。
 
 `request_pipeline_layout(groups, requirements)` 的第二项可选，使用 `shader_binding`
@@ -58,11 +58,36 @@ auto for_pipeline = device.request_bind_group_layout(fields);
   不改变其他请求的结果。后端创建失败时，后续请求可以重新创建。
   缓存只保留弱引用，最后一个所有者和依赖释放后，不保证下次复用原对象。
 
+### 动态偏移与小常量
+
+在布局中为缓冲区设置 `dynamic = true`，绑定组给出固定基址和单条记录大小。
+`pipeline_limits().dynamic_offsets` 表示录制支持。按绑定编号升序为每个动态项提供一个
+32 位无符号字节偏移，静态项不占位。每次调用复制数组。数量、对应类型对齐或
+基址加偏移后的完整范围不合法时返回 `invalid_argument`，可以修正后重新录制该次调用。
+
+可移植路径把小常量放入显式 Uniform 绑定。例如片元着色器读取一个四分量颜色，
+绑定大小为 16 字节。调用方在帧内按 `uniform_offset_alignment` 对齐分配两个片段，
+在通道前上传，待提交完成后才复用相同字节。下例假设布局只有这一项动态绑定，
+`stride` 为对齐后可用 32 位表示的记录间距。
+
+```cpp
+std::uint32_t offsets[] = {0};
+check(encoder.begin_render_pass(view, attachment_load::clear, group.ref()));
+check(encoder.draw(graphics.ref(), 3, offsets));
+offsets[0] = stride;
+check(encoder.draw(graphics.ref(), 3, offsets));
+check(encoder.end_pass());
+```
+
+计算使用 `encoder.dispatch(kernel.ref(), group.ref(), x, y, z, offsets)`。
+Storage 可按 `storage_offset_alignment` 切片，也可绑定固定长度数组由着色器索引。
+不自动改写着色器或分配常量缓冲区，暂不提供原生推送常量。
+
 ## 从入口创建管线
 
 先用 `device.pipeline_limits()` 查询当前能录制的管线。`graphics` 表示图形路径可用，
-`max_workgroups` 分别限制分派的三个轴。当前最多一组，不支持动态偏移。
-独立布局仍按 `binding_limits()` 创建。多组、动态偏移、图形可写 Storage、
+`max_workgroups` 分别限制分派的三个轴。当前最多一组。
+独立布局仍按 `binding_limits()` 创建。多组、图形可写 Storage、
 计算纹理或采样器在创建管线时返回 `unsupported`。
 
 无绑定计算入口使用零组布局，在计算通道内调用 `encoder.dispatch(kernel.ref(), 1)`。

@@ -316,7 +316,8 @@ bool command_execution::pass(pass_action action, const command_use* use, std::ui
         auto handle = static_cast<binding_allocation&>(*layout.native).pipeline;
         auto set = static_cast<binding_allocation&>(*render_inputs->native).set;
         api.vkCmdBindDescriptorSets(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, handle, 0, 1, &set,
-                                    0, nullptr);
+                                    static_cast<std::uint32_t>(use->offsets.size()),
+                                    use->offsets.data());
       }
       api.vkCmdDraw(commands, x, 1, 0, 0);
     } else {
@@ -334,8 +335,9 @@ bool command_execution::pass(pass_action action, const command_use* use, std::ui
       api.vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline);
       if (use->source) {
         auto set = static_cast<binding_allocation&>(*use->source->native).set;
-        api.vkCmdBindDescriptorSets(commands, VK_PIPELINE_BIND_POINT_COMPUTE, handle, 0, 1, &set, 0,
-                                    nullptr);
+        api.vkCmdBindDescriptorSets(commands, VK_PIPELINE_BIND_POINT_COMPUTE, handle, 0, 1, &set,
+                                    static_cast<std::uint32_t>(use->offsets.size()),
+                                    use->offsets.data());
       }
       api.vkCmdDispatch(commands, x, y, z);
     }

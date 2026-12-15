@@ -260,7 +260,8 @@ bool command_execution::pass(pass_action action, const command_use* use, std::ui
       wgpuRenderPassEncoderSetPipeline(render, static_cast<pipeline&>(*use->target->native).handle);
       if (render_inputs)
         wgpuRenderPassEncoderSetBindGroup(
-            render, 0, static_cast<group_object&>(*render_inputs->native).handle, 0, nullptr);
+            render, 0, static_cast<group_object&>(*render_inputs->native).handle,
+            static_cast<std::uint32_t>(use->offsets.size()), use->offsets.data());
       wgpuRenderPassEncoderDraw(render, x, 1, 0, 0);
       break;
     }
@@ -270,7 +271,8 @@ bool command_execution::pass(pass_action action, const command_use* use, std::ui
                                         static_cast<pipeline&>(*use->target->native).handle);
       if (use->source)
         wgpuComputePassEncoderSetBindGroup(
-            compute, 0, static_cast<group_object&>(*use->source->native).handle, 0, nullptr);
+            compute, 0, static_cast<group_object&>(*use->source->native).handle,
+            static_cast<std::uint32_t>(use->offsets.size()), use->offsets.data());
       wgpuComputePassEncoderDispatchWorkgroups(compute, x, y, z);
       break;
     }

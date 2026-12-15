@@ -10,7 +10,7 @@
 
 namespace granit::gpu::detail {
 struct binding_limits {
-  pipeline_limits pipeline{1, false, true, {65535, 65535, 65535}};
+  pipeline_limits pipeline{1, true, true, {65535, 65535, 65535}};
   std::uint32_t groups{4}, bindings{1000};
   std::uint64_t alignment[2]{256, 256};
   std::uint64_t range[2]{16384, 134217728};
@@ -22,7 +22,12 @@ struct binding_limits {
 };
 struct resource_record;
 using retained = std::shared_ptr<resource_record>;
+struct dynamic_slot {
+  std::size_t index;
+  std::uint64_t alignment, maximum;
+};
 struct binding_data {
+  std::vector<dynamic_slot> dynamic;
   std::vector<binding_layout> fields;
   std::vector<binding> entries;
   std::vector<retained> dependencies;
