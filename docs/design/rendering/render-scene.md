@@ -64,6 +64,26 @@ auto second = world.publish();
   首级从零开始，阈值严格递增。优先选目标级或更粗的驻留级，再尝试更细级。
   无可用级时只报告需求。宿主负责加载和提交下一次替换，绘制前仍需复核设备归属。
 
+## 139–141 绘制包、排序与实例数据
+
+包含 `<granit/rendering/draw.h>`。每个有可用驻留级的可见图元形成一个拥有型包，
+复制世界变换并保活几何和材质版本。调用方按本次绘制语义提供排序键。
+
+```cpp
+auto draws = rd::draw_list::collect(device, camera).value();
+std::vector<std::optional<std::uint64_t>> keys(draws.packets().size());
+// 只为允许重排的区间填写键，其余保持原位置。
+if (draws.sort(keys).failed()) return;
+auto groups = draws.batches(128).value();
+auto matrices = draws.pack_instances({64, 0, 1024 * 1024}).value();
+```
+
+相同键保持原顺序，空键隔断重排。分批不改变顺序，仅合并相邻且几何版本、
+绘制范围和实际材质绑定一致的图元。分批结果只适用于相同绘制条件，使用方仍须
+复核管线。实例布局按列写入四组 float4，步长和矩阵起点按 16 字节对齐。
+预算不足或布局越界时拒绝整批，未使用的填充字节清零。这里生成 CPU 数据，
+实际提交还需匹配顶点输入与着色器约定。
+
 ## 场景与几何
 
 - GSC01：Granit 不实现第二套通用游戏 ECS

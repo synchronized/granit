@@ -45,6 +45,8 @@ class geometry {
 
 public:
   geometry() = default;
+  /** 仅同一份不可变几何的副本相等。 */
+  friend bool operator==(const geometry&, const geometry&) noexcept = default;
   /** 设备线程检查归属、用途、布局和容量，复制输入。索引值由上传方保证。 */
   [[nodiscard]] static caors::result<geometry> create(const gpu::device&, std::uint32_t vertices,
                                                       std::span<const vertex_stream>,

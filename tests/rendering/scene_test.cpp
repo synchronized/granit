@@ -3,7 +3,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 #include <cmath>
-#include <granit/rendering/scene.h>
+#include <granit/rendering/draw.h>
 namespace granit::rendering {
 namespace {
 object placeholder(float x) {
@@ -93,5 +93,15 @@ TEST_CASE("共享快照按版本计费，发布背压不回滚已应用序号", 
   auto next = world.publish().value();
   CHECK(next.applied().sequence == 2);
   CHECK(next.revision() == 3);
+}
+TEST_CASE("空绘制批次及实例布局拒绝越界", "[lifecycle]") {
+  draw_list list;
+  CHECK(list.sort({}).ok());
+  CHECK(list.batches(1).value().empty());
+  CHECK(list.batches(0).failed());
+  CHECK(list.pack_instances({0, 0, 0}).failed());
+  CHECK(list.pack_instances({64, SIZE_MAX, 0}).failed());
+  CHECK(list.pack_instances({65, 0, 65}).failed());
+  CHECK(list.pack_instances({64, 0, 0}).value().view().empty());
 }
 } // namespace granit::rendering

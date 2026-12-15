@@ -7,8 +7,9 @@
 #include <array>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
+#include <granit/rendering/draw.h>
 #include <granit/rendering/material.h>
-#include <granit/rendering/scene.h>
 
 namespace material_test {
 namespace rd = granit::rendering;
@@ -159,7 +160,10 @@ public:
           item.materials = {active};
           item.levels = {{0, {}}, {10, model}};
           rd::scene world(1);
-          auto id = world.replace({1, 0}, std::span(&item, 1)).value().front();
+          std::array items{item, item, item, item, item};
+          for (unsigned i = 0; i < items.size(); ++i)
+            items[i].world[3][0] = float(i);
+          auto id = world.replace({1, 0}, items).value().front();
           auto snapshot = world.publish().value();
           rd::change changes[] = {{rd::operation::remove, id}};
           MATERIAL_CHECK(world.apply({1, 1}, changes).ok());
@@ -171,11 +175,30 @@ public:
         caors::math::frustum clip = {{{1, 0, 0}, 1},  {{-1, 0, 0}, 1}, {{0, 1, 0}, 1},
                                      {{0, -1, 0}, 1}, {{0, 0, 1}, 1},  {{0, 0, -1}, 1}};
         MATERIAL_CHECK(camera.consume(scene_snapshot, clip, {0, 0, 0}).ok());
-        MATERIAL_CHECK(camera.visible().size() == 1 && camera.visible()[0].resident == 1);
-        MATERIAL_CHECK(camera.demands().size() == 1 && camera.demands()[0].desired == 0);
+        MATERIAL_CHECK(camera.visible().size() == 5 && camera.visible()[0].resident == 1);
+        MATERIAL_CHECK(camera.demands().size() == 5 && camera.demands()[0].desired == 0);
         auto& object = scene_snapshot.objects()[0].value;
         MATERIAL_CHECK(object.levels[1].resident->primitives()[0].source.valid_for(d));
-        auto current = draw(d, object.materials[0]);
+        MATERIAL_CHECK(rd::draw_list::collect(peer, camera).failed());
+        auto list = rd::draw_list::collect(d, camera).value();
+        camera = {};
+        std::optional<std::uint64_t> keys[] = {2, 1, {}, 0, 0};
+        MATERIAL_CHECK(list.sort({}).failed());
+        MATERIAL_CHECK(list.sort(keys).ok());
+        MATERIAL_CHECK(list.packets()[0].world[3][0] == 1 && list.packets()[1].world[3][0] == 0);
+        MATERIAL_CHECK(list.packets()[2].world[3][0] == 2 && list.packets()[3].world[3][0] == 3);
+        MATERIAL_CHECK(list.batches(0).failed());
+        auto groups = list.batches(2).value();
+        MATERIAL_CHECK(groups.size() == 3 && groups[0].count == 2 && groups[2].first == 4 &&
+                       groups[2].count == 1);
+        MATERIAL_CHECK(list.pack_instances({64, 0, 319}).failed());
+        MATERIAL_CHECK(list.pack_instances({64, 16, 400}).failed());
+        auto packed = list.pack_instances({80, 16, 400}).value();
+        MATERIAL_CHECK(packed.view().size() == 400);
+        float x{};
+        std::memcpy(&x, packed.view().data() + 64, 4);
+        MATERIAL_CHECK(x == 1 && packed.view()[0] == std::byte{});
+        auto current = draw(d, list.packets()[0].binding);
         sampler.reset();
         source.reset();
         instance.reset();
