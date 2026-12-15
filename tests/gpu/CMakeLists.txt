@@ -16,7 +16,7 @@ granit_prepare_catch2_test_dependency()
 
 find_package(caors ${granit_caors_version} EXACT CONFIG REQUIRED COMPONENTS containers diagnostics)
 add_executable(granit_gpu_contract submission_test.cpp mock_backend_test.cpp fault_test.cpp
-  diagnostics_test.cpp resource_test.cpp lifecycle_test.cpp "${root}/src/gpu/device.cpp" "${root}/src/gpu/timeline.cpp" "${root}/src/gpu/bindings.cpp")
+  diagnostics_test.cpp resource_test.cpp lifecycle_test.cpp "${root}/src/gpu/device.cpp" "${root}/src/gpu/timeline.cpp" "${root}/src/gpu/bindings.cpp" "${root}/src/gpu/recording.cpp")
 target_compile_definitions(granit_gpu_contract PRIVATE GRANIT_GPU_STATIC_DEFINE)
 target_include_directories(granit_gpu_contract PRIVATE "${root}/include" "${generated}")
 target_include_directories(granit_gpu_contract PRIVATE "${root}/src/gpu")

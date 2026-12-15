@@ -7,14 +7,22 @@
 #include <atomic>
 
 namespace granit::gpu::detail {
-struct transfer_use {
+enum class access_kind { transfer, clear_attachment, load_attachment, draw, dispatch };
+enum class pass_kind { outside, render, compute, failed };
+struct command_use {
+  access_kind kind{access_kind::transfer};
   retained source, target;
-  resource_id destination{};
+  std::uint64_t start{};
   std::uint64_t offset{}, size{};
 };
 struct recorded_work : execution {
-  std::vector<transfer_use> uses;
-  virtual void encode(const transfer_use&, std::uint64_t) noexcept = 0;
+  std::vector<command_use> uses;
+  pass_kind active{};
+  std::uint32_t max_groups[3]{};
+  bool rendering{};
+  virtual bool pass(pass_action, const command_use*, std::uint32_t, std::uint32_t,
+                    std::uint32_t) noexcept = 0;
+  virtual void encode(const command_use&, std::uint64_t) noexcept = 0;
   virtual bool finish() noexcept = 0;
   virtual bool quiet() const noexcept { return true; }
 };

@@ -53,6 +53,8 @@ struct texture_desc {
 struct texture_view_desc {
   std::uint32_t base_mip{}, mip_count{}, base_layer{}, layer_count{};
 };
+/** 单个颜色附件的起始操作。清除为透明黑，保留要求该子资源已初始化。 */
+enum class attachment_load : std::uint8_t { clear, load };
 enum class filter_mode : std::uint8_t { nearest, linear };
 enum class address_mode : std::uint8_t { clamp_to_edge, repeat, mirror_repeat };
 /** 默认最近点过滤并钳制到边缘。仅使用普通颜色采样。 */
@@ -272,6 +274,10 @@ struct recording;
 GRANIT_GPU_API void abandon(recording*) noexcept;
 GRANIT_GPU_API caors::errc transfer(recording*, const resource_id*, std::uint64_t, resource_id,
                                     std::uint64_t, std::uint64_t) noexcept;
+enum class pass_action : std::uint8_t { clear, load, compute, draw, dispatch, end };
+GRANIT_GPU_API caors::errc record_pass(recording*, pass_action, resource_id = {}, resource_id = {},
+                                       std::uint32_t = 1, std::uint32_t = 1,
+                                       std::uint32_t = 1) noexcept;
 GRANIT_GPU_API caors::errc end_recording(recording*) noexcept;
 struct timeline;
 struct observation;
@@ -431,10 +437,41 @@ public:
                                                  std::uint64_t size) noexcept {
     return checked(detail::transfer(work_.ptr_, nullptr, 0, dst.id_, offset, size));
   }
-  /** 两个不同缓冲区间复制。范围对齐同清零，源须已在本次录制中初始化。 */
+  /** 两个不同缓冲区间复制。范围对齐同清零，提交时源范围须已初始化。 */
   [[nodiscard]] caors::result<void> copy_buffer(buffer_ref src, std::uint64_t start, buffer_ref dst,
                                                 std::uint64_t offset, std::uint64_t size) noexcept {
     return checked(detail::transfer(work_.ptr_, &src.id_, start, dst.id_, offset, size));
+  }
+  /** 开始单颜色附件渲染，结束时保存。视图只含一个 mip 和一层。 */
+  [[nodiscard]] caors::result<void>
+  begin_render_pass(texture_view_ref view, attachment_load load = attachment_load::clear) noexcept {
+    if (load > attachment_load::load)
+      return checked(caors::errc::invalid_argument);
+    return checked(detail::record_pass(work_.ptr_,
+                                       load == attachment_load::clear ? detail::pass_action::clear
+                                                                      : detail::pass_action::load,
+                                       view.id_));
+  }
+  /** 当前支持空绑定布局的三角列表，顶点编号从零开始。 */
+  [[nodiscard]] caors::result<void> draw(graphics_pipeline_ref pipeline,
+                                         std::uint32_t vertices) noexcept {
+    return checked(
+        detail::record_pass(work_.ptr_, detail::pass_action::draw, pipeline.id_, {}, vertices));
+  }
+  /** 开始独立计算通道。不能与渲染通道嵌套。 */
+  [[nodiscard]] caors::result<void> begin_compute_pass() noexcept {
+    return checked(detail::record_pass(work_.ptr_, detail::pass_action::compute));
+  }
+  /** 在计算通道分派工作组。仅接受第零组的静态缓冲区绑定。 */
+  [[nodiscard]] caors::result<void> dispatch(compute_pipeline_ref pipeline, bind_group_ref group,
+                                             std::uint32_t x, std::uint32_t y = 1,
+                                             std::uint32_t z = 1) noexcept {
+    return checked(detail::record_pass(work_.ptr_, detail::pass_action::dispatch, pipeline.id_,
+                                       group.id_, x, y, z));
+  }
+  /** 结束当前通道。仍有通道打开时不能完成录制。 */
+  [[nodiscard]] caors::result<void> end_pass() noexcept {
+    return checked(detail::record_pass(work_.ptr_, detail::pass_action::end));
   }
   /** 无论成功与否均消耗录制器。成功结果只能被队列消费一次。 */
   [[nodiscard]] caors::result<command_buffer> finish() && noexcept {
@@ -465,6 +502,8 @@ enum class submit_status : std::uint8_t {
 struct submit_receipt {
   submit_status status{};
   std::optional<submission> observer;
+  /** 本地拒绝时是否缺少先前写入。补齐写入后可重交原命令。 */
+  bool uninitialized_read{};
 };
 /** 借用通用队列。设备移动后仍有效，关闭后不能再接纳工作。 */
 class queue {

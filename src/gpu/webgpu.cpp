@@ -211,6 +211,8 @@ struct command_execution final : recorded_work {
 
   WGPUCommandBuffer commands{};
   WGPUCommandEncoder encoder{};
+  WGPURenderPassEncoder render{};
+  WGPUComputePassEncoder compute{};
   WGPUDevice device{};
   unsigned callbacks{};
   bool failed{};
@@ -233,7 +235,9 @@ struct command_execution final : recorded_work {
       failed = true;
     }
   }
-  void encode(const transfer_use&, std::uint64_t) noexcept override;
+  bool pass(pass_action, const command_use*, std::uint32_t, std::uint32_t,
+            std::uint32_t) noexcept override;
+  void encode(const command_use&, std::uint64_t) noexcept override;
   bool finish() noexcept override {
     if (!encoder || failed)
       return false;
@@ -277,6 +281,10 @@ struct command_execution final : recorded_work {
     return current;
   }
   void retire() noexcept override {
+    if (render)
+      wgpuRenderPassEncoderRelease(std::exchange(render, nullptr));
+    if (compute)
+      wgpuComputePassEncoderRelease(std::exchange(compute, nullptr));
     if (encoder)
       wgpuCommandEncoderRelease(std::exchange(encoder, nullptr));
     uses.clear();
@@ -619,7 +627,60 @@ native_resource* create_pipeline(native_task& task, const resource_record& recor
     return wgpuDeviceCreateRenderPipelineAsync(task.device, &info, cb);
   });
 }
-void command_execution::encode(const transfer_use& use, std::uint64_t start) noexcept {
+bool command_execution::pass(pass_action action, const command_use* use, std::uint32_t x,
+                             std::uint32_t y, std::uint32_t z) noexcept {
+  if (failed)
+    return false;
+  checked([&] {
+    switch (action) {
+    case pass_action::clear:
+    case pass_action::load: {
+      auto color = WGPU_RENDER_PASS_COLOR_ATTACHMENT_INIT;
+      color.view = static_cast<view_allocation&>(*use->target->native).handle;
+      color.loadOp = action == pass_action::clear ? WGPULoadOp_Clear : WGPULoadOp_Load;
+      color.storeOp = WGPUStoreOp_Store;
+      color.clearValue = {0, 0, 0, 0};
+      auto info = WGPU_RENDER_PASS_DESCRIPTOR_INIT;
+      info.colorAttachmentCount = 1;
+      info.colorAttachments = &color;
+      render = wgpuCommandEncoderBeginRenderPass(encoder, &info);
+      failed |= !render;
+      break;
+    }
+    case pass_action::compute:
+      compute = wgpuCommandEncoderBeginComputePass(encoder, nullptr);
+      failed |= !compute;
+      break;
+    case pass_action::draw: {
+      using pipeline = binding_allocation<WGPURenderPipeline, wgpuRenderPipelineRelease>;
+      wgpuRenderPassEncoderSetPipeline(render, static_cast<pipeline&>(*use->target->native).handle);
+      wgpuRenderPassEncoderDraw(render, x, 1, 0, 0);
+      break;
+    }
+    case pass_action::dispatch: {
+      using pipeline = binding_allocation<WGPUComputePipeline, wgpuComputePipelineRelease>;
+      wgpuComputePassEncoderSetPipeline(compute,
+                                        static_cast<pipeline&>(*use->target->native).handle);
+      wgpuComputePassEncoderSetBindGroup(
+          compute, 0, static_cast<group_object&>(*use->source->native).handle, 0, nullptr);
+      wgpuComputePassEncoderDispatchWorkgroups(compute, x, y, z);
+      break;
+    }
+    case pass_action::end:
+      if (render) {
+        wgpuRenderPassEncoderEnd(render);
+        wgpuRenderPassEncoderRelease(std::exchange(render, nullptr));
+      } else {
+        wgpuComputePassEncoderEnd(compute);
+        wgpuComputePassEncoderRelease(std::exchange(compute, nullptr));
+      }
+      break;
+    }
+  });
+  return !failed;
+}
+
+void command_execution::encode(const command_use& use, std::uint64_t start) noexcept {
   auto handle = [](const retained& r) { return static_cast<allocation&>(*r->native).handle; };
   checked([&] {
     if (use.source)
@@ -634,6 +695,12 @@ std::unique_ptr<recorded_work> begin_commands(native_task& task) noexcept {
   if (!work)
     return {};
   work->device = task.device;
+  work->rendering = true;
+  auto limits = WGPU_LIMITS_INIT;
+  if (wgpuDeviceGetLimits(task.device, &limits) != WGPUStatus_Success)
+    return {};
+  for (auto& n : work->max_groups)
+    n = limits.maxComputeWorkgroupsPerDimension;
   work->encoder = wgpuDeviceCreateCommandEncoder(task.device, nullptr);
   if (!work->encoder)
     return {};

@@ -72,7 +72,7 @@ auto receipt = device.default_queue().submit(commands);
 ```
 
 - 创建、清零、复制和结束使用 `caors::result`。两个缓冲区必须不同，字节偏移和非零长度
-  必须四字节对齐。当前只接受本次录制内被单次写入完整覆盖的源范围。
+  必须四字节对齐。提交时检查整个源范围，允许先录制读取，再提交初始化。
   两端借用在同一临界区校验并取得保活。失败时不记录该操作，已录制依赖在 Owner
   重置后继续有效。空录制不能结束为有效命令。`finish()` 无论成功失败都消耗录制器。
 - 对有效命令，`submit_status::rejected_reusable` 保留原命令，修正队列等条件后可重试。
@@ -89,7 +89,36 @@ auto receipt = device.default_queue().submit(commands);
 每个 Vulkan 录制器独占命令池和原生命令缓冲，直接编码清零、复制和保守的传输同步；
 Web 在宿主线程直接使用 WebGPU 编码器。两端都不要求提交时重放逻辑命令。
 提交前准备执行保活，按真实队列接纳结果移交。原生命令池复用与精细同步属于后续优化。
-跨提交的内容有效性、附件和着色器读写仍需按 041–043 验证。
+原生端对缓冲区的传输与计算读写使用保守同步，颜色附件按选定层和 mip 转换布局。
+
+## 通道录制与提交检查
+
+录制器一次只能打开一个通道。下例省略资源创建和提交，`check` 在错误时结束当前录制。
+
+```cpp
+check(encoder.begin_render_pass(color.ref(), gpu::attachment_load::clear));
+check(encoder.draw(graphics.ref(), 3));
+check(encoder.end_pass());
+check(encoder.clear_buffer(storage.ref(), 0, 16));
+check(encoder.begin_compute_pass());
+check(encoder.dispatch(kernel.ref(), group.ref(), 1));
+check(encoder.end_pass());
+```
+
+- 当前支持单层、单 mip 的 RGBA8 颜色附件和无绑定的图形管线。默认清除为透明黑，
+  `load` 保留已有内容。不同视图按底层纹理的层与 mip 判断是否访问同一份内容。
+- 计算管线使用第零组静态缓冲区绑定，检查布局、设备工作组上限和可写别名。
+  存储缓冲区可能先读后写，要求整个绑定范围已初始化。分派本身不证明完整写入。
+- 通道内不能复制或清零缓冲区。操作类型不符、重复结束或嵌套请求在编码前被拒绝。
+  原生编码失败或通道未结束时不能生成有效命令。浏览器异步校验仍须查看提交结果。
+- 每条命令保存访问范围和依赖。提交时从已接纳的范围开始，按录制顺序合并写入，
+  检查读取。缺少初始化返回 `rejected_reusable` 和 `uninitialized_read == true`。
+  只有实际接纳才发布整条命令的候选范围。此前已接纳的其他命令不受本地拒绝影响。
+  接纳不明或异步失败时隔离设备，不能据预测范围发布读取结果。
+
+[消费者](../../../tests/packaging/gpu/lifecycle.cpp)在释放原纹理后继续用视图录制，
+在提交前释放视图、绑定组和管线。还覆盖跨提交补写、相邻范围合并及错误通道调用。
+[故障注入](../../../tests/gpu/lifecycle_test.cpp)覆盖失败清理、重叠范围和提交拒绝。
 
 ## 实现方向
 

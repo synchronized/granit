@@ -25,10 +25,19 @@ native_resource* last_buffer{};
 struct simulated_commands final : recorded_work {
   submission_evidence decision{submission_evidence::accepted};
   bool safe{};
-  void encode(const transfer_use&, std::uint64_t) noexcept override {}
+  bool fail_pass{};
+  bool pass(pass_action, const command_use*, std::uint32_t, std::uint32_t,
+            std::uint32_t) noexcept override {
+    return !fail_pass;
+  }
+  void encode(const command_use&, std::uint64_t) noexcept override {}
   bool finish() noexcept override { return true; }
   submission_evidence start(native_task&) noexcept override { return decision; }
-  evidence inspect() noexcept override { return {{}, safe}; }
+  evidence inspect() noexcept override {
+    if (safe && decision == submission_evidence::accepted)
+      return {caors::errc::success, true};
+    return {{}, safe};
+  }
   void retire() noexcept override { uses.clear(); }
 };
 simulated_commands* latest_commands{};
@@ -715,5 +724,56 @@ TEST_CASE("公开提交区分可重试拒绝、已消费拒绝和接纳不明", 
     root.poll();
   CHECK(root.close_status().drained());
   CHECK(gpu.close_status().first_fault() == close_fault::admission_unknown);
+}
+}
+
+namespace {
+TEST_CASE("拒绝整条命令时不发布局部写入，保留前一次接纳的内容", "[lifecycle]") {
+  auto root = create_instance().value();
+  auto gpu = open_ready(root);
+  auto q = gpu.default_queue();
+  buffer_desc desc{128, buffer_usage::copy_src | buffer_usage::copy_dst};
+  auto left = gpu.request_buffer(desc);
+  auto right = gpu.request_buffer(desc);
+  root.poll();
+  auto a = std::move(*left.try_take()).value();
+  auto b = std::move(*right.try_take()).value();
+  auto begin = [&] {
+    auto encoder = gpu.create_command_encoder().value();
+    impl::latest_commands->safe = true;
+    return encoder;
+  };
+  auto broken = begin();
+  REQUIRE(broken.clear_buffer(a.ref(), 0, 32).ok());
+  impl::latest_commands->fail_pass = true;
+  CHECK(broken.begin_compute_pass().failed());
+  CHECK(std::move(broken).finish().failed());
+  auto mixed = begin();
+  REQUIRE(mixed.clear_buffer(a.ref(), 0, 32).ok());
+  REQUIRE(mixed.copy_buffer(b.ref(), 0, a.ref(), 32, 32).ok());
+  auto dependent = std::move(mixed).finish().value();
+  CHECK(q.submit(dependent).uninitialized_read);
+  auto reader = begin();
+  REQUIRE(reader.copy_buffer(a.ref(), 0, b.ref(), 0, 32).ok());
+  auto read = std::move(reader).finish().value();
+  auto write = [&](unsigned start, unsigned size, impl::submission_evidence decision) {
+    auto encoder = begin();
+    REQUIRE(encoder.clear_buffer(b.ref(), start, size).ok());
+    impl::latest_commands->decision = decision;
+    auto cmd = std::move(encoder).finish().value();
+    return q.submit(cmd).status;
+  };
+  CHECK(write(0, 16, impl::submission_evidence::accepted) == submit_status::accepted);
+  CHECK(write(12, 20, impl::submission_evidence::rejected_consumed) ==
+        submit_status::rejected_consumed);
+  CHECK(q.submit(dependent).uninitialized_read);
+  CHECK(q.submit(read).uninitialized_read);
+  CHECK(write(12, 20, impl::submission_evidence::accepted) == submit_status::accepted);
+  CHECK(q.submit(dependent).status == submit_status::accepted);
+  CHECK(q.submit(read).status == submit_status::accepted);
+  root.request_close();
+  for (unsigned i = 0; i < 6; ++i)
+    root.poll();
+  CHECK(root.close_status().drained());
 }
 }

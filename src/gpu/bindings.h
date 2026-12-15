@@ -25,7 +25,12 @@ struct binding_data {
   std::vector<binding> entries;
   std::vector<retained> dependencies;
 };
+struct initialized_range {
+  std::uint64_t begin, end;
+};
 struct resource_record {
+  // 只在宿主提交时访问。缓冲区用字节，纹理用展平后的层和 mip 编号。
+  std::vector<initialized_range> scheduled;
   request_stage kind{};
   buffer_desc desc{};
   texture_desc image{};

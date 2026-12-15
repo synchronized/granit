@@ -1,0 +1,280 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Granit contributors
+
+#include "recording.h"
+#include <algorithm>
+#include <bit>
+#include <map>
+
+namespace granit::gpu::detail {
+void abandon(recording* op) noexcept {
+  if (op)
+    op->returned.store(true);
+}
+caors::errc end_recording(recording* op) noexcept {
+  if (!op || op->commands().active != pass_kind::outside || op->commands().uses.empty())
+    return caors::errc::invalid_argument;
+  if (op->stopped.load())
+    return caors::errc::cancelled;
+  return op->commands().finish() ? caors::errc::success : caors::errc::backend_failure;
+}
+caors::errc transfer(recording* op, const resource_id* src, std::uint64_t start, resource_id dst,
+                     std::uint64_t offset, std::uint64_t size) noexcept {
+  using caors::errc;
+  if (!op || !size || ((start | offset | size) & 3u) || (src && *src == dst))
+    return errc::invalid_argument;
+  if (op->stopped.load())
+    return errc::cancelled;
+  auto& work = op->commands();
+  if (work.active != pass_kind::outside)
+    return errc::invalid_argument;
+#if defined(__cpp_exceptions)
+  try {
+#endif
+    work.uses.emplace_back();
+#if defined(__cpp_exceptions)
+  } catch (...) {
+    return errc::out_of_memory;
+  }
+#endif
+  auto& use = work.uses.back();
+  auto valid = [size](const retained& r, buffer_usage usage, std::uint64_t base) {
+    return r->kind == request_stage::buffer && (r->desc.usage | usage) == r->desc.usage &&
+           base <= r->desc.size && size <= r->desc.size - base;
+  };
+  auto a = std::bit_cast<resources::ref>(src ? *src : dst);
+  auto b = std::bit_cast<resources::ref>(dst);
+  bool ok = op->table->retain_pair(a, b, [&](const retained& from, const retained& to) {
+    if (op->stopped.load() || !valid(to, buffer_usage::copy_dst, offset))
+      return false;
+    if (src) {
+      if (!valid(from, buffer_usage::copy_src, start))
+        return false;
+      use.source = from;
+    }
+    use.target = to;
+    return true;
+  });
+  if (!ok) {
+    work.uses.pop_back();
+    return errc::invalid_argument;
+  }
+  use.start = start;
+  use.offset = offset;
+  use.size = size;
+  work.encode(use, start);
+  return errc::success;
+}
+
+namespace {
+using caors::errc;
+using enum pass_action;
+bool compatible_group(const retained& pipeline, const retained& group) noexcept {
+  auto& layouts = pipeline->bindings->dependencies.front()->bindings->dependencies;
+  if (layouts.size() != 1 || layouts.front() != group->parent)
+    return false;
+  auto& fields = group->parent->bindings->fields;
+  auto& buffers = group->bindings->dependencies;
+  for (std::size_t i = 0; i < fields.size(); ++i) {
+    if (fields[i].dynamic || buffers[i]->kind != request_stage::buffer)
+      return false;
+    // 首版保守拒绝同一缓冲区同时写入和别名访问。
+    for (std::size_t j = 0; j < i; ++j)
+      if (buffers[i] == buffers[j] && (fields[i].kind == binding_kind::storage_buffer ||
+                                       fields[j].kind == binding_kind::storage_buffer))
+        return false;
+  }
+  return true;
+}
+bool capture(recording& op, command_use& use, pass_action action, resource_id first,
+             resource_id second) noexcept {
+  auto a = std::bit_cast<resources::ref>(first);
+  auto b = action == dispatch ? std::bit_cast<resources::ref>(second) : a;
+  return op.table->retain_pair(a, b, [&](const retained& object, const retained& group) {
+    if (op.stopped.load())
+      return false;
+    if (action == draw) {
+      if (object->kind != request_stage::graphics_pipeline ||
+          !object->bindings->dependencies.front()->bindings->dependencies.empty())
+        return false;
+      use.kind = access_kind::draw;
+    } else if (action == dispatch) {
+      if (object->kind != request_stage::compute_pipeline ||
+          group->kind != request_stage::bind_group || !compatible_group(object, group))
+        return false;
+      use.kind = access_kind::dispatch;
+      use.source = group;
+    } else {
+      if (object->kind != request_stage::texture_view || object->view.mip_count != 1 ||
+          object->view.layer_count != 1 ||
+          (object->image.usage | texture_usage::render_attachment) != object->image.usage)
+        return false;
+      use.kind = action == load ? access_kind::load_attachment : access_kind::clear_attachment;
+    }
+    use.target = object;
+    return true;
+  });
+}
+}
+caors::errc record_pass(recording* op, pass_action action, resource_id first, resource_id second,
+                        std::uint32_t x, std::uint32_t y, std::uint32_t z) noexcept {
+  if (!op)
+    return errc::invalid_argument;
+  if (op->stopped.load())
+    return errc::cancelled;
+  auto& work = op->commands();
+  auto current = work.active;
+  auto next = current;
+  switch (action) {
+  case clear:
+  case load:
+    if (current != pass_kind::outside)
+      return errc::invalid_argument;
+    if (!work.rendering)
+      return errc::unsupported;
+    next = pass_kind::render;
+    break;
+  case compute:
+    if (current != pass_kind::outside)
+      return errc::invalid_argument;
+    next = pass_kind::compute;
+    break;
+  case draw:
+    if (current != pass_kind::render || !x)
+      return errc::invalid_argument;
+    break;
+  case dispatch:
+    if (current != pass_kind::compute || !x || !y || !z)
+      return errc::invalid_argument;
+    if (x > work.max_groups[0] || y > work.max_groups[1] || z > work.max_groups[2])
+      return errc::unsupported;
+    break;
+  case end:
+    if (current != pass_kind::compute && current != pass_kind::render)
+      return errc::invalid_argument;
+    next = pass_kind::outside;
+    break;
+  default:
+    return errc::invalid_argument;
+  }
+  command_use* use = nullptr;
+  if (action != compute && action != end) {
+#if defined(__cpp_exceptions)
+    try {
+#endif
+      use = &work.uses.emplace_back();
+#if defined(__cpp_exceptions)
+    } catch (...) {
+      return errc::out_of_memory;
+    }
+#endif
+    if (!capture(*op, *use, action, first, second)) {
+      work.uses.pop_back();
+      return errc::invalid_argument;
+    }
+  }
+  if (!work.pass(action, use, x, y, z)) {
+    work.active = pass_kind::failed;
+    return errc::backend_failure;
+  }
+  work.active = next;
+  return errc::success;
+}
+
+// 按队列实际提交顺序构造候选。录制线程不访问设备的已调度范围。
+class access_candidate {
+  using ranges = std::vector<initialized_range>;
+  std::map<resource_record*, ranges> changed;
+  bool readable(const retained& r, std::uint64_t start, std::uint64_t size) const {
+    auto it = changed.find(r.get());
+    const auto& valid = it == changed.end() ? r->scheduled : it->second;
+    return std::ranges::any_of(
+        valid, [&](auto span) { return span.begin <= start && start + size <= span.end; });
+  }
+  void write(const retained& r, std::uint64_t start, std::uint64_t size) {
+    auto& valid = changed.try_emplace(r.get(), r->scheduled).first->second;
+    initialized_range range{start, start + size};
+    auto i = valid.begin();
+    while (i != valid.end() && i->end < start)
+      ++i;
+    auto last = i;
+    while (last != valid.end() && last->begin <= range.end) {
+      range.begin = std::min(range.begin, last->begin);
+      range.end = std::max(range.end, last->end);
+      ++last;
+    }
+    valid.insert(valid.erase(i, last), range);
+  }
+
+public:
+  bool prepare(const recorded_work& work) {
+    for (auto& use : work.uses) {
+      switch (use.kind) {
+      case access_kind::transfer:
+        if (use.source && !readable(use.source, use.start, use.size))
+          return false;
+        write(use.target, use.offset, use.size);
+        break;
+      case access_kind::clear_attachment:
+      case access_kind::load_attachment: {
+        auto& view = *use.target;
+        auto index =
+            std::uint64_t(view.view.base_layer) * view.image.mip_levels + view.view.base_mip;
+        if (use.kind == access_kind::load_attachment && !readable(view.parent, index, 1))
+          return false;
+        write(view.parent, index, 1);
+        break;
+      }
+      case access_kind::dispatch: {
+        // 可写 Storage 也可能先读，只靠分派不能证明完整覆盖。
+        auto& group = *use.source->bindings;
+        for (std::size_t i = 0; i < group.entries.size(); ++i)
+          if (!readable(group.dependencies[i], group.entries[i].offset, group.entries[i].size))
+            return false;
+        break;
+      }
+      case access_kind::draw:
+        break;
+      }
+    }
+    return true;
+  }
+  void commit() noexcept {
+    for (auto& [obj, valid] : changed)
+      obj->scheduled.swap(valid);
+  }
+};
+}
+namespace granit::gpu {
+submit_receipt queue::submit(command_buffer& commands) const noexcept {
+  auto* op = commands.ptr_;
+  if (!op)
+    return {submit_status::rejected_consumed, {}};
+  if (!link_.owns(op))
+    return {};
+  if (op->stopped.load())
+    return {};
+  detail::access_candidate candidate;
+#if defined(__cpp_exceptions)
+  try {
+#endif
+    if (!candidate.prepare(op->commands()))
+      return {submit_status::rejected_reusable, {}, true};
+#if defined(__cpp_exceptions)
+  } catch (...) {
+    return {};
+  }
+#endif
+  auto receipt = detail::timeline::submit(*this, op->work);
+  if (!receipt.decision.command_consumed)
+    return {};
+  commands.reset();
+  if (receipt.decision.status == detail::admission::accepted) {
+    candidate.commit();
+    return {submit_status::accepted, receipt.observer};
+  }
+  if (receipt.decision.status == detail::admission::indeterminate)
+    return {submit_status::indeterminate, {}};
+  return {submit_status::rejected_consumed, {}};
+}
+}

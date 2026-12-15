@@ -145,6 +145,12 @@ struct binding_case {
   }
 };
 struct pipeline_case {
+  gpu::buffer_request allocating;
+  gpu::buffer storage;
+  gpu::bind_group_request binding_request;
+  gpu::bind_group binding;
+  gpu::texture_view_request colors[2];
+  gpu::texture_view targets[2];
   gpu::shader_module_request vs, fs, cs;
   gpu::shader_module vertex, fragment, compute;
   gpu::bind_group_layout_request group_requests[2];
@@ -175,6 +181,7 @@ struct pipeline_case {
     fs = d.request_shader_module(gpu::shader_code::validated_spirv(frag_words));
     cs = d.request_shader_module(gpu::shader_code::validated_spirv(comp_words));
 #endif
+    allocating = d.request_buffer({64, gpu::buffer_usage::storage | gpu::buffer_usage::copy_dst});
     for (unsigned i = 0; i < 2; ++i) {
       gpu::binding_layout fields[] = {
           {0, gpu::binding_kind::storage_buffer, gpu::shader_stage::compute, 16u >> i}};
@@ -185,6 +192,10 @@ struct pipeline_case {
     for (unsigned i = 0; i < 2; ++i)
       if (!collect(group_requests[i], groups[i]))
         return false;
+    if (!collect(allocating, storage))
+      return false;
+    gpu::binding entries[] = {{0, storage.ref(), 0, 16}};
+    binding_request = d.request_bind_group(groups[0].ref(), entries);
     for (unsigned i = 0; i < 2; ++i) {
       gpu::bind_group_layout_ref refs[] = {groups[i].ref()};
       layouts[i] = d.request_pipeline_layout(refs);
@@ -234,12 +245,64 @@ struct pipeline_case {
       CHECK_STEP(value->failed() && value->error().stage == gpu::request_stage::compute_pipeline);
       ++checked;
     }
+    if (!collect(colors[0], targets[0]) || !collect(colors[1], targets[1]) ||
+        !collect(binding_request, binding))
+      return false;
     if (!collect(valid, kernel) || !collect(draw, graphics))
       return false;
     CHECK_STEP(d.contains(kernel.ref()) && !peer.contains(kernel.ref()));
     CHECK_STEP(d.contains(graphics.ref()) && !peer.contains(graphics.ref()));
+    auto q = d.default_queue();
+    auto target = targets[0].ref();
+    auto bad = peer.create_command_encoder().value();
+    CHECK_STEP(bad.begin_render_pass(target).failed());
+    auto incomplete = d.create_command_encoder().value();
+    CHECK_STEP(incomplete.begin_render_pass(target).ok());
+    CHECK_STEP(std::move(incomplete).finish().failed());
+    auto render = [&](gpu::texture_view_ref view, gpu::attachment_load load) {
+      auto encoder = d.create_command_encoder().value();
+      CHECK_STEP(encoder.draw(graphics.ref(), 3).failed());
+      CHECK_STEP(encoder.begin_render_pass(view, load).ok());
+      CHECK_STEP(encoder.begin_compute_pass().failed());
+      CHECK_STEP(encoder.clear_buffer(storage.ref(), 0, 16).failed());
+      CHECK_STEP(encoder.dispatch(kernel.ref(), binding.ref(), 1).failed());
+      CHECK_STEP(encoder.draw(graphics.ref(), 3).ok());
+      CHECK_STEP(encoder.end_pass().ok());
+      CHECK_STEP(encoder.end_pass().failed());
+      CHECK_STEP(encoder.draw(graphics.ref(), 3).failed());
+      return std::move(encoder).finish().value();
+    };
+    auto read = render(target, gpu::attachment_load::load);
+    auto unrelated = render(targets[1].ref(), gpu::attachment_load::clear);
+    auto write = render(target, gpu::attachment_load::clear);
+    targets[0].reset();
+    targets[1].reset();
     graphics.reset();
+    CHECK_STEP(q.submit(unrelated).status == gpu::submit_status::accepted);
+    CHECK_STEP(q.submit(read).uninitialized_read && !read.empty());
+    CHECK_STEP(q.submit(write).status == gpu::submit_status::accepted);
+    CHECK_STEP(q.submit(read).status == gpu::submit_status::accepted);
+    auto encoder = d.create_command_encoder().value();
+    CHECK_STEP(encoder.begin_compute_pass().ok());
+    CHECK_STEP(encoder.begin_compute_pass().failed());
+    CHECK_STEP(encoder.dispatch(kernel.ref(), binding.ref(), UINT32_MAX).failed());
+    CHECK_STEP(encoder.dispatch(kernel.ref(), binding.ref(), 1).ok());
+    CHECK_STEP(encoder.end_pass().ok());
+    CHECK_STEP(encoder.dispatch(kernel.ref(), binding.ref(), 1).failed());
+    auto dispatch = std::move(encoder).finish().value();
+    binding.reset();
     kernel.reset();
+    auto initialize = [&](unsigned base) {
+      auto c = d.create_command_encoder().value();
+      CHECK_STEP(c.clear_buffer(storage.ref(), base, 8).ok());
+      auto cmd = std::move(c).finish().value();
+      CHECK_STEP(q.submit(cmd).status == gpu::submit_status::accepted);
+    };
+    initialize(8);
+    CHECK_STEP(q.submit(dispatch).uninitialized_read);
+    initialize(0);
+    storage.reset();
+    CHECK_STEP(q.submit(dispatch).status == gpu::submit_status::accepted);
     return true;
   }
 };
@@ -264,12 +327,12 @@ struct recording_case {
     auto right = d.create_command_encoder().value();
     gpu::command_buffer first, second;
     auto record = [from, to](gpu::command_encoder encoder, gpu::command_buffer& output) {
-      CHECK_STEP(encoder.copy_buffer(from, 0, to, 0, 16).failed());
+      CHECK_STEP(encoder.copy_buffer(from, 0, to, 0, 0).failed());
       CHECK_STEP(encoder.clear_buffer(from, 2, 16).failed());
       CHECK_STEP(encoder.clear_buffer(from, 252, 8).failed());
       CHECK_STEP(encoder.clear_buffer(from, 0, 64).ok());
       CHECK_STEP(encoder.copy_buffer(from, 0, from, 0, 16).failed());
-      CHECK_STEP(encoder.copy_buffer(from, 4, to, 0, 64).failed());
+      CHECK_STEP(encoder.copy_buffer(from, 196, to, 0, 64).failed());
       CHECK_STEP(encoder.copy_buffer(from, 0, to, 0, 64).ok());
       output = std::move(encoder).finish().value();
       CHECK_STEP(std::move(encoder).finish().failed());
@@ -282,6 +345,9 @@ struct recording_case {
     record(std::move(left), first);
     record(std::move(right), second);
 #endif
+    auto late = d.create_command_encoder().value();
+    CHECK_STEP(late.copy_buffer(from, 0, to, 0, 64).ok());
+    auto retry = std::move(late).finish().value();
     auto pending = d.create_command_encoder().value();
     CHECK_STEP(pending.clear_buffer(from, 0, 4).ok());
     src.reset();
@@ -291,8 +357,10 @@ struct recording_case {
     auto rejected = peer.default_queue().submit(second);
     CHECK_STEP(rejected.status == gpu::submit_status::rejected_reusable && !second.empty());
     auto q = d.default_queue();
+    CHECK_STEP(q.submit(retry).uninitialized_read && !retry.empty());
     CHECK_STEP(q.submit(second).status == gpu::submit_status::accepted && second.empty());
     CHECK_STEP(q.submit(second).status == gpu::submit_status::rejected_consumed);
+    CHECK_STEP(q.submit(retry).status == gpu::submit_status::accepted);
     auto receipt = q.submit(first);
     CHECK_STEP(receipt.status == gpu::submit_status::accepted && receipt.observer && first.empty());
     completed = receipt.observer;
@@ -543,6 +611,8 @@ struct session {
       CHECK_STEP(rejected && rejected->failed() &&
                  rejected->error().stage == gpu::request_stage::texture_view);
       CHECK_STEP(first->request_texture_view(id, {0, 1, 2, UINT32_MAX}).try_take()->failed());
+      pipelines.colors[0] = first->request_texture_view(id, {0, 1, 0, 1});
+      pipelines.colors[1] = first->request_texture_view(id, {1, 1, 1, 1});
       bindings.view_request = first->request_texture_view(id, {0, 1, 0, 1});
       full_request = first->request_texture_view(id);
       view_request = first->request_texture_view(id, {6, 1, 2, 1});

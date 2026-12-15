@@ -595,77 +595,6 @@ caors::errc link::begin_recording(recording*& out) const noexcept {
 bool link::owns(const recording* op) const noexcept {
   return op && ptr_ && ptr_->table.get() == op->table;
 }
-void abandon(recording* op) noexcept {
-  if (op)
-    op->returned.store(true);
-}
-caors::errc end_recording(recording* op) noexcept {
-  if (!op || op->commands().uses.empty())
-    return caors::errc::invalid_argument;
-  if (op->stopped.load())
-    return caors::errc::cancelled;
-  return op->commands().finish() ? caors::errc::success : caors::errc::backend_failure;
-}
-caors::errc transfer(recording* op, const resource_id* src, std::uint64_t start, resource_id dst,
-                     std::uint64_t offset, std::uint64_t size) noexcept {
-  using caors::errc;
-  if (!op || !size || ((start | offset | size) & 3u) || (src && *src == dst))
-    return errc::invalid_argument;
-  if (op->stopped.load())
-    return errc::cancelled;
-  auto& work = op->commands();
-  if (src) {
-    if (start > UINT64_MAX - size)
-      return errc::invalid_argument;
-    // 首版只读取本次录制内单次写入完整覆盖的范围。
-    bool initialized = false;
-    for (auto& prior : work.uses)
-      if (prior.destination == *src && prior.offset <= start &&
-          start + size <= prior.offset + prior.size) {
-        initialized = true;
-        break;
-      }
-    if (!initialized)
-      return errc::invalid_argument;
-  }
-#if defined(__cpp_exceptions)
-  try {
-#endif
-    work.uses.emplace_back();
-#if defined(__cpp_exceptions)
-  } catch (...) {
-    return errc::out_of_memory;
-  }
-#endif
-  auto& use = work.uses.back();
-  auto valid = [size](const retained& r, buffer_usage usage, std::uint64_t base) {
-    return r->kind == request_stage::buffer && (r->desc.usage | usage) == r->desc.usage &&
-           base <= r->desc.size && size <= r->desc.size - base;
-  };
-  auto a = std::bit_cast<resources::ref>(src ? *src : dst);
-  auto b = std::bit_cast<resources::ref>(dst);
-  bool ok = op->table->retain_pair(a, b, [&](const retained& from, const retained& to) {
-    if (op->stopped.load() || !valid(to, buffer_usage::copy_dst, offset))
-      return false;
-    if (src) {
-      if (!valid(from, buffer_usage::copy_src, start))
-        return false;
-      use.source = from;
-    }
-    use.target = to;
-    return true;
-  });
-  if (!ok) {
-    work.uses.pop_back();
-    return errc::invalid_argument;
-  }
-  use.destination = dst;
-  use.offset = offset;
-  use.size = size;
-  work.encode(use, start);
-  return errc::success;
-}
-
 receipt timeline::submit(const queue& target, batch& command) noexcept {
   auto* node = target.link_.ptr_;
   if (!node || node->closing || !command || !*command)
@@ -696,22 +625,3 @@ caors::errc link::reached(std::uint64_t domain, std::uint64_t serial, bool& done
   return caors::errc::success;
 }
 } // namespace granit::gpu::detail
-
-namespace granit::gpu {
-submit_receipt queue::submit(command_buffer& commands) const noexcept {
-  auto* op = commands.ptr_;
-  if (!op)
-    return {submit_status::rejected_consumed, {}};
-  if (!link_.owns(op))
-    return {};
-  auto receipt = detail::timeline::submit(*this, op->work);
-  if (!receipt.decision.command_consumed)
-    return {};
-  commands.reset();
-  if (receipt.decision.status == detail::admission::accepted)
-    return {submit_status::accepted, receipt.observer};
-  if (receipt.decision.status == detail::admission::indeterminate)
-    return {submit_status::indeterminate, {}};
-  return {submit_status::rejected_consumed, {}};
-}
-}

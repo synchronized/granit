@@ -226,12 +226,18 @@ struct command_execution final : recorded_work {
   VkFence fence{};
   VkCommandPool pool{};
   VkCommandBuffer commands{};
-  void encode(const transfer_use&, std::uint64_t) noexcept override;
+  bool pass(pass_action, const command_use*, std::uint32_t, std::uint32_t,
+            std::uint32_t) noexcept override;
+  void encode(const command_use&, std::uint64_t) noexcept override;
   bool finish() noexcept override {
     return owner->functions.vkEndCommandBuffer(commands) == VK_SUCCESS;
   }
   bool begin(native_task& task) noexcept {
     owner = &task;
+    rendering = task.rendering;
+    VkPhysicalDeviceProperties props{};
+    task.selected->functions.vkGetPhysicalDeviceProperties(task.selected->physical, &props);
+    std::copy_n(props.limits.maxComputeWorkGroupCount, 3, max_groups);
     auto& api = task.functions;
     VkFenceCreateInfo sync{};
     sync.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
@@ -906,15 +912,84 @@ native_resource* create_pipeline(native_task& task, const resource_record& recor
   return finish(out.release(), result);
 }
 
-void command_execution::encode(const transfer_use& use, std::uint64_t start) noexcept {
+bool command_execution::pass(pass_action action, const command_use* use, std::uint32_t x,
+                             std::uint32_t y, std::uint32_t z) noexcept {
   auto& api = owner->functions;
-  // 复制和清零先保守同步整个传输阶段，含上一批命令的写入。
+  if (action == pass_action::end) {
+    if (active == pass_kind::render)
+      api.vkCmdEndRendering(commands);
+    return true;
+  }
+  if (action == pass_action::compute)
+    return true;
+  if (action == pass_action::draw || action == pass_action::dispatch) {
+    auto pipeline = static_cast<pipeline_allocation&>(*use->target->native).handle;
+    if (action == pass_action::draw) {
+      api.vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
+      api.vkCmdDraw(commands, x, 1, 0, 0);
+    } else {
+      VkMemoryBarrier barrier{};
+      barrier.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+      barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_SHADER_WRITE_BIT;
+      barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
+      api.vkCmdPipelineBarrier(
+          commands, VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+          VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 1, &barrier, 0, nullptr, 0, nullptr);
+      auto& layout = *use->target->bindings->dependencies.front();
+      auto handle = static_cast<binding_allocation&>(*layout.native).pipeline;
+      auto set = static_cast<binding_allocation&>(*use->source->native).set;
+      api.vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline);
+      api.vkCmdBindDescriptorSets(commands, VK_PIPELINE_BIND_POINT_COMPUTE, handle, 0, 1, &set, 0,
+                                  nullptr);
+      api.vkCmdDispatch(commands, x, y, z);
+    }
+    return true;
+  }
+  auto& target = *use->target;
+  auto& view = target.view;
+  bool load = action == pass_action::load;
+  VkImageMemoryBarrier image{};
+  image.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+  image.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+  image.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+  image.oldLayout = load ? VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL : VK_IMAGE_LAYOUT_UNDEFINED;
+  image.newLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+  image.srcQueueFamilyIndex = image.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+  image.image = static_cast<image_allocation&>(*target.parent->native).handle;
+  image.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, view.base_mip, 1, view.base_layer, 1};
+  api.vkCmdPipelineBarrier(commands, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+                           VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, 0, 0, nullptr, 0, nullptr,
+                           1, &image);
+  VkRenderingAttachmentInfo color{};
+  color.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
+  color.imageView = static_cast<view_allocation&>(*target.native).handle;
+  color.imageLayout = image.newLayout;
+  color.loadOp = load ? VK_ATTACHMENT_LOAD_OP_LOAD : VK_ATTACHMENT_LOAD_OP_CLEAR;
+  color.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+  VkRenderingInfo info{};
+  info.sType = VK_STRUCTURE_TYPE_RENDERING_INFO;
+  auto& extent = info.renderArea.extent;
+  extent = {std::max(1u, target.image.width >> view.base_mip),
+            std::max(1u, target.image.height >> view.base_mip)};
+  info.layerCount = info.colorAttachmentCount = 1;
+  info.pColorAttachments = &color;
+  api.vkCmdBeginRendering(commands, &info);
+  VkViewport viewport{0, 0, static_cast<float>(extent.width), static_cast<float>(extent.height),
+                      0, 1};
+  api.vkCmdSetViewport(commands, 0, 1, &viewport);
+  api.vkCmdSetScissor(commands, 0, 1, &info.renderArea);
+  return true;
+}
+void command_execution::encode(const command_use& use, std::uint64_t start) noexcept {
+  auto& api = owner->functions;
+  // 同步整个缓冲区，覆盖此前的传输和计算读写。
   VkMemoryBarrier barrier{};
   barrier.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
-  barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+  barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_SHADER_WRITE_BIT;
   barrier.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
-  api.vkCmdPipelineBarrier(commands, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
-                           0, 1, &barrier, 0, nullptr, 0, nullptr);
+  api.vkCmdPipelineBarrier(commands,
+                           VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                           VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1, &barrier, 0, nullptr, 0, nullptr);
   auto handle = [](const retained& r) { return static_cast<allocation&>(*r->native).handle; };
   if (use.source) {
     VkBufferCopy region{start, use.offset, use.size};
