@@ -20,7 +20,8 @@ else()
   find_package(GranitGPU CONFIG REQUIRED)
 endif()
 
-foreach(dep IN ITEMS caors::caors caors::jobs caors::async SDL3::SDL3 granit::granit)
+# 上游会一次导入多个组件声明。只检查真实使用要求，不以目标存在推断已经链接。
+foreach(dep IN ITEMS caors::caors caors::math SDL3::SDL3 granit::granit)
   if(TARGET "${dep}")
     message(FATAL_ERROR "GPU Core 意外创建依赖：${dep}")
   endif()
@@ -28,6 +29,9 @@ endforeach()
 foreach(prop IN ITEMS INTERFACE_COMPILE_OPTIONS INTERFACE_LINK_LIBRARIES
     INTERFACE_INCLUDE_DIRECTORIES INTERFACE_COMPILE_DEFINITIONS)
   get_target_property(value granit::gpu "${prop}")
+  if(prop STREQUAL "INTERFACE_LINK_LIBRARIES")
+    string(REPLACE "$<LINK_ONLY:caors::base>" "" value "${value}")
+  endif()
   if(value MATCHES "Vulkan-Headers|SDL3|caors::|Werror|/WX|use-port|/3rd/")
     message(FATAL_ERROR "GPU Core 泄漏了 ${prop}：${value}")
   endif()
@@ -50,3 +54,17 @@ endif()
 
 enable_testing()
 add_test(NAME gpu.consumer COMMAND consumer)
+
+if(CHECK_MATH)
+  find_package(caors ${EXPECTED_CAORS} EXACT CONFIG REQUIRED COMPONENTS math)
+  add_executable(math_consumer math.cpp)
+  target_link_libraries(math_consumer PRIVATE caors::math)
+  target_compile_definitions(math_consumer PRIVATE EXPECTED_CAORS="${EXPECTED_CAORS}")
+  add_test(NAME gpu.caors_math COMMAND math_consumer)
+endif()
+
+get_target_property(runtime_type caors_runtime::caors TYPE)
+if(WIN32 AND runtime_type STREQUAL "SHARED_LIBRARY")
+  add_custom_command(TARGET consumer POST_BUILD COMMAND "${CMAKE_COMMAND}" -E
+    copy_if_different "$<TARGET_FILE:caors_runtime::caors>" "$<TARGET_FILE_DIR:consumer>")
+endif()

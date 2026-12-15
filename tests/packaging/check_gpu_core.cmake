@@ -4,7 +4,8 @@
 cmake_minimum_required(VERSION 3.23)
 
 # 由独立 Core 的 CTest 调用。使用相同的目标工具链，禁止自动拉取源码。
-set(args -G "${generator}" "-DCMAKE_BUILD_TYPE=${config}" "-DBUILD_SHARED_LIBS=${shared}")
+set(args "-Dcaors_DIR=${runtime_dir}" "-DEXPECTED_CAORS=${expected_version}"
+  -G "${generator}" "-DCMAKE_BUILD_TYPE=${config}" "-DBUILD_SHARED_LIBS=${shared}")
 if(toolchain)
   list(APPEND args "-DCMAKE_TOOLCHAIN_FILE=${toolchain}")
 else()
@@ -46,7 +47,7 @@ foreach(mode IN ITEMS installed parent)
   if(mode STREQUAL "installed")
     set(inputs "-DGranitGPU_DIR=${prefix}/${libdir}/cmake/GranitGPU")
   else()
-    set(inputs "-DGPU_SOURCE=${source}" "${dependency}")
+    set(inputs "-DCHECK_MATH=ON" "-DGPU_SOURCE=${source}" "${dependency}")
   endif()
   run("${CMAKE_COMMAND}" -S "${fixture}" -B "${dir}" ${args} ${inputs})
   run("${CMAKE_COMMAND}" --build "${dir}" ${configuration})
@@ -69,6 +70,13 @@ if(backend STREQUAL "WEBGPU")
 else()
   set(wrong WEBGPU)
 endif()
+# 源码模块只有版本吻合后才允许加载。
+file(MAKE_DIRECTORY "${work}/wrong-version/cmake")
+file(WRITE "${work}/wrong-version/cmake/caors_version.cmake" "set(CAORS_PROJECT_VERSION 0.0.0)")
+file(WRITE "${work}/wrong-version/cmake/CaorsBuild.cmake" "message(FATAL_ERROR bad-module)")
+expect_failure(version "CaorsBuild ${expected_version}"
+  "-DGRANIT_CAORS_SOURCE_DIR=${work}/wrong-version")
+expect_failure(runtime_missing "caors" "${dependency}" "-DCMAKE_DISABLE_FIND_PACKAGE_caors=ON")
 expect_failure(missing "GRANIT_CAORS_SOURCE_DIR" "-DGRANIT_CAORS_SOURCE_DIR=${work}/absent")
 expect_failure(wrong "GRANIT_GPU_BACKEND" "${dependency}" "-DGRANIT_GPU_BACKEND=${wrong}")
 expect_failure(disabled "GRANIT_GPU_BACKEND" "${dependency}" "-DGRANIT_GPU_BACKEND=OFF")

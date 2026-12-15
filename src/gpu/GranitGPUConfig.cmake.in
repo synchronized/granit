@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Granit contributors
+
+include(CMakeFindDependencyMacro)
+find_dependency(caors @granit_caors_version@ EXACT CONFIG COMPONENTS base)
+get_target_property(_granit_caors_type caors_runtime::caors TYPE)
+if(NOT _granit_caors_type STREQUAL "@caors_linkage@")
+  set(GranitGPU_FOUND FALSE)
+  set(GranitGPU_NOT_FOUND_MESSAGE "Caors 链接模式与 GranitGPU 构建时不一致")
+  return()
+endif()
+unset(_granit_caors_type)
+include("${CMAKE_CURRENT_LIST_DIR}/GranitGPUTargets.cmake")

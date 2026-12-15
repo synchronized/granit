@@ -4,8 +4,8 @@
 cmake_minimum_required(VERSION 3.23)
 project(granit_gpu LANGUAGES CXX)
 
-# 仅加载构建模块，不配置上游项目和运行库。
-set(granit_caors_build_version "0.13.0")
+# 构建模块可来自源码或安装包，运行库由宿主显式提供。
+include(caors_pin.cmake)
 if(DEFINED GRANIT_CAORS_SOURCE_DIR)
   get_filename_component(GRANIT_CAORS_SOURCE_DIR "${GRANIT_CAORS_SOURCE_DIR}" ABSOLUTE)
   set(modules "${GRANIT_CAORS_SOURCE_DIR}/cmake")
@@ -13,12 +13,12 @@ if(DEFINED GRANIT_CAORS_SOURCE_DIR)
     message(FATAL_ERROR "GRANIT_CAORS_SOURCE_DIR 缺少 cmake/CaorsBuild.cmake")
   endif()
   include("${modules}/caors_version.cmake")
-  if(NOT CAORS_PROJECT_VERSION STREQUAL granit_caors_build_version)
-    message(FATAL_ERROR "需要 CaorsBuild ${granit_caors_build_version}，实际为 ${CAORS_PROJECT_VERSION}")
+  if(NOT CAORS_PROJECT_VERSION STREQUAL granit_caors_version)
+    message(FATAL_ERROR "需要 CaorsBuild ${granit_caors_version}，实际为 ${CAORS_PROJECT_VERSION}")
   endif()
   include("${modules}/CaorsBuild.cmake")
 else()
-  find_package(CaorsBuild ${granit_caors_build_version} EXACT CONFIG REQUIRED)
+  find_package(CaorsBuild ${granit_caors_version} EXACT CONFIG REQUIRED)
 endif()
 
 caors_detect_platform(PREFIX gpu_target)
@@ -37,11 +37,20 @@ endif()
 caors_resolve_linkage(OUT_VAR linkage REQUEST AUTO)
 message(STATUS "Granit GPU: ${gpu_target_SYSTEM} / ${backend} / ${linkage}")
 
+find_package(caors ${granit_caors_version} EXACT CONFIG REQUIRED COMPONENTS base)
+get_target_property(caors_linkage caors_runtime::caors TYPE)
+if(linkage STREQUAL "SHARED" AND caors_linkage STREQUAL "STATIC_LIBRARY")
+  message(FATAL_ERROR "共享 GPU Core 需要共享 Caors，避免创建多个运行库身份域")
+endif()
+message(STATUS "Granit Caors: ${caors_VERSION} / ${caors_linkage} / ${caors_DIR}")
+
 include(GNUInstallDirs)
 include(GenerateExportHeader)
 get_filename_component(root "${CMAKE_CURRENT_SOURCE_DIR}/../.." ABSOLUTE)
 set(generated "${CMAKE_CURRENT_BINARY_DIR}/include")
-add_library(granit_gpu ${linkage})
+add_library(granit_gpu ${linkage} runtime.cpp)
+target_link_libraries(granit_gpu PRIVATE caors::base)
+target_compile_definitions(granit_gpu PRIVATE GRANIT_CAORS_VERSION="${granit_caors_version}")
 add_library(granit::gpu ALIAS granit_gpu)
 set_target_properties(granit_gpu PROPERTIES EXPORT_NAME gpu CXX_VISIBILITY_PRESET hidden)
 target_compile_features(granit_gpu PUBLIC cxx_std_20)
@@ -70,9 +79,10 @@ install(TARGETS granit_gpu EXPORT GranitGPU
   ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}"
   FILE_SET HEADERS DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}"
 )
-install(EXPORT GranitGPU NAMESPACE granit:: FILE GranitGPUConfig.cmake
-  DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/GranitGPU"
-)
+set(package_dir "${CMAKE_INSTALL_LIBDIR}/cmake/GranitGPU")
+configure_file(GranitGPUConfig.cmake.in GranitGPUConfig.cmake @ONLY)
+install(FILES "${CMAKE_CURRENT_BINARY_DIR}/GranitGPUConfig.cmake" DESTINATION "${package_dir}")
+install(EXPORT GranitGPU NAMESPACE granit:: FILE GranitGPUTargets.cmake DESTINATION "${package_dir}")
 
 if(PROJECT_IS_TOP_LEVEL)
   include(CTest)
@@ -90,6 +100,7 @@ if(PROJECT_IS_TOP_LEVEL)
       "-Dtoolset=${CMAKE_GENERATOR_TOOLSET}" "-Dcompiler=${CMAKE_CXX_COMPILER}"
       "-Dtoolchain=${CMAKE_TOOLCHAIN_FILE}" "-Dconfig=$<CONFIG>"
       "-Dshared=$<STREQUAL:${linkage},SHARED>" "-Dlibdir=${CMAKE_INSTALL_LIBDIR}"
+      "-Druntime_dir=${caors_DIR}" "-Dexpected_version=${granit_caors_version}"
       "-Dcaors=${caors}" "-Dsource_mode=${source_mode}" "-Dbackend=${backend}"
       -P "${root}/tests/packaging/check_gpu_core.cmake")
   endif()
