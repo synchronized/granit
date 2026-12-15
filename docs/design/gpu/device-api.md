@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: MIT -->
 <!-- Copyright (c) 2026 Granit contributors -->
 
-# 设备初始化与关闭的候选 API
+# 设备初始化与关闭的公共 API
 
 [使用侧评审](../public-api.md) · [架构](../architecture.md) · [宿主责任](../integration/window-platform.md) · [安全回收](submission-retirement.md)
 
@@ -12,17 +12,18 @@ Device 分离、稳定状态及显式排空。GWP 规定停帧后宿主仍推进
 保留上下文。原架构的「未决」章节保留了设备创建签名和关闭后残留句柄的选择。
 [公共 C++ 接口使用 Caors 类型](../caors-integration.md)已经确认。
 
-**本轮建议让宿主持有 Instance 到最后一轮推进。** 默认路径调用
+**宿主持有 Instance 到最后一轮推进。** 默认路径调用
 `instance.request_device()`，无需选择 Adapter。高级路径在同一 Instance 上先选择 Adapter。
 每个宿主事件只调用一次 `instance.poll()`。请求可以提前销毁，设备可以单独关闭，
-回收工作仍有明确入口。以下为候选模型，尚未冻结签名或实现。
+回收工作仍有明确入口。[公开头](../../../include/granit/gpu/device.h)已提供设备初始化、
+默认队列检查和无提交时的关闭。涉及在途提交、映射和呈现的条件仍为后续设计。
 
 | 调用方案 | 启动成本 | 请求丢弃后由谁推进 |
 |---|---|---|
 | 自由函数 `gpu::request_device()` | 少一次显式创建 | 若唯一入口随请求消失，需要证明所有后端都能独立完成清理，或再交给宿主一个对象 |
 | 显式 Instance，默认跳过 Adapter | 多保存一个可复用对象 | 宿主继续推进同一 Instance，能在没有 Device 时判断是否可以退出 |
 
-优先验证第二种。首版不引入全局轮询函数、隐式后台线程或强制 Jobs 依赖。
+当前使用第二种。首版不引入全局轮询函数、隐式后台线程或强制 Jobs 依赖。
 [已有 WebGPU 实现](../../../src/backend/webgpu/device.cpp)里的 `async_init_context` 保留 Instance
 并通过回调票据访问状态，说明初始化期间已有独立的寿命需求。现行实现只作调查依据。
 
@@ -96,7 +97,7 @@ struct session {
 
 ## 推进与取值
 
-| 候选操作 | 调用方可以依赖的行为 |
+| 公开操作 | 调用方可以依赖的行为 |
 |---|---|
 | `instance.poll()` | 在宿主指定线程有界推进本实例的初始化、完成交付和清理，包括关闭中的子设备。无工作也立即返回。不能递归调用。 |
 | `request.try_take()` | 只提取结果，不驱动事件。返回 `std::optional<caors::result<T, gpu::request_error>>`。外层空仅表示等待。成功时移交唯一的 Adapter 或 Device。 |
@@ -213,6 +214,12 @@ start_compute(std::move(device));
 
 ## 评审与验收边界
 
-上述方法名、最后一个 Instance 的责任及取消排序是本轮建议。验证前不宣称已有公共能力。
-先用[生命周期验收矩阵](../diagnostics-testing.md)重放顺序，再分别验证 Vulkan 和真实浏览器。
-实例建立的本地工作量、无帧唤醒、回调静默证据和异常退出的安全保留都需要后端实测。
+[独立消费者](../../../tests/packaging/gpu/lifecycle.cpp)展示可编译的两条路径。
+`queue.check(device, operation)` 校验设备归属、设备是否仍开放及通用队列支持的操作。
+它不提交工作。首版选择限制只包含 `max_buffer_size`。`blocked_on()` 当前能报告初始化、
+回调或清理等待。完整关闭仍按[验收矩阵](../diagnostics-testing.md)验证。
+
+每轮最多处理 32 个操作记录，按轮转顺序继续。原生实例一次最多有一个创建线程，
+选择与创建之间允许取消。已经进入驱动的调用完成后再回收。浏览器使用单线程回调，
+需要返回事件循环。未排空就销毁最后的 Instance 会输出诊断，尚不能安全销毁的记录可能
+保留到进程退出。不得在后台调用或回调结束前卸载库。

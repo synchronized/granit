@@ -1,0 +1,227 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Granit contributors
+
+#include "device_backend.h"
+
+#include <cstdio>
+#include <new>
+
+namespace granit::gpu::detail {
+
+struct state {
+  // root 为空且 is_root 为假时，该记录已脱离实例，仅保留结果和身份。
+  state* root{};
+  state* next{};
+  state* head{};
+  state* tail{};
+  native_task* task{};
+  std::size_t references{1};
+  bool is_root{};
+  bool initializing{};
+  bool closing{};
+  bool drained{};
+  bool taken{};
+  bool ready{};
+  request_error failure{};
+  caors::errc fault{};
+  device_desc desc{};
+  device_limits enabled{};
+  close_blocker blocker{close_blocker::initialization};
+
+  void append(state* child) noexcept {
+    if (tail)
+      tail->next = child;
+    else
+      head = child;
+    tail = child;
+    child->next = nullptr;
+  }
+
+  void stop() noexcept {
+    if (closing)
+      return;
+    closing = true;
+    if (is_root) {
+      for (auto* child = head; child; child = child->next)
+        child->stop();
+      drained = !head;
+    } else if (!taken && failure.reason.ok()) {
+      failure = {caors::errc::cancelled, request_stage::delivery};
+    }
+  }
+};
+
+namespace {
+bool step(state& item) noexcept;
+
+void drop(state* value) noexcept {
+  if (!value || --value->references)
+    return;
+  if (value->is_root && value->head) {
+    // 宿主违反排空约定。不能销毁仍可能被回调或原生工作线程访问的记录。
+    std::fputs("Granit: instance destroyed before drain\n", stderr);
+    value->stop();
+    while (auto* child = value->head) {
+      value->head = child->next;
+      child->next = nullptr;
+      if (step(*child)) {
+        drop(child);
+      } else {
+        // 最后入口已丢失，没有合法的下一次推进。只保留仍可能被访问的记录。
+        child->root = nullptr;
+      }
+    }
+  }
+  delete value;
+}
+
+bool step(state& item) noexcept {
+  auto info = advance(*item.task, item.closing, item.root->initializing);
+  item.blocker = info.waiting;
+  if (info.code != caors::errc::success) {
+    if (item.taken || item.closing) {
+      if (item.fault == caors::errc::success)
+        item.fault = info.code;
+      if (item.root->fault == caors::errc::success)
+        item.root->fault = info.code;
+    } else if (item.failure.reason.ok()) {
+      item.failure = {info.code, info.stage, item.desc.required_limits.max_buffer_size,
+                      info.limits.max_buffer_size};
+    }
+    item.stop();
+  }
+  if (info.waiting != close_blocker::none)
+    return false;
+  if (!item.closing) {
+    item.enabled = info.limits;
+    item.ready = true;
+    return false;
+  }
+  dispose(item.task);
+  item.task = nullptr;
+  item.root = nullptr;
+  item.drained = true;
+  return true;
+}
+} // namespace
+
+link::link(const link& other) noexcept : ptr_(other.ptr_), immediate_(other.immediate_) {
+  if (ptr_)
+    ++ptr_->references;
+}
+link::link(link&& other) noexcept
+    : ptr_(std::exchange(other.ptr_, nullptr)),
+      immediate_(std::exchange(other.immediate_, caors::errc::invalid_argument)) {}
+link& link::operator=(const link& other) noexcept { return *this = link(other); }
+link& link::operator=(link&& other) noexcept {
+  if (this != &other) {
+    drop(ptr_);
+    ptr_ = std::exchange(other.ptr_, nullptr);
+    immediate_ = std::exchange(other.immediate_, caors::errc::invalid_argument);
+  }
+  return *this;
+}
+link::~link() { drop(ptr_); }
+
+link link::create() noexcept {
+  link out(new (std::nothrow) state);
+  if (out.ptr_)
+    out.ptr_->is_root = true;
+  return out;
+}
+
+link link::start(device_desc desc, bool adapter_only) const noexcept {
+  link out;
+  if (!ptr_ || ptr_->closing)
+    return out;
+  auto* root = ptr_->is_root ? ptr_ : ptr_->root;
+  if (!root || root->closing)
+    return out;
+  out.immediate_ = caors::errc::out_of_memory;
+  auto* item = new (std::nothrow) state;
+  if (!item)
+    return out;
+  item->task = prepare(desc, adapter_only, ptr_->task);
+  if (!item->task) {
+    delete item;
+    return out;
+  }
+  item->root = root;
+  item->desc = desc;
+  root->append(item);
+  ++item->references;
+  return link(item);
+}
+
+void link::poll() noexcept {
+  if (!ptr_ || !ptr_->is_root)
+    return;
+  auto& root = *ptr_;
+  // 轮转处理，单次不重复访问同一记录，避免等待中的操作独占宿主。
+  const auto* last = root.tail;
+  for (unsigned i = 0; root.head && i < 32; ++i) {
+    auto* item = root.head;
+    const bool end = item == last;
+    root.head = item->next;
+    if (!root.head)
+      root.tail = nullptr;
+    item->next = nullptr;
+    if (step(*item))
+      drop(item);
+    else
+      root.append(item);
+    if (end)
+      break;
+  }
+  root.drained = root.closing && !root.head;
+}
+void link::stop() noexcept {
+  if (ptr_)
+    ptr_->stop();
+}
+void link::cancel() noexcept {
+  if (ptr_ && !ptr_->taken)
+    ptr_->stop();
+}
+
+bool link::take(link& output, request_error& error) noexcept {
+  if (!ptr_ || ptr_->taken) {
+    error = {ptr_ ? caors::errc::invalid_argument
+                  : std::exchange(immediate_, caors::errc::invalid_argument),
+             request_stage::delivery};
+    return true;
+  }
+  if (!ptr_->ready && ptr_->failure.reason.ok())
+    return false;
+  ptr_->taken = true;
+  error = ptr_->failure;
+  if (error.reason.ok())
+    output = std::move(*this);
+  return true;
+}
+device_limits link::limits() const noexcept { return ptr_ ? ptr_->enabled : device_limits{}; }
+caors::errc link::error() const noexcept {
+  return ptr_ ? ptr_->fault : caors::errc::invalid_argument;
+}
+close_progress link::status() const noexcept {
+  if (!ptr_)
+    return {false, error(), close_blocker::none};
+  auto* item = ptr_->is_root ? ptr_->head : ptr_;
+  auto blocker = close_blocker::none;
+  if (ptr_->closing && item && !ptr_->drained) {
+    blocker = item->blocker == close_blocker::none ? close_blocker::cleanup : item->blocker;
+  }
+  return {ptr_->drained, ptr_->fault, blocker};
+}
+caors::errc link::check(const link& owner, queue_operation op) const noexcept {
+  if (!ptr_ || ptr_ != owner.ptr_ || ptr_->closing)
+    return caors::errc::invalid_argument;
+  switch (op) {
+  case queue_operation::graphics:
+  case queue_operation::compute:
+  case queue_operation::transfer:
+    return caors::errc::success;
+  }
+  return caors::errc::unsupported;
+}
+} // namespace granit::gpu::detail

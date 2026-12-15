@@ -48,8 +48,8 @@ include(GNUInstallDirs)
 include(GenerateExportHeader)
 get_filename_component(root "${CMAKE_CURRENT_SOURCE_DIR}/../.." ABSOLUTE)
 set(generated "${CMAKE_CURRENT_BINARY_DIR}/include")
-add_library(granit_gpu ${linkage} runtime.cpp)
-target_link_libraries(granit_gpu PRIVATE caors::base)
+add_library(granit_gpu ${linkage} runtime.cpp device.cpp)
+target_link_libraries(granit_gpu PUBLIC caors::base)
 target_compile_definitions(granit_gpu PRIVATE GRANIT_CAORS_VERSION="${granit_caors_version}")
 add_library(granit::gpu ALIAS granit_gpu)
 set_target_properties(granit_gpu PROPERTIES EXPORT_NAME gpu CXX_VISIBILITY_PRESET hidden)
@@ -62,10 +62,13 @@ generate_export_header(granit_gpu
 )
 target_sources(granit_gpu PUBLIC FILE_SET HEADERS
   BASE_DIRS "${root}/include" "${generated}"
-  FILES "${root}/include/granit/gpu/backend.h" "${generated}/granit/gpu/export.h"
+  FILES "${root}/include/granit/gpu/device.h" "${root}/include/granit/gpu/backend.h" "${generated}/granit/gpu/export.h"
 )
 if(backend STREQUAL "VULKAN")
   target_sources(granit_gpu PRIVATE vulkan.cpp)
+  target_include_directories(granit_gpu SYSTEM PRIVATE "${root}/3rd/volk-1.4.350")
+  find_package(Threads REQUIRED)
+  target_link_libraries(granit_gpu PRIVATE Threads::Threads ${CMAKE_DL_LIBS})
   target_include_directories(granit_gpu PRIVATE "${root}/3rd/Vulkan-Headers-1.4.350/include")
 else()
   target_sources(granit_gpu PRIVATE webgpu.cpp)
@@ -87,6 +90,7 @@ install(EXPORT GranitGPU NAMESPACE granit:: FILE GranitGPUTargets.cmake DESTINAT
 if(PROJECT_IS_TOP_LEVEL)
   include(CTest)
   if(BUILD_TESTING)
+    option(GRANIT_GPU_TEST_LIVE "运行真实 Vulkan 设备消费者" OFF)
     add_subdirectory("${root}/tests/gpu" contract-tests)
     if(DEFINED GRANIT_CAORS_SOURCE_DIR)
       set(caors "${GRANIT_CAORS_SOURCE_DIR}")
@@ -96,7 +100,7 @@ if(PROJECT_IS_TOP_LEVEL)
       set(source_mode OFF)
     endif()
     add_test(NAME granit.gpu.packaging COMMAND "${CMAKE_COMMAND}"
-      "-Dbinary=${CMAKE_CURRENT_BINARY_DIR}" "-Dsource=${CMAKE_CURRENT_SOURCE_DIR}"
+      "-Dlive=${GRANIT_GPU_TEST_LIVE}" "-Dbinary=${CMAKE_CURRENT_BINARY_DIR}" "-Dsource=${CMAKE_CURRENT_SOURCE_DIR}"
       "-Dgenerator=${CMAKE_GENERATOR}" "-Dplatform=${CMAKE_GENERATOR_PLATFORM}"
       "-Dtoolset=${CMAKE_GENERATOR_TOOLSET}" "-Dcompiler=${CMAKE_CXX_COMPILER}"
       "-Dtoolchain=${CMAKE_TOOLCHAIN_FILE}" "-Dconfig=$<CONFIG>"

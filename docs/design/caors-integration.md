@@ -21,20 +21,18 @@
   分类提供方需活过错误对象及取出的 `std::error_code`。跨插件卸载前须核对存活对象，
   不能用数值相等推断错误同类。跨模块分配、销毁及异常边界仍需单独验证。
 
-### 首个公开类型落地时的验收
+### 设备接口的安装边界
 
-[当前目标](../../src/gpu/CMakeLists.txt)和[包配置](../../src/gpu/GranitGPUConfig.cmake.in)
-属于 002–003 查询入口基线。首个公开 Base 签名需同步调整下列检查。
+[GPU Core](../../src/gpu/CMakeLists.txt)公开链接 `caors::base`。
+[包配置](../../src/gpu/GranitGPUConfig.cmake.in)解析固定版本和链接方式。
+[目标检查](../../tests/packaging/gpu/CMakeLists.txt)要求公开传递 Base，
+拒绝聚合目标、无关组件、后端 SDK 和私有警告选项。
+[消费程序](../../tests/packaging/gpu/main.cpp)按 Caors 实际链接模式检查
+`CAORS_STATIC_DEFINE`，并检查没有无关的 GLM 配置。
 
-1. [目标检查](../../tests/packaging/gpu/CMakeLists.txt)目前只豁免静态链接的
-   `LINK_ONLY:caors::base`。改为按实际公开类型核对组件，保留对聚合目标、无关组件、
-   后端 SDK、私有警告选项的拒绝。只检查存在的 Target 名称无法证明实际消费边界。
-2. [消费程序](../../tests/packaging/gpu/main.cpp)目前拒绝 `CAORS_STATIC_DEFINE`。
-   Caors 静态目标要求该宏，共享目标不应携带它。按实际 Caors 链接方式验证，
-   保留对无关 GLM 配置的检查。
-3. 从父工程和迁移安装包分别编译单独包含公共头的程序。调用真实接口，移动成功值，
-   读取失败值并比较分类和值，验证对象在库与应用之间正确销毁。覆盖 Windows 共享与静态、
-   Linux 和 Emscripten，分列缺测。仅通过 Caors 类型试验不能关闭此项。
+[设备消费者](../../tests/packaging/gpu/lifecycle.cpp)只链接 `granit::gpu`，
+验证公开头、移动成功值、失败的分类和值、队列失效与销毁。结果容器在调用方构造，
+内部状态在库内创建和释放。各平台实际覆盖见[实施清单](../implementation.md)。
 
 ## 上游交接基线
 
@@ -45,7 +43,7 @@ GRANIT-003 的消费基线。源码包校验独立于配置，安装包按版本
 
 GRANIT-000 核对了上游记录的 Linux、Windows、Emscripten、ASan/TSan 和独立消费者结果。
 GRANIT-002 验证了 CaorsBuild 源码与安装入口。GRANIT-003 从已核对摘要的源码包、
-预置的 GLM 缓存离线构建。Core 私有链接 `caors::base`。静态消费者通过导出目标获得
+预置的 GLM 缓存离线构建。003 阶段的 Core 私有链接 `caors::base`。静态消费者通过导出目标获得
 最终链接依赖。多个组件共用物理运行库，不能由接口隔离推断二进制不含 Jobs 或 Async。
 
 [包消费者](../../tests/packaging/gpu/main.cpp)核对编译后端和实际加载的运行库版本。

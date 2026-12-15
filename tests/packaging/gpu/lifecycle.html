@@ -1,0 +1,20 @@
+<!-- SPDX-License-Identifier: MIT -->
+<!-- Copyright (c) 2026 Granit contributors -->
+
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<title>Granit WebGPU 设备生命周期</title>
+<pre id="status">正在检查设备…</pre>
+<script>
+  const statusLine = document.getElementById("status");
+  function report(message) {
+    statusLine.textContent += "\n" + message;
+  }
+  window.addEventListener("error", event => report(event.message));
+  window.addEventListener("unhandledrejection", event => report(event.reason));
+  var Module = { arguments: ["--live"], print: report, printErr: report,
+                 onAbort: reason => report("测试中止 " + reason) };
+</script>
+<script src="lifecycle.js"></script>
+</html>

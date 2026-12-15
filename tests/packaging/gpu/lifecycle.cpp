@@ -1,0 +1,196 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Granit contributors
+
+#include <granit/gpu/device.h>
+
+#include <cstdio>
+#include <cstdlib>
+#include <limits>
+#include <optional>
+#include <string_view>
+#include <utility>
+
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+#else
+#include <chrono>
+#include <thread>
+#endif
+
+namespace {
+namespace gpu = granit::gpu;
+
+#define CHECK_STEP(expr)                                                                           \
+  do {                                                                                             \
+    if (!(expr)) {                                                                                 \
+      std::fprintf(stderr, "failed: %s\n", #expr);                                                 \
+      std::abort();                                                                                \
+    }                                                                                              \
+  } while (false)
+
+struct session {
+  gpu::instance root;
+  gpu::device_request opening;
+  gpu::adapter_request selecting;
+  std::optional<gpu::device> first;
+  std::optional<gpu::device> second;
+  gpu::queue borrowed;
+  enum class phase { initial, selecting, creating, local_close, closing } step = phase::initial;
+
+  explicit session(gpu::instance instance, bool live) : root(std::move(instance)) {
+    auto cancelled = root.request_device();
+    CHECK_STEP(!cancelled.try_take());
+    cancelled.cancel();
+    cancelled.cancel();
+    auto result = cancelled.try_take();
+    CHECK_STEP(result && result->failed());
+    CHECK_STEP(result->error().reason.code() == caors::make_error_code(caors::errc::cancelled));
+    auto repeated = cancelled.try_take();
+    CHECK_STEP(repeated && repeated->failed());
+    CHECK_STEP(!root.close_status().drained());
+    if (!live) {
+      opening = root.request_device();
+      stop();
+      auto stopped = opening.try_take();
+      CHECK_STEP(stopped && stopped->failed());
+      return;
+    }
+    opening = root.request_device();
+  }
+
+  void stop() {
+    root.request_close();
+    root.request_close();
+    step = phase::closing;
+  }
+
+  bool tick() {
+    root.poll();
+    switch (step) {
+    case phase::initial: {
+      auto ready = opening.try_take();
+      if (!ready)
+        return false;
+      if (!ready->ok()) {
+        std::fprintf(stderr, "device failed: stage=%u code=%d\n",
+                     static_cast<unsigned>(ready->error().stage), ready->error().reason.value());
+        std::abort();
+      }
+      borrowed = ready->value().default_queue();
+      first.emplace(std::move(*ready).value());
+      CHECK_STEP(first->limits().max_buffer_size >= 256);
+      CHECK_STEP(borrowed.check(*first, gpu::queue_operation::compute).ok());
+      CHECK_STEP(borrowed.check(*first, static_cast<gpu::queue_operation>(255)).failed());
+      CHECK_STEP(first->error().ok());
+      gpu::device_desc impossible{};
+      impossible.required_limits.max_buffer_size = (std::numeric_limits<std::uint64_t>::max)();
+      selecting = root.request_adapter(impossible);
+      step = phase::selecting;
+      break;
+    }
+    case phase::selecting: {
+      auto selected = selecting.try_take();
+      if (!selected)
+        return false;
+      if (!selected->ok()) {
+        CHECK_STEP(!retried);
+        CHECK_STEP(selected->error().reason.code() ==
+                   caors::make_error_code(caors::errc::unsupported));
+        retried = true;
+        selecting = root.request_adapter({});
+        return false;
+      }
+      CHECK_STEP(retried);
+      auto adapter = std::move(*selected).value();
+      CHECK_STEP(adapter.limits().max_buffer_size >= 256);
+      gpu::device_desc too_large{};
+      too_large.required_limits.max_buffer_size = (std::numeric_limits<std::uint64_t>::max)();
+      rejected = adapter.request_device(too_large);
+      gpu::device_desc desc{};
+      desc.required_limits.max_buffer_size = 256;
+      opening = adapter.request_device(desc);
+      step = phase::creating;
+      break;
+    }
+    case phase::creating: {
+      if (!checked_limits) {
+        auto denied = rejected.try_take();
+        if (!denied)
+          return false;
+        CHECK_STEP(denied->failed());
+        CHECK_STEP(denied->error().stage == gpu::request_stage::device);
+        CHECK_STEP(denied->error().required > denied->error().available);
+        checked_limits = true;
+      }
+      auto ready = opening.try_take();
+      if (!ready)
+        return false;
+      CHECK_STEP(ready->ok());
+      second.emplace(std::move(*ready).value());
+      CHECK_STEP(second->limits().max_buffer_size >= 256);
+      CHECK_STEP(borrowed.check(*second, gpu::queue_operation::graphics).failed());
+      first->request_close();
+      CHECK_STEP(borrowed.check(*first, gpu::queue_operation::graphics).failed());
+      step = phase::local_close;
+      break;
+    }
+    case phase::local_close:
+      if (!first->close_status().drained())
+        return false;
+      CHECK_STEP(second->default_queue().check(*second, gpu::queue_operation::transfer).ok());
+      CHECK_STEP(!second->close_status().drained());
+      // 请求进入后端后即撤销观察，实例仍必须能排空。
+      {
+        auto abandoned = root.request_device();
+        root.poll();
+      }
+      stop();
+      break;
+    case phase::closing:
+      if (!root.close_status().drained())
+        return false;
+      CHECK_STEP(root.close_status().error().ok());
+      CHECK_STEP(!second || second->close_status().drained());
+      auto refused = root.request_device().try_take();
+      CHECK_STEP(refused && refused->failed());
+      return true;
+    }
+    return false;
+  }
+  gpu::device_request rejected;
+  bool checked_limits = false;
+  bool retried = false;
+};
+} // namespace
+
+int main(int argc, char** argv) {
+  auto created = gpu::create_instance({});
+  CHECK_STEP(created.ok());
+  const bool live = argc > 1 && std::string_view(argv[1]) == "--live";
+#ifdef __EMSCRIPTEN__
+  if (live) {
+    static std::optional<session> app;
+    app.emplace(std::move(created).value(), true);
+    emscripten_set_main_loop(
+        [] {
+          if (app->tick()) {
+            emscripten_cancel_main_loop();
+            app.reset();
+            std::puts("gpu-live-ok");
+          }
+        },
+        0, 0);
+    return 0;
+  }
+#endif
+  session app_local(std::move(created).value(), live);
+  while (!app_local.tick()) {
+#ifdef __EMSCRIPTEN__
+    // 无设备用例在首次推进前已关闭，不允许依赖浏览器事件。
+    return 1;
+#else
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+#endif
+  }
+  std::puts(live ? "gpu-live-ok" : "gpu-close-ok");
+}

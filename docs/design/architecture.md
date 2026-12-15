@@ -47,7 +47,7 @@ GPU Core 提供设备、队列、资源和命令。上传、回读、帧资源�
 - GAF29：Frame/Submission/Present/Completion 分离
 - GAF30：逻辑模块与物理库边界分离
 
-GAF15–23 的[候选调用与退出顺序](gpu/device-api.md)区分已确认的生命周期原则和待评审的公共签名。
+GAF15–23 的[公共调用与退出顺序](gpu/device-api.md)区分已确认的生命周期原则和待评审的公共签名。
 
 ## C05-D03–06 平台契约
 

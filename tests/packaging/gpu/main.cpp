@@ -3,8 +3,9 @@
 
 #include <granit/gpu/backend.h>
 
-#if defined(GLM_FORCE_DEPTH_ZERO_TO_ONE) || defined(CAORS_STATIC_DEFINE)
-#error "GPU 消费者不应继承 Caors 的私有编译定义"
+#if defined(GLM_FORCE_DEPTH_ZERO_TO_ONE) ||                                                        \
+    defined(CAORS_STATIC_DEFINE) != defined(EXPECT_STATIC_CAORS)
+#error "GPU 消费者的 Caors 链接宏或数学配置不符合公开依赖"
 #endif
 
 #if defined(VK_VERSION_1_0) || defined(WGPU_EXPORT)

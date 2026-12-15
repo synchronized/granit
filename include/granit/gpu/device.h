@@ -1,0 +1,215 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Granit contributors
+
+#pragma once
+
+#include <caors/base/result.h>
+#include <granit/gpu/export.h>
+
+#include <cstdint>
+#include <optional>
+#include <utility>
+
+namespace granit::gpu {
+
+/** 缓冲区字节上限。请求值为零表示使用后端默认值。 */
+struct device_limits {
+  std::uint64_t max_buffer_size{};
+};
+struct device_desc {
+  device_limits required_limits{};
+};
+struct instance_desc {};
+enum class request_stage : std::uint8_t { instance, adapter, device, queue, delivery };
+struct request_error {
+  caors::error reason;
+  request_stage stage;
+  std::uint64_t required{};
+  std::uint64_t available{};
+};
+enum class queue_operation : std::uint8_t { graphics, compute, transfer };
+enum class close_blocker : std::uint8_t { none, initialization, callback, cleanup };
+
+class instance;
+class device;
+class adapter;
+class queue;
+template <class T> class request;
+using device_request = request<device>;
+using adapter_request = request<adapter>;
+
+/** 关闭快照。失败与排空独立，只有 drained 为真才可撤销相应设施。 */
+class close_progress {
+public:
+  constexpr close_progress(bool done, caors::errc code, close_blocker blocker) noexcept
+      : done_(done), code_(code), blocker_(blocker) {}
+  [[nodiscard]] bool drained() const noexcept { return done_; }
+  [[nodiscard]] caors::error error() const noexcept { return code_; }
+  [[nodiscard]] close_blocker blocked_on() const noexcept { return blocker_; }
+
+private:
+  bool done_;
+  caors::errc code_;
+  close_blocker blocker_;
+};
+
+namespace detail {
+struct state;
+// 导出边界只传递不透明状态和固定宽度值。结果容器在调用方构造。
+class GRANIT_GPU_API link {
+public:
+  link() noexcept = default;
+  link(const link&) noexcept;
+  link& operator=(const link&) noexcept;
+  link(link&&) noexcept;
+  link& operator=(link&&) noexcept;
+  ~link();
+  static link create() noexcept;
+  [[nodiscard]] bool valid() const noexcept { return ptr_ != nullptr; }
+  link start(device_desc, bool) const noexcept;
+  void poll() noexcept;
+  void stop() noexcept;
+  void cancel() noexcept;
+  bool take(link& output, request_error& error) noexcept;
+  device_limits limits() const noexcept;
+  caors::errc error() const noexcept;
+  close_progress status() const noexcept;
+  caors::errc check(const link&, queue_operation) const noexcept;
+
+private:
+  explicit link(state* ptr) noexcept : ptr_(ptr) {}
+  state* ptr_{};
+  caors::errc immediate_{caors::errc::invalid_argument};
+};
+} // namespace detail
+
+/** 单次结果。宿主线程串行使用。销毁请求仅放弃未交付结果，实例仍需推进。 */
+template <class T> class request {
+public:
+  request() noexcept = default;
+  request(request&&) noexcept = default;
+  request& operator=(request&& other) noexcept {
+    if (this != &other) {
+      cancel();
+      link_ = std::move(other.link_);
+    }
+    return *this;
+  }
+  ~request() { cancel(); }
+  /** 取消未取走的结果。重复取消无效。 */
+  void cancel() noexcept { link_.cancel(); }
+  /** 空表示等待。调用不推进事件，取走结果后再次调用返回使用错误。 */
+  [[nodiscard]] std::optional<caors::result<T, request_error>> try_take() noexcept {
+    detail::link value;
+    request_error failure{};
+    if (!link_.take(value, failure))
+      return std::nullopt;
+    if (failure.reason.failed())
+      return caors::unexpected{failure};
+    return T(std::move(value));
+  }
+
+private:
+  friend class instance;
+  friend class adapter;
+  explicit request(detail::link value) noexcept : link_(std::move(value)) {}
+  detail::link link_;
+};
+
+/** 借用通用队列。设备移动后仍有效，关闭后不能再接纳工作。 */
+class queue {
+public:
+  queue() noexcept = default;
+  /** 瞬时检查设备归属和操作支持，不提交工作。 */
+  [[nodiscard]] caors::error check(const device& owner, queue_operation op) const noexcept;
+
+private:
+  friend class device;
+  explicit queue(detail::link value) noexcept : link_(std::move(value)) {}
+  detail::link link_;
+};
+
+/** 唯一设备所有者。由创建实例的宿主线程使用。销毁请求局部关闭，不等待。 */
+class device {
+public:
+  device(device&&) noexcept = default;
+  device& operator=(device&& other) noexcept {
+    if (this != &other) {
+      request_close();
+      link_ = std::move(other.link_);
+    }
+    return *this;
+  }
+  ~device() { request_close(); }
+  [[nodiscard]] device_limits limits() const noexcept { return link_.limits(); }
+  [[nodiscard]] queue default_queue() const noexcept { return queue(link_); }
+  [[nodiscard]] caors::error error() const noexcept { return link_.error(); }
+  void request_close() noexcept { link_.stop(); }
+  [[nodiscard]] close_progress close_status() const noexcept { return link_.status(); }
+
+private:
+  friend class request<device>;
+  friend class queue;
+  explicit device(detail::link value) noexcept : link_(std::move(value)) {}
+  detail::link link_;
+};
+inline caors::error queue::check(const device& owner, queue_operation op) const noexcept {
+  return link_.check(owner.link_, op);
+}
+
+/** 已选适配器。设备请求独立保留所需依赖，发起后可销毁适配器。 */
+class adapter {
+public:
+  adapter(adapter&&) noexcept = default;
+  adapter& operator=(adapter&& other) noexcept {
+    if (this != &other) {
+      link_.stop();
+      link_ = std::move(other.link_);
+    }
+    return *this;
+  }
+  ~adapter() { link_.stop(); }
+  [[nodiscard]] device_limits limits() const noexcept { return link_.limits(); }
+  [[nodiscard]] device_request request_device(device_desc desc = {}) const noexcept {
+    return device_request(link_.start(desc, false));
+  }
+
+private:
+  friend class request<adapter>;
+  explicit adapter(detail::link value) noexcept : link_(std::move(value)) {}
+  detail::link link_;
+};
+
+/** 单宿主线程推进的无窗口入口。关闭后保留本对象和事件源直至整体排空。 */
+class instance {
+public:
+  instance(instance&&) noexcept = default;
+  instance& operator=(instance&&) = delete;
+  ~instance() { request_close(); }
+  [[nodiscard]] device_request request_device(device_desc desc = {}) const noexcept {
+    return device_request(link_.start(desc, false));
+  }
+  [[nodiscard]] adapter_request request_adapter(device_desc desc = {}) const noexcept {
+    return adapter_request(link_.start(desc, true));
+  }
+  /** 有界推进所有子操作。不得重入。浏览器须返回事件循环。 */
+  void poll() noexcept { link_.poll(); }
+  /** 幂等停止接纳，取消未交付请求并关闭所有子设备。 */
+  void request_close() noexcept { link_.stop(); }
+  [[nodiscard]] close_progress close_status() const noexcept { return link_.status(); }
+
+private:
+  friend caors::result<instance> create_instance(instance_desc) noexcept;
+  explicit instance(detail::link value) noexcept : link_(std::move(value)) {}
+  detail::link link_;
+};
+
+/** 只建立本地入口。适配器探测和设备初始化由后续请求执行。 */
+[[nodiscard]] inline caors::result<instance> create_instance(instance_desc = {}) noexcept {
+  auto value = detail::link::create();
+  if (!value.valid())
+    return caors::unexpected{caors::error{caors::errc::out_of_memory}};
+  return instance(std::move(value));
+}
+
+} // namespace granit::gpu

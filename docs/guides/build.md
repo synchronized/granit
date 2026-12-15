@@ -15,7 +15,7 @@
 ## 单独构建重建中的 GPU Core
 
 根目录继续构建现行 Granit。新入口 [src/gpu](../../src/gpu/CMakeLists.txt) 仅用于重建开发，
-提供编译后端和运行库版本检查。它不创建 GPU 设备，也不打包进现行 SDK。
+支持查询编译后端、检查运行库、无窗口创建设备和校验默认队列。它不打包进现行 SDK。
 
 下载 [Caors 源码包](../design/caors-integration.md) 到 `build/deps`。先用仓库中的
 [固定版本与摘要](../../src/gpu/caors_pin.cmake)校验，再解包和准备依赖。以下为原生共享示例。
@@ -38,10 +38,10 @@ cmake --install build/gpu --prefix build/gpu-sdk
 
 独立构建默认启用测试。提交契约测试复用仓库的 Catch2 3，预置 `vendor/cache` 后可加
 `-DGRANIT_DEPENDENCY_OFFLINE=ON`。契约测试目标私有链接 `caors::containers` 和 `caors::diagnostics`，不改变安装包的依赖。
-以下命令运行 CPU 提交契约、模拟队列、故障注入、诊断与资源寿命测试。
+以下命令运行 CPU 提交契约、模拟队列、故障注入、诊断、资源与设备寿命测试。
 
 ```sh
-ctest --test-dir build/gpu -R "^granit\.gpu\.(submission|mock|fault|diagnostics|resource)$" --output-on-failure
+ctest --test-dir build/gpu -R "^granit\.gpu\.(submission|mock|fault|diagnostics|resource|lifecycle)$" --output-on-failure
 ```
 
 仅构建库时加 `-DBUILD_TESTING=OFF` 即可跳过测试依赖。作为子项目接入时不加载这些测试。
@@ -69,6 +69,23 @@ target_link_libraries(app PRIVATE granit::gpu)
 C++20 调用方包含 `<granit/gpu/backend.h>`，通过 `granit::gpu::compiled_backend()`
 查询库的编译选择。`runtime_version_matches()` 只比较 Caors 运行库与头文件版本。结果为 `backend::vulkan` 或 `backend::webgpu`，不表明驱动或适配器可用。
 [独立消费者](../../tests/packaging/gpu/main.cpp)演示了如何检查结果。
+
+### 验证无窗口设备
+
+包含 `<granit/gpu/device.h>`，仅链接 `granit::gpu` 即可使用公开的 Caors 结果类型。
+[调用流程](../design/gpu/device-api.md)说明事件推进和退出责任。
+[消费者源码](../../tests/packaging/gpu/lifecycle.cpp)同时用于父工程和迁移安装检查。
+
+- 普通 `granit.gpu.packaging` 执行不依赖 GPU 的取消与关闭。Node 只验证这部分生命周期。
+- 原生使用已有 Vulkan 1.3 基线和支持图形、计算的通用队列。配置 GPU Core 时加
+  `-DGRANIT_GPU_TEST_LIVE=ON` 后构建，再运行
+  `ctest --test-dir build/gpu -R granit.gpu.packaging -V`。检查两次 `gpu.lifecycle.live`。
+- Web 构建完成并运行打包测试后，在对应的 `consumer-check/installed` 目录执行
+  `python -m http.server 8000 --bind 127.0.0.1`。使用支持 WebGPU 的浏览器打开
+  `http://127.0.0.1:8000/lifecycle.html`。只有 `gpu-live-ok` 表示真实设备用例通过。
+  用 `consumer-check/parent` 可复查父工程。页面中止或一直等待都不算通过。
+
+真实用例请求两个设备，校验限制、独立关闭及拒绝跨设备队列。当前不提交 GPU 工作。
 
 ## CMake 选项
 

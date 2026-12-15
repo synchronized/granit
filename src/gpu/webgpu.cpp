@@ -1,12 +1,175 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Granit contributors
 
+#include "device_backend.h"
 #include <granit/gpu/backend.h>
 
+#include <new>
 #include <webgpu/webgpu.h>
 
 namespace granit::gpu {
-
 backend compiled_backend() noexcept { return backend::webgpu; }
 
+namespace detail {
+
+// 浏览器单线程。请求回调只更新稳定记录，公共结果由宿主 poll 发布。
+struct native_task {
+  device_desc desc{};
+  bool adapter_only{};
+  WGPUInstance instance{};
+  WGPUAdapter adapter{};
+  WGPUDevice device{};
+  WGPUQueue queue{};
+  bool pending{};
+  bool watching{};
+  bool destroyed{};
+  bool lost{};
+  caors::errc failure{};
+  request_stage stage{request_stage::adapter};
+  device_limits limits{};
+  ~native_task() {
+    if (queue)
+      wgpuQueueRelease(queue);
+    if (device)
+      wgpuDeviceRelease(device);
+    if (adapter)
+      wgpuAdapterRelease(adapter);
+    if (instance)
+      wgpuInstanceRelease(instance);
+  }
+};
+
+namespace {
+void receive_adapter(WGPURequestAdapterStatus status, WGPUAdapter adapter, WGPUStringView,
+                     void* data, void*) noexcept {
+  auto& task = *static_cast<native_task*>(data);
+  task.adapter = adapter;
+  task.pending = false;
+  if (status != WGPURequestAdapterStatus_Success || !adapter) {
+    task.failure = status == WGPURequestAdapterStatus_Unavailable ? caors::errc::unsupported
+                                                                  : caors::errc::backend_failure;
+  }
+}
+void receive_device(WGPURequestDeviceStatus status, WGPUDevice device, WGPUStringView, void* data,
+                    void*) noexcept {
+  auto& task = *static_cast<native_task*>(data);
+  task.device = device;
+  task.pending = false;
+  if (status != WGPURequestDeviceStatus_Success || !device)
+    task.failure = caors::errc::backend_failure;
+}
+void lost_device(WGPUDevice const*, WGPUDeviceLostReason reason, WGPUStringView, void* data,
+                 void*) noexcept {
+  auto& task = *static_cast<native_task*>(data);
+  task.watching = false;
+  task.lost = reason != WGPUDeviceLostReason_Destroyed;
+}
+
+progress close_task(native_task& task) noexcept {
+  if (task.device && !task.destroyed) {
+    task.destroyed = true;
+    wgpuDeviceDestroy(task.device);
+  }
+  // emdawnwebgpu 的丢失事件独立于创建结果，销毁后仍须等回调解除借用。
+  if (task.watching)
+    return {close_blocker::callback};
+  return {};
+}
+
+progress open_device(native_task& task) noexcept {
+  auto desc = WGPU_DEVICE_DESCRIPTOR_INIT;
+  auto required = WGPU_LIMITS_INIT;
+  if (task.desc.required_limits.max_buffer_size) {
+    required.maxBufferSize = task.desc.required_limits.max_buffer_size;
+    desc.requiredLimits = &required;
+  }
+  desc.deviceLostCallbackInfo.mode = WGPUCallbackMode_AllowProcessEvents;
+  desc.deviceLostCallbackInfo.callback = lost_device;
+  desc.deviceLostCallbackInfo.userdata1 = &task;
+  auto callback = WGPU_REQUEST_DEVICE_CALLBACK_INFO_INIT;
+  callback.mode = WGPUCallbackMode_AllowProcessEvents;
+  callback.callback = receive_device;
+  callback.userdata1 = &task;
+  task.stage = request_stage::device;
+  task.pending = true;
+  task.watching = true;
+  if (!wgpuAdapterRequestDevice(task.adapter, &desc, callback).id) {
+    task.pending = false;
+    task.watching = false;
+    return {{}, caors::errc::backend_failure, task.stage};
+  }
+  return {close_blocker::callback};
+}
+} // namespace
+
+native_task* prepare(device_desc desc, bool adapter_only, native_task* selected) noexcept {
+  auto* task = new (std::nothrow) native_task{};
+  if (task) {
+    task->desc = desc;
+    task->adapter_only = adapter_only;
+    if (selected) {
+      task->instance = selected->instance;
+      task->adapter = selected->adapter;
+      wgpuInstanceAddRef(task->instance);
+      wgpuAdapterAddRef(task->adapter);
+      task->stage = request_stage::device;
+    }
+  }
+  return task;
+}
+
+progress advance(native_task& task, bool closing, bool&) noexcept {
+  if (task.instance)
+    wgpuInstanceProcessEvents(task.instance);
+  if (task.pending)
+    return {close_blocker::callback};
+  if (closing)
+    return close_task(task);
+  if (task.failure != caors::errc::success || task.lost) {
+    return {close_blocker::cleanup,
+            task.failure != caors::errc::success ? task.failure : caors::errc::backend_failure,
+            task.stage};
+  }
+  if (!task.instance) {
+    task.instance = wgpuCreateInstance(nullptr);
+    if (!task.instance)
+      return {{}, caors::errc::unsupported, request_stage::instance};
+    auto options = WGPU_REQUEST_ADAPTER_OPTIONS_INIT;
+    auto callback = WGPU_REQUEST_ADAPTER_CALLBACK_INFO_INIT;
+    callback.mode = WGPUCallbackMode_AllowProcessEvents;
+    callback.callback = receive_adapter;
+    callback.userdata1 = &task;
+    task.pending = true;
+    if (!wgpuInstanceRequestAdapter(task.instance, &options, callback).id) {
+      task.pending = false;
+      return {{}, caors::errc::backend_failure};
+    }
+    return {close_blocker::callback};
+  }
+  if (task.queue)
+    return {{}, {}, request_stage::device, task.limits};
+  auto limits = WGPU_LIMITS_INIT;
+  if (!task.device) {
+    if (wgpuAdapterGetLimits(task.adapter, &limits) != WGPUStatus_Success)
+      return {{}, caors::errc::backend_failure, task.stage};
+    task.limits = {limits.maxBufferSize};
+    if (task.limits.max_buffer_size < task.desc.required_limits.max_buffer_size)
+      return {{}, caors::errc::unsupported, task.stage, task.limits};
+    if (task.adapter_only)
+      return {{}, {}, task.stage, task.limits};
+    return open_device(task);
+  }
+  if (wgpuDeviceGetLimits(task.device, &limits) != WGPUStatus_Success)
+    return {close_blocker::cleanup, caors::errc::backend_failure, request_stage::device};
+  task.limits = {limits.maxBufferSize};
+  if (task.limits.max_buffer_size < task.desc.required_limits.max_buffer_size)
+    return {close_blocker::cleanup, caors::errc::unsupported, request_stage::device, task.limits};
+  task.queue = wgpuDeviceGetQueue(task.device);
+  if (!task.queue)
+    return {close_blocker::cleanup, caors::errc::backend_failure, request_stage::queue};
+  return {{}, {}, request_stage::device, task.limits};
+}
+
+void dispose(native_task* task) noexcept { delete task; }
+} // namespace detail
 } // namespace granit::gpu
