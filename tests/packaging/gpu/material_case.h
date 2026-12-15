@@ -161,8 +161,10 @@ public:
           item.levels = {{0, {}}, {10, model}};
           rd::scene world(1);
           std::array items{item, item, item, item, item};
-          for (unsigned i = 0; i < items.size(); ++i)
+          for (unsigned i = 0; i < items.size(); ++i) {
             items[i].world[3][0] = float(i);
+            items[i].bounds = caors::math::sphere{{float(i), 0, 0}, 0.25f};
+          }
           auto id = world.replace({1, 0}, items).value().front();
           auto snapshot = world.publish().value();
           rd::change changes[] = {{rd::operation::remove, id}};
@@ -174,6 +176,18 @@ public:
         rd::view camera;
         caors::math::frustum clip = {{{1, 0, 0}, 1},  {{-1, 0, 0}, 1}, {{0, 1, 0}, 1},
                                      {{0, -1, 0}, 1}, {{0, 0, 1}, 1},  {{0, 0, -1}, 1}};
+        {
+          // 相机只看到前两个物体，光源视图还必须收集画面外的投影物。
+          rd::view receiver, light;
+          MATERIAL_CHECK(receiver.consume(scene_snapshot, clip, {0, 0, 0}).ok());
+          clip.right.distance = 4;
+          MATERIAL_CHECK(light.consume(scene_snapshot, clip, {0, 0, 0}).ok());
+          auto visible = rd::draw_list::collect(d, receiver).value();
+          auto casters = rd::draw_list::collect(d, light).value();
+          MATERIAL_CHECK(visible.packets().size() == 2 && casters.packets().size() == 5);
+          MATERIAL_CHECK(casters.packets().back().id == scene_snapshot.objects()[4].id);
+          MATERIAL_CHECK(receiver.demands().size() == 2 && light.demands().size() == 5);
+        }
         MATERIAL_CHECK(camera.consume(scene_snapshot, clip, {0, 0, 0}).ok());
         MATERIAL_CHECK(camera.visible().size() == 5 && camera.visible()[0].resident == 1);
         MATERIAL_CHECK(camera.demands().size() == 5 && camera.demands()[0].desired == 0);
