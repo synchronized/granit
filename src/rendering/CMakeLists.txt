@@ -2,7 +2,7 @@
 # Copyright (c) 2026 Granit contributors
 
 find_package(caors ${granit_caors_version} EXACT CONFIG REQUIRED COMPONENTS math containers)
-add_library(granit_rendering STATIC geometry.cpp material.cpp scene.cpp draw.cpp pipeline.cpp unlit.cpp opaque.cpp lighting.cpp)
+add_library(granit_rendering STATIC geometry.cpp material.cpp scene.cpp draw.cpp pipeline.cpp unlit.cpp opaque.cpp lighting.cpp shadow.cpp shadow_cache.cpp)
 add_library(granit::rendering ALIAS granit_rendering)
 set_target_properties(granit_rendering PROPERTIES EXPORT_NAME rendering POSITION_INDEPENDENT_CODE ON)
 target_link_libraries(granit_rendering PUBLIC granit::render_graph granit::gpu caors::math caors::containers)
@@ -16,9 +16,12 @@ target_sources(granit_rendering PUBLIC FILE_SET HEADERS BASE_DIRS "${root}/inclu
     "${root}/include/granit/rendering/unlit.h"
     "${root}/include/granit/rendering/opaque.h"
     "${root}/include/granit/rendering/lighting.h"
+    "${root}/include/granit/rendering/shadow.h"
     "${root}/include/granit/rendering/hlsl/lighting.hlsli"
     "${root}/include/granit/rendering/hlsl/pbr.hlsli"
     "${root}/include/granit/rendering/hlsl/mesh.hlsl"
+    "${root}/include/granit/rendering/hlsl/cast.hlsl"
+    "${root}/include/granit/rendering/hlsl/shadowed.hlsl"
     "${root}/include/granit/rendering/hlsl/forward.hlsl"
     "${root}/include/granit/rendering/hlsl/surface.hlsli"
     "${root}/include/granit/rendering/hlsl/unlit.hlsl")

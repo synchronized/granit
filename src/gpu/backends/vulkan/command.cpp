@@ -4,6 +4,7 @@
 #include "command/recording.h"
 #include "pipeline.h"
 #include "swapchain.h"
+#include <algorithm>
 
 namespace granit::gpu::detail {
 
@@ -268,10 +269,18 @@ void command_execution::render_barrier(bool entering) noexcept {
                              shaders, 0, 1, &memory, 0, nullptr, 0, nullptr);
   }
   // 在动态渲染外完成采样转换，结束后恢复队列约定的颜色附件布局。
-  for (auto& resource : render_inputs->bindings->dependencies) {
+  auto& deps = render_inputs->bindings->dependencies;
+  for (auto it = deps.begin(); it != deps.end(); ++it) {
+    auto& resource = *it;
     if (resource->kind != request_stage::texture_view)
       continue;
     auto& view = resource->view;
+    // 同一只读子资源可出现在多个绑定槽，进入和离开时各转换一次。
+    if (std::any_of(deps.begin(), it, [&](const auto& other) {
+          return other->kind == request_stage::texture_view && other->parent == resource->parent &&
+                 other->view.base_mip == view.base_mip && other->view.base_layer == view.base_layer;
+        }))
+      continue;
     VkImageMemoryBarrier image{};
     image.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
     image.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;

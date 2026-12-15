@@ -416,7 +416,8 @@ material_result<draw_pipeline_request> draw_pipeline_request::prepare(
   s->depth = depth;
   s->fragment_entry = fs.name;
   gpu::bind_group_layout_ref groups[] = {layout};
-  s->layout = d.request_pipeline_layout(groups, fs.bindings);
+  s->layout = d.request_pipeline_layout(std::span(groups).first(fs.bindings.empty() ? 0u : 1u),
+                                        fs.bindings);
   s->vs = d.request_shader_module(shader->code);
   s->fs = d.request_shader_module(fragment.code);
   return draw_pipeline_request(std::move(s));

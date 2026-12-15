@@ -250,9 +250,6 @@ bool render_group(const resource_record& target, const retained& group) {
     };
     if (same(target))
       return false;
-    for (std::size_t j = 0; j < i; ++j)
-      if (fields[j].kind == binding_kind::texture_2d && same(*deps[j]))
-        return false;
   }
   return true;
 }

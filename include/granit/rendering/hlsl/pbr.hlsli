@@ -25,6 +25,9 @@ float3 granit_direct_pbr(float3 position, float3 normal) {
   for (uint i = 0; i < count; ++i) {
     float3 l;
     float3 incident = granit_incident(i, position, l);
+#ifdef GRANIT_SHADOWS
+    incident *= granit_shadow_factor(i, position);
+#endif
     float nl = saturate(dot(n, l));
     if (nl <= 0.0) continue;
     float3 h = normalize(v + l);

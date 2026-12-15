@@ -38,7 +38,20 @@ inline gpu::shader_library library() {
       members[0], members[1], members[2], {"rows", 0, 1, 0, 16, 16, 16, 65}};
   gpu::reflected_entry lit_entries[] = {{"main", stage, lit_bindings, lit_fields}};
   auto lit_info = gpu::shader_reflection::create(lit_entries).value();
+  gpu::shader_binding extended[] = {lit_bindings[0],
+                                    lit_bindings[1],
+                                    {0, 2, gpu::binding_kind::uniform_buffer, stage, 320},
+                                    {0, 3, gpu::binding_kind::texture_2d, stage},
+                                    {0, 4, gpu::binding_kind::texture_2d, stage},
+                                    {0, 5, gpu::binding_kind::texture_2d, stage},
+                                    {0, 6, gpu::binding_kind::texture_2d, stage}};
+  gpu::shader_member fields[] = {
+      members[0], members[1], members[2], lit_fields[3], {"rows", 0, 2, 0, 16, 16, 16, 20}};
+  gpu::reflected_entry shadow_entry[] = {{"main", stage, extended, fields}},
+                       cast_entry[] = {{"main", stage}};
 #ifdef __EMSCRIPTEN__
+  auto cast = gpu::shader_code::wgsl(portable::cast_text);
+  auto shadowed = gpu::shader_code::wgsl(portable::shadowed_text);
   auto distant = gpu::shader_code::wgsl(portable::distant_text);
   auto lit = gpu::shader_code::wgsl(portable::lit_text);
   auto mesh = gpu::shader_code::wgsl(portable::mesh_text);
@@ -47,6 +60,8 @@ inline gpu::shader_library library() {
   auto base = gpu::shader_code::wgsl(portable::unlit_text);
   auto custom = gpu::shader_code::wgsl(portable::custom_text);
 #else
+  auto cast = gpu::shader_code::validated_spirv(portable::cast_words);
+  auto shadowed = gpu::shader_code::validated_spirv(portable::shadowed_words);
   auto distant = gpu::shader_code::validated_spirv(portable::distant_words);
   auto lit = gpu::shader_code::validated_spirv(portable::lit_words);
   auto mesh = gpu::shader_code::validated_spirv(portable::mesh_words);
@@ -60,6 +75,8 @@ inline gpu::shader_library library() {
       {"distant", distant, gpu::shader_reflection::create(vertex).value()},
       {"mesh", mesh, gpu::shader_reflection::create(vertex).value()},
       {"forward", forward, lit_info},
+      {"cast", cast, gpu::shader_reflection::create(cast_entry).value()},
+      {"shadowed", shadowed, gpu::shader_reflection::create(shadow_entry).value()},
       {"lit", lit, lit_info},
       {"unlit", base, info},
       {"custom", custom, info}};
@@ -125,7 +142,47 @@ class scenario {
   std::optional<gpu::readback> result_;
   static constexpr auto format = gpu::texture_format::rgba8_unorm;
   std::optional<gpu::buffer_request> mesh_request_;
+  rd::shadow_cache shadows_;
+  std::optional<rd::shadow_plan> plan_;
+  std::optional<gpu::shader_library> shaders_;
+  rd::draw_list receivers_;
   bool prepare_mesh(gpu::device& device) {
+    auto sources = illumination(5).lights;
+    rd::spot_light lamp{{{-0.5f, 0, 3}, 20, 5, {1, 0, 0}}, {0, 0, -1}, 0.45f, 0.65f};
+    if (round_ == 20)
+      sources[0] = lamp;
+    if (plan_) {
+      auto maps = shadows_.poll(device);
+      if (!maps)
+        return false;
+      UNLIT_CHECK(maps->ok());
+      UNLIT_CHECK(shadows_.begin(device, *plan_, *shaders_).value());
+      auto light = rd::forward_lighting::pack({0, 0, 3}, sources).value();
+      caors::math::mat4_t<float> vp{1.f};
+      UNLIT_CHECK(rd::opaque_request::begin_shadowed_scene(device, receivers_, format, light, vp,
+                                                           *shaders_, maps->value(), 1)
+                      .failed());
+      opaque_ = rd::opaque_request::begin_shadowed_scene(device, receivers_, format, light, vp,
+                                                         *shaders_, maps->value(), 0)
+                    .value();
+      if (round_ == 20) {
+        auto& source = *plan_->layers().front().casters.source();
+        auto resized = rd::shadow_plan::spot(source, {0, 0, 3}, lamp, {64, 1}).value();
+        UNLIT_CHECK(!shadows_.begin(device, resized, *shaders_).value());
+        lamp.direction = {0, 1, 0};
+        rd::light rotated[] = {lamp};
+        auto changed = rd::forward_lighting::pack({0, 0, 3}, rotated).value();
+        UNLIT_CHECK(rd::opaque_request::begin_shadowed_scene(device, receivers_, format, changed,
+                                                             vp, *shaders_, maps->value(), 0)
+                        .failed());
+      }
+      plan_.reset();
+      shaders_.reset();
+      receivers_ = {};
+      shadows_.invalidate();
+      UNLIT_CHECK(shadows_.poll(device)->error() == rd::material_issue::stale);
+      return true;
+    }
     constexpr auto usage =
         gpu::buffer_usage::vertex | gpu::buffer_usage::index | gpu::buffer_usage::copy_dst;
     if (!mesh_request_)
@@ -145,7 +202,7 @@ class scenario {
     if (round_ == 17)
       UNLIT_CHECK(
           upload.upload_buffer(buffer.ref(), 72, std::as_bytes(std::span(short_indices))).ok());
-    if (round_ == 18)
+    if (round_ >= 18)
       UNLIT_CHECK(
           upload.upload_buffer(buffer.ref(), 72, std::as_bytes(std::span(long_indices))).ok());
     auto cmd = std::move(upload).finish().value();
@@ -160,7 +217,7 @@ class scenario {
     auto geo = rd::geometry::create(device, 3, streams, attrs, indices).value();
     rd::primitive parts[] = {{geo, indices ? 1u : 0u, 3, 0}};
     auto mesh = rd::mesh::create(device, parts, 1).value();
-    rd::object objects[2];
+    std::vector<rd::object> objects(2);
     for (unsigned i = 0; i < 2; ++i) {
       auto& obj = objects[i];
       obj.world[3][0] = i ? 0.5f : -0.5f;
@@ -168,6 +225,14 @@ class scenario {
       obj.bounds = caors::math::sphere{{obj.world[3][0], 0, 0.5f}, 0.5f};
       obj.materials.push_back(surfaces_.front());
       obj.levels = {{0, mesh}};
+    }
+    if (round_ >= 19) {
+      auto blocker = objects.front();
+      blocker.world[3][2] = 2;
+      if (round_ == 21)
+        blocker.world[3][0] = -0.60f;
+      blocker.bounds = caors::math::sphere{{blocker.world[3][0], 0, 2}, 0.5f};
+      objects.push_back(blocker);
     }
     rd::scene scene(1);
     UNLIT_CHECK(scene.replace({1, 0}, objects).ok());
@@ -177,6 +242,24 @@ class scenario {
     UNLIT_CHECK(camera.consume(scene.publish().value(), clip, {0, 0, 100}).ok());
     auto list = rd::draw_list::collect(device, camera).value();
     UNLIT_CHECK(list.batches(2).value().size() == 1);
+    if (round_ >= 19) {
+      UNLIT_CHECK(list.packets().size() == 2);
+      receivers_ = std::move(list);
+      shaders_ = library();
+      rd::shadow_camera cam;
+      cam.eye = {0, 0, 3};
+      cam.orthographic_height = 2;
+      cam.far_distance = 5;
+      rd::shadow_settings settings{128, 2};
+      auto& source = *camera.source();
+      if (round_ == 20)
+        plan_ = rd::shadow_plan::spot(source, cam.eye, lamp, settings).value();
+      else
+        plan_ = rd::shadow_plan::directional(source, cam, {}, settings).value();
+      UNLIT_CHECK(!shadows_.begin(device, *plan_, *shaders_).value());
+      UNLIT_CHECK(!shadows_.begin(device, *plan_, *shaders_).value());
+      return false;
+    }
     auto lights = rd::forward_lighting::pack({0, 0, 100}, illumination(5).lights).value();
     caors::math::mat4_t<float> vp{1.f};
     UNLIT_CHECK(rd::opaque_request::begin_scene(device, list, format, lights, vp, library(), "mesh",
@@ -188,7 +271,7 @@ class scenario {
 
 public:
   bool advance(gpu::device& device) {
-    if (round_ == 19)
+    if (round_ == 22)
       return true;
     if (result_) {
       auto bytes = result_->status();
@@ -201,7 +284,16 @@ public:
       if (round_ >= 16) {
         for (unsigned x : {8u, 24u}) {
           auto hit = data.subspan((32 * 8 + x) * 4, 4);
-          UNLIT_CHECK(std::abs(std::to_integer<int>(hit[0]) - 198) <= 1);
+          int value = std::to_integer<int>(hit[0]);
+          if (round_ >= 19 && x == 8) {
+            if (round_ == 21)
+              UNLIT_CHECK(value > 0 && value < 195);
+            else
+              UNLIT_CHECK(value == 0);
+          } else if (round_ == 20)
+            UNLIT_CHECK(value > 100);
+          else
+            UNLIT_CHECK(std::abs(value - 198) <= 1);
           UNLIT_CHECK(hit[1] == std::byte{0} && hit[2] == std::byte{64} &&
                       hit[3] == std::byte{255});
         }
@@ -222,9 +314,9 @@ public:
       UNLIT_CHECK(data[3] == std::byte{0});
       result_.reset();
       ++round_;
-      if (round_ == 19)
+      if (round_ == 22)
         surfaces_.clear();
-      return round_ == 19;
+      return round_ == 22;
     }
     if (execution_) {
       auto ready = execution_->poll(device);

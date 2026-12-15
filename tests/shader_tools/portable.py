@@ -36,7 +36,7 @@ def main():
              "// clang-format off\nnamespace portable {"]
     with tempfile.TemporaryDirectory() as temp:
         run(host, source, temp)
-        for name in ("triangle", "mesh", "forward", "distant", "sample", "unlit", "lit", "custom", "empty", "strides", "unsupported", "dynamic"):
+        for name in ("triangle", "mesh", "forward", "cast", "shadowed", "distant", "sample", "unlit", "lit", "custom", "empty", "strides", "unsupported", "dynamic"):
             spv = Path(temp, name + ".spv")
             wgsl = spv.with_suffix(".wgsl")
             back = spv.with_suffix(".rt.spv")

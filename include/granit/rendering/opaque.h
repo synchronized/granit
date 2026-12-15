@@ -3,8 +3,8 @@
 
 #pragma once
 #include <granit/rendering/draw.h>
-#include <granit/rendering/lighting.h>
 #include <granit/rendering/pipeline.h>
+#include <granit/rendering/shadow.h>
 namespace granit::rendering {
 /** 使用标准片元布局和无资源的程序化顶点入口，名称只借用到 begin 返回。 */
 struct opaque_item {
@@ -17,6 +17,9 @@ struct opaque_item {
 /** 有序不透明绘制，副本共享已准备的管线、材质及两个独立输出键。 */
 class forward_opaque {
   friend class opaque_request;
+  friend class shadow_cache;
+  [[nodiscard]] bool record(render_graph::builder&, render_graph::pass, render_graph::version,
+                            render_graph::version) const;
   struct data;
   std::shared_ptr<const data> data_;
   explicit forward_opaque(std::shared_ptr<const data> data) : data_(std::move(data)) {}
@@ -35,6 +38,15 @@ class opaque_request {
   std::shared_ptr<lighting_job> lighting_;
   material_result<bool> prepare_lighting(const gpu::device&);
   opaque_request() = default;
+  friend class shadow_cache;
+  static material_result<opaque_request> start(const gpu::device&, std::span<const opaque_item>,
+                                               gpu::texture_format, const forward_lighting*,
+                                               gpu::shader_library, std::string_view,
+                                               std::string_view, const shadow_maps*, std::uint32_t);
+  static material_result<opaque_request>
+  scene_impl(const gpu::device&, const draw_list&, gpu::texture_format, const forward_lighting*,
+             const caors::math::mat4_t<float>&, gpu::shader_library, std::string_view,
+             std::string_view, std::size_t, const shadow_maps*, std::uint32_t);
 
 public:
   [[nodiscard]] static material_result<opaque_request>
@@ -50,6 +62,12 @@ public:
               const caors::math::mat4_t<float>& view_projection, gpu::shader_library,
               std::string_view vertex = "mesh", std::string_view fragment = "forward",
               std::size_t instance_budget = SIZE_MAX);
+  /** 仅衰减指定光源，拒绝不匹配的投影或设备。请求保活贴图。 */
+  [[nodiscard]] static material_result<opaque_request>
+  begin_shadowed_scene(const gpu::device&, const draw_list&, gpu::texture_format,
+                       const forward_lighting&, const caors::math::mat4_t<float>&,
+                       gpu::shader_library, const shadow_maps&, std::uint32_t light_index,
+                       std::size_t instance_budget = SIZE_MAX);
   /** 空表示等待。终态后仅可销毁或重新赋值。 */
   [[nodiscard]] std::optional<material_result<forward_opaque>> try_take(const gpu::device&);
 };

@@ -21,6 +21,8 @@ add_executable(granit_gpu_contract
   "${root}/src/render_graph/recording.cpp" "${root}/src/render_graph/execution.cpp"
   "${root}/src/rendering/geometry.cpp" "${root}/src/rendering/material.cpp"
   "${root}/src/rendering/draw.cpp" "${root}/src/rendering/scene.cpp" ../rendering/scene_test.cpp
+  "${root}/src/rendering/shadow_cache.cpp"
+  "${root}/src/rendering/shadow.cpp" ../rendering/shadow_test.cpp
   "${root}/src/rendering/lighting.cpp" ../rendering/lighting_test.cpp
   "${root}/src/rendering/opaque.cpp"
   "${root}/src/rendering/unlit.cpp" "${root}/src/rendering/pipeline.cpp" ../rendering/material_test.cpp

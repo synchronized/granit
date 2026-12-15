@@ -509,12 +509,18 @@ Vulkan 另测映射写入、GPU 复制、冲突拒绝与映射读取。WebGPU �
 [打包测试](../tests/rendering/lighting_test.cpp)核对容量、单位、方向和非法参数。
 [自定义 HLSL 入口](../tests/shader_tools/lit.hlsl)调用安装的光照函数，
 [独立消费者](../tests/packaging/gpu/unlit_case.h)在固定着色点验证方向光、点光、聚光、
-多光源、无光照自发光和金属响应。验证使用线性 UNORM 目标，尚未覆盖阴影、IBL 或 HDR。
+多光源、无光照自发光和金属响应。验证使用线性 UNORM 目标，这些直接光照用例未覆盖 IBL 或 HDR。
 
 [场景网格绘制](design/rendering/render-pipeline.md#场景网格绘制)使用[顶点流与实例](design/gpu/binding-pipeline.md#顶点流索引与实例)。
 独立消费者在释放场景后分别提交非索引、16 位及 32 位索引网格，核对两个实例与间隙的像素。
 [可控测试](../tests/gpu/mock/lifecycle_test.cpp)覆盖布局缓存、错误范围、跨设备和提交前初始化。
 
+157–158 接入[标准阴影入口](design/rendering/render-pipeline.md#标准阴影入口)。
+[视图测试](../tests/rendering/shadow_test.cpp)覆盖自动分级、稳定性、光源裁剪和非法投影。
+[独立消费者](../tests/packaging/gpu/unlit_case.h)用画面外遮挡物验证方向光与聚光阴影、
+部分覆盖的过滤边缘、未遮挡区域和自发光，以及重复准备、分辨率改变和主动失效。
+当前一次接收一个投影光源，使用不透明网格、固定深度偏移和分级独立贴图。
+没有遮挡材质的透明度测试、级联间渐变或多光源图集。
 
 | 任务 | 范围 | 验收条件 | 技术输入 | 验收前置 |
 |---|---|---|---|---|
