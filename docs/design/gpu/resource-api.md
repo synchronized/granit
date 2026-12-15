@@ -84,7 +84,7 @@ case gpu::submit_disposition::indeterminate:
 }
 ```
 
-- `keep_observing` 接管提交并跟踪终态。接纳后原命令为空。迟到错误通过提交或设备报告，
+- `keep_observing` 接管提交并[观察终态](submission-retirement.md#017020-从调用方观察一次提交)。接纳后原命令为空。迟到错误通过提交或设备报告，
   不能恢复命令。回读交付后按字节比较，不能只检查提交返回值。
 - `reconsider` 仅在明确未入队且命令仍有效时取得原命令。修正原因、核对依赖后才能重试。
 - `prepare_again` 处理明确未入队但命令已消费的情况。上例源 Owner 已释放，

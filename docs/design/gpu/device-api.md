@@ -212,6 +212,50 @@ start_compute(std::move(device));
 上下文或假报排空。实施前需验证违例时的安全保留和诊断。超时只报告未满足条件。
 宿主暂停时不保证进度，恢复后继续原状态。页面消失或强制终止不能记作正常退出。
 
+## 独立消费者复审
+
+以下结果针对 `de81e010` 的安装包。复核程序只链接 `granit::gpu`，以
+[设备消费者](../../../tests/packaging/gpu/lifecycle.cpp)为起点，隔离修改调用顺序。
+设计要求与当前行为有以下差异。此处记录复现方法，修复后按[验收矩阵](../diagnostics-testing.md)复测。
+
+### 重大 · 关闭时可能漏报设备丢失
+
+在 Chrome 的测试页中，用可控 Promise 与原 `GPUDevice.lost` 竞争，取得可用 Device 后
+注入 `reason = "unknown"`。仅模拟丢失通知，实际创建和推进走浏览器后端。
+两组均在下一次宿主事件将通知交给后端，唯一差异是是否先请求关闭。
+
+| 宿主顺序 | 排空后的 Device 故障 | 排空后的 Instance 故障 |
+|---|---|---|
+| 注入 → 下一轮 poll → request_close → 继续推进 | 有 | 有 |
+| 注入 → request_close → 下一轮 poll → 继续推进 | 无 | 无 |
+
+[WebGPU 的 advance](../../../src/gpu/webgpu.cpp)处理事件后优先走关闭分支。
+`lost_device` 已写入的非正常丢失标记没有进入 `close_task` 返回值，
+[公共状态机](../../../src/gpu/device.cpp)因而无法保存故障。宿主会把异常退出记作正常退出。
+在 019 接入完成交付前，应先把已交付设备的非正常丢失传给状态机，再独立判断回调是否静默。
+主动销毁的正常通知、创建设备失败和主动取消分别测试，不得将它们一概升级为设备丢失。
+
+### 跨平台差异 · 同一 Adapter 的第二个设备请求
+
+从同一 Adapter 发出两个 `request_device({})`，在同一实例中保留两个请求，逐个提取并保留
+成功对象直到关闭。Windows 静态 Vulkan 两个请求均成功。Chrome WebGPU 第一个成功，
+第二个在 `request_stage::device` 返回 `caors::errc::backend_failure`。原用例先请求超限值，
+该请求在本地被拒绝，因此没有覆盖两次合法后端请求。此结果只描述实测组合。
+
+对照用例保留第一次 Adapter 请求，把第二次改为同一开放实例上的 `instance.request_device({})`。
+两个请求在 Windows 静态 Vulkan 和 Chrome WebGPU 均成功。当前建议需要新设备时从实例重新发起。
+在明确跨平台复用保证前，不能将 `adapter.request_device(...) const` 理解成可无限创建设备。
+建议补测重新选择后的路径，区分本地校验失败和已经进入后端的请求。
+强制所有平台使用一次性 Adapter 会限制现有原生调用，需要单独决定。
+
+### 一般 · 关闭与误用的返回值相同
+
+[请求入口和取值](../../../src/gpu/device.cpp)对已关闭实例发起请求、空请求取值、
+重复取值实测均返回 `invalid_argument` 和 `delivery`。Windows 静态 Vulkan 和 Chrome WebGPU
+两端对三次失败均读到数值 1 和阶段 4。调用方无法只靠错误对象决定应新建实例
+还是修正调用顺序。当前可在发起请求处保留宿主停止状态。建议使用可辨认的关闭原因，
+补充关闭前后、移动后及重复取值的公开错误断言。
+
 ## 评审与验收边界
 
 [独立消费者](../../../tests/packaging/gpu/lifecycle.cpp)展示可编译的两条路径。
