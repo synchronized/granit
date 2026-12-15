@@ -81,11 +81,11 @@ keep_starting(std::move(instance), std::move(left).value(), std::move(right).val
 `instance.request_adapter(desc)`，逐个 `query_surface` 后请求设备，复核设备端实际能力。
 浏览器不要求宿主提供原生扩展名。初始化期间退出沿用[设备退出契约](device-api.md)。
 
-#### 待决策：首版 Vulkan 窗口呈现的最低能力
+#### Vulkan 窗口呈现能力查询
 
-建议只对新窗口呈现路径要求 KHR 或 EXT 版本的 swapchain maintenance1，
-同时核对依赖、特性启用和实际队列支持。驱动只提供基础交换链时仍能创建离屏设备。
-现行产品、WebGPU 和离屏基线均不变。选择时的行为建议如下。
+按 [ADR-009](../../decisions/ADR-009-vulkan-presentation-compatibility.md)，
+基础路径和增强路径共用下列行为。应用只查询具体目标的支持情况。
+缺少可选扩展时继续检查基础路径。只有两条路径都无法满足契约时才因退休能力拒绝目标。
 
 | 调用 | 缺少可靠退休路径时的结果 |
 |---|---|
@@ -93,15 +93,6 @@ keep_starting(std::move(instance), std::move(left).value(), std::move(right).val
 | Adapter 查询 | 对该目标返回 `caors::errc::unsupported`，允许继续选择其他适配器 |
 | 带必需目标请求设备 | 排除不支持全部目标的候选，无匹配时返回不支持 |
 | 已建 Device 查询 | 按实际启用的能力判断，不支持时保留离屏设备和已有工作 |
-
-依据是[未呈现图像的释放](https://docs.vulkan.org/refpages/latest/refpages/source/vkReleaseSwapchainImagesKHR.html)
-和[最后一次呈现的清理条件](https://docs.vulkan.org/refpages/latest/refpages/source/VkSwapchainPresentFenceInfoKHR.html)。
-验证时分别覆盖取得后取消、提交后取消、旧代无后续取得、最后一个窗口关闭。
-每个实际呈现请求都要有清理依据，还要独立等待相关 GPU 使用结束。
-
-代价是部分能创建交换链的旧驱动无法使用新窗口路径。若要求首版覆盖这些驱动，
-需先证明无扩展时的取消和最终关闭路径，再通过 057。仅等待队列空闲无法满足
-[退休约束](frame-presentation.md#vulkan)。两种选择共用上述查询入口。
 
 ### 053–057 目标与取得资格
 
@@ -251,4 +242,4 @@ Surface。每次事件继续 `instance.poll()` 并推进其他窗口。即使交
 - 058–059 延迟一个窗口的提交或保留未提交命令，其他窗口继续工作，旧槽不能提前复用。
 - 060 为可选适配。061–063 检查 Web 纹理过期、重配、关闭中回调和原生双窗口独立排空。
   [后端退休规则](frame-presentation.md#vulkan)必须单独验证。原生缺少可证明的退休路径时
-  不能承诺呈现支持。是否提高最低扩展要求尚未决定，离屏基线不变。
+  不能承诺呈现支持。强制走基础路径时应复用相同的双窗口调用代码和错误处理。

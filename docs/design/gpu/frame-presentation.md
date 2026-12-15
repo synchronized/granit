@@ -82,7 +82,27 @@
 - 普通交换链的 OUT_OF_DATE 或 SURFACE_LOST 可能表现为呈现失败，但按 vkQueuePresentKHR 规定，相关等待操作仍视为已入队。与能证明未入队且同步状态未改变的内存不足路径分开处理。混合窗口分别保存结果，不能用聚合错误推断所有图像都可重试。
 - 呈现等待信号量的复用可依据再次取得同一代同一图像且已等待取得同步，或对应的呈现 fence。普通渲染提交 fence、帧槽轮换都不足以证明呈现等待结束。已退休代和最后一个窗口无法保证再次取得，必须另有关闭路径。
 - 启用并验证相应 maintenance1 能力时，可在设备不再使用图像后显式释放未呈现的 acquisition。单独处理取得信号、提交信号和所有未结呈现。用呈现 fence 证明相应同步资源的释放条件时，销毁交换链须覆盖该代所有有关请求及其他实际使用。不承诺图像已被用户看到。
-- 无上述能力时，后端须给出每种取消、重建和最终关闭的合法路径及限制。不能用等待固定帧数或单独调用 DeviceWaitIdle 填补证明。缺乏依据时该配置的呈现验收保持未通过，离屏能力单独判断。是否提高最低扩展要求仍待决策。
+
+#### 基础交换链路径（待验证）
+
+[ADR-009](../../decisions/ADR-009-vulkan-presentation-compatibility.md) 确定兼容目标。
+以下为候选实现，限定普通交换链。每个目标独立保留代、图像索引、取得同步、
+已接纳提交和未结呈现。不能用另一窗口的进度归还本窗口的资源。
+
+- **取消**。不为归还而隐式呈现。候选做法是停止该代新取得，保留未呈现的图像到整代销毁。
+  提交前取消仍须等取得同步完成。提交后取消还要等已接纳工作完成，单独追踪无人等待的
+  提交信号，不将已发信号的二值信号量直接用于下一次发信号。旧命令不得重新提交。
+  该办法可能触发重建，须验证连续取消不会耗尽图像或无限积累旧代。
+- **重建**。参考 [Khronos 示例](https://docs.vulkan.org/samples/latest/samples/api/swapchain_recreation/README.html)，
+  同一目标、同一呈现队列可尝试把未结旧代挂到新代首次成功呈现，直至再次取得该图像
+  并等到取得同步完成。连续重建需传递未结责任。新代创建失败、零尺寸、目标丢失或
+  没有后续取得时不能使用这项依据。达到保留上限时暂停该目标，不能提前释放。
+- **最终关闭**。无后继呈现时，上述方案缺少最后一笔完成证据。
+  [SDL 3.2.16 的关闭与重建](https://github.com/libsdl-org/SDL/blob/release-3.2.16/src/gpu/vulkan/SDL_gpu_vulkan.c#L9821-L9872)
+  调用[全设备等待](https://github.com/libsdl-org/SDL/blob/release-3.2.16/src/gpu/vulkan/SDL_gpu_vulkan.c#L10469-L10477)。
+  该做法会影响其它窗口，且单独等待空闲不足以证明呈现资源可销毁。
+  057 须依据[交换链销毁条件](https://docs.vulkan.org/refpages/latest/refpages/source/vkDestroySwapchainKHR.html)
+  和同步对象各自的生命周期给出独立证明。验证层无报错、永久保留或超时均不能作为排空成功。
 
 参考 [vkQueuePresentKHR](https://docs.vulkan.org/refpages/latest/refpages/source/vkQueuePresentKHR.html)、[信号量复用指南](https://docs.vulkan.org/guide/latest/swapchain_semaphore_reuse.html)、[呈现 fence](https://docs.vulkan.org/refpages/latest/refpages/source/VkSwapchainPresentFenceInfoKHR.html)、[释放已取得图像](https://docs.vulkan.org/refpages/latest/refpages/source/vkReleaseSwapchainImagesKHR.html)。
 

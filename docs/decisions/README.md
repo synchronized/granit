@@ -14,3 +14,4 @@ Reference 和实现为准。
 - [ADR-006：以 Shader Library 作为运行时 Shader 资产](ADR-006-shader-library-runtime-asset.md)（已接受）
 - [ADR-007：分离 Window Backend 与 Window Target](ADR-007-window-backend-and-target.md)（已接受）
 - [ADR-008：公共 Render Graph 作为独立 Renderer 扩展层](ADR-008-public-render-graph-boundary.md)（提议）
+- [ADR-009：Vulkan 窗口呈现兼容基础交换链](ADR-009-vulkan-presentation-compatibility.md)（已接受）

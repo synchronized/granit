@@ -268,7 +268,7 @@ Linux 尚未运行。这里不包含运行库接入、设备创建、GPU 完成�
 | GRANIT-054 | Acquisition Lease | GFP07–13/18–19：Move-only Acquisition Lease，验证身份，Present/Cancel 后拒绝非法使用。 | 053 | — |
 | GRANIT-055 | Submit Present | GFP14–17：分别记录提交结果、呈现入队与取得资格消费。呈现失败不重提已接纳命令。 | 054, 043 | — |
 | GRANIT-056 | Generation | GFP21–25：Generation 重建、旧代停止接纳、按 Backend 能力共存，不隐藏全 Device 等待。 | 053 | — |
-| GRANIT-057 | Presentation Retirement | GFP14/22：分别验证 GPU 使用结束与呈现释放。旧代不再取得图像时仍须证明最后一次呈现的清理依据。 | 055, 056, 020 | — |
+| GRANIT-057 | Presentation Retirement | GFP14/22：分别验收[基础与增强路径](design/gpu/frame-presentation.md#vulkan)的提交前后取消、连续重建、目标丢失及末次呈现后直接关闭。分别证明 GPU 使用结束与呈现释放，无后续取得也能排空。 | 055, 056, 020 | — |
 | GRANIT-058 | Frame Context | 让多个 View 共享临时资源并延迟一个提交，验证 Frame Context 仅在全部相关使用安全后复用，独立于图像索引。 | 020 | — |
 | GRANIT-059 | Frame Lease | GFP26–33：Frame Lease/Slot incarnation，未提交命令及 CPU 借用阻止复用，容量独立。 | 058, 040 | — |
 | GRANIT-060 | 可选 SDL3 Surface Adapter（不拥有 Window） | 分别构建启用与关闭 SDL3 适配的配置。验证借用窗口、失败解除和多窗口隔离，Core 不传播 SDL3 依赖。 | 051 | — |
