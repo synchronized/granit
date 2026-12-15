@@ -2,9 +2,10 @@
 // Copyright (c) 2026 Granit contributors
 
 #include "timeline.h"
+#include <caors/platform/detection.h>
 #include <cstdio>
 #include <string_view>
-#ifdef __EMSCRIPTEN__
+#if CAORS_PLATFORM_WEB
 #include <emscripten.h>
 #else
 #include <thread>
@@ -33,7 +34,7 @@ struct tracked final : detail::execution {
   }
   detail::evidence inspect() noexcept override {
     ++events.visits;
-#ifndef __EMSCRIPTEN__
+#if !CAORS_PLATFORM_WEB
     if (events.visits <= 3)
       return {};
 #endif
@@ -112,7 +113,7 @@ struct host {
     gpu.reset();
     if (observed->status()->failed() != inject)
       return 5;
-#ifndef __EMSCRIPTEN__
+#if !CAORS_PLATFORM_WEB
     std::puts("gpu-live-ok");
 #endif
     return 0;
@@ -123,7 +124,7 @@ int main(int argc, char** argv) {
   static host app;
   app.inject = argc > 2;
   app.close_first = app.inject && std::string_view(argv[2]) == "close-first";
-#ifdef __EMSCRIPTEN__
+#if CAORS_PLATFORM_WEB
   emscripten_set_main_loop(
       [] {
         auto result = app.tick();

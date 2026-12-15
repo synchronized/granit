@@ -5,6 +5,7 @@
 #include "mock_backend.h"
 #include "resource_owner.h"
 
+#include <caors/config.h>
 #include <catch2/catch_test_macros.hpp>
 
 #include <memory_resource>
@@ -55,7 +56,7 @@ TEST_CASE("创建失败不发布记录，不影响已存在的资源", "[resourc
   CHECK(releases == 2);
 }
 
-#if defined(__cpp_exceptions) && !defined(__EMSCRIPTEN__)
+#if CAORS_HAS_EXCEPTIONS && !CAORS_PLATFORM_WEB
 TEST_CASE("表分配失败释放已取得的底层记录", "[resource]") {
   int releases = 0;
   table device(std::pmr::null_memory_resource());

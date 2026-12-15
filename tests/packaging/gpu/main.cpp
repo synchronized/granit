@@ -8,6 +8,10 @@
 #error "GPU 消费者的 Caors 链接宏或数学配置不符合公开依赖"
 #endif
 
+#if defined(GRANIT_GPU_TARGET_OS) || defined(GRANIT_GPU_FRONTEND)
+#error "GPU 私有探测结果不得传播给使用方"
+#endif
+
 #if defined(VK_VERSION_1_0) || defined(WGPU_EXPORT)
 #error "GPU 后端头文件不得传递给用户"
 #endif

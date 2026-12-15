@@ -28,12 +28,28 @@
 [包配置](../../src/gpu/GranitGPUConfig.cmake.in)解析固定版本和链接方式。
 [目标检查](../../tests/packaging/gpu/CMakeLists.txt)要求公开传递 Base 和 Core，
 拒绝聚合目标、无关组件、后端 SDK 和私有警告选项。
+GPU Core 私有链接 `caors::platform` 和 `caors::containers`。静态包通过
+`LINK_ONLY` 为最终链接解析这两个直接依赖，共享包不导出这两项直接依赖。
 [消费程序](../../tests/packaging/gpu/main.cpp)按 Caors 实际链接模式检查
 `CAORS_STATIC_DEFINE`，并检查没有无关的 GLM 配置。
 
 [设备消费者](../../tests/packaging/gpu/lifecycle.cpp)只链接 `granit::gpu`，
 验证公开头、移动成功值、失败的分类和值、队列失效与销毁。结果容器在调用方构造，
 内部状态在库内创建和释放。各平台实际覆盖见[实施清单](../implementation.md)。
+
+### GPU Core 能力复用
+
+- **平台与编译器**。按[构建与平台设计](build-platform.md)，CaorsBuild 探测目标系统、
+  C++ 编译器并解析链接方式。[编译期检查](../../src/gpu/runtime.cpp)用 Caors C++ 的
+  `target_os` 和 `target_compiler` 核对系统与已映射的编译器。后端用 Caors 配置检查
+  后台线程和动态库等前提。窗口系统头文件、驱动与设备扩展仍需分别检查。
+- **容器与内存**。[资源表](../../src/gpu/resource_table.h)用 `caors::slot_map` 管理槽位和代数，
+  支持注入 `caors::memory_resource`。Granit 负责并发访问和在途资源保活。
+  [暂存空间](../../src/gpu/staging.h)的对齐、预算和回收取决于 GPU 提交进度，
+  通用 CPU 分配器不能单独决定何时复用。
+- **诊断**。[模拟后端](../../tests/gpu/mock_backend.h)通过
+  [诊断适配](../../src/gpu/diagnostics.h)验证 Caors 日志。生产路径尚未接入该日志接口，
+  未完成排空就销毁实例的警告仍写入标准错误。接入前需明确日志接收方的有效期和调用线程。
 
 ## 上游交接基线
 

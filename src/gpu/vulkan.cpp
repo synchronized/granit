@@ -4,13 +4,18 @@
 #include "recording.h"
 #include <granit/gpu/backend.h>
 
-#if defined(_WIN32)
+#include <caors/platform/config.h>
+
+static_assert(caors::config::has_background_threads && caors::config::has_dynamic_libraries,
+              "Vulkan 初始化和呈现清理需要后台线程，Volk 需要动态加载");
+
+#if CAORS_PLATFORM_WINDOWS
 #define VK_USE_PLATFORM_WIN32_KHR
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
 #include <windows.h>
-#elif defined(__linux__)
+#elif CAORS_PLATFORM_LINUX
 #define VK_USE_PLATFORM_WAYLAND_KHR
 #if __has_include(<xcb/xcb.h>)
 #define VK_USE_PLATFORM_XCB_KHR

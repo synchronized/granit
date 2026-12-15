@@ -4,11 +4,15 @@
 #include "recording.h"
 #include <granit/gpu/backend.h>
 
+#include <caors/platform/config.h>
 #include <cstring>
 #include <emscripten.h>
 #include <memory>
 #include <new>
 #include <webgpu/webgpu.h>
+
+static_assert(CAORS_PLATFORM_WEB && !caors::config::has_background_threads,
+              "WebGPU 当前按 Web 单线程事件循环推进");
 
 namespace granit::gpu {
 backend compiled_backend() noexcept { return backend::webgpu; }

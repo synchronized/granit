@@ -37,7 +37,9 @@ cmake --install build/gpu --prefix build/gpu-sdk
 ```
 
 独立构建默认启用测试。提交契约测试复用仓库的 Catch2 3，预置 `vendor/cache` 后可加
-`-DGRANIT_DEPENDENCY_OFFLINE=ON`。契约测试目标私有链接 `caors::containers` 和 `caors::diagnostics`，不改变安装包的依赖。
+`-DGRANIT_DEPENDENCY_OFFLINE=ON`。
+GPU Core 私有使用 Platform 和 Containers，Diagnostics 仅用于契约测试。
+详见[安装边界](../design/caors-integration.md#设备接口的安装边界)。
 以下命令运行 CPU 提交契约、模拟队列、故障注入、诊断、资源与设备寿命测试。
 
 ```sh
@@ -48,6 +50,7 @@ ctest --test-dir build/gpu -R "^granit\.gpu\.(submission|mock|fault|diagnostics|
 
 CaorsBuild 可通过 `GRANIT_CAORS_SOURCE_DIR` 指向固定源码，或通过 `CaorsBuild_DIR`
 指向安装包。运行库始终从安装包解析，必要时设置 `caors_DIR` 指向 `lib/cmake/caors`。
+若编译时报目标系统或编译器不一致，先核对 CMake 工具链与实际编译命令的目标设置。
 显式指定的模块源码不完整时直接失败。切换来源时使用新构建目录。
 父工程可在设置包路径后调用 `add_subdirectory(path/to/granit/src/gpu gpu)`。
 

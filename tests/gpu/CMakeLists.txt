@@ -14,15 +14,15 @@ set(GRANIT_BUILD_TESTING OFF)
 include("${root}/cmake/granit_test_dependencies.cmake")
 granit_prepare_catch2_test_dependency()
 
-find_package(caors ${granit_caors_version} EXACT CONFIG REQUIRED COMPONENTS core containers diagnostics)
+find_package(caors ${granit_caors_version} EXACT CONFIG REQUIRED COMPONENTS core containers diagnostics platform)
 add_executable(granit_gpu_contract submission_test.cpp mock_backend_test.cpp fault_test.cpp
   diagnostics_test.cpp resource_test.cpp lifecycle_test.cpp "${root}/src/gpu/device.cpp" "${root}/src/gpu/timeline.cpp" "${root}/src/gpu/bindings.cpp" "${root}/src/gpu/recording.cpp")
 target_compile_definitions(granit_gpu_contract PRIVATE GRANIT_GPU_STATIC_DEFINE)
 target_include_directories(granit_gpu_contract PRIVATE "${root}/include" "${generated}")
 target_include_directories(granit_gpu_contract PRIVATE "${root}/src/gpu")
 target_link_libraries(granit_gpu_contract PRIVATE granit_test_catch2_with_main
-  caors::core caors::containers caors::diagnostics)
-if(WIN32 AND caors_linkage STREQUAL "SHARED_LIBRARY")
+  caors::core caors::containers caors::diagnostics caors::platform)
+if(gpu_target_SYSTEM STREQUAL "Windows" AND caors_linkage STREQUAL "SHARED_LIBRARY")
   add_custom_command(TARGET granit_gpu_contract POST_BUILD COMMAND "${CMAKE_COMMAND}" -E
     copy_if_different "$<TARGET_FILE:caors_runtime::caors>" "$<TARGET_FILE_DIR:granit_gpu_contract>")
 endif()
@@ -38,10 +38,10 @@ add_test(NAME granit.gpu.lifecycle COMMAND granit_gpu_contract "[lifecycle]")
 # 内部生产者仅在静态验证程序中使用，不向动态库增加测试导出。
 if(linkage STREQUAL "STATIC")
   add_executable(granit_gpu_progress progress.cpp)
-  target_link_libraries(granit_gpu_progress PRIVATE granit::gpu)
+  target_link_libraries(granit_gpu_progress PRIVATE granit::gpu caors::platform)
   target_include_directories(granit_gpu_progress PRIVATE "${root}/src/gpu")
   caors_target_warnings(granit_gpu_progress LEVEL STRICT WARNINGS_AS_ERRORS ON)
-  if(EMSCRIPTEN)
+  if(gpu_target_SYSTEM STREQUAL "Emscripten")
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
       "${root}/tests/packaging/gpu/lifecycle.html")
     file(READ "${root}/tests/packaging/gpu/lifecycle.html" page)
