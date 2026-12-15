@@ -1,0 +1,87 @@
+<!-- SPDX-License-Identifier: MIT -->
+<!-- Copyright (c) 2026 Granit contributors -->
+
+# 材质系统
+
+[目标设计](../README.md) · GMS。以下为重建契约，具体签名和实现以各任务验收为准。
+
+## 材质与模板
+
+- GMS01：Material System 不限定于 PBR
+- GMS02：Material Definition 与 Instance 分离
+- GMS03：CPU Instance 与 GPU Binding 分离
+- GMS04：Material Definition 默认不可变
+- GMS05：Prepared Material 与已发布 Binding 分离
+- GMS06：Shader Definition 与 Material Definition 不重复维护权威信息
+- GMS07：不强制每个逻辑定义对应独立文件
+- GMS08：不默认保留职责重复的 Material Template GPU
+- GMS09：CPU Material Instance 不强制依赖 Device
+- GMS10：Granit 不依赖 Gneiss Asset Ref
+- GMS11：资产资源解析由外部调用方负责
+- GMS12：区分 Authoring、Logical Parameter、GPU Parameter
+
+## 参数和绑定
+
+- GMS13：允许复用 Caors Data Value / Schema
+- GMS14：渲染热路径不强制动态 Value 查询
+- GMS15：Parameter ID 与名称、索引、GPU Offset 分离
+- GMS16：支持稳定逻辑 Parameter ID
+- GMS17：参数重命名不默认改变逻辑身份
+- GMS18：CPU 参数可变编辑
+- GMS19：GPU Binding 默认采用不可变发布语义
+- GMS20：旧 Binding 由实际使用者保活
+- GMS21：不强制每次参数修改创建独立 Buffer
+- GMS22：不强制每个 Material 独占 Uniform Buffer
+- GMS23：参数存储允许 Pooling、COW 和安全复用
+- GMS24：Scene、View、Pass、Material、Object、Draw 参数分离
+- GMS25：逻辑参数作用域不等于物理 Bind Group
+- GMS26：Binding Convention 独立于 GPU Core
+- GMS27：区分 Material、Geometry、Technique、Device Feature
+- GMS28：Pipeline State 不默认生成 Shader Variant
+
+## 版本与发布
+
+- GMS29：保留有意义的 Shader Variant 分类优化
+- GMS30：Material 不绑定唯一 Graphics Pipeline
+- GMS31：Pipeline Resolution 使用完整渲染条件
+- GMS32：复用统一 Pipeline Service
+- GMS33：不重复实现 Material 专用 Pipeline Creation
+- GMS34：Render Technique 与 Render Graph Pass 分离
+- GMS35：PBR 作为可选标准渲染技术
+- GMS36：Render Scene 不依赖具体 PBR 实现
+- GMS37：保留结构化 Material Migration Report
+- GMS38：参数迁移与持久化资产迁移分离
+- GMS39：不静默执行不明确的参数类型转换
+- GMS40：Material Hot Reload 失败时保留旧有效 Binding
+- GMS41：不强制同步完成 Material Preparation
+- GMS42：退役旧 Serial Graph PBR 兼容适配层
+- GMS43：Granit 不自行管理 Gneiss Material Asset 生命周期
+- GMS44：Material 更新遵守 GPU Submission、预算及发布契约
+
+## 实施
+
+Definition → CPU Instance → Prepared Material → immutable Binding。参数 revision 与资源版本需在发布时重新验证。旧 binding 保活实际参数存储。Pipeline Service 按 technique、geometry、target 解析。稳定参数 ID 作用域为 definition。迁移报告不静默丢失 override。通用材质层可独立于 PBR 使用。标准 Forward PBR 仍纳入 M7 验收。旧 serial adapter 退役。
+
+## GMS05–08、19–24、30–44 发布边界
+
+| 输入或结果 | 负责方 | 允许改变的内容 |
+|---|---|---|
+| 材质资产、参数覆盖、纹理或着色器资产引用 | Gneiss 或独立调用方 | 解析稳定参数身份和实际依赖，选择资产版本。不把 Asset Handle 传入 Granit。 |
+| Definition、CPU Instance | Granit Material | 校验逻辑参数与覆盖。公共 material_template 名称不要求再创建一份具有相同职责的 GPU 对象。 |
+| Prepared Material、Binding | Granit Material | 按实际接口打包并持有准备所需输入。候选未通过复核前不能改写已发布绑定。 |
+| 具体绘制条件与降级 | Render Pipeline | 按 Technique、Geometry、附件和设备条件向统一 Pipeline Service 请求，依据[管线与视图](render-pipeline.md)决定本次绘制。 |
+
+材质就绪只保证相应参数和绑定可用。无需等待所有可能的 Pipeline 变体才能发布材质。相同 Binding 可以用于兼容的多个绘制请求，不能把某个 View 当前使用的 Pipeline 记录成材质的唯一选择。
+
+### 发布时复核
+
+1. 捕获定义版本、实例身份与参数修订、实际 Shader 接口与代码依赖、纹理或几何表示的相关版本及设备代。按实际依赖选择字段，不用单一帧号代替。
+2. 在控制域中把版本复核与替换当前引用作为同一个决定。若目标已移除、输入已过期或设备已更换，拒绝发布。丢弃候选持有的引用，已接纳的上传继续排空。上游资产选择更新与 Granit 内部绑定更新各自在归属域验证。
+3. 失败时仅保留仍可合法使用的旧组合。接口改变时禁止拼接新布局和旧绑定。可继续使用完整兼容的旧组合，否则走显式缺失策略。设备丢失后旧绑定不能回退到新设备。
+4. 不可变约束覆盖实际参数字节的使用区间。允许池化、切片或写时复制。任何旧快照、录制或在途工作仍可能读取时不得原地覆盖。只有实际使用结束才可复用相应区间。
+
+例：参数修订 8 先开始准备，修订 9 先发布。修订 8 完成后只做清理，不能把当前绑定退回 8。若修订 7 的命令仍在途，其实际参数区间继续保活。不要求同时保留三份完整材质对象。
+
+## 验收
+
+旧 submission 与新参数并存、失败保留旧 binding、跨 device 重建、参数重命名、布局变化、预算不足、取消与 stale publication。未编译或测试。

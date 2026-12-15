@@ -1,0 +1,124 @@
+<!-- SPDX-License-Identifier: MIT -->
+<!-- Copyright (c) 2026 Granit contributors -->
+
+# 帧与呈现
+
+[目标设计](../README.md) · GFP。以下为重建契约，具体签名和实现以各任务验收为准。
+
+## 帧与取得图像
+
+- GFP01：Game Frame、Render Frame、Submission 分离
+- GFP02：Frame Slot 与 Acquired Image 分离
+- GFP03：GPU Core 不依赖全局 Frame 生命周期
+- GFP04：Surface 与 Swapchain 职责分离
+- GFP05：Window 不默认拥有 GPU Device
+- GFP06：支持多个呈现目标共享 Device
+- GFP07：公开 API 优先返回 Acquired Image
+- GFP08：Backbuffer Index 不作为通用使用入口
+- GFP09：Acquired Image 采用 Move-only Lease
+- GFP10：Presentation Lease 不等于普通 Texture Owner
+- GFP11：资源保活不延长 Acquisition 使用资格
+- GFP12：提交时验证 Acquisition Identity
+
+## 呈现与重建
+
+- GFP13：Present 或 Cancel 后拒绝新的非法使用
+- GFP14：Rendering Completion 与 Presentation Release 分离
+- GFP15：Submit 与 Present 底层语义分离
+- GFP16：允许提供组合式便利接口
+- GFP17：首版采用简单的最终呈现提交模型
+- GFP18：默认提供非阻塞 Acquire
+- GFP19：区分 Not Ready、Outdated、Surface Lost 等状态
+- GFP20：单个窗口不可呈现不阻塞其他目标
+- GFP21：Swapchain 使用 Generation 管理重建
+- GFP22：旧 Generation 停止新接纳后安全退休
+- GFP23：新旧 Generation 共存取决于 Backend 能力
+- GFP24：不无条件承诺 Reconfigure Strong Guarantee
+- GFP25：Resize 不隐藏全 Device 阻塞等待
+- GFP26：Frame Context 独立于 Swapchain
+- GFP27：Frame Lease 管理帧级临时资源
+- GFP28：Frame Slot 根据实际使用寿命复用
+
+## 释放与多目标
+
+- GFP29：未提交命令及 CPU 借用阻止 Slot 复用
+- GFP30：Frame Slot 使用独立 Incarnation
+- GFP31：Frames In Flight 与 Swapchain Image Count 分离
+- GFP32：Submission Capacity 独立配置
+- GFP33：多 View 可以共享或独立使用 Frame Context。Frame Context 仅在实际安全条件满足后复用。允许降低非必要 View 刷新频率，不强制释放慢速消费者仍使用的资源
+- GFP34：Viewport 不等于 Swapchain
+- GFP35：Acquired Image 析构不自动 Present
+- GFP36：放弃 Acquisition 必须执行合法清理
+- GFP37：Presentation 清理不默认等待 Device Idle。单目标关闭不自动关闭 Device，GPU Completion 与 Presentation Release 分别验证，Surface 解除宿主依赖后由宿主销毁 Window
+- GFP38：Web 使用宿主事件驱动及非阻塞推进
+- GFP39：Window Integration 不成为 GPU Core 必需依赖
+- GFP40：Granit 不接管应用全局主循环
+
+## 生命周期与 API 草案
+
+`swapchain.try_acquire()` 返回 move-only `acquired_image`，携带 generation/acquisition identity。view 仅在合法 acquisition 中使用。`present(image, completion_point)` 必须验证实际提交与 acquisition 的关联。首版一次最终呈现提交。取消及析构移交合法清理，不自动 present 或 wait idle。`request_reconfigure(desc)` 仅表示接纳，旧代停止新 acquire，按 GPU 与 presentation 两种边界退休。后端不支持共存时显式推进排空。
+`frame_context.try_begin()` 返回 frame_lease，管理 transient buffer 和 encoder。slot 复用要求 lease 结束、未提交命令处理、GPU 完成、mapping/借用结束。单 queue 可用最后有效完成点。slot incarnation 防止旧引用复活。三个容量独立：frame slots、swapchain images、submission capacity。
+## 验收与未决
+
+多窗口最小化不阻塞其他窗口、离屏无 swapchain、旧 acquisition 提交拒绝、resize 失败/旧代退休、cancel 前后、Web 非阻塞推进。具体 API 与各绑定对失败的报告方式仍待核验。
+
+## GFP11–25、35–38 失败与消费
+
+关联完成点用于核对提交身份与同步关系。调用 Present 无需在宿主同步等待 GPU 完成。以下针对普通独占 acquisition。特殊共享呈现模式另行核验。
+
+| 时机 | 谁负责下一步 |
+|---|---|
+| 尚未取得图像 | Not Ready 不产生 lease。按目标选择稍后重试、重配或停止，不阻塞其他窗口。 |
+| 已取得，提交前取消 | 立即停止新使用，解除未提交录制与借用，后端接手归还图像及取得时的同步对象。析构仅移交责任。 |
+| 提交已接纳，尚未呈现 | 命令由 Submission 保活。取消呈现不能取消提交，仍须解决 acquisition、待消费的信号与 GPU 使用。 |
+| Present 在本地被拒绝或后端证明未入队且未消费 | 保留原资格与清理责任。依旧有效时才可重试 Present，不能重复 Submit。 |
+| Present 已入队，包括已入队的呈现错误 | 结束调用方使用资格。按原请求追踪同步与呈现释放。不得再次 Present 或二次归还。 |
+| 结果不明 | 使调用方资格失效，保留受影响代和同步对象。待后端查证前禁止重试或复用。 |
+
+移交清理不等于原生已释放。旧代停止新接纳时，已取得图像仍须有合法结束路径。旧图像不得发起普通新提交。已接纳工作所需的清理按旧代执行。单目标错误按目标隔离，若共享 Device 已丢失，所有依赖该 Device 的目标都进入相应故障路径。
+
+### Vulkan
+
+- 普通交换链的 OUT_OF_DATE 或 SURFACE_LOST 可能表现为呈现失败，但按 vkQueuePresentKHR 规定，相关等待操作仍视为已入队。与能证明未入队且同步状态未改变的内存不足路径分开处理。混合窗口分别保存结果，不能用聚合错误推断所有图像都可重试。
+- 呈现等待信号量的复用可依据再次取得同一代同一图像且已等待取得同步，或对应的呈现 fence。普通渲染提交 fence、帧槽轮换都不足以证明呈现等待结束。已退休代和最后一个窗口无法保证再次取得，必须另有关闭路径。
+- 启用并验证相应 maintenance1 能力时，可在设备不再使用图像后显式释放未呈现的 acquisition。单独处理取得信号、提交信号和所有未结呈现。用呈现 fence 证明相应同步资源的释放条件时，销毁交换链须覆盖该代所有有关请求及其他实际使用。不承诺图像已被用户看到。
+- 无上述能力时，后端须给出每种取消、重建和最终关闭的合法路径及限制。不能用等待固定帧数或单独调用 DeviceWaitIdle 填补证明。缺乏依据时该配置的呈现验收保持未通过，离屏能力单独判断。是否提高最低扩展要求仍待决策。
+
+参考 [vkQueuePresentKHR](https://docs.vulkan.org/refpages/latest/refpages/source/vkQueuePresentKHR.html)、[信号量复用指南](https://docs.vulkan.org/guide/latest/swapchain_semaphore_reuse.html)、[呈现 fence](https://docs.vulkan.org/refpages/latest/refpages/source/VkSwapchainPresentFenceInfoKHR.html)、[释放已取得图像](https://docs.vulkan.org/refpages/latest/refpages/source/vkReleaseSwapchainImagesKHR.html)。
+
+### 浏览器 WebGPU
+
+浏览器管理 Canvas 合成与当前纹理过期。公开 Present 表示结束本次使用并交给宿主呈现机制，不要求原生显式交换调用，也不承诺显示时刻。Cancel 表示停止应用继续使用，不承诺撤销已经写入的画面。
+
+在可立即录制和提交时才取得当前纹理。需要跨宿主回调等待的工作移至取得之前，必要时使用自有离屏纹理。不得依靠强引用延长当前纹理的使用资格。重复 getCurrentTexture 可能返回同一对象，不可据此发出相互独立的使用资格。重配、过期或合法结束后拒绝旧引用。GPU 队列通知不能充当浏览器合成回执。后端只按规范要求追踪应用仍负责的引用、使用和回调，不能等待不存在的上屏事件。
+
+见 [WebGPU Canvas](https://www.w3.org/TR/webgpu/#canvas-context)、[自动过期任务](https://www.w3.org/TR/webgpu/#automatic-expiry-task-source)和[宿主推进](../integration/window-platform.md)。
+
+## A04.6 Rendering Completion 与 Presentation Release 的资源边界
+
+GFP14、GFP27–33 与 GSR09、GSR15–25 协同解释：
+
+- GPU Submission Completion 表示该 Submission 对应的 GPU 工作达到已确认完成状态，可释放该 Submission 的执行存储及其专属 Retention。
+- Presentation Release 表示 Acquired Image / Swapchain Generation 的呈现使用资格结束。它与 GPU Submission Completion 是不同生命周期边界。
+- Render Target、Acquired Image、Frame Transient、Render Snapshot 和 Submission Retention 不得仅因共享一个 frame index 就共享同一释放条件。
+- 多个 View 可共享或独立使用 Frame Context。无论采用哪种方式，Frame Slot、Acquired Image、Submission Capacity 都按各自身份及实际使用寿命管理。
+- 某窗口 Outdated、最小化或 Present 失败，不得导致其他 View 的 Submission Retention 被提前释放。每个目标的重建与退休按其 Swapchain Generation 及 Backend 能力执行。
+- 不允许以 Present 返回、窗口关闭或 Frame Slot 轮转，推断所有相关 GPU 资源已可回收。
+
+## A04.7 Multi-view / Frame Lifecycle 协调
+
+- Application Tick、Render Frame、Frame Context、Render View、Submission 是不同概念，不建立一一对应关系。
+- 一个 Render Frame 可以组织多个 Render View。每个 View 独立拥有 Camera、Target、View State / History，并独立处理 Acquire、Present 或离屏输出。
+- View 不可呈现（Not Ready、Outdated、Surface Lost、最小化或 Present 失败）不得阻塞其他 View。局部故障仅影响对应 View / Swapchain Generation。共享设备故障按实际依赖传播。
+- Frame Context 是 GPU 执行侧的临时资源与 Encoder Lease，不是 Window、Swapchain、View 或 Application Tick 的别名。多个 View 可共享或独立使用 Frame Context，须满足 Encoder 并发、Lease 生命周期、Transient Resource 可见性及 Submission Retention 条件。不满足时使用独立 Context。
+- 每个成功接纳的 Submission 独立建立 Retention。Frame Context 复用、Swapchain Image 数量和 Submission Capacity 分别管理。
+- Headless 不要求 Window、Surface 或 Swapchain。可执行离屏 Render View、Readback 或其他明确输出。Render Graph 不强制 Presentation Frame。
+- 不要求所有 View 在同一个 Application Tick 更新或呈现。宿主可按各 View 的可见性、刷新需求及目标状态调度。共享 Snapshot 时，低频 View 可以消费最近一次有效 Snapshot。
+
+## A04.8 Presentation / Window Shutdown 协调
+
+每个 Surface/Swapchain Generation 独立停止新 Acquire。已经取得的 `acquired_image` 必须显式 Present 或走 Backend 合法 Cancel/Abandon 清理。析构不隐式 Present，也不能将窗口关闭当作 Acquisition 自动结束。旧 Swapchain Generation 分别等待实际 GPU 使用完成与 Presentation Release，再按 Backend 能力释放。
+
+一个 Window 的 Acquire/Present/Resize/Surface Lost/关闭失败只影响该呈现目标，不阻止其他 View/Window 或离屏任务推进。单窗口关闭不关闭共享 Device。Headless 没有 Presentation Lease、Surface 或 Swapchain，因此不参与这些阶段。
+
+Composition Root 负责继续 pump 必要的 GPU Completion。Granit 负责每个 Acquisition、Swapchain Generation 与 Submission 的合法终态。不得以 Present 返回、Window Destroy、Frame Slot 轮转或 Device Lost 通知替代安全 Retirement。

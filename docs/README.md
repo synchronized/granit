@@ -47,7 +47,7 @@
 1. [开发规范](guides/development.md)
 2. [项目文档规范](../DOCUMENTATION_GUIDE.md)
 3. [路线图](roadmap.md)
-4. [目标设计](design/README.md)
+4. [重建目标设计](design/README.md)与[实施清单](implementation.md)
 5. [版本与验收](versions/README.md)
 6. [第三方依赖](../3rd/README.md)
 

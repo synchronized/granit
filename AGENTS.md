@@ -182,7 +182,16 @@ Granit 是面向桌面 Vulkan 和浏览器 WebGPU 的 C++20 渲染库，服务�
 - 不展示内部思考过程；需要解释时提供简要判断依据或排查摘要。
 - 不确定的设计问题应先说明假设和影响，不要将猜测写成已经确定的项目事实。
 
-## 核心架构约束
+## 重建任务的适用范围
+
+- 已发布产品和现有入口遵守下文的现行架构约束。重建任务按 `docs/design/README.md`
+  和 `docs/implementation.md` 确定目标与验收，处置策略见 `docs/design/reconstruction.md`。
+- 新架构以原生 C++ 为主，C 绑定可选。新设备域管理资源身份和所有权，不通过全局 Renderer
+  注册表分派。后端类型继续私有，公共接口保持明确的有效期、错误和线程契约。
+- 目标设计不改变现行 API 的兼容与发布责任，也不自动授权隔离、删除、跨仓库修改或发布。
+  重大决策仍按本仓库的用户决策边界处理。
+
+## 现行核心架构约束
 
 ### 公共接口分层
 
@@ -256,17 +265,17 @@ Granit 是面向桌面 Vulkan 和浏览器 WebGPU 的 C++20 渲染库，服务�
 ## 文档规范
 
 - 修改文档前阅读并遵守根目录 `DOCUMENTATION_GUIDE.md`。
-- README、Guide、Reference、Concept、Roadmap、Plan、ADR 和 Record 保持职责分离。
+- README、Guide、Reference、Concept、Roadmap、Design、实施清单、ADR 和验收记录 保持职责分离。
 - 同一事实只保留一个权威来源，其他文档使用简短摘要和相对链接。
 - 当前行为、未来计划和历史记录不得混写；大段实现日志不得持续追加到计划正文。
-- 新增文档进入 `docs/README.md` 的对应分类，不在根 README 堆叠完整文档清单。
+- 新增领域设计进入 `docs/design/README.md`，其他新增文档进入 `docs/README.md` 的对应分类，不在根 README 堆叠完整文档清单。
 
 ## CMake 规范
 
 - 使用现代 target-based CMake，不在全局范围滥用编译选项、宏和包含目录。
 - 依赖和属性通过 `target_sources`、`target_include_directories`、`target_link_libraries` 和
   `target_compile_features` 等目标命令声明。
-- 公共库目标为 `granit`，使用者通过别名目标 `granit::granit` 链接。
+- 现行公共库目标为 `granit`，使用者通过别名目标 `granit::granit` 链接。
 - 默认构建共享库；静态构建通过 `BUILD_SHARED_LIBS=OFF` 或带 `static` 的 preset 选择。
 - 公开符号使用 `GRANIT_API`；静态构建必须正确传播 `GRANIT_STATIC_DEFINE`。
 - 自有目标使用 `granit_target_compile_warnings`，不得将警告选项传递给第三方库或下游使用者。
@@ -330,7 +339,7 @@ ctest --preset linux-clang-debug
 ## 测试要求
 
 - 新增 API、修复缺陷或改变行为时，应补充对应测试。
-- `.h` 公共入口必须保留由 C 编译器构建的测试，公开 C API 的行为测试使用 Unity。
+- 现行 `.h` 和可选 C 绑定的公共入口必须保留由 C 编译器构建的测试，公开 C API 的行为测试使用 Unity。
 - C++ 包装的行为测试使用 Catch2，并覆盖成功路径、失败路径和生命周期边界。
 - 句柄测试至少覆盖无效值、类型错误、generation 失效、跨设备混用和重复销毁。
 - 动态库测试必须保证运行时能够定位 Granit DLL/SO/dylib，不依赖开发机全局路径污染。
@@ -341,7 +350,7 @@ ctest --preset linux-clang-debug
 - 保持改动聚焦，避免无关重构和大范围格式化。
 - 不回退用户已有修改，除非用户明确要求。
 - 文档必须反映仓库当前实际状态，不把路线图能力描述为已经实现。
-- 修改公共 API 时同步更新 C API、C++ 包装、测试和相关文档。
+- 修改现行公共 API 时同步更新 C API、C++ 包装、测试和相关文档。重建接口按实际提供的语言层验证。
 - 当前 0.x 阶段默认直接使用最新版 API，删除已经取代的函数、字段和兼容转发；只有用户明确要求
   跨版本兼容时才保留历史入口。
 - 优先扩展现有抽象，不创建含义重叠的第二套接口或状态系统。

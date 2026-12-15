@@ -1,0 +1,98 @@
+<!-- SPDX-License-Identifier: MIT -->
+<!-- Copyright (c) 2026 Granit contributors -->
+
+# 渲染管线与视图
+
+[目标设计](../README.md) · GRP。以下为重建契约，具体签名和实现以各任务验收为准。
+
+## 管线与特性
+
+- GRP01：原 Gneiss 通用 Pipeline Framework 下沉 Granit
+- GRP02：Gneiss 不重复实现通用 Pipeline Framework
+- GRP03：Renderer 与 Render Pipeline 分离
+- GRP04：Render Feature 与 Render Technique 分离
+- GRP05：Render Feature 与 Graph Pass 分离
+- GRP06：一个 Feature 可以生成多个 Pass
+- GRP07：Render Pipeline 采用组合式架构
+- GRP08：不强制使用 Renderer 继承层级
+- GRP09：标准 Pipeline 作为可复用组合配方
+- GRP10：Feature 组合必须验证输入输出兼容性
+- GRP11：支持类型化 C++ Feature
+- GRP12：复用 Caors 类型擦除基础设施
+
+## 渲染技术
+
+- GRP13：首版不强制 Meta Feature Registry
+- GRP14：Definition 与 Device Runtime State 分离
+- GRP15：View State 与 Execution Data 分离
+- GRP16：Feature 可按实际需要拥有持久状态
+- GRP17：继承 Graph Blackboard 设计
+- GRP18：Blackboard 具有明确构建期作用域
+- GRP19：Blackboard 不作为全局 Service Locator
+- GRP20：Blackboard 不替代资源访问声明
+- GRP21：首版不重复建立复杂 Feature DAG Scheduler
+- GRP22：GPU Pass 排序由 Render Graph 负责
+- GRP23：Forward PBR 作为首版标准管线
+- GRP24：Forward+ 作为后续扩展
+- GRP25：Deferred 作为可选渲染技术
+- GRP26：不冻结所有管线必须共享的 GBuffer
+- GRP27：GPU Driven 与光照管线正交
+- GRP28：通用 Light Data 与具体 Lighting Algorithm 分离
+
+## 输出与扩展
+
+- GRP29：光照单位及颜色语义明确
+- GRP30：Shadow 作为可组合独立 Feature
+- GRP31：Shadow Cache 具有明确失效契约
+- GRP32：Environment Map 独立于具体 Pipeline
+- GRP33：IBL 优先支持离线预计算
+- GRP34：统一 Linear HDR 工作流程
+- GRP35：明确 Texture Color Space 与数据语义
+- GRP36：Exposure、Tone Mapping 与 Output Transform 分离
+- GRP37：Post Processing 采用 Feature 组合
+- GRP38：View History 具有独立生命周期
+- GRP39：Temporal History 具有明确失效条件
+- GRP40：Canvas 不依赖 PBR Scene
+- GRP41：Text Rendering 不等于完整 UI 系统
+- GRP42：Debug Draw 作为通用渲染设施
+- GRP43：Gneiss 保留 UI、Editor 和 Gameplay 交互
+- GRP44：退役固定 Pipeline Stage Callback 扩展方式
+- GRP45：移除 Scene 对具体 PBR 的必需依赖
+- GRP46：Lighting 不负责固定 Forward Graph 组织
+- GRP47：Tone Mapping 从 Lighting 职责中分离
+- GRP48：Pipeline Profiling 不固定为少数预定义阶段
+- GRP49：继承原 RND 通用渲染设计而非重新实现
+- GRP50：Gneiss 保留项目渲染策略及领域 Feature
+
+## 实施
+
+Definition → Device Instance → View State → Execution。Feature initialize/prepare/build/shutdown，record 同步。构建期 typed blackboard 传递逻辑版本，Graph 声明真实访问。Forward PBR 首版，Forward+ 后续，Deferred 可选。View History 在 cut/resize/projection/pipeline/device epoch/销毁时失效。光度单位 directional lux、point/spot candela。linear sRGB HDR、手动曝光、filmic tone mapping、避免重复 gamma。环境离线预计算优先。Canvas/Text/Debug 独立于 PBR。
+
+## 退役与验收
+
+退役固定阶段 callback、Scene→PBR 依赖、固定 FXAA 开关。Lighting 不组织 Forward Graph 或 Tone Mapping。验证多 View、离屏、自定义 Feature、资源声明、历史失效、跨后端输出及通用计时。未编译。
+
+## A04.7 View Scheduling 与 View State 边界
+
+Render View 的调度频率不等同于 Logic World 的 Render Extraction 频率。多个 View 可以消费同一不可变 Render Snapshot，并具有独立的 Camera、Target、View State 与 Temporal History。View 未执行或暂不可呈现时，不要求重新提取 Logic World。恢复执行时按自身 History 失效规则处理。共享 Render Snapshot 不意味着共享 View History、Culling Result、Acquired Image 或 Submission Retention。
+
+## GRP10–22、38–39 管线尚未就绪时的处理
+
+Feature 在 prepare/build 阶段解析本次所需的兼容组合，record 只使用已备妥的输入。每个兼容创建键复用已有请求，连续多帧观察 Pending 不重复发起相同在途创建。撤回一个 View 的等待不能取消其他 View 的需求。候选晚到后在下一次合法准备边界复核。已冻结的执行数据不被异步回调改写。
+
+| 情况 | 本次执行决定 |
+|---|---|
+| 已就绪且兼容 | 固定到本次 Draw 或 Pass，记录实际资源访问。 |
+| 可选 Draw 等待中或失败 | 按上层策略使用已就绪且兼容的替代组合，或跳过并记录原因。不得同步等待或递归触发替代 Pipeline 创建。 |
+| 必需 Pass 的输出缺失 | 使用定义允许且语义等价的替代路径，或停止依赖该输出的执行范围。无法隔离时拒绝本次执行，禁止发布未初始化的颜色、深度、拾取或历史结果。 |
+| 图已冻结后输入失效 | 按既有访问契约重新验证。需改变依赖或访问范围时重新准备，不能在录制时偷换资源。已接纳部分按提交契约排空。 |
+
+降级决定属于上层。GPU Core 不推断业务替代物。普通更新可继续，后台编译是否会占用宿主线程仍须按实际后端测量。若底层创建调用不可分割且成本较高，评估预热、推迟接纳或后端允许的异步路径。每帧限制调用次数不能保证单次耗时。
+
+### 两个 View 消费同一场景
+
+共享场景快照、兼容的不可变绑定、几何和等价的创建请求。每个 View 按自己的相机、目标、裁剪条件、历史和实际设备限制生成绘制结果。只有能证明输入及输出有效范围等价时才复用准备结果。不同相机或目标可能需要分别绘制。不得以合并次数作为正确性目标。
+
+例如，游戏窗口已就绪，调试窗口的目标采样数不同且对应 Pipeline 仍在创建。游戏窗口继续绘制，调试窗口按上表处理，无需重新提取 World。调试窗口关闭时只撤回其需求。若已取得呈现图像，按[呈现契约](../gpu/frame-presentation.md)结束使用。独立 View 不因无关失败停顿，共用关键输入失败时按真实依赖传播。
+
+只有有效输出才可被后续 View 使用为历史。跳帧或失败不自动推进历史。恢复时检查相机、尺寸、投影、管线、设备代和时间连续性。不兼容则重置，旧历史按实际 GPU 使用退休。Present 报错本身不足以判定所有离屏历史无效。
