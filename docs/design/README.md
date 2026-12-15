@@ -22,7 +22,7 @@
 | [资源所有权与借用](gpu/resource-ownership.md) | GRO |
 | [提交、完成与安全回收](gpu/submission-retirement.md) | GSR |
 | [命令录制与资源状态](gpu/command-recording.md) | GCR |
-| [内存、上传与回读](gpu/memory-transfer.md) · [传输公共 API 草案](gpu/transfer-api.md) | GMT |
+| [内存、上传与回读](gpu/memory-transfer.md) · [传输公共 API 与草案](gpu/transfer-api.md) | GMT |
 | [绑定与管线对象](gpu/binding-pipeline.md) | GBP |
 | [帧与呈现](gpu/frame-presentation.md) | GFP |
 | [M3 呈现公共 API](gpu/presentation-api.md) | 050–063 调用方式与待验证条件 |

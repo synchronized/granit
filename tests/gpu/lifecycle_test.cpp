@@ -61,8 +61,10 @@ std::unique_ptr<recorded_work> begin_commands(native_task&) noexcept {
     latest_commands->rendering = true;
   return std::unique_ptr<recorded_work>(latest_commands);
 }
-native_resource* create_buffer(native_task&, buffer_desc) noexcept {
+native_resource* create_buffer(native_task&, buffer_desc d, memory_account& account) noexcept {
   last_buffer = new (std::nothrow) native_resource;
+  if (last_buffer && !last_buffer->reserve(account, d.size, d.size))
+    last_buffer->code = caors::errc::out_of_memory;
   return last_buffer;
 }
 unsigned textures{};
@@ -70,8 +72,11 @@ struct image final : native_resource {
   image() { ++textures; }
   ~image() override { --textures; }
 };
-native_resource* create_texture(native_task&, texture_desc) noexcept {
-  return new (std::nothrow) image;
+native_resource* create_texture(native_task&, texture_desc d, memory_account& account) noexcept {
+  auto* result = new (std::nothrow) image;
+  if (result && !result->reserve(account, texture_bytes(d), texture_bytes(d)))
+    result->code = caors::errc::out_of_memory;
+  return result;
 }
 native_resource* create_view(native_task&, native_resource&, texture_view_desc) noexcept {
   return new (std::nothrow) native_resource;
@@ -336,6 +341,108 @@ device open_ready(instance& root) {
   root.poll();
   return std::move(*opening.try_take()).value();
 }
+TEST_CASE("底层预算跟随分配寿命，多个提交共享同一资源只计一次", "[lifecycle]") {
+  auto root = create_instance().value();
+  device_desc options{};
+  options.budget.resources = 64;
+  options.budget.readback = 0;
+  auto opening = root.request_device(options);
+  latest->ready = latest->quiet = true;
+  root.poll();
+  auto d = std::move(*opening.try_take()).value();
+  auto peer = open_ready(root);
+  CHECK(d.effective_budget().value().readback == 0);
+  buffer_desc desc{64, buffer_usage::copy_dst, memory_intent::upload};
+  auto strict = desc;
+  strict.require_mapping = true;
+  CHECK(d.request_buffer(strict).try_take()->error().reason.code() ==
+        caors::make_error_code(caors::errc::unsupported));
+  auto first = d.request_buffer(desc);
+  auto denied = d.request_buffer(desc);
+  root.poll();
+  auto target = std::move(*first.try_take()).value();
+  auto failure = denied.try_take()->error();
+  CHECK(failure.reason.code() == caors::make_error_code(caors::errc::out_of_memory));
+  CHECK(failure.issue == request_issue::budget_limit);
+  CHECK(failure.required == 64);
+  CHECK(failure.available == 0);
+  auto ref = target.ref();
+  auto access = d.query_access(ref).value();
+  CHECK(access.direct == map_access::none);
+  CHECK(access.copy_dst);
+  CHECK_FALSE(access.copy_src);
+  CHECK(peer.query_access(ref).failed());
+  auto submit = [&] {
+    auto encoder = d.create_command_encoder().value();
+    REQUIRE(encoder.clear_buffer(ref, 0, 64).ok());
+    auto cmd = std::move(encoder).finish().value();
+    REQUIRE(d.default_queue().submit(cmd).observer);
+    return impl::latest_commands;
+  };
+  auto* slow = submit();
+  auto* fast = submit();
+  target.reset();
+  CHECK(d.query_access(ref).failed());
+  CHECK(d.memory_usage().value().resources.in_flight == 64);
+  fast->safe = true;
+  root.poll();
+  CHECK(d.memory_usage().value().resources.in_flight == 64);
+  slow->safe = true;
+  root.poll();
+  CHECK(d.memory_usage().value().resources.backing == 0);
+  auto image_request =
+      d.request_texture({4, 4, 1, 1, texture_format::rgba8_unorm, texture_usage::copy_dst});
+  root.poll();
+  CHECK(image_request.try_take()->ok());
+  root.request_close();
+  for (int i = 0; i < 8; ++i)
+    root.poll();
+  CHECK(root.close_status().drained());
+  CHECK(d.memory_usage().failed());
+}
+
+TEST_CASE("暂存切片按实际使用归还，独立大块与空闲页分别释放", "[lifecycle]") {
+  using namespace granit::gpu::detail;
+  memory_limits limits;
+  limits.staging = memory_pool::page_size * 3;
+  memory_pool pool(limits);
+  auto create = [](std::uint64_t bytes, memory_account& account) {
+    auto* page = new native_resource;
+    if (!page->charge.reserve(account, bytes, 0))
+      page->code = caors::errc::out_of_memory;
+    return page;
+  };
+  auto acquire = [&](std::unique_ptr<upload_slice>& slot, std::uint64_t bytes) {
+    return pool.upload(slot, bytes, 256, create, [](const auto&) { return true; });
+  };
+  std::unique_ptr<upload_slice> slow, fast, next, large, denied;
+  constexpr auto page = memory_pool::page_size;
+  REQUIRE(acquire(fast, 4) == caors::errc::success);
+  REQUIRE(acquire(slow, 12) == caors::errc::success);
+  CHECK(slow->page == fast->page);
+  CHECK(slow->offset == 256);
+  CHECK(pool.snapshot().staging.logical == 16);
+  CHECK(pool.snapshot().staging.reusable == page - 512);
+  fast.reset();
+  REQUIRE(acquire(next, 8) == caors::errc::success);
+  CHECK(next->offset == 0);
+  CHECK(pool.snapshot().staging.backing == page);
+  REQUIRE(acquire(large, 2 * page) == caors::errc::success);
+  CHECK(pool.snapshot().staging.backing == page * 3);
+  CHECK(acquire(denied, page) == caors::errc::out_of_memory);
+  CHECK_FALSE(denied);
+  large.reset();
+  CHECK(pool.snapshot().staging.backing == page);
+  slow.reset();
+  next.reset();
+  CHECK(pool.snapshot().staging.reusable == page);
+  CHECK(pool.snapshot().staging.logical == 0);
+  pool.trim(false);
+  CHECK(pool.snapshot().staging.backing == 0);
+  CHECK(texture_bytes({4, 4, 3, 3}) == 252);
+  CHECK(texture_bytes({UINT32_MAX, UINT32_MAX, 2, 1}) == 0);
+}
+
 static_assert(!std::is_copy_constructible_v<frame_context>);
 static_assert(!std::is_copy_constructible_v<frame_lease>);
 

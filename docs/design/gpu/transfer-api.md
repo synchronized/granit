@@ -1,11 +1,11 @@
 <!-- SPDX-License-Identifier: MIT -->
 <!-- Copyright (c) 2026 Granit contributors -->
 
-# M4 内存与传输公共 API 草案
+# M4 内存与传输公共 API 与草案
 
 [设计索引](../README.md) · [内存契约 GMT](memory-transfer.md) · [实施清单](../../implementation.md)
 
-**070–075 使用侧评审稿，尚未实现。** 以下声明位于 `granit::gpu`，示例使用别名
+**070–072 已接入，073–075 为候选设计。** 以下声明位于 `granit::gpu`，示例使用别名
 `gpu`。现有[单次上传和回读](memory-transfer.md#基础上传与回读)继续可用。
 宿主用同一个设备、默认队列和 `instance.poll()`，无需创建窗口、帧或传输线程。
 
@@ -17,7 +17,7 @@
 | 要求 CPU 直接写入复制源 | 创建时要求可映射，随后 `request_mapping` | 租约交付后填充字节，成功提交写入并解除映射后才允许 GPU 使用 |
 | 保存截图或计算结果 | 现有 `receipt.download` | 只在回读成功后取拥有型数据，映射细节由后端负责 |
 
-## 073 一次加载与重试
+## 073 一次加载与重试（候选）
 
 宿主已有一个具备 `copy_dst` 的缓冲区和一张同用途的 RGBA8 纹理。下面构建一条命令，
 上传顶点和第 0 级 3×2 的完整图像。例中 `pixels` 恰有 24 字节。错误返回时放弃整批，
@@ -124,7 +124,7 @@ caors::result<upload_batch, transfer_error> create_upload_batch() const noexcept
 | `invalid`、`unsupported` | 修正范围、用途或来源，必要时选另一条合法路径 |
 | `closed`、`device_lost`、`failed` | 放弃本批并检查设备状态。保留具体 Caors 原因，内存分配失败不等同于暂忙 |
 
-## 074 纹理区域与行布局
+## 074 纹理区域与行布局（候选）
 
 首版每次写一个 mip 的一个数组层。坐标和尺寸以纹素计，相对该级左上角。
 按目标 RGBA8 或 BGRA8 的字节顺序输入，不转换颜色。层与 mip 先验界，再计算该级尺寸。
@@ -146,6 +146,10 @@ end = offset + (height - 1) * stride + row
 对未初始化区域的分片覆盖合并由 078 验证，不能从任一局部成功推断全部可读。
 
 ## 070 内存意图与实际能力
+
+当前 Vulkan 先查找符合偏好的内存类型，无匹配或设备内存不足时尝试其他合法类型。
+WebGPU 由浏览器选择存储。两个后端的 `direct` 都返回 `none`，直到 075 能交付租约。
+硬要求直接映射返回 `unsupported`。仅表达偏好的调用方可按用途继续上传或回读。
 
 ```cpp
 enum class memory_intent : std::uint8_t { automatic, device, upload, readback };
@@ -180,7 +184,7 @@ caors::result<buffer_access> query_access(buffer_ref) const noexcept;
 - [WebGPU 缓冲用途](https://www.w3.org/TR/webgpu/#buffer-usage)限制映射与其他用途的组合。
   因此跨端默认选择传输，直接映射仅供确实需要访问该缓冲的调用方显式要求。
 
-已有缓冲要更新时，宿主按实际访问能力选择。下面的 `start_write` 见下一节，
+以下为 075 候选调用。已有缓冲要更新时，宿主按实际访问能力选择。下面的 `start_write` 见下一节，
 `keep_request` 接管请求，`copy_upload` 走普通上传。两条路径都写前 64 字节。
 
 ```cpp
@@ -194,7 +198,7 @@ void update(gpu::device& device, gpu::buffer_ref dst) {
 }
 ```
 
-## 075 直接映射
+## 075 直接映射（候选）
 
 ```cpp
 class mapping_lease {
@@ -274,14 +278,19 @@ struct memory_stats {
 ```
 
 在 `device_desc` 尾部追加 `memory_limits budget{};`，单位为字节。未指定由设备策略设置，
-显式零禁止该类新增分配。暂存和回读采用有界默认值，具体数值待双后端测量。
-`device` 新增两个宿主线程快照查询，调用不推进、不预留，关闭排空后查询失效。
+显式零禁止该类新增分配。默认不额外限制普通资源，上传和回读分别限制为 64 MiB。
+这两个初值用于有界接纳，尚未针对负载调优。
+`device` 新增两个宿主线程快照查询，调用不推进、不预留，关闭清理时可能失效，排空后不再提供。
 
 ```cpp
 caors::result<memory_limits> effective_budget() const noexcept;
 caors::result<memory_stats> memory_usage() const noexcept;
 ```
 
+- 普通资源计入自有缓冲和纹理。视图、绑定引用和交换链借入图像不另计费。
+  Vulkan 使用内存需求大小，WebGPU 使用请求的缓冲字节或各层各级纹素字节总数。
+  超预算时检查 `request_issue::budget_limit`，`required` 和 `available` 给出当时的字节数。
+  上传和回读在录制阶段额度不足返回 `out_of_memory`，未追加操作，可继续录制其他命令。
 - 限额控制库实际申请并持有的底层分配容量。按分配唯一计费，申请前预留，失败归还，
   异步失败等真实释放后结清。后端不公开物理占用时，仍可限制库提交的分配大小，
   不承诺驱动显存硬上限。不能可靠计量必要容量时显式拒绝对应硬限制。
@@ -289,9 +298,12 @@ caors::result<memory_stats> memory_usage() const noexcept;
   `reusable` 只含可立即复用的空间，`in_flight` 是在途保活的去重容量。
   资源分配、上传暂存和回读暂存分别归入一类。回读交付后的应用自有 CPU 数据不占用回读池。
   这些指标可能重叠。物理估算和实测各自可缺失，禁止用零表示未知或直接加总共享内存。
-- 暂存页在追加时预留，批次上限由新批次的 `remaining()` 给出。大块可独立分配，
-  同样计入暂存预算。释放切片只增加可用空间，整页实际释放才降低 `backing`。
-  单次上传与批量上传共用暂存预算，不能借普通录制绕过总限额。
+- 上传页默认 64 KiB，预算较小时可缩小。按空隙分配切片，超出常规页的请求单独分配。
+  释放切片只增加可用空间，最多缓存一张空闲常规页，实际释放才降低 `backing`。
+  Vulkan 按非一致缓存原子隔离切片。WebGPU 的 CPU 副本与队列复制源各计一次，
+  `reusable` 表示可再写入的有效容量。队列提交前才将对应切片写入私有复制源。
+  回读每次独立分配，按含行尾对齐的复制范围占用额度，映射结束后释放。
+- 073 的批量上传将与单次上传共用暂存预算。批次上限由新批次的 `remaining()` 给出。
 - 设备已有 `submission_capacity`。在命令上保留批量上传分类以便 077 限制流式接纳，
   不另建队列。容量为一时须验证普通工作能恢复，不能永久为某类工作保留唯一槽。
   页大小、回收阈值和流式并发配额留给实现测量，不进入应用调用参数。

@@ -3,6 +3,7 @@
 
 #pragma once
 #include "bindings.h"
+#include "staging.h"
 #include "timeline.h"
 #include <atomic>
 
@@ -19,6 +20,33 @@ enum class access_kind {
 };
 enum class pass_kind { outside, render, compute, failed };
 struct command_use {
+  std::unique_ptr<upload_slice> slice;
+  bool in_flight{};
+  command_use() = default;
+  command_use(command_use&&) noexcept = default;
+  static void track(const retained& object, bool entering) noexcept {
+    if (!object)
+      return;
+    if (object->native)
+      object->native->charge.flight(entering);
+    track(object->parent, entering);
+    if (object->bindings)
+      for (const auto& dep : object->bindings->dependencies)
+        track(dep, entering);
+  }
+  void flight(bool entering) noexcept {
+    track(source, entering);
+    track(target, entering);
+    if (staging)
+      staging->charge.flight(entering);
+    if (slice)
+      slice->page->buffer->charge.flight(entering);
+    in_flight = entering;
+  }
+  ~command_use() {
+    if (in_flight)
+      flight(false);
+  }
   access_kind kind{access_kind::transfer};
   retained source, target;
   std::unique_ptr<native_resource> staging;
@@ -26,7 +54,13 @@ struct command_use {
   std::uint64_t offset{}, size{};
 };
 struct recorded_work : execution {
+  memory_pool* memory{};
+  caors::errc stage_error{};
   std::vector<command_use> uses;
+  void admitted() noexcept override {
+    for (auto& use : uses)
+      use.flight(true);
+  }
   pass_kind active{};
   // 由开始通道时的访问记录保活，后续绘制不得重新从公开身份查找。
   const resource_record* render_inputs{};

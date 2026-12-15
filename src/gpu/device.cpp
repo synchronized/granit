@@ -35,6 +35,7 @@ struct frame_pool {
   }
 };
 struct state {
+  std::unique_ptr<memory_pool> memory;
   std::unique_ptr<frame_pool> frames;
   std::shared_ptr<resources> table;
   layout_cache layouts;
@@ -293,8 +294,8 @@ void pump_resources(state& device) noexcept {
       if (!op->ready && op->failure.reason.ok()) {
         op->failure = {native.code == caors::errc::success ? caors::errc::cancelled : native.code,
                        op->creating->kind,
-                       0,
-                       0,
+                       native.budget_required,
+                       native.budget_available,
                        native.issue,
                        native.line,
                        native.column};
@@ -380,10 +381,13 @@ bool step(state& item) noexcept {
     item.blocker = item.head ? close_blocker::callback : close_blocker::cleanup;
     if (item.head && item.head->frames)
       item.blocker = item.head->blocker;
-    if (!item.head)
+    if (!item.head) {
       item.table.reset();
+      item.memory.reset();
+    }
     return false;
   }
+  item.memory.reset();
   dispose(item.task);
   item.release_targets();
   item.task = nullptr;
@@ -660,6 +664,13 @@ link link::start(device_desc desc, bool adapter_only) const noexcept {
     return out;
   }
 #endif
+  if (!adapter_only) {
+    item->memory.reset(new (std::nothrow) memory_pool(desc.budget));
+    if (!item->memory) {
+      delete item;
+      return out;
+    }
+  }
   desc.required_surfaces = {};
   item->task = prepare(desc, adapter_only, ptr_->task, {root->kinds, item->targets});
   if (!item->task) {
@@ -799,7 +810,7 @@ link link::allocate(request_stage kind, const resource_params& params) const noe
     code = caors::errc::invalid_argument;
   if (code != caors::errc::success) {
     op->failure = {code, kind};
-    if (kind == request_stage::buffer) {
+    if (kind == request_stage::buffer && desc.size > ptr_->enabled.max_buffer_size) {
       op->failure.required = desc.size;
       op->failure.available = ptr_->enabled.max_buffer_size;
     }
@@ -841,9 +852,9 @@ link link::allocate(request_stage kind, const resource_params& params) const noe
       return link(op.release());
     }
   } else if (kind == request_stage::buffer)
-    record.native.reset(create_buffer(*ptr_->task, desc));
+    record.native.reset(create_buffer(*ptr_->task, desc, ptr_->memory->resources));
   else if (kind == request_stage::texture)
-    record.native.reset(create_texture(*ptr_->task, image));
+    record.native.reset(create_texture(*ptr_->task, image, ptr_->memory->resources));
   else if (kind == request_stage::sampler)
     record.native.reset(create_sampler(*ptr_->task, sampling));
   else if (kind == request_stage::shader_module)
@@ -866,6 +877,29 @@ bool link::contains(resource_id ref, request_stage kind) const noexcept {
   auto retained = ptr_->table->retain(std::bit_cast<resources::ref>(ref));
   return retained && retained->kind == kind &&
          (!retained->chain || (!retained->expired.load() && retained->chain->current()));
+}
+caors::result<buffer_access> link::access(resource_id ref) const noexcept {
+  if (!ptr_ || ptr_->closing)
+    return caors::unexpected{caors::error{caors::errc::cancelled}};
+  if (ptr_->table) {
+    auto obj = ptr_->table->retain(std::bit_cast<resources::ref>(ref));
+    if (obj && obj->kind == request_stage::buffer) {
+      auto usage = obj->desc.usage;
+      return buffer_access{map_access::none, (usage | buffer_usage::copy_src) == usage,
+                           (usage | buffer_usage::copy_dst) == usage};
+    }
+  }
+  return caors::unexpected{caors::error{caors::errc::invalid_argument}};
+}
+caors::result<memory_limits> link::budget() const noexcept {
+  if (!ptr_ || !ptr_->memory)
+    return caors::unexpected{caors::error{caors::errc::cancelled}};
+  return ptr_->memory->limits;
+}
+caors::result<memory_stats> link::usage() const noexcept {
+  if (!ptr_ || !ptr_->memory)
+    return caors::unexpected{caors::error{caors::errc::cancelled}};
+  return ptr_->memory->snapshot();
 }
 void link::release_resource() noexcept {
   if (ptr_)
@@ -998,6 +1032,7 @@ caors::errc start_recording(state* owner, recording*& out) noexcept {
     owner->recordings.pop_back();
     return errc::backend_failure;
   }
+  impl->memory = owner->memory.get();
   op.work.emplace(std::move(impl));
   out = &op;
   return errc::success;

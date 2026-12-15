@@ -77,7 +77,14 @@ caors::errc stage_bytes(recording* op, resource_id id, std::uint64_t offset, std
   }
   use.offset = offset;
   use.size = size;
+  work.stage_error = errc::success;
   if (!work.stage(use, input)) {
+    if (work.stage_error == errc::out_of_memory) {
+      work.uses.pop_back();
+      if (!input)
+        work.output.reset();
+      return work.stage_error;
+    }
     work.active = pass_kind::failed;
     return errc::backend_failure;
   }

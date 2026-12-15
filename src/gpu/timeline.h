@@ -37,6 +37,7 @@ struct execution {
     if (frame && submitted)
       --frame->submitted;
   }
+  virtual void admitted() noexcept {}
   virtual submission_evidence start(native_task&) noexcept = 0;
   virtual evidence inspect() noexcept = 0;
   // 安全证明先到时只归还执行载荷，仍保留通知上下文。

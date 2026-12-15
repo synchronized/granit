@@ -491,19 +491,58 @@ struct pipeline_case {
 };
 struct recording_case {
   std::optional<gpu::frame_context> frames;
-  gpu::buffer_request a, b;
+  gpu::buffer_request a, b, limited, large_request, over_budget;
+  gpu::buffer large;
+  std::optional<gpu::readback> tail;
+  static constexpr std::size_t large_size = 68 * 1024;
+  gpu::buffer restricted;
   gpu::buffer src, dst;
   gpu::command_buffer held;
   std::optional<gpu::submission> completed;
-  void start(gpu::device& d) {
+  void start(gpu::device& d, gpu::device& peer) {
     gpu::buffer_desc desc{256, gpu::buffer_usage::copy_src | gpu::buffer_usage::copy_dst};
+    limited = peer.request_buffer(desc);
+    over_budget = peer.request_buffer({2 * 1024 * 1024, desc.usage});
+    large_request = d.request_buffer({large_size, desc.usage});
+    desc.memory = gpu::memory_intent::upload;
     a = d.request_buffer(desc);
+    desc.memory = gpu::memory_intent::device;
     b = d.request_buffer(desc);
   }
   bool run(gpu::device& d, gpu::device& peer) {
-    if (!collect(a, src) || !collect(b, dst))
+    if (!collect(a, src) || !collect(b, dst) || !collect(limited, restricted))
       return false;
+    if (!collect(large_request, large))
+      return false;
+    auto denied = over_budget.try_take();
+    if (!denied)
+      return false;
+    CHECK_STEP(denied->failed() && denied->error().issue == gpu::request_issue::budget_limit);
+    CHECK_STEP(denied->error().required > denied->error().available);
+    CHECK_STEP(peer.effective_budget().value().staging == 0);
+    auto limited_encoder = peer.create_command_encoder().value();
+    std::byte tiny[4]{};
+    auto blocked = limited_encoder.upload_buffer(restricted.ref(), 0, tiny);
+    CHECK_STEP(blocked.failed() &&
+               blocked.error().code() == caors::make_error_code(caors::errc::out_of_memory));
+    CHECK_STEP(limited_encoder.read_buffer(restricted.ref(), 0, 4).failed());
+    CHECK_STEP(limited_encoder.clear_buffer(restricted.ref(), 0, 4).ok());
+    auto clear = std::move(limited_encoder).finish().value();
+    CHECK_STEP(peer.default_queue().submit(clear).status == gpu::submit_status::accepted);
+    auto big = d.create_command_encoder().value();
+    static std::array<std::byte, large_size> payload{};
+    payload.back() = std::byte{73};
+    CHECK_STEP(big.upload_buffer(large.ref(), 0, payload).ok());
+    payload.back() = std::byte{};
+    CHECK_STEP(big.read_buffer(large.ref(), large_size - 4, 4).ok());
+    auto big_cmd = std::move(big).finish().value();
+    tail = d.default_queue().submit(big_cmd).download;
+    CHECK_STEP(tail && d.memory_usage().value().staging.in_flight >= large_size);
+    large.reset();
     auto from = src.ref(), to = dst.ref();
+    auto access = d.query_access(from).value();
+    CHECK_STEP(access.direct == gpu::map_access::none && access.copy_src && access.copy_dst);
+    CHECK_STEP(peer.query_access(from).failed());
     auto wrong = peer.create_command_encoder().value();
     CHECK_STEP(wrong.clear_buffer(from, 0, 4).failed());
     CHECK_STEP(std::move(wrong).finish().failed());
@@ -519,6 +558,8 @@ struct recording_case {
       CHECK_STEP(encoder.copy_buffer(from, 0, to, 0, 0).failed());
       CHECK_STEP(encoder.clear_buffer(from, 2, 16).failed());
       CHECK_STEP(encoder.clear_buffer(from, 252, 8).failed());
+      std::byte bytes[16]{};
+      CHECK_STEP(encoder.upload_buffer(from, 64, bytes).ok());
       CHECK_STEP(encoder.clear_buffer(from, 0, 64).ok());
       CHECK_STEP(encoder.copy_buffer(from, 0, from, 0, 16).failed());
       CHECK_STEP(encoder.copy_buffer(from, 196, to, 0, 64).failed());
@@ -558,6 +599,9 @@ struct recording_case {
     CHECK_STEP(q.submit(retry).status == gpu::submit_status::accepted);
     auto receipt = q.submit(first);
     CHECK_STEP(receipt.status == gpu::submit_status::accepted && receipt.observer && first.empty());
+    auto stats = d.memory_usage().value();
+    CHECK_STEP(stats.staging.logical >= 32 && stats.staging.in_flight > 0);
+    CHECK_STEP(stats.resources.in_flight >= 512 && !stats.resources.actual_physical);
     completed = receipt.observer;
     return true;
   }
@@ -1021,6 +1065,9 @@ struct session {
         refs[1] = windows.right->ref();
         desc.required_surfaces = refs;
       }
+      desc.budget.resources = 1024 * 1024;
+      desc.budget.staging = 0;
+      desc.budget.readback = 0;
       opening = adapter.request_device(desc);
       // 第二次请求只依赖右侧目标。左侧关闭不能撤销它。
       if (windows.right)
@@ -1088,8 +1135,13 @@ struct session {
       auto id = buffer.ref();
       survivor = std::move(buffer);
       CHECK_STEP(buffer.empty() && first->contains(id) && !second->contains(id));
+      auto strict = desc;
+      strict.memory = gpu::memory_intent::readback;
+      strict.require_mapping = true;
+      CHECK_STEP(first->request_buffer(strict).try_take()->error().reason.code() ==
+                 caors::make_error_code(caors::errc::unsupported));
       survivor.reset();
-      CHECK_STEP(!first->contains(id));
+      CHECK_STEP(!first->contains(id) && first->query_access(id).failed());
       gpu::texture_desc td{};
       td.usage = gpu::texture_usage::render_attachment | gpu::texture_usage::copy_src |
                  gpu::texture_usage::sampled;
@@ -1242,7 +1294,7 @@ struct session {
     case phase::pipelines: {
       if (!pipelines.done(*first, *second))
         return false;
-      recordings.start(*first);
+      recordings.start(*first, *second);
       step = phase::recording;
       break;
     }
@@ -1255,8 +1307,16 @@ struct session {
       if (!recordings.completed->status())
         return false;
       CHECK_STEP(observe(borrowed, *recordings.completed));
-      if (!pipelines.verified())
+      // verified 成功后会归还观察者，须在其他可能等待的步骤之后调用。
+      auto stats = first->memory_usage().value();
+      if (stats.staging.in_flight || stats.readback.in_flight)
         return false;
+      CHECK_STEP(stats.staging.backing && stats.staging.reusable && !stats.staging.logical);
+      CHECK_STEP(!stats.readback.backing);
+      auto tail = recordings.tail->status();
+      if (!tail || !pipelines.verified())
+        return false;
+      CHECK_STEP(tail->ok() && tail->value().bytes.view().back() == std::byte{73});
       step = phase::display;
       break;
     }

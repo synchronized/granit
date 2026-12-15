@@ -17,7 +17,11 @@ using granit::gpu::buffer_usage;
   auto bits = static_cast<std::uint32_t>(desc.usage);
   if (!desc.size || !bits || (bits & ~known))
     return caors::errc::invalid_argument;
-  if (desc.size > limits.max_buffer_size)
+  if (desc.memory > memory_intent::readback ||
+      (desc.require_mapping && desc.memory != memory_intent::upload &&
+       desc.memory != memory_intent::readback))
+    return caors::errc::invalid_argument;
+  if (desc.require_mapping || desc.size > limits.max_buffer_size)
     return caors::errc::unsupported;
   return caors::errc::success;
 }

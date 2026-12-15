@@ -3,7 +3,7 @@
 
 #pragma once
 
-#include <granit/gpu/device.h>
+#include "memory.h"
 
 namespace granit::gpu::detail {
 
@@ -40,6 +40,18 @@ caors::errc bind_target(surface_target&, std::string_view) noexcept;
 void unbind_target(surface_target&) noexcept;
 caors::result<surface_caps> inspect_target(native_task&, const surface_target&) noexcept;
 struct native_resource {
+  allocation_charge charge;
+  std::uint64_t budget_required{}, budget_available{};
+  bool reserve(memory_account& account, std::uint64_t bytes, std::uint64_t payload) noexcept {
+    std::uint64_t remaining{};
+    if (charge.reserve(account, bytes, payload, &remaining))
+      return true;
+    code = caors::errc::out_of_memory;
+    issue = request_issue::budget_limit;
+    budget_required = bytes;
+    budget_available = remaining;
+    return false;
+  }
   virtual ~native_resource() = default;
   caors::errc code{};
   request_issue issue{};
@@ -59,8 +71,8 @@ struct native_chain : native_resource {
   virtual bool retire() noexcept { return true; }
 };
 native_chain* configure_target(native_task&, const surface_target&, swapchain_desc) noexcept;
-native_resource* create_buffer(native_task&, buffer_desc) noexcept;
-native_resource* create_texture(native_task&, texture_desc) noexcept;
+native_resource* create_buffer(native_task&, buffer_desc, memory_account&) noexcept;
+native_resource* create_texture(native_task&, texture_desc, memory_account&) noexcept;
 native_resource* create_view(native_task&, native_resource&, texture_view_desc) noexcept;
 native_resource* create_sampler(native_task&, sampler_desc) noexcept;
 shader_format shader_target() noexcept;

@@ -23,12 +23,32 @@ class surface_ref;
 enum class surface_kind : std::uint8_t { win32, xcb, wayland, canvas };
 /** 宿主对象只借用。平台工厂见 surface_source.h，选择器只借用到创建返回。 */
 class surface_source;
+/** 预期访问方式不增加复制许可，也不保证物理位置。 */
+enum class memory_intent : std::uint8_t { automatic, device, upload, readback };
+enum class map_access : std::uint8_t { none, write, read };
+struct buffer_access {
+  map_access direct{};
+  bool copy_src{}, copy_dst{};
+};
+/** 库管理的分配容量上限，单位字节。空值选择设备策略，零禁止新增。 */
+struct memory_limits {
+  std::optional<std::uint64_t> resources, staging, readback;
+};
+/** 逻辑、底层、可复用和在途字节存在重叠。物理数据未知时为空。 */
+struct allocation_stats {
+  std::uint64_t logical{}, backing{}, reusable{}, in_flight{};
+  std::optional<std::uint64_t> estimated_physical, actual_physical;
+};
+struct memory_stats {
+  allocation_stats resources, staging, readback;
+};
 struct device_desc {
   device_limits required_limits{};
   /** 发起时复制引用，选择的同一队列必须支持全部目标。 */
   std::span<const surface_ref> required_surfaces{};
   /** 默认队列在途记录上限，取值 1–32，独立于帧槽和交换链。 */
   std::uint32_t submission_capacity{32};
+  memory_limits budget{};
 };
 struct instance_desc {
   /** 仅声明宿主平台，空列表保留离屏路径。 */
@@ -43,6 +63,9 @@ constexpr buffer_usage operator|(buffer_usage a, buffer_usage b) noexcept {
 struct buffer_desc {
   std::uint64_t size{};
   buffer_usage usage{};
+  memory_intent memory{memory_intent::automatic};
+  /** 仅供上传或读回请求。不能交付直接映射时创建失败。 */
+  bool require_mapping{};
 };
 
 enum class texture_format : std::uint8_t { rgba8_unorm, bgra8_unorm };
@@ -297,7 +320,9 @@ enum class request_issue : std::uint8_t {
   already_taken,
   adapter_consumed,
   wrong_shader_target,
-  invalid_shader
+  invalid_shader,
+  /** 所需分配超过设备预算，required 和 available 均以字节计。 */
+  budget_limit
 };
 struct request_error {
   caors::error reason;
@@ -469,6 +494,9 @@ public:
   link allocate(request_stage, const resource_params&) const noexcept;
   resource_id identity() const noexcept;
   bool contains(resource_id, request_stage) const noexcept;
+  caors::result<buffer_access> access(resource_id) const noexcept;
+  caors::result<memory_limits> budget() const noexcept;
+  caors::result<memory_stats> usage() const noexcept;
   void release_resource() noexcept;
   link start(device_desc, bool) const noexcept;
   void poll() noexcept;
@@ -965,6 +993,16 @@ private:
 /** 唯一设备所有者。由创建实例的宿主线程使用。销毁请求局部关闭，不等待。 */
 class device {
 public:
+  /** 查询本设备有效缓冲的直接访问和复制许可，关闭后拒绝。 */
+  [[nodiscard]] caors::result<buffer_access> query_access(buffer_ref ref) const noexcept {
+    return link_.access(ref.id_);
+  }
+  /** 设备实际采用的上限。空值表示未设置额外上限。 */
+  [[nodiscard]] caors::result<memory_limits> effective_budget() const noexcept {
+    return link_.budget();
+  }
+  /** 宿主线程读取瞬时字节计数，不推进设备，也不预留容量。 */
+  [[nodiscard]] caors::result<memory_stats> memory_usage() const noexcept { return link_.usage(); }
   /** 创建独立帧上下文。槽按需分配，设备关闭时一并停止接纳。 */
   [[nodiscard]] caors::result<frame_context>
   create_frame_context(frame_context_desc desc) const noexcept {

@@ -5,7 +5,7 @@
 
 [目标设计](../README.md) · GMT。以下为重建契约，具体签名和实现以各任务验收为准。
 
-070–075 的调用示例、候选签名和失败处理见[传输公共 API 草案](transfer-api.md)。
+070–075 的调用示例、接入状态和失败处理见[传输公共 API 与草案](transfer-api.md)。
 
 ## 分配与资源
 
@@ -84,11 +84,11 @@ consume(data.bytes.view(), data.width, data.height);
 生产失败、设备丢失或映射失败时不交付尚未发布的数据。
 缓冲区宽高为零，纹理按源格式返回连续 RGBA8 或 BGRA8 行，首行对应图像上方。CPU 数据在设备关闭后仍有效。
 Vulkan 使用主机可见暂存、显式刷新和失效操作，WebGPU 在队列完成后异步映射。
-两端均剥离纹理暂存的行尾填充。当前按操作单独分配，池化由 072 完善。
+两端均剥离纹理暂存的行尾填充。上传使用[暂存页](transfer-api.md#071072-预算池和接纳)，回读仍按操作单独分配。
 
 ## 实现与验收
 
-Page Pool 支持独立批次和大块分配。页大小及算法待测。Span 成功接纳后不借用原始数据。shared_byte_buffer 可延迟复制，源消费后释放，staging 保留至安全完成。预算区分池物理保留和可复用空间，避免重复统计。Mapping 显式 commit 报告 flush 失败，析构安全清理，不承诺撤销写入。Readback 在 GPU 完成后仍需 CPU mapping/invalidate，默认复制到拥有型 CPU 数据并保留布局。测试预算耗尽、取消、布局溢出、提交失败、源寿命、回读结果寿命及跨后端完成。完整池化与预算策略尚未验证。验收 Slice 复用与实际 Page Trim 分离、取消观察、部分 Mip 不减少完整分配、Streaming 耗尽时必要清理仍推进
+Page Pool 支持独立批次和大块分配。页大小及算法待测。Span 成功接纳后不借用原始数据。shared_byte_buffer 可延迟复制，源消费后释放，staging 保留至安全完成。预算区分池物理保留和可复用空间，避免重复统计。Mapping 显式 commit 报告 flush 失败，析构安全清理，不承诺撤销写入。Readback 在 GPU 完成后仍需 CPU mapping/invalidate，默认复制到拥有型 CPU 数据并保留布局。测试预算耗尽、取消、布局溢出、提交失败、源寿命、回读结果寿命及跨后端完成。批量接纳和池大小调优尚待验证。验收 Slice 复用与实际 Page Trim 分离、取消观察、部分 Mip 不减少完整分配、Streaming 耗尽时必要清理仍推进
 
 ## C01 物理归属
 

@@ -94,6 +94,8 @@ receipt timeline::admit(native_task& task, batch& command) noexcept {
     entry.retired = false;
     auto decision = submit_once(submission_check::ready, command, entry.work,
                                 [&task](const auto& work) noexcept { return work->start(task); });
+    if (entry.work)
+      (*entry.work)->admitted();
     if (entry.work && (*entry.work)->frame) {
       (*entry.work)->submitted = true;
       ++(*entry.work)->frame->submitted;

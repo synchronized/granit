@@ -283,6 +283,14 @@ progress advance(native_task& task, bool closing, bool&) noexcept {
 }
 
 namespace {
+struct web_page final : native_resource {
+  WGPUBuffer handle{};
+  std::unique_ptr<std::byte[]> data;
+  ~web_page() override {
+    if (handle)
+      wgpuBufferRelease(handle);
+  }
+};
 struct command_execution final : recorded_work {
   ~command_execution() override { retire(); }
 
@@ -347,7 +355,18 @@ struct command_execution final : recorded_work {
       else
         self.result = {caors::errc::backend_failure, false};
     };
-    checked([&] { wgpuQueueSubmit(task.queue, 1, &commands); });
+    checked([&] {
+      // 私有页只在统一提交时写入队列，录制或拒绝不产生队列工作。
+      for (auto& use : uses) {
+        if (!use.slice)
+          continue;
+        auto& page = static_cast<web_page&>(*use.slice->page->buffer);
+        wgpuQueueWriteBuffer(task.queue, page.handle, use.slice->offset,
+                             page.data.get() + use.slice->offset,
+                             static_cast<std::size_t>(use.size));
+      }
+      wgpuQueueSubmit(task.queue, 1, &commands);
+    });
     if (!wgpuQueueOnSubmittedWorkDone(task.queue, callback).id)
       return submission_evidence::indeterminate;
     return submission_evidence::accepted;
@@ -389,6 +408,11 @@ struct command_execution final : recorded_work {
       wgpuComputePassEncoderRelease(std::exchange(compute, nullptr));
     if (encoder)
       wgpuCommandEncoderRelease(std::exchange(encoder, nullptr));
+    // 异步验证失败后隔离相关页，已借出的切片仍独立保活至安全结束。
+    if (failed)
+      for (auto& use : uses)
+        if (use.slice)
+          use.slice->page->dedicated = true;
     uses.clear();
     if (commands)
       wgpuCommandBufferRelease(std::exchange(commands, nullptr));
@@ -547,10 +571,15 @@ native_chain* configure_target(native_task& task, const surface_target& t,
   });
   return out;
 }
-native_resource* create_buffer(native_task& task, buffer_desc desc) noexcept {
+native_resource* create_buffer(native_task& task, buffer_desc desc,
+                               memory_account& account) noexcept {
   auto* out = new (std::nothrow) allocation;
   if (!out)
     return nullptr;
+  if (!out->reserve(account, desc.size, desc.size)) {
+    out->code = caors::errc::out_of_memory;
+    return out;
+  }
   auto info = WGPU_BUFFER_DESCRIPTOR_INIT;
   info.size = desc.size;
   if ((desc.usage | buffer_usage::copy_src) == desc.usage)
@@ -563,10 +592,16 @@ native_resource* create_buffer(native_task& task, buffer_desc desc) noexcept {
     info.usage |= WGPUBufferUsage_Storage;
   return checked_create(task, out, [&] { return wgpuDeviceCreateBuffer(task.device, &info); });
 }
-native_resource* create_texture(native_task& task, texture_desc d) noexcept {
+native_resource* create_texture(native_task& task, texture_desc d,
+                                memory_account& account) noexcept {
   auto* out = new (std::nothrow) image_allocation;
   if (!out)
     return nullptr;
+  auto bytes = texture_bytes(d);
+  if (!bytes || !out->reserve(account, bytes, bytes)) {
+    out->code = caors::errc::out_of_memory;
+    return out;
+  }
   auto info = WGPU_TEXTURE_DESCRIPTOR_INIT;
   info.size = {d.width, d.height, d.layers};
   info.format = color_format(d.format);
@@ -829,33 +864,55 @@ native_resource* create_pipeline(native_task& task, const resource_record& recor
   });
 }
 bool command_execution::stage(command_use& use, const std::byte* input) noexcept {
+  if (input) {
+    stage_error = memory->upload(
+        use.slice, use.size, 4,
+        [&](std::uint64_t capacity, memory_account& account) -> native_resource* {
+          auto page = std::unique_ptr<web_page>(new (std::nothrow) web_page);
+          if (!page || capacity > SIZE_MAX || !page->charge.reserve(account, capacity * 2, 0))
+            return nullptr;
+          page->data.reset(new (std::nothrow) std::byte[static_cast<std::size_t>(capacity)]);
+          if (!page->data)
+            return nullptr;
+          auto info = WGPU_BUFFER_DESCRIPTOR_INIT;
+          info.size = capacity;
+          info.usage = WGPUBufferUsage_CopySrc | WGPUBufferUsage_CopyDst;
+          checked([&] { page->handle = wgpuDeviceCreateBuffer(device, &info); });
+          if (!page->handle)
+            page->code = caors::errc::backend_failure;
+          return page.release();
+        },
+        [&](const upload_slice& slice) {
+          auto& page = static_cast<web_page&>(*slice.page->buffer);
+          std::memcpy(page.data.get() + slice.offset, input, static_cast<std::size_t>(use.size));
+          auto target = static_cast<allocation&>(*use.target->native).handle;
+          checked([&] {
+            wgpuCommandEncoderCopyBufferToBuffer(encoder, page.handle, slice.offset, target,
+                                                 use.offset, use.size);
+          });
+          return !failed;
+        },
+        2); // CPU 副本和队列复制源各计一次。
+    return stage_error == caors::errc::success;
+  }
   auto* buffer = new (std::nothrow) allocation;
   if (!buffer)
     return false;
   use.staging.reset(buffer);
+  if (!buffer->charge.reserve(memory->readback, use.size, use.size)) {
+    stage_error = caors::errc::out_of_memory;
+    return false;
+  }
   checked([&] {
     auto info = WGPU_BUFFER_DESCRIPTOR_INIT;
     info.size = use.size;
-    info.usage =
-        input ? WGPUBufferUsage_CopySrc : WGPUBufferUsage_CopyDst | WGPUBufferUsage_MapRead;
-    info.mappedAtCreation = input != nullptr;
+    info.usage = WGPUBufferUsage_CopyDst | WGPUBufferUsage_MapRead;
     buffer->handle = wgpuDeviceCreateBuffer(device, &info);
     if (!buffer->handle) {
       failed = true;
       return;
     }
-    if (input) {
-      auto size = static_cast<std::size_t>(use.size);
-      auto* mapped_data = wgpuBufferGetMappedRange(buffer->handle, 0, size);
-      if (mapped_data)
-        std::memcpy(mapped_data, input, size);
-      wgpuBufferUnmap(buffer->handle);
-      if (!mapped_data) {
-        failed = true;
-        return;
-      }
-    } else
-      download_buffer = buffer->handle;
+    download_buffer = buffer->handle;
     if (use.kind == access_kind::read_texture) {
       auto src = WGPU_TEXEL_COPY_TEXTURE_INFO_INIT;
       src.texture = static_cast<image_allocation&>(*use.target->parent->native).handle;
@@ -869,12 +926,8 @@ bool command_execution::stage(command_use& use, const std::byte* input) noexcept
       wgpuCommandEncoderCopyTextureToBuffer(encoder, &src, &dst, &extent);
     } else {
       auto handle = static_cast<allocation&>(*use.target->native).handle;
-      if (input)
-        wgpuCommandEncoderCopyBufferToBuffer(encoder, buffer->handle, 0, handle, use.offset,
-                                             use.size);
-      else
-        wgpuCommandEncoderCopyBufferToBuffer(encoder, handle, use.offset, buffer->handle, 0,
-                                             use.size);
+      wgpuCommandEncoderCopyBufferToBuffer(encoder, handle, use.offset, buffer->handle, 0,
+                                           use.size);
     }
   });
   return !failed;
