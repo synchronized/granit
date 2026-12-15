@@ -576,6 +576,10 @@ native_resource* create_buffer(native_task& task, buffer_desc desc,
   auto* out = new (std::nothrow) allocation;
   if (!out)
     return nullptr;
+  if (desc.require_mapping) {
+    out->code = caors::errc::unsupported;
+    return out;
+  }
   if (!out->reserve(account, desc.size, desc.size)) {
     out->code = caors::errc::out_of_memory;
     return out;
@@ -884,7 +888,21 @@ bool command_execution::stage(command_use& use, const std::byte* input) noexcept
         },
         [&](const upload_slice& slice) {
           auto& page = static_cast<web_page&>(*slice.page->buffer);
-          std::memcpy(page.data.get() + slice.offset, input, static_cast<std::size_t>(use.size));
+          use.copy_input(page.data.get() + slice.offset, input);
+          if (use.kind == access_kind::upload_texture) {
+            auto src = WGPU_TEXEL_COPY_BUFFER_INFO_INIT;
+            src.buffer = page.handle;
+            src.layout.offset = slice.offset;
+            src.layout.bytesPerRow = static_cast<std::uint32_t>(use.pitch);
+            src.layout.rowsPerImage = use.region.height;
+            auto dst = WGPU_TEXEL_COPY_TEXTURE_INFO_INIT;
+            dst.texture = static_cast<image_allocation&>(*use.target->native).handle;
+            dst.mipLevel = use.region.mip;
+            dst.origin = {use.region.x, use.region.y, use.region.layer};
+            WGPUExtent3D extent{use.region.width, use.region.height, 1};
+            checked([&] { wgpuCommandEncoderCopyBufferToTexture(encoder, &src, &dst, &extent); });
+            return !failed;
+          }
           auto target = static_cast<allocation&>(*use.target->native).handle;
           checked([&] {
             wgpuCommandEncoderCopyBufferToBuffer(encoder, page.handle, slice.offset, target,
@@ -892,7 +910,7 @@ bool command_execution::stage(command_use& use, const std::byte* input) noexcept
           });
           return !failed;
         },
-        2); // CPU 副本和队列复制源各计一次。
+        2, &rejection); // CPU 副本和队列复制源各计一次。
     return stage_error == caors::errc::success;
   }
   auto* buffer = new (std::nothrow) allocation;

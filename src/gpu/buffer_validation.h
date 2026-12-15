@@ -21,7 +21,11 @@ using granit::gpu::buffer_usage;
       (desc.require_mapping && desc.memory != memory_intent::upload &&
        desc.memory != memory_intent::readback))
     return caors::errc::invalid_argument;
-  if (desc.require_mapping || desc.size > limits.max_buffer_size)
+  if (desc.require_mapping &&
+      !((desc.memory == memory_intent::upload && desc.usage == buffer_usage::copy_src) ||
+        (desc.memory == memory_intent::readback && desc.usage == buffer_usage::copy_dst)))
+    return caors::errc::unsupported;
+  if (desc.size > limits.max_buffer_size)
     return caors::errc::unsupported;
   return caors::errc::success;
 }

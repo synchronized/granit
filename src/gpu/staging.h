@@ -99,13 +99,16 @@ struct memory_pool {
 
   template <class Create, class Write>
   caors::errc upload(std::unique_ptr<upload_slice>& result, std::uint64_t size,
-                     std::uint64_t alignment, Create create, Write write,
-                     unsigned copies = 1) noexcept {
+                     std::uint64_t alignment, Create create, Write write, unsigned copies = 1,
+                     transfer_issue* rejection = nullptr) noexcept {
     using caors::errc;
     if (!copies || !size || result || !alignment || (alignment & (alignment - 1)))
       return errc::invalid_argument;
-    if (size > staging.limit / copies || size > UINT64_MAX - (alignment - 1))
+    if (size > staging.limit / copies || size > UINT64_MAX - (alignment - 1)) {
+      if (rejection)
+        *rejection = transfer_issue::budget_limit;
       return errc::out_of_memory;
+    }
     auto slice = std::unique_ptr<upload_slice>(new (std::nothrow) upload_slice);
     if (!slice)
       return errc::out_of_memory;
@@ -118,8 +121,12 @@ struct memory_pool {
     if (!slice->page) {
       trim(false);
       auto available = (staging.limit - staging.snapshot().backing) / copies;
-      if (size > available)
+      if (size > available) {
+        if (rejection)
+          *rejection =
+              staging.snapshot().in_flight ? transfer_issue::busy : transfer_issue::budget_limit;
         return errc::out_of_memory;
+      }
       auto page = std::unique_ptr<upload_page>(new (std::nothrow) upload_page);
       if (!page)
         return errc::out_of_memory;
@@ -133,8 +140,11 @@ struct memory_pool {
       page->buffer.reset(create(page->capacity, staging));
       if (!page->buffer)
         return errc::out_of_memory;
-      if (page->buffer->code != errc::success)
+      if (page->buffer->code != errc::success) {
+        if (rejection && page->buffer->issue == request_issue::budget_limit)
+          *rejection = transfer_issue::budget_limit;
         return page->buffer->code;
+      }
       if (!page->insert(*slice))
         return errc::backend_failure;
       page->next = pages;

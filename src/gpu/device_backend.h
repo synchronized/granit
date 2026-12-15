@@ -40,6 +40,9 @@ caors::errc bind_target(surface_target&, std::string_view) noexcept;
 void unbind_target(surface_target&) noexcept;
 caors::result<surface_caps> inspect_target(native_task&, const surface_target&) noexcept;
 struct native_resource {
+  map_access direct{};
+  virtual caors::errc begin_map(std::byte*&) noexcept { return caors::errc::unsupported; }
+  virtual caors::errc end_map(bool) noexcept { return caors::errc::unsupported; }
   allocation_charge charge;
   std::uint64_t budget_required{}, budget_available{};
   bool reserve(memory_account& account, std::uint64_t bytes, std::uint64_t payload) noexcept {

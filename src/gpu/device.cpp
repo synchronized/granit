@@ -5,6 +5,7 @@
 #include "recording.h"
 #include "resource_owner.h"
 #include "timeline.h"
+#include <algorithm>
 #include <atomic>
 #include <bit>
 #include <granit/gpu/surface_source.h>
@@ -34,7 +35,48 @@ struct frame_pool {
     return result;
   }
 };
+struct mapping_state {
+  retained buffer;
+  std::uint64_t offset{}, size{};
+  std::byte* data{};
+  std::vector<initialized_range> committed, discarded;
+
+  // 在交付前准备两套范围，归还和析构均不再分配。
+  bool prepare() {
+    auto end = offset + size;
+    if (buffer->native->direct == map_access::read)
+      return std::ranges::any_of(buffer->scheduled,
+                                 [&](auto r) { return r.begin <= offset && r.end >= end; });
+    initialized_range added{offset, end};
+    for (auto r : buffer->scheduled) {
+      if (r.end <= offset || r.begin >= end)
+        discarded.push_back(r);
+      else {
+        if (r.begin < offset)
+          discarded.push_back({r.begin, offset});
+        if (r.end > end)
+          discarded.push_back({end, r.end});
+      }
+      if (r.end < added.begin || r.begin > added.end)
+        committed.push_back(r);
+      else {
+        added.begin = std::min(added.begin, r.begin);
+        added.end = std::max(added.end, r.end);
+      }
+    }
+    committed.push_back(added);
+    std::ranges::sort(committed, {}, &initialized_range::begin);
+    return true;
+  }
+  ~mapping_state() {
+    if (data)
+      buffer->native->end_map(false);
+    if (buffer)
+      buffer->mapping = false;
+  }
+};
 struct state {
+  std::unique_ptr<mapping_state> mapping;
   std::unique_ptr<memory_pool> memory;
   std::unique_ptr<frame_pool> frames;
   std::shared_ptr<resources> table;
@@ -244,6 +286,34 @@ void pump_resources(state& device) noexcept {
     if (!device.head)
       device.tail = nullptr;
     op->next = nullptr;
+    if (op->mapping) {
+      auto& m = *op->mapping;
+      if (device.closing || (!op->taken && m.buffer.use_count() == 1))
+        op->stop();
+      if (!op->closing && !op->ready) {
+        auto code = m.buffer->native->begin_map(m.data);
+        if (code != caors::errc::success) {
+          op->failure = {code, request_stage::mapping};
+          op->stop();
+          if (m.buffer->native->lost) {
+            device.report(close_fault::device_lost);
+            device.stop();
+          }
+        } else
+          op->ready = true;
+      }
+      if (op->closing && (!op->taken || !m.data || op->failure.reason.failed())) {
+        op->mapping.reset();
+        op->parent_device = nullptr;
+        drop(op);
+      } else {
+        op->blocker = close_blocker::mapping_lease;
+        device.append(op);
+      }
+      if (end)
+        break;
+      continue;
+    }
     if (op->frames) {
       if (device.lost)
         op->report(close_fault::device_lost);
@@ -379,7 +449,7 @@ bool step(state& item) noexcept {
   }
   if (item.head || item.table) {
     item.blocker = item.head ? close_blocker::callback : close_blocker::cleanup;
-    if (item.head && item.head->frames)
+    if (item.head && (item.head->frames || item.head->mapping))
       item.blocker = item.head->blocker;
     if (!item.head) {
       item.table.reset();
@@ -878,6 +948,97 @@ bool link::contains(resource_id ref, request_stage kind) const noexcept {
   return retained && retained->kind == kind &&
          (!retained->chain || (!retained->expired.load() && retained->chain->current()));
 }
+link link::map(resource_id id, map_access access, std::uint64_t offset,
+               std::uint64_t size) const noexcept {
+  using caors::errc;
+  link out;
+  out.immediate_ = errc::out_of_memory;
+  auto child = std::unique_ptr<state>(new (std::nothrow) state);
+  if (!child)
+    return out;
+  auto reject = [&](errc code) {
+    child->failure = {code, request_stage::mapping};
+    child->mapping.reset();
+    return link(child.release());
+  };
+  if (!ptr_ || ptr_->closing)
+    return reject(errc::cancelled);
+  if (!ptr_->table || !size || offset % 8 || size % 4 || size > SIZE_MAX ||
+      offset > SIZE_MAX - size || (access != map_access::read && access != map_access::write))
+    return reject(errc::invalid_argument);
+  child->mapping.reset(new (std::nothrow) mapping_state);
+  if (!child->mapping)
+    return out;
+  auto& m = *child->mapping;
+  auto ref = std::bit_cast<resources::ref>(id);
+  auto reason = errc::invalid_argument;
+  // 表锁保护从检查录制保活到设置独占标记的整个过程。
+  bool locked = ptr_->table->retain_pair(ref, ref, [&](const retained& obj, const retained&) {
+    if (obj->kind != request_stage::buffer || offset > obj->desc.size ||
+        size > obj->desc.size - offset)
+      return false;
+    if (obj->native->direct != access) {
+      reason = errc::unsupported;
+      return false;
+    }
+    if (obj.use_count() != 1 || obj->mapping) {
+      reason = errc::pending;
+      return false;
+    }
+    obj->mapping = true;
+    m.buffer = obj;
+    return true;
+  });
+  if (!locked)
+    return reject(reason);
+  m.offset = offset;
+  m.size = size;
+#if defined(__cpp_exceptions)
+  try {
+#endif
+    if (!m.prepare())
+      return reject(errc::invalid_argument);
+#if defined(__cpp_exceptions)
+  } catch (...) {
+    return reject(errc::out_of_memory);
+  }
+#endif
+  child->parent_device = ptr_;
+  ptr_->append(child.get());
+  ++child->references;
+  return link(child.release());
+}
+std::span<std::byte> link::mapped(map_access access) const noexcept {
+  if (!ptr_ || ptr_->closing || !ptr_->mapping)
+    return {};
+  auto& m = *ptr_->mapping;
+  if (!m.data || m.buffer->native->direct != access)
+    return {};
+  return {m.data + m.offset, static_cast<std::size_t>(m.size)};
+}
+caors::errc link::unmap(bool commit) noexcept {
+  using caors::errc;
+  if (!ptr_ || !ptr_->mapping || !ptr_->mapping->data)
+    return errc::invalid_argument;
+  auto& m = *ptr_->mapping;
+  auto& buffer = *m.buffer;
+  bool write = buffer.native->direct == map_access::write;
+  bool publish = commit && write && !ptr_->closing;
+  auto result = buffer.native->end_map(publish);
+  m.data = nullptr;
+  if (write)
+    buffer.scheduled.swap(publish && result == errc::success ? m.committed : m.discarded);
+  if (buffer.native->lost) {
+    ptr_->parent_device->report(close_fault::device_lost);
+    ptr_->parent_device->stop();
+  }
+  buffer.mapping = false;
+  m.buffer.reset();
+  if (commit && result == errc::success && !publish)
+    result = ptr_->closing ? errc::cancelled : errc::invalid_argument;
+  ptr_->stop();
+  return result;
+}
 caors::result<buffer_access> link::access(resource_id ref) const noexcept {
   if (!ptr_ || ptr_->closing)
     return caors::unexpected{caors::error{caors::errc::cancelled}};
@@ -885,7 +1046,7 @@ caors::result<buffer_access> link::access(resource_id ref) const noexcept {
     auto obj = ptr_->table->retain(std::bit_cast<resources::ref>(ref));
     if (obj && obj->kind == request_stage::buffer) {
       auto usage = obj->desc.usage;
-      return buffer_access{map_access::none, (usage | buffer_usage::copy_src) == usage,
+      return buffer_access{obj->native->direct, (usage | buffer_usage::copy_src) == usage,
                            (usage | buffer_usage::copy_dst) == usage};
     }
   }
@@ -946,7 +1107,7 @@ bool link::take(link& output, request_error& error) noexcept {
                   : std::exchange(issue_, request_issue::already_taken)};
     return true;
   }
-  if (ptr_->cancelled_target())
+  if (ptr_->cancelled_target() || (ptr_->mapping && ptr_->mapping->buffer.use_count() == 1))
     ptr_->stop();
   if (!ptr_->ready && ptr_->failure.reason.ok())
     return false;

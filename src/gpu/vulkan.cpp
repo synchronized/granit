@@ -642,6 +642,18 @@ struct command_execution final : recorded_work {
   VkImage presenting{};
   void encode(const command_use&, std::uint64_t) noexcept override;
   bool finish() noexcept override {
+    for (const auto& use : uses) {
+      if (!use.target || !use.target->native || use.target->native->direct != map_access::read)
+        continue;
+      VkMemoryBarrier host{};
+      host.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+      host.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+      host.dstAccessMask = VK_ACCESS_HOST_READ_BIT;
+      owner->functions.vkCmdPipelineBarrier(commands, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                                            VK_PIPELINE_STAGE_HOST_BIT, 0, 1, &host, 0, nullptr, 0,
+                                            nullptr);
+      break;
+    }
     return owner->functions.vkEndCommandBuffer(commands) == VK_SUCCESS;
   }
   bool begin(native_task& task) noexcept {
@@ -740,7 +752,7 @@ VkResult allocate_memory(native_task& task, VkMemoryRequirements req, VkDeviceMe
                          VkMemoryPropertyFlags required = 0,
                          VkMemoryPropertyFlags preferred = 0) noexcept {
   auto& f = task.functions;
-  VkResult result{};
+  VkResult result{VK_ERROR_FEATURE_NOT_PRESENT};
   VkPhysicalDeviceMemoryProperties props{};
   task.selected->functions.vkGetPhysicalDeviceMemoryProperties(task.selected->physical, &props);
   VkMemoryAllocateInfo alloc{};
@@ -767,7 +779,7 @@ VkResult allocate_memory(native_task& task, VkMemoryRequirements req, VkDeviceMe
       return VK_SUCCESS;
     }
   }
-  return VK_ERROR_OUT_OF_DEVICE_MEMORY;
+  return result;
 }
 
 struct image_allocation final : native_resource {
@@ -843,6 +855,39 @@ struct allocation final : native_resource {
   VkBuffer handle{};
   VkDeviceMemory memory{};
   explicit allocation(native_task& t) : task(t) {}
+  caors::errc begin_map(std::byte*& ptr) noexcept override {
+    auto& api = task.functions;
+    void* data{};
+    auto result = api.vkMapMemory(task.device, memory, 0, VK_WHOLE_SIZE, 0, &data);
+    if (result == VK_SUCCESS && direct == map_access::read) {
+      VkMappedMemoryRange range{};
+      range.sType = VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE;
+      range.memory = memory;
+      range.size = VK_WHOLE_SIZE;
+      result = api.vkInvalidateMappedMemoryRanges(task.device, 1, &range);
+      if (result != VK_SUCCESS)
+        api.vkUnmapMemory(task.device, memory);
+    }
+    if (result != VK_SUCCESS) {
+      lost = result == VK_ERROR_DEVICE_LOST;
+      return caors::errc::backend_failure;
+    }
+    ptr = static_cast<std::byte*>(data);
+    return caors::errc::success;
+  }
+  caors::errc end_map(bool flush) noexcept override {
+    VkResult result = VK_SUCCESS;
+    if (flush) {
+      VkMappedMemoryRange range{};
+      range.sType = VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE;
+      range.memory = memory;
+      range.size = VK_WHOLE_SIZE;
+      result = task.functions.vkFlushMappedMemoryRanges(task.device, 1, &range);
+    }
+    task.functions.vkUnmapMemory(task.device, memory);
+    lost = result == VK_ERROR_DEVICE_LOST;
+    return result == VK_SUCCESS ? caors::errc::success : caors::errc::backend_failure;
+  }
   ~allocation() override {
     auto& f = task.functions;
     if (handle)
@@ -880,7 +925,20 @@ struct allocation final : native_resource {
       preferred = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
     else if (desc.memory == memory_intent::readback)
       preferred = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_CACHED_BIT;
-    result = allocate_memory(task, req, memory, required, preferred);
+    // 只向独占复制用途的缓冲交付映射，避免绑定组持有隐含访问。
+    if (!required && desc.memory == memory_intent::upload && desc.usage == buffer_usage::copy_src)
+      direct = map_access::write;
+    if (!required && desc.memory == memory_intent::readback && desc.usage == buffer_usage::copy_dst)
+      direct = map_access::read;
+    if (direct != map_access::none) {
+      result = allocate_memory(task, req, memory, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT, preferred);
+      if ((result == VK_ERROR_OUT_OF_DEVICE_MEMORY || result == VK_ERROR_FEATURE_NOT_PRESENT) &&
+          !desc.require_mapping) {
+        direct = map_access::none;
+        result = allocate_memory(task, req, memory, required, preferred);
+      }
+    } else
+      result = allocate_memory(task, req, memory, required, preferred);
     if (result != VK_SUCCESS)
       return result;
     return f.vkBindBufferMemory(task.device, handle, memory, 0);
@@ -889,7 +947,7 @@ struct allocation final : native_resource {
 }
 namespace {
 native_resource* finish(native_resource* out, VkResult result) noexcept {
-  if (result == VK_ERROR_FORMAT_NOT_SUPPORTED)
+  if (result == VK_ERROR_FORMAT_NOT_SUPPORTED || result == VK_ERROR_FEATURE_NOT_PRESENT)
     out->code = caors::errc::unsupported;
   else if (result != VK_SUCCESS) {
     out->lost = result == VK_ERROR_DEVICE_LOST;
@@ -1559,6 +1617,12 @@ native_resource* create_pipeline(native_task& task, const resource_record& recor
   return finish(out.release(), result);
 }
 
+// 无颜色附件用途的纹理不能切换到附件布局。录制顺序独立，统一在操作后恢复。
+VkImageLayout resting_layout(const texture_desc& desc) noexcept {
+  return (desc.usage | texture_usage::render_attachment) == desc.usage
+             ? VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL
+             : VK_IMAGE_LAYOUT_GENERAL;
+}
 bool command_execution::stage(command_use& use, const std::byte* input) noexcept {
   auto& api = owner->functions;
   allocation* buffer{};
@@ -1580,8 +1644,7 @@ bool command_execution::stage(command_use& use, const std::byte* input) noexcept
           if (api.vkMapMemory(owner->device, buffer->memory, 0, VK_WHOLE_SIZE, 0, &dst) !=
               VK_SUCCESS)
             return false;
-          std::memcpy(static_cast<std::byte*>(dst) + slice.offset, input,
-                      static_cast<std::size_t>(use.size));
+          use.copy_input(static_cast<std::byte*>(dst) + slice.offset, input);
           // 切片不共享非一致缓存原子，刷新不能触及另一份在途上传。
           VkMappedMemoryRange range{};
           range.sType = VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE;
@@ -1591,7 +1654,8 @@ bool command_execution::stage(command_use& use, const std::byte* input) noexcept
           auto status = api.vkFlushMappedMemoryRanges(owner->device, 1, &range);
           api.vkUnmapMemory(owner->device, buffer->memory);
           return status == VK_SUCCESS;
-        });
+        },
+        1, &rejection);
     if (stage_error != caors::errc::success)
       return false;
   } else {
@@ -1607,32 +1671,48 @@ bool command_execution::stage(command_use& use, const std::byte* input) noexcept
     }
     download_memory = buffer->memory;
   }
-  if (use.kind == access_kind::read_texture) {
-    // 保持下一条命令所需的颜色附件布局，只转换指定子资源。
-    auto& view = use.target->view;
+  if (use.kind == access_kind::read_texture || use.kind == access_kind::upload_texture) {
+    auto& target = *use.target;
+    auto& native = input ? target.native : target.parent->native;
+    auto mip = input ? use.region.mip : target.view.base_mip;
+    auto layer = input ? use.region.layer : target.view.base_layer;
+    auto resting = resting_layout(target.image);
     VkImageMemoryBarrier image{};
     image.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
-    image.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
-    image.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
-    image.oldLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-    image.newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+    image.srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT;
+    image.dstAccessMask = input ? VK_ACCESS_TRANSFER_WRITE_BIT : VK_ACCESS_TRANSFER_READ_BIT;
+    image.oldLayout = input && use.complete ? VK_IMAGE_LAYOUT_UNDEFINED : resting;
+    image.newLayout =
+        input ? VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL : VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
     image.srcQueueFamilyIndex = image.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-    image.image = static_cast<image_allocation&>(*use.target->parent->native).handle;
-    image.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, view.base_mip, 1, view.base_layer, 1};
-    api.vkCmdPipelineBarrier(commands, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+    image.image = static_cast<image_allocation&>(*native).handle;
+    image.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, mip, 1, layer, 1};
+    api.vkCmdPipelineBarrier(commands, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
                              VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 1, &image);
     VkBufferImageCopy region{};
-    region.bufferRowLength = static_cast<std::uint32_t>(output->pitch / 4);
-    region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, view.base_mip, view.base_layer, 1};
-    region.imageExtent = {output->data.width, output->data.height, 1};
-    api.vkCmdCopyImageToBuffer(commands, image.image, image.newLayout, buffer->handle, 1, &region);
-    std::swap(image.oldLayout, image.newLayout);
-    image.srcAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
-    image.dstAccessMask =
-        VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+    region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, mip, layer, 1};
+    if (input) {
+      region.bufferOffset = use.slice->offset;
+      region.bufferRowLength = static_cast<std::uint32_t>(use.pitch / 4);
+      region.imageOffset = {static_cast<std::int32_t>(use.region.x),
+                            static_cast<std::int32_t>(use.region.y), 0};
+      region.imageExtent = {use.region.width, use.region.height, 1};
+      api.vkCmdCopyBufferToImage(commands, buffer->handle, image.image, image.newLayout, 1,
+                                 &region);
+    } else {
+      region.bufferRowLength = static_cast<std::uint32_t>(output->pitch / 4);
+      region.imageExtent = {output->data.width, output->data.height, 1};
+      api.vkCmdCopyImageToBuffer(commands, image.image, image.newLayout, buffer->handle, 1,
+                                 &region);
+    }
+    image.oldLayout = image.newLayout;
+    image.newLayout = resting;
+    image.srcAccessMask = image.dstAccessMask;
+    image.dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT;
     api.vkCmdPipelineBarrier(commands, VK_PIPELINE_STAGE_TRANSFER_BIT,
-                             VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, 0, 0, nullptr, 0,
-                             nullptr, 1, &image);
+                             VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, nullptr, 0, nullptr, 1,
+                             &image);
+    return true;
   } else {
     transfer_barrier();
     auto handle = static_cast<allocation&>(*use.target->native).handle;
@@ -1674,7 +1754,7 @@ void command_execution::render_barrier(bool entering) noexcept {
     image.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
     image.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
     image.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
-    image.oldLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    image.oldLayout = resting_layout(resource->image);
     image.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
     image.srcQueueFamilyIndex = image.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
     image.image = static_cast<image_allocation&>(*resource->parent->native).handle;

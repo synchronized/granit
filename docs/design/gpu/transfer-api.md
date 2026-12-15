@@ -1,11 +1,11 @@
 <!-- SPDX-License-Identifier: MIT -->
 <!-- Copyright (c) 2026 Granit contributors -->
 
-# M4 内存与传输公共 API 与草案
+# M4 内存与传输公共 API
 
 [设计索引](../README.md) · [内存契约 GMT](memory-transfer.md) · [实施清单](../../implementation.md)
 
-**070–072 已接入，073–075 为候选设计。** 以下声明位于 `granit::gpu`，示例使用别名
+**070–075 已接入，直接映射当前限 Vulkan。** 以下声明位于 `granit::gpu`，示例使用别名
 `gpu`。现有[单次上传和回读](memory-transfer.md#基础上传与回读)继续可用。
 宿主用同一个设备、默认队列和 `instance.poll()`，无需创建窗口、帧或传输线程。
 
@@ -17,7 +17,7 @@
 | 要求 CPU 直接写入复制源 | 创建时要求可映射，随后 `request_mapping` | 租约交付后填充字节，成功提交写入并解除映射后才允许 GPU 使用 |
 | 保存截图或计算结果 | 现有 `receipt.download` | 只在回读成功后取拥有型数据，映射细节由后端负责 |
 
-## 073 一次加载与重试（候选）
+## 073 一次加载与重试
 
 宿主已有一个具备 `copy_dst` 的缓冲区和一张同用途的 RGBA8 纹理。下面构建一条命令，
 上传顶点和第 0 级 3×2 的完整图像。例中 `pixels` 恰有 24 字节。错误返回时放弃整批，
@@ -63,49 +63,11 @@ bool enqueue(gpu::queue& queue, gpu::command_buffer& commands,
 [设备故障流程](device-api.md)继续排空。丢弃观察者只停止观察。
 不能以源已复制、完成点已分配、资源已可清理或另一次提交成功推断本批成功。
 
-### 候选声明
+### 批次的所有权与额度
 
-```cpp
-enum class transfer_issue : std::uint8_t {
-  invalid, unsupported, batch_limit, budget_limit, busy, closed, device_lost, failed
-};
-struct transfer_error {
-  transfer_issue issue;
-  caors::error reason;
-};
-struct texture_region {
-  std::uint32_t mip{}, layer{}, x{}, y{}, width{}, height{};
-};
-struct data_layout {
-  std::uint64_t offset{}, bytes_per_row{};
-};
-struct upload_limits {
-  std::uint64_t bytes{};
-  std::uint32_t operations{};
-};
-class upload_batch {
-public:
-  upload_batch(upload_batch&&) noexcept;
-  upload_batch& operator=(upload_batch&&) noexcept;
-  ~upload_batch();
-  upload_limits remaining() const noexcept;
-  caors::result<void, transfer_error> upload_buffer(
-      buffer_ref, std::uint64_t, std::span<const std::byte>) noexcept;
-  caors::result<void, transfer_error> upload_buffer(
-      buffer_ref, std::uint64_t, const caors::shared_byte_buffer&) noexcept;
-  caors::result<void, transfer_error> upload_texture(
-      texture_ref, texture_region, data_layout, std::span<const std::byte>) noexcept;
-  caors::result<void, transfer_error> upload_texture(
-      texture_ref, texture_region, data_layout, const caors::shared_byte_buffer&) noexcept;
-  caors::result<command_buffer, transfer_error> finish() && noexcept;
-};
-```
-
-`device` 新增成员。
-
-```cpp
-caors::result<upload_batch, transfer_error> create_upload_batch() const noexcept;
-```
+声明见[公共头文件](../../../include/granit/gpu/device.h)中的 `upload_batch`。
+每批最多 16 MiB 逻辑数据和 256 次操作。程序用 `remaining()` 查询当前额度。
+单次更新无需创建批次。大于批次上限的缓冲可拆批，首次写入的单级纹理当前必须能整级放入一批。
 
 - 批次只移动，在宿主线程串行构建。设备关闭后停止追加和结束录制，归还未提交批次后继续推进排空。成功追加保活目标，释放外部 Owner 后不能再用旧 Ref
   追加，已录制操作仍有效。按追加顺序执行，统一参加提交时的资源状态检查。
@@ -124,7 +86,7 @@ caors::result<upload_batch, transfer_error> create_upload_batch() const noexcept
 | `invalid`、`unsupported` | 修正范围、用途或来源，必要时选另一条合法路径 |
 | `closed`、`device_lost`、`failed` | 放弃本批并检查设备状态。保留具体 Caors 原因，内存分配失败不等同于暂忙 |
 
-## 074 纹理区域与行布局（候选）
+## 074 纹理区域与行布局
 
 首版每次写一个 mip 的一个数组层。坐标和尺寸以纹素计，相对该级左上角。
 按目标 RGBA8 或 BGRA8 的字节顺序输入，不转换颜色。层与 mip 先验界，再计算该级尺寸。
@@ -147,31 +109,17 @@ end = offset + (height - 1) * stride + row
 
 ## 070 内存意图与实际能力
 
-当前 Vulkan 先查找符合偏好的内存类型，无匹配或设备内存不足时尝试其他合法类型。
-WebGPU 由浏览器选择存储。两个后端的 `direct` 都返回 `none`，直到 075 能交付租约。
-硬要求直接映射返回 `unsupported`。仅表达偏好的调用方可按用途继续上传或回读。
+缓冲创建时指定 `buffer_desc::memory` 和 `require_mapping`。创建完成后用
+`device.query_access(buffer.ref())` 取得 `buffer_access`。旧引用、跨设备与关闭后查询失败。
 
-```cpp
-enum class memory_intent : std::uint8_t { automatic, device, upload, readback };
-enum class map_access : std::uint8_t { none, write, read };
-struct buffer_access {
-  map_access direct{};
-  bool copy_src{}, copy_dst{};
-};
-```
+| 缓冲描述 | Vulkan 的直接访问 | WebGPU 的直接访问 |
+|---|---|---|
+| `upload` 且用途仅为 `copy_src` | 有主机可见内存时可写 | `none` |
+| `readback` 且用途仅为 `copy_dst` | 有主机可见内存时可读 | `none` |
+| 其他合法组合 | `none` | `none` |
 
-在 `buffer_desc` 尾部追加以下两项，使原有聚合初始化保持默认行为。
-
-```cpp
-memory_intent memory{memory_intent::automatic};
-bool require_mapping{};
-```
-
-在 `device` 查询实际能力，过期、异设备和关闭后查询返回错误。
-
-```cpp
-caors::result<buffer_access> query_access(buffer_ref) const noexcept;
-```
+仅在确实需要直接访问时指定硬要求。WebGPU 尚未向调用方交付可借用的映射视图，
+硬要求返回 `unsupported`。跨端应用可以直接创建带复制用途的目标并使用上传或回读。
 
 - `automatic` 由后端选择，`device` 偏好 GPU 常驻。两者都不接受 `require_mapping`。
   纹理首版仍用现有描述和复制路径，内存位置、堆与原生句柄均不公开。
@@ -184,7 +132,7 @@ caors::result<buffer_access> query_access(buffer_ref) const noexcept;
 - [WebGPU 缓冲用途](https://www.w3.org/TR/webgpu/#buffer-usage)限制映射与其他用途的组合。
   因此跨端默认选择传输，直接映射仅供确实需要访问该缓冲的调用方显式要求。
 
-以下为 075 候选调用。已有缓冲要更新时，宿主按实际访问能力选择。下面的 `start_write` 见下一节，
+已有缓冲要更新时，宿主按实际访问能力选择。下面的 `start_write` 见下一节，
 `keep_request` 接管请求，`copy_upload` 走普通上传。两条路径都写前 64 字节。
 
 ```cpp
@@ -198,30 +146,10 @@ void update(gpu::device& device, gpu::buffer_ref dst) {
 }
 ```
 
-## 075 直接映射（候选）
+## 075 直接映射
 
-```cpp
-class mapping_lease {
-public:
-  mapping_lease(mapping_lease&&) noexcept;
-  mapping_lease& operator=(mapping_lease&&) noexcept;
-  ~mapping_lease();
-  caors::result<std::span<const std::byte>> read() const noexcept;
-  caors::result<std::span<std::byte>> write() noexcept;
-  caors::result<void> commit() && noexcept;
-private:
-  friend class request<mapping_lease>;
-  explicit mapping_lease(detail::link) noexcept;
-};
-```
-
-`device` 沿用异步请求模式，`request_stage` 增加 `mapping`。成功交付唯一租约。
-以下按设备成员声明。
-
-```cpp
-request<mapping_lease> request_mapping(buffer_ref, map_access, std::uint64_t offset,
-                                       std::uint64_t size) const noexcept;
-```
+`request_mapping` 返回 `request<mapping_lease>`。请求由实例推进，成功后只能取走一次。
+Vulkan 在宿主推进时映射内存。库不等待 GPU 使用结束，冲突直接返回等待原因。
 
 例如宿主要求直接填充一个复制源。缓冲创建和映射分别在不同事件取值。
 
@@ -303,12 +231,12 @@ caors::result<memory_stats> memory_usage() const noexcept;
   Vulkan 按非一致缓存原子隔离切片。WebGPU 的 CPU 副本与队列复制源各计一次，
   `reusable` 表示可再写入的有效容量。队列提交前才将对应切片写入私有复制源。
   回读每次独立分配，按含行尾对齐的复制范围占用额度，映射结束后释放。
-- 073 的批量上传将与单次上传共用暂存预算。批次上限由新批次的 `remaining()` 给出。
-- 设备已有 `submission_capacity`。在命令上保留批量上传分类以便 077 限制流式接纳，
+- 073 的批量上传与单次上传共用暂存预算。批次上限由新批次的 `remaining()` 给出。
+- 设备已有 `submission_capacity`。077 仍需验证流式工作的接纳限制及普通提交的可用性，
   不另建队列。容量为一时须验证普通工作能恢复，不能永久为某类工作保留唯一槽。
   页大小、回收阈值和流式并发配额留给实现测量，不进入应用调用参数。
 
-## 从候选到验收
+## 验收要点
 
 | 任务 | 必须观察到的结果 |
 |---|---|

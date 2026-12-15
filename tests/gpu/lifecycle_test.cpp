@@ -62,7 +62,19 @@ std::unique_ptr<recorded_work> begin_commands(native_task&) noexcept {
   return std::unique_ptr<recorded_work>(latest_commands);
 }
 native_resource* create_buffer(native_task&, buffer_desc d, memory_account& account) noexcept {
-  last_buffer = new (std::nothrow) native_resource;
+  struct host_buffer final : native_resource {
+    std::byte data[64]{};
+    caors::errc begin_map(std::byte*& out) noexcept override {
+      out = data;
+      return caors::errc::success;
+    }
+    caors::errc end_map(bool flush) noexcept override {
+      return flush ? code : caors::errc::success;
+    }
+  };
+  last_buffer = new (std::nothrow) host_buffer;
+  if (last_buffer && d.require_mapping && d.size <= 64)
+    last_buffer->direct = d.memory == memory_intent::upload ? map_access::write : map_access::read;
   if (last_buffer && !last_buffer->reserve(account, d.size, d.size))
     last_buffer->code = caors::errc::out_of_memory;
   return last_buffer;
@@ -429,6 +441,17 @@ TEST_CASE("暂存切片按实际使用归还，独立大块与空闲页分别释
   CHECK(pool.snapshot().staging.backing == page);
   REQUIRE(acquire(large, 2 * page) == caors::errc::success);
   CHECK(pool.snapshot().staging.backing == page * 3);
+  transfer_issue rejection{};
+  large->page->buffer->charge.flight(true);
+  CHECK(pool.upload(
+            denied, page, 256, create, [](const auto&) { return true; }, 1, &rejection) ==
+        caors::errc::out_of_memory);
+  CHECK(rejection == transfer_issue::busy);
+  large->page->buffer->charge.flight(false);
+  CHECK(pool.upload(
+            denied, page, 256, create, [](const auto&) { return true; }, 1, &rejection) ==
+        caors::errc::out_of_memory);
+  CHECK(rejection == transfer_issue::budget_limit);
   CHECK(acquire(denied, page) == caors::errc::out_of_memory);
   CHECK_FALSE(denied);
   large.reset();
@@ -441,6 +464,156 @@ TEST_CASE("暂存切片按实际使用归还，独立大块与空闲页分别释
   CHECK(pool.snapshot().staging.backing == 0);
   CHECK(texture_bytes({4, 4, 3, 3}) == 252);
   CHECK(texture_bytes({UINT32_MAX, UINT32_MAX, 2, 1}) == 0);
+}
+
+static_assert(!std::is_copy_constructible_v<upload_batch>);
+static_assert(!std::is_copy_constructible_v<mapping_lease>);
+
+TEST_CASE("批量上传限制、纹理边界与部分初始化在提交时复核", "[lifecycle]") {
+  auto root = create_instance().value();
+  auto d = open_ready(root);
+  auto pending = d.request_buffer({16, buffer_usage::copy_dst});
+  auto texture_request =
+      d.request_texture({3, 2, 1, 1, texture_format::rgba8_unorm, texture_usage::copy_dst});
+  root.poll();
+  auto dst = std::move(*pending.try_take()).value();
+  auto image = std::move(*texture_request.try_take()).value();
+  std::array<std::byte, 32> data{};
+  auto batch = d.create_upload_batch().value();
+  CHECK(std::move(batch).finish().failed());
+  batch = d.create_upload_batch().value();
+  auto initial = batch.remaining();
+  for (auto region :
+       {texture_region{1, 0, 0, 0, 1, 1}, texture_region{0, 1, 0, 0, 1, 1},
+        texture_region{0, 0, UINT32_MAX, 0, 1, 1}, texture_region{0, 0, 2, 1, 2, 1}}) {
+    CHECK(batch.upload_texture(image.ref(), region, {}, data).failed());
+  }
+  for (auto layout :
+       {data_layout{UINT64_MAX, 16}, data_layout{4, UINT64_MAX}, data_layout{0, 11}}) {
+    CHECK(batch.upload_texture(image.ref(), {0, 0, 0, 0, 3, 2}, layout, data).failed());
+  }
+  CHECK(batch.remaining().operations == initial.operations);
+  REQUIRE(batch.upload_texture(image.ref(), {0, 0, 1, 1, 1, 1}, {}, data).ok());
+  impl::latest_commands->safe = true;
+  auto patch = std::move(batch).finish().value();
+  auto q = d.default_queue();
+  CHECK(q.submit(patch).issue == submit_issue::uninitialized_read);
+  batch = d.create_upload_batch().value();
+  REQUIRE(batch.upload_texture(image.ref(), {0, 0, 0, 0, 3, 2}, {4, 16}, data).ok());
+  auto bytes = std::span(data).first(4);
+  for (unsigned i = 1; i < initial.operations; ++i)
+    REQUIRE(batch.upload_buffer(dst.ref(), 0, bytes).ok());
+  CHECK(batch.upload_buffer(dst.ref(), 0, bytes).error().issue == transfer_issue::batch_limit);
+  impl::latest_commands->safe = true;
+  auto cmd = std::move(batch).finish().value();
+  dst.reset();
+  CHECK(q.submit(cmd).status == submit_status::accepted);
+  CHECK(q.submit(patch).status == submit_status::accepted);
+  root.request_close();
+  for (int i = 0; i < 8; ++i)
+    root.poll();
+  CHECK(root.close_status().drained());
+}
+
+TEST_CASE("映射独占录制，取消、刷新失败与关闭不发布无效写入", "[lifecycle]") {
+  auto root = create_instance().value();
+  auto d = open_ready(root);
+  auto dest = d.request_buffer({64, buffer_usage::copy_dst});
+  auto pending = d.request_buffer({64, buffer_usage::copy_src, memory_intent::upload, true});
+  auto* native = impl::last_buffer;
+  root.poll();
+  auto src = std::move(*pending.try_take()).value();
+  auto dst = std::move(*dest.try_take()).value();
+  auto map = [&] { return d.request_mapping(src.ref(), map_access::write, 8, 16); };
+  CHECK(d.request_mapping(src.ref(), map_access::write, 4, 16).try_take()->failed());
+  CHECK(d.request_mapping(src.ref(), map_access::write, 8, 60).try_take()->failed());
+  CHECK(d.request_mapping(src.ref(), map_access::read, 8, 16).try_take()->failed());
+  auto cancelled = map();
+  root.poll();
+  cancelled.cancel();
+  root.poll();
+  CHECK(cancelled.try_take()->failed());
+  auto acquire = [&] {
+    auto request = map();
+    REQUIRE_FALSE(request.try_take());
+    root.poll();
+    return std::move(*request.try_take()).value();
+  };
+  auto lease = acquire();
+  CHECK(map().try_take()->error().reason.code() == caors::make_error_code(caors::errc::pending));
+  auto encoder = d.create_command_encoder().value();
+  CHECK(encoder.copy_buffer(src.ref(), 8, dst.ref(), 0, 16).failed());
+  auto moved = std::move(lease);
+  CHECK(lease.write().failed());
+  REQUIRE(moved.write().value().size() == 16);
+  REQUIRE(std::move(moved).commit().ok());
+  CHECK(std::move(moved).commit().failed());
+  CHECK(encoder.copy_buffer(src.ref(), 8, dst.ref(), 0, 16).ok());
+  auto cmd = std::move(encoder).finish().value();
+  CHECK(map().try_take()->failed());
+  cmd.reset();
+  root.poll();
+  auto failed = acquire();
+  native->code = caors::errc::backend_failure;
+  CHECK(std::move(failed).commit().failed());
+  native->code = caors::errc::success;
+  auto verify = [&] {
+    auto copy = d.create_command_encoder().value();
+    REQUIRE(copy.copy_buffer(src.ref(), 8, dst.ref(), 0, 16).ok());
+    auto bad = std::move(copy).finish().value();
+    CHECK(d.default_queue().submit(bad).issue == submit_issue::uninitialized_read);
+    bad.reset();
+    root.poll();
+  };
+  verify();
+  REQUIRE(acquire().commit().ok());
+  {
+    auto abandoned = acquire();
+    CHECK(abandoned.write().ok());
+  }
+  verify();
+  auto held = acquire();
+  root.request_close();
+  root.poll();
+  CHECK_FALSE(root.close_status().drained());
+  CHECK(d.close_status().blocked_on() == close_blocker::mapping_lease);
+  CHECK(held.write().failed());
+  CHECK(std::move(held).commit().failed());
+  for (int i = 0; i < 8; ++i)
+    root.poll();
+  CHECK(root.close_status().drained());
+}
+
+TEST_CASE("映射交付前释放所有者、交付后丢失设备均可排空", "[lifecycle]") {
+  auto root = create_instance().value();
+  auto d = open_ready(root);
+  auto open = [&] {
+    auto pending = d.request_buffer({64, buffer_usage::copy_src, memory_intent::upload, true});
+    root.poll();
+    return std::move(*pending.try_take()).value();
+  };
+  auto src = open();
+  auto late = d.request_mapping(src.ref(), map_access::write, 0, 16);
+  root.poll();
+  src.reset();
+  REQUIRE(late.try_take()->failed());
+  root.poll();
+  CHECK(d.memory_usage().value().resources.backing == 0);
+  src = open();
+  auto* native = impl::last_buffer;
+  auto request = d.request_mapping(src.ref(), map_access::write, 0, 16);
+  root.poll();
+  auto lease = std::move(*request.try_take()).value();
+  src.reset();
+  CHECK(lease.write().ok());
+  native->lost = true;
+  native->code = caors::errc::backend_failure;
+  CHECK(std::move(lease).commit().failed());
+  CHECK(d.close_status().device_lost());
+  root.request_close();
+  for (int i = 0; i < 8; ++i)
+    root.poll();
+  CHECK(root.close_status().drained());
 }
 
 static_assert(!std::is_copy_constructible_v<frame_context>);

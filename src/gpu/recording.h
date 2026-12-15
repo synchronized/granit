@@ -6,10 +6,12 @@
 #include "staging.h"
 #include "timeline.h"
 #include <atomic>
+#include <cstring>
 
 namespace granit::gpu::detail {
 enum class access_kind {
   upload,
+  upload_texture,
   read_buffer,
   read_texture,
   transfer,
@@ -50,12 +52,29 @@ struct command_use {
   access_kind kind{access_kind::transfer};
   retained source, target;
   std::unique_ptr<native_resource> staging;
+  texture_region region{};
+  std::size_t stride{}, pitch{};
+  bool complete{};
+  // 源末行可以没有尾部填充。Web 复制时同时清零暂存行尾。
+  void copy_input(std::byte* dst, const std::byte* input) const noexcept {
+    if (kind != access_kind::upload_texture) {
+      std::memcpy(dst, input, static_cast<std::size_t>(size));
+      return;
+    }
+    auto row = std::size_t(region.width) * 4;
+    for (std::size_t y = 0; y < region.height; ++y) {
+      std::memcpy(dst + y * pitch, input + y * stride, row);
+      if (pitch > row)
+        std::memset(dst + y * pitch + row, 0, pitch - row);
+    }
+  }
   std::uint64_t start{};
   std::uint64_t offset{}, size{};
 };
 struct recorded_work : execution {
   memory_pool* memory{};
   caors::errc stage_error{};
+  transfer_issue rejection{transfer_issue::failed};
   std::vector<command_use> uses;
   void admitted() noexcept override {
     for (auto& use : uses)

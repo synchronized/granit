@@ -204,7 +204,8 @@ enum class request_stage : std::uint8_t {
   pipeline_layout,
   compute_pipeline,
   graphics_pipeline,
-  swapchain
+  swapchain,
+  mapping
 };
 namespace detail {
 struct binding_access;
@@ -217,6 +218,7 @@ struct resource_id {
 template <request_stage Kind> class resource_ref {
   friend struct binding;
   friend class command_encoder;
+  friend class upload_batch;
   friend class acquired_image;
   friend struct detail::binding_access;
   friend class device;
@@ -342,7 +344,8 @@ enum class close_blocker : std::uint8_t {
   cleanup,
   safety,
   recording,
-  frame_lease
+  frame_lease,
+  mapping_lease
 };
 
 class instance;
@@ -431,8 +434,41 @@ struct frame_key {
   std::uint32_t index{};
   std::uint64_t incarnation{};
 };
+} // namespace detail
+/** 上传接纳结果。只有 busy 建议等待在途工作后重试。 */
+enum class transfer_issue : std::uint8_t {
+  invalid,
+  unsupported,
+  batch_limit,
+  budget_limit,
+  busy,
+  closed,
+  device_lost,
+  failed
+};
+struct transfer_error {
+  transfer_issue issue;
+  caors::error reason;
+};
+/** 单个 mip 和数组层内的纹素区域。 */
+struct texture_region {
+  std::uint32_t mip{}, layer{}, x{}, y{}, width{}, height{};
+};
+/** 源字节偏移和行距。行距为零表示紧密排列。 */
+struct data_layout {
+  std::uint64_t offset{}, bytes_per_row{};
+};
+struct upload_limits {
+  std::uint64_t bytes{};
+  std::uint32_t operations{};
+};
+
+namespace detail {
 struct state;
 struct recording;
+GRANIT_GPU_API transfer_error append_upload(recording*, resource_id, std::uint64_t,
+                                            const texture_region*, data_layout,
+                                            std::span<const std::byte>, upload_limits&) noexcept;
 GRANIT_GPU_API void abandon(recording*) noexcept;
 GRANIT_GPU_API caors::errc transfer(recording*, const resource_id*, std::uint64_t, resource_id,
                                     std::uint64_t, std::uint64_t) noexcept;
@@ -495,6 +531,9 @@ public:
   resource_id identity() const noexcept;
   bool contains(resource_id, request_stage) const noexcept;
   caors::result<buffer_access> access(resource_id) const noexcept;
+  link map(resource_id, map_access, std::uint64_t, std::uint64_t) const noexcept;
+  std::span<std::byte> mapped(map_access) const noexcept;
+  caors::errc unmap(bool) noexcept;
   caors::result<memory_limits> budget() const noexcept;
   caors::result<memory_stats> usage() const noexcept;
   void release_resource() noexcept;
@@ -711,10 +750,111 @@ public:
 
 private:
   friend class command_encoder;
+  friend class upload_batch;
   friend class queue;
   explicit command_buffer(detail::recording* ptr) noexcept : ptr_(ptr) {}
   detail::recording* ptr_{};
 };
+/** 只移动的上传批次。宿主串行追加，成功返回时已复制源，析构放弃未交付工作。 */
+class upload_batch {
+public:
+  upload_batch(upload_batch&&) noexcept = default;
+  upload_batch& operator=(upload_batch&&) noexcept = default;
+  /** 剩余逻辑字节和操作数，不保证设备仍有足够暂存空间。 */
+  [[nodiscard]] upload_limits remaining() const noexcept {
+    return work_.empty() ? upload_limits{} : left_;
+  }
+  /** 目标具备复制目标用途，非空范围按四字节对齐。 */
+  [[nodiscard]] caors::result<void, transfer_error>
+  upload_buffer(buffer_ref dst, std::uint64_t offset, std::span<const std::byte> bytes) noexcept {
+    return append(dst.id_, offset, nullptr, {}, bytes);
+  }
+  [[nodiscard]] caors::result<void, transfer_error>
+  upload_buffer(buffer_ref dst, std::uint64_t offset,
+                const caors::shared_byte_buffer& bytes) noexcept {
+    return upload_buffer(dst, offset, bytes.view());
+  }
+  /** 按目标格式上传一层图像。首次写入须覆盖该级，局部覆盖在提交时检查初始化。 */
+  [[nodiscard]] caors::result<void, transfer_error>
+  upload_texture(texture_ref dst, texture_region region, data_layout layout,
+                 std::span<const std::byte> bytes) noexcept {
+    return append(dst.id_, 0, &region, layout, bytes);
+  }
+  [[nodiscard]] caors::result<void, transfer_error>
+  upload_texture(texture_ref dst, texture_region region, data_layout layout,
+                 const caors::shared_byte_buffer& bytes) noexcept {
+    return upload_texture(dst, region, layout, bytes.view());
+  }
+  /** 消耗本批，成功时返回一份尚未提交的命令。 */
+  [[nodiscard]] caors::result<command_buffer, transfer_error> finish() && noexcept {
+    auto work = std::move(work_);
+    auto code = detail::end_recording(work.ptr_);
+    if (code != caors::errc::success)
+      return caors::unexpected{failure(code)};
+    return std::move(work);
+  }
+
+private:
+  friend class device;
+  explicit upload_batch(detail::recording* op) noexcept : work_(op) {}
+  static transfer_error failure(caors::errc code) noexcept {
+    return {code == caors::errc::cancelled          ? transfer_issue::closed
+            : code == caors::errc::invalid_argument ? transfer_issue::invalid
+                                                    : transfer_issue::failed,
+            code};
+  }
+  caors::result<void, transfer_error> append(detail::resource_id id, std::uint64_t offset,
+                                             const texture_region* region, data_layout layout,
+                                             std::span<const std::byte> bytes) noexcept {
+    auto result = detail::append_upload(work_.ptr_, id, offset, region, layout, bytes, left_);
+    if (result.reason.failed())
+      return caors::unexpected{result};
+    return {};
+  }
+  command_buffer work_;
+  upload_limits left_{16ull << 20, 256};
+};
+
+/** 宿主线程独占整个缓冲。视图仅在当前租约移动、提交或析构前有效。 */
+class mapping_lease {
+public:
+  mapping_lease(mapping_lease&&) noexcept = default;
+  mapping_lease& operator=(mapping_lease&& other) noexcept {
+    if (this != &other) {
+      link_.unmap(false);
+      link_ = std::move(other.link_);
+    }
+    return *this;
+  }
+  ~mapping_lease() { link_.unmap(false); }
+  /** 仅可读映射有效。 */
+  [[nodiscard]] caors::result<std::span<const std::byte>> read() const noexcept {
+    auto data = link_.mapped(map_access::read);
+    if (data.empty())
+      return caors::unexpected{caors::error{caors::errc::invalid_argument}};
+    return std::span<const std::byte>(data);
+  }
+  /** 必须填满整个写区间。放弃写入会使该区间失效。 */
+  [[nodiscard]] caors::result<std::span<std::byte>> write() noexcept {
+    auto data = link_.mapped(map_access::write);
+    if (data.empty())
+      return caors::unexpected{caors::error{caors::errc::invalid_argument}};
+    return data;
+  }
+  /** 结束写入并检查刷新结果，不提交队列工作。 */
+  [[nodiscard]] caors::result<void> commit() && noexcept {
+    auto code = link_.unmap(true);
+    if (code != caors::errc::success)
+      return caors::unexpected{caors::error{code}};
+    return {};
+  }
+
+private:
+  friend class request<mapping_lease>;
+  explicit mapping_lease(detail::link owner) noexcept : link_(std::move(owner)) {}
+  detail::link link_;
+};
+
 /** 可独占移交的录制器。原生端不同录制器可并行使用，同一录制器由调用方串行访问。 */
 class command_encoder {
 public:
@@ -993,6 +1133,20 @@ private:
 /** 唯一设备所有者。由创建实例的宿主线程使用。销毁请求局部关闭，不等待。 */
 class device {
 public:
+  /** 开始一批上传，使用设备默认队列提交结束后的命令。 */
+  [[nodiscard]] caors::result<upload_batch, transfer_error> create_upload_batch() const noexcept {
+    detail::recording* op{};
+    auto code = link_.begin_recording(op);
+    if (code != caors::errc::success)
+      return caors::unexpected{upload_batch::failure(code)};
+    return upload_batch(op);
+  }
+  /** 异步请求直接映射。偏移须八字节对齐，长度非零且四字节对齐。冲突返回 pending。 */
+  [[nodiscard]] request<mapping_lease> request_mapping(buffer_ref ref, map_access access,
+                                                       std::uint64_t offset,
+                                                       std::uint64_t size) const noexcept {
+    return request<mapping_lease>(link_.map(ref.id_, access, offset, size));
+  }
   /** 查询本设备有效缓冲的直接访问和复制许可，关闭后拒绝。 */
   [[nodiscard]] caors::result<buffer_access> query_access(buffer_ref ref) const noexcept {
     return link_.access(ref.id_);

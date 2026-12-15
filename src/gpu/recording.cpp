@@ -18,8 +18,10 @@ caors::errc end_recording(recording* op) noexcept {
     return caors::errc::cancelled;
   return op->commands().finish() ? caors::errc::success : caors::errc::backend_failure;
 }
-caors::errc stage_bytes(recording* op, resource_id id, std::uint64_t offset, std::uint64_t size,
-                        const std::byte* input, bool image) noexcept {
+namespace {
+caors::errc stage(recording* op, resource_id id, std::uint64_t offset, std::uint64_t size,
+                  const std::byte* input, bool image, const texture_region* region = nullptr,
+                  std::size_t stride = 0, std::size_t pitch = 0) noexcept {
   using caors::errc;
   if (!op || op->commands().active != pass_kind::outside || (!input && op->commands().output) ||
       (!image && (!size || ((offset | size) & 3u) || size > SIZE_MAX)))
@@ -27,6 +29,7 @@ caors::errc stage_bytes(recording* op, resource_id id, std::uint64_t offset, std
   if (op->stopped.load())
     return errc::cancelled;
   auto& work = op->commands();
+  work.rejection = transfer_issue::failed;
   std::shared_ptr<download_state> output;
 #if defined(__cpp_exceptions)
   try {
@@ -44,7 +47,23 @@ caors::errc stage_bytes(recording* op, resource_id id, std::uint64_t offset, std
   bool ok = op->table->retain_pair(ref, ref, [&](const retained& obj, const retained&) {
     if (op->stopped.load())
       return false;
-    if (image) {
+    if (region) {
+      auto d = obj->image;
+      auto rect = *region;
+      if (obj->kind != request_stage::texture || rect.mip >= d.mip_levels ||
+          rect.layer >= d.layers || (d.usage | texture_usage::copy_dst) != d.usage)
+        return false;
+      auto width = std::max(1u, d.width >> rect.mip);
+      auto height = std::max(1u, d.height >> rect.mip);
+      if (rect.x >= width || rect.y >= height || rect.width > width - rect.x ||
+          rect.height > height - rect.y)
+        return false;
+      use.kind = access_kind::upload_texture;
+      use.region = rect;
+      use.stride = stride;
+      use.pitch = pitch;
+      use.complete = rect.width == width && rect.height == height;
+    } else if (image) {
       if (input || obj->kind != request_stage::texture_view || obj->view.mip_count != 1 ||
           obj->view.layer_count != 1 ||
           (obj->image.usage | texture_usage::copy_src) != obj->image.usage)
@@ -59,8 +78,9 @@ caors::errc stage_bytes(recording* op, resource_id id, std::uint64_t offset, std
       use.kind = access_kind::read_texture;
     } else {
       auto usage = input ? buffer_usage::copy_dst : buffer_usage::copy_src;
-      if (obj->kind != request_stage::buffer || (obj->desc.usage | usage) != obj->desc.usage ||
-          offset > obj->desc.size || size > obj->desc.size - offset)
+      if (obj->mapping || obj->kind != request_stage::buffer ||
+          (obj->desc.usage | usage) != obj->desc.usage || offset > obj->desc.size ||
+          size > obj->desc.size - offset)
         return false;
       use.kind = input ? access_kind::upload : access_kind::read_buffer;
     }
@@ -90,6 +110,53 @@ caors::errc stage_bytes(recording* op, resource_id id, std::uint64_t offset, std
   }
   return errc::success;
 }
+}
+caors::errc stage_bytes(recording* op, resource_id id, std::uint64_t offset, std::uint64_t size,
+                        const std::byte* input, bool image) noexcept {
+  return stage(op, id, offset, size, input, image);
+}
+transfer_error append_upload(recording* op, resource_id id, std::uint64_t offset,
+                             const texture_region* region, data_layout layout,
+                             std::span<const std::byte> data, upload_limits& left) noexcept {
+  using caors::errc;
+  constexpr auto invalid = transfer_issue::invalid;
+  if (!op || data.empty())
+    return {invalid, errc::invalid_argument};
+  if (op->stopped.load())
+    return {transfer_issue::closed, errc::cancelled};
+  auto* input = data.data();
+  std::uint64_t logical = data.size(), size = logical, stride{}, pitch{};
+  if (region) {
+    auto row = std::uint64_t(region->width) * 4;
+    auto height = region->height;
+    stride = layout.bytes_per_row ? layout.bytes_per_row : row;
+    if (!height || !row || stride < row || layout.offset > data.size() ||
+        row > data.size() - layout.offset ||
+        height - 1 > (data.size() - layout.offset - row) / stride)
+      return {invalid, errc::invalid_argument};
+    input += layout.offset;
+    logical = row * height;
+    pitch = (row + 255) & ~std::uint64_t(255);
+    if (pitch > UINT32_MAX || pitch > SIZE_MAX / height || stride > SIZE_MAX)
+      return {invalid, errc::invalid_argument};
+    size = pitch * height;
+  }
+  if (!left.operations || logical > left.bytes)
+    return {transfer_issue::batch_limit, errc::invalid_argument};
+  auto code = stage(op, id, offset, size, input, false, region, static_cast<std::size_t>(stride),
+                    static_cast<std::size_t>(pitch));
+  if (code == errc::invalid_argument)
+    return {invalid, code};
+  if (code == errc::cancelled)
+    return {transfer_issue::closed, code};
+  if (code != errc::success) {
+    auto issue = op->commands().rejection;
+    return {issue, issue == transfer_issue::busy ? errc::pending : code};
+  }
+  --left.operations;
+  left.bytes -= logical;
+  return {};
+}
 caors::errc transfer(recording* op, const resource_id* src, std::uint64_t start, resource_id dst,
                      std::uint64_t offset, std::uint64_t size) noexcept {
   using caors::errc;
@@ -111,8 +178,9 @@ caors::errc transfer(recording* op, const resource_id* src, std::uint64_t start,
 #endif
   auto& use = work.uses.back();
   auto valid = [size](const retained& r, buffer_usage usage, std::uint64_t base) {
-    return r->kind == request_stage::buffer && (r->desc.usage | usage) == r->desc.usage &&
-           base <= r->desc.size && size <= r->desc.size - base;
+    return !r->mapping && r->kind == request_stage::buffer &&
+           (r->desc.usage | usage) == r->desc.usage && base <= r->desc.size &&
+           size <= r->desc.size - base;
   };
   auto a = std::bit_cast<resources::ref>(src ? *src : dst);
   auto b = std::bit_cast<resources::ref>(dst);
@@ -361,6 +429,14 @@ public:
           return false;
         write(use.target, use.offset, use.size);
         break;
+      case access_kind::upload_texture: {
+        auto index =
+            std::uint64_t(use.region.layer) * use.target->image.mip_levels + use.region.mip;
+        if (!use.complete && !readable(use.target, index, 1))
+          return false;
+        write(use.target, index, 1);
+        break;
+      }
       case access_kind::read_texture:
       case access_kind::clear_attachment:
       case access_kind::load_attachment: {

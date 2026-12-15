@@ -33,7 +33,7 @@ struct initialized_range {
 struct resource_record {
   // 取得视图持有期间，所属代不会退休。录制线程只读资格，完成点由宿主串行设置。
   native_chain* chain{};
-  std::atomic<bool> expired{};
+  std::atomic<bool> expired{}, mapping{};
   std::optional<completion_point> rendered;
   // 只在宿主提交时访问。缓冲区用字节，纹理用展平后的层和 mip 编号。
   std::vector<initialized_range> scheduled;

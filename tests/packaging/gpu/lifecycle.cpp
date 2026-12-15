@@ -489,6 +489,130 @@ struct pipeline_case {
     return true;
   }
 };
+// 同一宿主跨事件完成纹理上传、复制和回读，所有状态只推进一次。
+struct transfer_case {
+  unsigned step{};
+  gpu::texture_request creating;
+  gpu::texture image;
+  gpu::texture_view_request viewing;
+  gpu::texture_view view;
+  gpu::buffer_request source_request, target_request;
+  gpu::buffer src, dst;
+  gpu::request<gpu::mapping_lease> mapping;
+  std::optional<gpu::submission> copied;
+  std::optional<gpu::readback> pixels;
+  void upload(gpu::device& d) {
+    auto batch = d.create_upload_batch().value();
+    std::array<std::byte, 32> data{};
+    for (unsigned i = 0; i < data.size(); ++i)
+      data[i] = std::byte(i);
+    gpu::texture_region region{1, 1, 0, 0, 3, 2};
+    auto before = batch.remaining();
+    CHECK_STEP(
+        batch.upload_texture(image.ref(), region, {4, 16}, std::span(data).first(31)).failed());
+    CHECK_STEP(batch.remaining().bytes == before.bytes);
+    CHECK_STEP(batch.upload_texture(image.ref(), region, {4, 16}, data).ok());
+    std::array<std::byte, 4> patch{std::byte{250}, std::byte{251}, std::byte{252}, std::byte{253}};
+    CHECK_STEP(batch
+                   .upload_texture(image.ref(), {1, 1, 2, 1, 1, 1}, {},
+                                   caors::shared_byte_buffer::copy(patch))
+                   .ok());
+    CHECK_STEP(batch.remaining().bytes == before.bytes - 28 &&
+               batch.remaining().operations == before.operations - 2);
+    data.fill(std::byte{});
+    auto cmd = std::move(batch).finish().value();
+    CHECK_STEP(d.default_queue().submit(cmd).status == gpu::submit_status::accepted);
+    auto reading = d.create_command_encoder().value();
+    CHECK_STEP(reading.read_texture(view.ref()).ok());
+    auto read = std::move(reading).finish().value();
+    pixels = d.default_queue().submit(read).download;
+    CHECK_STEP(pixels);
+  }
+  bool run(gpu::device& d, gpu::texture_format format) {
+    if (step == 0) {
+      creating = d.request_texture({6, 4, 2, 2, format,
+                                    gpu::texture_usage::sampled | gpu::texture_usage::copy_dst |
+                                        gpu::texture_usage::copy_src});
+      source_request =
+          d.request_buffer({64, gpu::buffer_usage::copy_src, gpu::memory_intent::upload, true});
+#ifndef __EMSCRIPTEN__
+      target_request =
+          d.request_buffer({64, gpu::buffer_usage::copy_dst, gpu::memory_intent::readback, true});
+#endif
+    } else if (step == 1) {
+      if (!collect(creating, image))
+        return false;
+#ifdef __EMSCRIPTEN__
+      auto unsupported = source_request.try_take();
+      if (!unsupported)
+        return false;
+      CHECK_STEP(unsupported->failed() && unsupported->error().reason.code() ==
+                                              caors::make_error_code(caors::errc::unsupported));
+#else
+      if (!collect(source_request, src) || !collect(target_request, dst))
+        return false;
+      CHECK_STEP(d.query_access(src.ref()).value().direct == gpu::map_access::write);
+      CHECK_STEP(d.query_access(dst.ref()).value().direct == gpu::map_access::read);
+      mapping = d.request_mapping(src.ref(), gpu::map_access::write, 8, 16);
+#endif
+      viewing = d.request_texture_view(image.ref(), {1, 1, 1, 1});
+    } else if (step == 2) {
+      if (!collect(viewing, view))
+        return false;
+#ifndef __EMSCRIPTEN__
+      auto ready = mapping.try_take();
+      if (!ready)
+        return false;
+      CHECK_STEP(ready->ok());
+      auto lease = std::move(*ready).value();
+      auto bytes = lease.write().value();
+      CHECK_STEP(bytes.size() == 16 && lease.read().failed());
+      for (std::size_t i = 0; i < bytes.size(); ++i)
+        bytes[i] = std::byte(i + 9);
+      CHECK_STEP(std::move(lease).commit().ok());
+      auto encoder = d.create_command_encoder().value();
+      CHECK_STEP(encoder.copy_buffer(src.ref(), 8, dst.ref(), 16, 16).ok());
+      auto cmd = std::move(encoder).finish().value();
+      copied = d.default_queue().submit(cmd).observer;
+      CHECK_STEP(copied);
+      auto conflict = d.request_mapping(dst.ref(), gpu::map_access::read, 16, 16).try_take();
+      CHECK_STEP(conflict && conflict->failed() &&
+                 conflict->error().reason.code() == caors::make_error_code(caors::errc::pending));
+#endif
+      upload(d);
+    } else if (step == 3) {
+      auto result = pixels->status();
+      if (!result)
+        return false;
+      CHECK_STEP(result->ok());
+      auto bytes = result->value().bytes.view();
+      CHECK_STEP(bytes.size() == 24);
+      for (unsigned i = 0; i < 24; ++i)
+        CHECK_STEP(bytes[i] == std::byte(i < 12 ? i + 4 : i < 20 ? i + 8 : i + 230));
+#ifndef __EMSCRIPTEN__
+      if (!copied->status())
+        return false;
+      CHECK_STEP(copied->status()->ok());
+      mapping = d.request_mapping(dst.ref(), gpu::map_access::read, 16, 16);
+#endif
+    } else if (step == 4) {
+#ifndef __EMSCRIPTEN__
+      auto result = mapping.try_take();
+      if (!result)
+        return false;
+      CHECK_STEP(result->ok());
+      auto lease = std::move(*result).value();
+      auto bytes = lease.read().value();
+      CHECK_STEP(bytes.size() == 16 && lease.write().failed());
+      for (unsigned i = 0; i < 16; ++i)
+        CHECK_STEP(bytes[i] == std::byte(i + 9));
+#endif
+    } else
+      return true;
+    ++step;
+    return false;
+  }
+};
 struct recording_case {
   std::optional<gpu::frame_context> frames;
   gpu::buffer_request a, b, limited, large_request, over_budget;
@@ -529,13 +653,19 @@ struct recording_case {
     CHECK_STEP(limited_encoder.clear_buffer(restricted.ref(), 0, 4).ok());
     auto clear = std::move(limited_encoder).finish().value();
     CHECK_STEP(peer.default_queue().submit(clear).status == gpu::submit_status::accepted);
-    auto big = d.create_command_encoder().value();
+    auto refused = peer.create_upload_batch().value();
+    CHECK_STEP(refused.upload_buffer(restricted.ref(), 0, tiny).error().issue ==
+               gpu::transfer_issue::budget_limit);
+    auto big = d.create_upload_batch().value();
     static std::array<std::byte, large_size> payload{};
     payload.back() = std::byte{73};
     CHECK_STEP(big.upload_buffer(large.ref(), 0, payload).ok());
     payload.back() = std::byte{};
-    CHECK_STEP(big.read_buffer(large.ref(), large_size - 4, 4).ok());
-    auto big_cmd = std::move(big).finish().value();
+    auto upload = std::move(big).finish().value();
+    CHECK_STEP(d.default_queue().submit(upload).status == gpu::submit_status::accepted);
+    auto check = d.create_command_encoder().value();
+    CHECK_STEP(check.read_buffer(large.ref(), large_size - 4, 4).ok());
+    auto big_cmd = std::move(check).finish().value();
     tail = d.default_queue().submit(big_cmd).download;
     CHECK_STEP(tail && d.memory_usage().value().staging.in_flight >= large_size);
     large.reset();
@@ -876,6 +1006,7 @@ struct window_pair {
 struct session {
   window_pair windows;
   recording_case recordings;
+  transfer_case transfers;
   pipeline_case pipelines;
   binding_case bindings;
   gpu::shader_module_request valid_module;
@@ -1307,6 +1438,8 @@ struct session {
       if (!recordings.completed->status())
         return false;
       CHECK_STEP(observe(borrowed, *recordings.completed));
+      if (!transfers.run(*first, pipelines.format))
+        return false;
       // verified 成功后会归还观察者，须在其他可能等待的步骤之后调用。
       auto stats = first->memory_usage().value();
       if (stats.staging.in_flight || stats.readback.in_flight)
