@@ -1,0 +1,72 @@
+<!-- SPDX-License-Identifier: MIT -->
+<!-- Copyright (c) 2026 Granit contributors -->
+
+# 绑定与管线对象
+
+[目标设计](../README.md) · GBP。以下为重建契约，具体签名和实现以各任务验收为准。
+
+## 布局与绑定
+
+- GBP01：逻辑参数、物理 Binding Plan、GPU Binding Object 分离
+- GBP02：GPU Core 保留显式 Binding API
+- GBP03：Bind Group Layout 支持规范化内容 Key
+- GBP04：Device-local Layout Interning
+- GBP05：Hash Collision 不得导致错误复用
+- GBP06：内部对象复用与公开 Owner 分离
+- GBP07：独立 Owner 销毁不影响其他公开身份
+- GBP08：Pipeline Layout 不绑定具体 Resource Table 实例
+- GBP09：Resource Table Layout 与实际资源集合分离
+- GBP10：支持 Dynamic Buffer Offset
+- GBP11：Dynamic Offset 遵守实际 Device Limits
+- GBP12：Dynamic Uniform 与 Frame Allocator 组合
+
+## 资源表与访问
+
+- GBP13：支持 Storage Buffer Array 等替代方案
+- GBP14：研究统一 Small Constants 逻辑表达
+- GBP15：Portable Profile 优先使用 Uniform Lowering
+- GBP16：Native Push Constant 作为可选优化
+- GBP17：Explicit Binding 作为首版验收基线
+- GBP18：Bindless 不作为所有渲染技术的必需能力
+- GBP19：CPU Slot Identity 与 GPU Index 分离
+- GBP20：CPU Slot 使用 Generation 校验
+- GBP21：Slot 复用必须考虑实际 GPU 使用寿命
+- GBP22：推荐逻辑不可变的 Resource Table Version
+- GBP23：旧命令保活实际 Table Version
+- GBP24：Table Version 保活实际资源依赖
+- GBP25：Descriptor Version 具有容量预算
+- GBP26：不强制每次更新完整复制 Descriptor Table
+- GBP27：Bindless 动态访问需要保守或显式访问声明
+- GBP28：Reflection 不证明动态访问的实际资源集合
+
+## 管线创建与预热
+
+- GBP29：无法证明精确范围时采用保守策略
+- GBP30：Shader Build Cache、Pipeline Object Cache、Driver Cache 分离
+- GBP31：Driver Cache 验证 Backend 兼容性
+- GBP32：无效 Driver Cache 不阻止正常 Pipeline 重建
+- GBP33：Pipeline Creation 支持 Single-flight
+- GBP34：Pipeline Waiter 独立取消
+- GBP35：异步创建拥有实际输入及依赖
+- GBP36：Warmup 与普通创建共享执行设施
+- GBP37：区分 Driver Warmup 与 Resident Pipeline Warmup
+- GBP38：Warmup 支持有界接纳及单项结果
+- GBP39：GPU Core 不隐式选择业务 Fallback Pipeline
+- GBP40：高层 Render Pipeline 决定 Pending / Failed 降级策略
+
+## 实施说明
+
+Layout key 规范化并比较完整描述。共享内部不可变记录，每个公开 Owner 独立身份。Pipeline Layout 只描述结构。Dynamic Offset 按设备限制校验范围与对齐。小常量 lowering 需与编译器一致，每次设置拥有命令级数据。Table Version 保护录制和在途工作，CPU generation 不能保护 GPU 中长期保存的旧 index。索引数据与 table epoch 必须匹配。未知动态访问保守声明，不能合法同步则拒绝。Pipeline single-flight 按 device 与规范化创建输入，拥有异步描述及依赖。等待撤回不取消实际生产者。Warmup 共享创建服务，区分 driver blob 与 resident object。缓存预算及失败重试策略待细化。
+
+## 基础创建与缓存职责
+
+直接创建路径只验证实际设备、模块、入口、布局与状态。Pipeline Service 复用该路径完成合并请求、缓存和预热。Material 与 Render Pipeline 提供条件和降级决定，避免另外维护等价的创建服务。
+
+| 复用对象 | 核对内容 | 必须区分的情况 |
+|---|---|---|
+| CPU 着色器产物 | GSH30 的构建键与实际内容 | 同一源码的不同目标、选项或依赖 |
+| Device 内部布局 | 规范化结构、绑定类型、可见性、数量及布局约束 | 哈希冲突、设备代次变化、元素或动态偏移约束变化 |
+| 实际 Pipeline 与在途创建 | 同一设备代和等价的完整创建输入，包括代码、入口、特化参数、布局及适用的顶点、附件、深度、采样和固定状态 | 相同接口但代码不同、附件格式或采样数变化、不同设备。动态值不进入固定状态键，但动态状态声明需要核对。 |
+| 驱动缓存 | 仅在所选后端提供能力时使用并核对兼容信息 | 无显式驱动缓存能力时直接创建，不要求浏览器暴露 Vulkan 风格的缓存文件。 |
+
+三类缓存与布局复用各自按作用域判断，未规定四个独立管理器。创建合并与对象复用必须采用一致的等价判断。单个等待者退出不撤销已接纳创建，过时代次的结果不得进入新设备缓存。Portable 路径先验收显式绑定与 Uniform Lowering，再验证可选扩展。

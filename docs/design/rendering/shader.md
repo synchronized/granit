@@ -1,0 +1,98 @@
+<!-- SPDX-License-Identifier: MIT -->
+<!-- Copyright (c) 2026 Granit contributors -->
+
+# 着色器基础与语言
+
+[目标设计](../README.md) · GSH / GSL。以下为重建契约，具体签名和实现以各任务验收为准。
+
+## 着色器输入
+
+- GSH01：Shader Source、Artifact、Module、Pipeline 分离
+- GSH02：Compiler 不依赖 Device
+- GSH03：GPU Core 不依赖 Toolchain
+- GSH04：Granit 提供通用编译设施
+- GSH05：Gneiss 负责 Asset Pipeline 与 Build Dependency
+- GSH06：可注入 Include Resolver
+- GSH07：Source Language 与 Target Format 分离
+- GSH08：不提前冻结主力语言
+- GSH09：Module 与 Entry 分离
+- GSH10：允许单或多 Entry
+- GSH11：Reflection 不等同 Caors Meta
+- GSH12：不依赖 Native Layout
+
+## 反射与布局
+
+- GSH13：独立不可变 Reflection
+- GSH14：Entry、Binding、Data Layout
+- GSH15：Reflection 不替代 Access Tracking
+- GSH16：显式 Variant 维度
+- GSH17：Runtime Parameter 不默认生成变体
+- GSH18：显式合法 Variant 集合
+- GSH19：不默认笛卡尔积
+- GSH20：设备兼容与业务功能选择分离
+- GSH21：确定性选择
+- GSH22：不隐式降低必要功能
+- GSH23：CPU Library 与 GPU Module Cache 分离
+- GSH24：Library 不绑定 Device
+- GSH25：默认拥有不可变归档
+- GSH26：Module 仅保活实际所需输入
+- GSH27：保留独立 Shader 领域格式
+- GSH28：Gneiss Artifact 承载领域 Payload
+
+## 产物与工具
+
+- GSH29：不强制单 Chunk
+- GSH30：Build Key、Content Hash、Interface Hash 分离
+- GSH31：GPU Identity 不用于持久 Cache Key
+- GSH32：显式 Pipeline Layout
+- GSH33：Reflection Layout Builder
+- GSH34：拒绝不兼容 Binding
+- GSH35：Pipeline 不可变
+- GSH36：固定与动态状态分离
+- GSH37：不静默忽略不支持状态
+- GSH38：Hot Reload 独立候选
+- GSH39：接口兼容独立于代码身份
+- GSH40：Material 迁移不属 GPU Core
+
+## 语言与编译
+
+- GSL01：统一主力源语言
+- GSL02：不按 Backend 重复维护完整源码
+- GSL03：Source 与 Target 分离
+- GSL04：Portable 与 Native Extended Profile
+- GSL05：HLSL/DXC/Tint 基线
+- GSL06：优先验证 Slang
+- GSL07：不长期维护两套主力源码
+- GSL08：窄编译边界
+- GSL09：首版不自研通用编译器
+- GSL10：允许 Granit DSL
+- GSL11：领域 DSL 与 GPU 语言分离
+- GSL12：独立 Definition IR
+- GSL13：IR 不绑定文件语法
+- GSL14：首版 Definition 与 Source 分离
+- GSL15：不重复通用 Compiler IR
+- GSL16：逻辑接口与物理布局分离
+- GSL17：允许 Backend Binding Lowering
+- GSL18：区分逻辑接口、绑定布局及代码身份
+- GSL19：Portable 优先统一显式 Binding
+- GSL20：真实跨平台验收决定编译器
+- GSL21：DSL 不依赖 AssetManager
+- GSL22：迁移不改变 Material 核心契约
+
+## 实现方向
+
+CPU library 拥有 shared_byte_buffer，Device cache 独立。编译输入与异步描述拥有实际所需数据。Definition IR 表达 pass/property/variant/state。Interface IR 表达 entry/binding/offset/stride/alignment。通用编译 IR 交给工具链。逻辑接口、物理绑定、buffer layout、代码分别计算身份。哈希相同仍须满足兼容契约。Include 由固定 build session 解析，记录依赖。Gneiss 管理 GUID/CAS/package。Granit 提供领域 codec。候选热重载验证后发布，旧命令保活旧资源。Slang 需实际验证 PBR、skin、shadow、compute、array、WGSL、反射与诊断。不预设迁移成功。
+
+## GSH02–09、30–34 与 GSL01–08 的最小依赖
+
+| 入口 | 需要 | 不应成为前置依赖 |
+|---|---|---|
+| 033–038 创建模块、布局与 Pipeline | 目标代码、明确入口与阶段、显式绑定描述、设备限制和固定状态 | 源语言前端、运行时编译工具链、完整 Reflection Builder、Material 或 Graph |
+| 046–048 离屏验收 | 可追溯的最小 SPIR-V 与 WGSL 样例、显式布局、已知输入及读回期望 | M4 的 Library、预热、缓存、Definition IR 或高级传输池 |
+| 086–090 工具链验收 | 同一逻辑输入、实际目标生成、入口反射与真实设备验证 | Native WebGPU Runtime 或目标设备上运行的宿主工具 |
+
+建议将最小样例随测试提供或在独立宿主步骤生成，记录源文件、工具版本、选项与摘要。Native 构建工具可以产出 WGSL，Emscripten 目标只消费目标内容。显式描述与反射生成的布局应经过同一兼容性检查。前期样例验证模块消费，不能替代正式工具链的双目标生成与运行验收。
+
+区分源语言、宿主工具与交付格式。保留 GSL05 的基线和 GSL06 的候选验证顺序，不因移除 Native WebGPU 而禁止离线翻译或校验工具。比较两个目标的逻辑接口、入口、资源种类、可见阶段与数据读写结果。物理位置允许合法重映射，必须能追踪到实际布局。工具链未冻结。
+
+构建键要能区分目标格式、Profile、入口、变体、编译选项、工具版本和实际依赖。代码改变但接口相同时，可重新核对布局兼容性，不能沿用旧代码创建的 Pipeline。见[Binding 与 Pipeline](../gpu/binding-pipeline.md)。

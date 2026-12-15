@@ -1,12 +1,41 @@
 <!-- SPDX-License-Identifier: MIT -->
 <!-- Copyright (c) 2026 Granit contributors -->
 
-# 目标设计
+# Granit 重建目标设计
 
-本页保留尚待验证的设计条件。已接受的架构取舍见[决策索引](../decisions/README.md)，
-各方向的优先级见[路线图](../roadmap.md)。
+这里维护从 Granit 开发准备包 v0.269 提取的目标契约。该编号标识设计来源。
+当前可用接口见[文档中心](../README.md)，已交付版本见[版本与验收](../versions/README.md)。
+项目内部从本索引进入，无需准备包所在目录。领域页面维护行为，任务编号关联范围和验收证据。
 
-## Resource Table 何时适合扩大使用范围
+## 从哪里开始
+
+1. [架构与公共边界](architecture.md)说明分层、所有权、后端和公共符号。
+2. [重建策略与审计](reconstruction.md)说明现有模块处置、复用限制和数据保护。
+3. [Caors 接入](caors-integration.md)与[构建和平台](build-platform.md)说明消费和交接条件。
+4. 按[路线图](../roadmap.md)选择阶段，在[实施清单](../implementation.md)核对输入和验收。
+
+## 领域契约
+
+| 领域 | 编号 |
+|---|---|
+| [资源所有权与借用](gpu/resource-ownership.md) | GRO |
+| [提交、完成与安全回收](gpu/submission-retirement.md) | GSR |
+| [命令录制与资源状态](gpu/command-recording.md) | GCR |
+| [内存、上传与回读](gpu/memory-transfer.md) | GMT |
+| [绑定与管线对象](gpu/binding-pipeline.md) | GBP |
+| [帧与呈现](gpu/frame-presentation.md) | GFP |
+| [着色器基础与语言](rendering/shader.md) | GSH / GSL |
+| [渲染图](rendering/render-graph.md) | GRG |
+| [材质系统](rendering/material.md) | GMS |
+| [场景同步与快照](rendering/render-scene.md) | GSC |
+| [渲染管线与视图](rendering/render-pipeline.md) | GRP |
+| [宿主窗口与平台适配](integration/window-platform.md) | GWP |
+| [流式资源与驻留反馈](integration/streaming.md) | GSI |
+| [诊断与验收矩阵](diagnostics-testing.md) | GDT |
+
+## 现有产品的实验与重建边界
+
+### Resource Table 何时适合扩大使用范围
 
 [现有实验性接口](../reference/resource-table.md)已经提供资源索引能力。
 将它推广为更多材质的默认路径前，应以相同的场景、设备和画面结果比较两种绑定方式。

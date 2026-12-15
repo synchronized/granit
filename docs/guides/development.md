@@ -7,7 +7,18 @@
 分别以仓库根目录的 [AGENTS.md](../../AGENTS.md) 与[项目文档规范](../../DOCUMENTATION_GUIDE.md)
 为准；完整文档入口见[文档中心](../README.md)。如果本文与上述文件冲突，以它们为准。
 
-## 公共头文件布局
+## 选择维护范围
+
+维护已发布接口时沿用下文的目录、C ABI 和测试约定。重建任务先读
+[目标设计](../design/README.md)、[模块处置矩阵](../design/reconstruction.md)
+和[实施清单](../implementation.md)。核对版本基线、任务依赖、允许复用的独立操作以及验收条件。
+新契约与现行实现有差距时分别记录，不能将目标接口当作已安装的 API。
+
+每批在对应 PR 或版本验收页记录提交、差异、配置、命令、预期与实测、日志位置、
+未验证项和下一项可执行工作。区分模拟、实际设备和浏览器。
+跨仓库变更、旧代码删除和发布分别遵循仓库授权规则。
+
+## 现行公共头文件布局
 
 - `include/granit/core`：导出宏、结果码、基础类型和版本信息，不依赖 Renderer。
 - `include/granit/renderer`：Renderer、资源、Pipeline、命令录制、Surface 和 Swapchain。
