@@ -180,7 +180,9 @@ bool capture(recording& op, command_use& use, pass_action action, resource_id fi
              resource_id second) noexcept {
   auto a = std::bit_cast<resources::ref>(first);
   bool inputs = (action == clear || action == load) && second != resource_id{};
-  auto b = action == dispatch || inputs ? std::bit_cast<resources::ref>(second) : a;
+  auto b = (action == dispatch && second != resource_id{}) || inputs
+               ? std::bit_cast<resources::ref>(second)
+               : a;
   return op.table->retain_pair(a, b, [&](const retained& object, const retained& group) {
     if (op.stopped.load())
       return false;
@@ -194,11 +196,17 @@ bool capture(recording& op, command_use& use, pass_action action, resource_id fi
         return false;
       use.kind = access_kind::draw;
     } else if (action == dispatch) {
-      if (object->kind != request_stage::compute_pipeline ||
-          group->kind != request_stage::bind_group || !compatible_group(object, group))
+      if (object->kind != request_stage::compute_pipeline)
         return false;
+      if (second == resource_id{}) {
+        if (!object->bindings->dependencies.front()->bindings->dependencies.empty())
+          return false;
+      } else {
+        if (group->kind != request_stage::bind_group || !compatible_group(object, group))
+          return false;
+        use.source = group;
+      }
       use.kind = access_kind::dispatch;
-      use.source = group;
     } else {
       if (object->kind != request_stage::texture_view || object->view.mip_count != 1 ||
           object->view.layer_count != 1 ||
@@ -354,7 +362,7 @@ public:
       }
       case access_kind::dispatch: {
         // 可写 Storage 也可能先读，只靠分派不能证明完整覆盖。
-        if (!inputs_ready(*use.source->bindings))
+        if (use.source && !inputs_ready(*use.source->bindings))
           return false;
         break;
       }
@@ -372,28 +380,52 @@ public:
 }
 namespace granit::gpu {
 submit_receipt queue::submit(command_buffer& commands) const noexcept {
+  auto reject = [](submit_issue issue, submit_status status = submit_status::rejected_reusable) {
+    using caors::errc;
+    auto code = errc::invalid_argument;
+    switch (issue) {
+    case submit_issue::closed:
+      code = errc::cancelled;
+      break;
+    case submit_issue::capacity:
+      code = errc::pending;
+      break;
+    case submit_issue::allocation_failed:
+      code = errc::out_of_memory;
+      break;
+    case submit_issue::backend_failure:
+    case submit_issue::device_lost:
+    case submit_issue::admission_unknown:
+    case submit_issue::sequence_exhausted:
+      code = errc::backend_failure;
+      break;
+    default:
+      break;
+    }
+    return submit_receipt{status, {}, issue, caors::error{code}};
+  };
   auto* op = commands.ptr_;
   if (!op)
-    return {submit_status::rejected_consumed, {}};
+    return reject(submit_issue::empty_command, submit_status::rejected_consumed);
   if (!link_.owns(op))
-    return {};
+    return reject(submit_issue::wrong_queue);
   if (op->stopped.load())
-    return {};
+    return reject(submit_issue::closed);
   detail::access_candidate candidate;
 #if defined(__cpp_exceptions)
   try {
 #endif
     if (!candidate.prepare(op->commands()))
-      return {submit_status::rejected_reusable, {}, true};
+      return reject(submit_issue::uninitialized_read);
 #if defined(__cpp_exceptions)
   } catch (...) {
-    return {};
+    return reject(submit_issue::allocation_failed);
   }
 #endif
   bool download = bool(op->commands().output);
   auto receipt = detail::timeline::submit(*this, op->work);
   if (!receipt.decision.command_consumed)
-    return {};
+    return reject(receipt.issue);
   commands.reset();
   if (receipt.decision.status == detail::admission::accepted) {
     candidate.commit();
@@ -403,7 +435,7 @@ submit_receipt queue::submit(command_buffer& commands) const noexcept {
     return answer;
   }
   if (receipt.decision.status == detail::admission::indeterminate)
-    return {submit_status::indeterminate, {}};
-  return {submit_status::rejected_consumed, {}};
+    return reject(receipt.issue, submit_status::indeterminate);
+  return reject(receipt.issue, submit_status::rejected_consumed);
 }
 }

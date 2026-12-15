@@ -173,6 +173,13 @@ struct binding_limits {
   std::uint32_t max_dynamic_uniform_buffers{};
   std::uint32_t max_dynamic_storage_buffers{};
 };
+/** 录制器当前可用的管线能力。工作组上限按 X、Y、Z 排列，区别于着色器局部大小。 */
+struct pipeline_limits {
+  std::uint32_t max_bind_groups{};
+  bool dynamic_offsets{};
+  bool graphics{};
+  std::uint32_t max_workgroups[3]{};
+};
 enum class binding_kind : std::uint8_t {
   uniform_buffer,
   read_only_storage,
@@ -338,6 +345,7 @@ public:
   bool take(link& output, request_error& error) noexcept;
   device_limits limits() const noexcept;
   binding_limits binding_caps() const noexcept;
+  pipeline_limits pipeline_caps() const noexcept;
   caors::errc error() const noexcept;
   close_progress status() const noexcept;
   caors::errc reached(std::uint64_t, std::uint64_t, bool&) const noexcept;
@@ -500,10 +508,18 @@ public:
   [[nodiscard]] caors::result<void> begin_compute_pass() noexcept {
     return checked(detail::record_pass(work_.ptr_, detail::pass_action::compute));
   }
+  /** 无绑定分派，仅适用于零组管线布局。 */
+  [[nodiscard]] caors::result<void> dispatch(compute_pipeline_ref pipeline, std::uint32_t x,
+                                             std::uint32_t y = 1, std::uint32_t z = 1) noexcept {
+    return checked(
+        detail::record_pass(work_.ptr_, detail::pass_action::dispatch, pipeline.id_, {}, x, y, z));
+  }
   /** 在计算通道分派工作组。仅接受第零组的静态缓冲区绑定。 */
   [[nodiscard]] caors::result<void> dispatch(compute_pipeline_ref pipeline, bind_group_ref group,
                                              std::uint32_t x, std::uint32_t y = 1,
                                              std::uint32_t z = 1) noexcept {
+    if (group == bind_group_ref{})
+      return checked(caors::errc::invalid_argument);
     return checked(detail::record_pass(work_.ptr_, detail::pass_action::dispatch, pipeline.id_,
                                        group.id_, x, y, z));
   }
@@ -545,6 +561,20 @@ private:
   explicit readback(const submission& s) noexcept : work_(s) {}
   submission work_;
 };
+/** 失败原因独立于命令处置。capacity 表示等待在途工作或完成通知释放容量。 */
+enum class submit_issue : std::uint8_t {
+  none,
+  empty_command,
+  wrong_queue,
+  closed,
+  capacity,
+  allocation_failed,
+  sequence_exhausted,
+  uninitialized_read,
+  backend_failure,
+  device_lost,
+  admission_unknown
+};
 enum class submit_status : std::uint8_t {
   rejected_reusable,
   rejected_consumed,
@@ -555,8 +585,8 @@ enum class submit_status : std::uint8_t {
 struct submit_receipt {
   submit_status status{};
   std::optional<submission> observer;
-  /** 本地拒绝时是否缺少先前写入。补齐写入后可重交原命令。 */
-  bool uninitialized_read{};
+  submit_issue issue{};
+  caors::error reason{};
   std::optional<readback> download{};
 };
 /** 借用通用队列。设备移动后仍有效，关闭后不能再接纳工作。 */
@@ -673,6 +703,10 @@ public:
   }
   /** 在分配子区间前读取设备对齐要求。关闭后返回零值。 */
   [[nodiscard]] gpu::binding_limits binding_limits() const noexcept { return link_.binding_caps(); }
+  /** 关闭后返回零能力。布局描述能力另见 binding_limits()。 */
+  [[nodiscard]] gpu::pipeline_limits pipeline_limits() const noexcept {
+    return link_.pipeline_caps();
+  }
   /** 组内按编号匹配。所有描述仅借用到发起请求返回。 */
   [[nodiscard]] bind_group_layout_request
   request_bind_group_layout(std::span<const binding_layout> fields) const noexcept {

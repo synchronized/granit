@@ -97,7 +97,7 @@ switch (receipt.status) {
 case gpu::submit_status::accepted:
   return keep_observing(*receipt.observer, receipt.download);
 case gpu::submit_status::rejected_reusable:
-  return reconsider(receipt.uninitialized_read, std::move(commands));
+  return reconsider(receipt.issue, receipt.reason, std::move(commands));
 case gpu::submit_status::rejected_consumed:
   return prepare_again();
 case gpu::submit_status::indeterminate:
@@ -115,7 +115,11 @@ case gpu::submit_status::indeterminate:
 
 以上处理函数由宿主提供。单份回执适用于一次可独立判定的提交。
 多次调用部分接纳时必须逐项保留结果，不能用最后一次拒绝覆盖之前的接纳。
-除缺少初始化外，当前回执不细分其他本地拒绝原因。
+接纳时 `issue == gpu::submit_issue::none` 且 `reason.ok()`。失败时 `reason` 是
+Caors 错误，`issue` 指明调用方下一步要检查的条件。错队列用 `wrong_queue`，
+关闭用 `closed`，两者都可能保留命令。遇到 `capacity` 先推进完成通知再试，
+`allocation_failed` 需要先缓解内存压力。空命令返回 `empty_command`。
+接纳不明或设备丢失时以 `status` 决定命令处置，不能凭错误原因重放。
 
 ## 采样器请求
 

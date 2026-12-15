@@ -190,6 +190,8 @@ progress advance(native_task& task, bool closing, bool&) noexcept {
   if (task.limits.max_buffer_size < task.desc.required_limits.max_buffer_size)
     return {close_blocker::cleanup, caors::errc::unsupported, request_stage::device, task.limits};
   auto& caps = task.caps;
+  for (auto& count : caps.pipeline.max_workgroups)
+    count = limits.maxComputeWorkgroupsPerDimension;
   caps.groups = limits.maxBindGroups;
   caps.bindings = limits.maxBindingsPerBindGroup;
   caps.alignment[0] = limits.minUniformBufferOffsetAlignment;
@@ -746,8 +748,9 @@ bool command_execution::pass(pass_action action, const command_use* use, std::ui
       using pipeline = binding_allocation<WGPUComputePipeline, wgpuComputePipelineRelease>;
       wgpuComputePassEncoderSetPipeline(compute,
                                         static_cast<pipeline&>(*use->target->native).handle);
-      wgpuComputePassEncoderSetBindGroup(
-          compute, 0, static_cast<group_object&>(*use->source->native).handle, 0, nullptr);
+      if (use->source)
+        wgpuComputePassEncoderSetBindGroup(
+            compute, 0, static_cast<group_object&>(*use->source->native).handle, 0, nullptr);
       wgpuComputePassEncoderDispatchWorkgroups(compute, x, y, z);
       break;
     }

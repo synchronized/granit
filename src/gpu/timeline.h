@@ -35,6 +35,7 @@ using batch = std::optional<std::unique_ptr<execution>>;
 struct receipt {
   submission_result decision{admission::rejected, false};
   std::optional<submission> observer;
+  submit_issue issue{};
 };
 
 struct timeline {

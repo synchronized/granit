@@ -256,8 +256,8 @@ Linux 尚未运行。这里不包含运行库接入、设备创建、GPU 完成�
 ## M3 帧与呈现 · GFP/GWP
 
 先核对 [M2 使用侧复审](design/public-api.md#m2-使用侧复审)及
-[呈现公共 API 草案](design/gpu/presentation-api.md)。055 接入前补足提交拒绝诊断和
-取得资格校验。空布局计算分派与管线能力查询单独跟进，不阻塞 050–052。
+[呈现公共 API 草案](design/gpu/presentation-api.md)。055 须在录制和提交时校验取得资格，
+沿用 [M2 的提交诊断](design/public-api.md#m2-使用侧复审)区分拒绝原因和命令处置。
 
 | 任务 | 范围 | 验收条件 | 技术输入 | 验收前置 |
 |---|---|---|---|---|

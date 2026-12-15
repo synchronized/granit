@@ -519,6 +519,11 @@ bool link::take(link& output, request_error& error) noexcept {
   }
   return true;
 }
+gpu::pipeline_limits link::pipeline_caps() const noexcept {
+  if (!ptr_ || ptr_->closing || !ptr_->task || !ptr_->ready)
+    return {};
+  return query_binding_limits(*ptr_->task).pipeline;
+}
 gpu::binding_limits link::binding_caps() const noexcept {
   if (!ptr_ || ptr_->closing || !ptr_->task || !ptr_->ready)
     return {};
@@ -598,11 +603,11 @@ bool link::owns(const recording* op) const noexcept {
 receipt timeline::submit(const queue& target, batch& command) noexcept {
   auto* node = target.link_.ptr_;
   if (!node || node->closing || !command || !*command)
-    return {};
+    return {{admission::rejected, false}, {}, submit_issue::closed};
   if (!node->line) {
     node->line.reset(new (std::nothrow) timeline);
     if (!node->line)
-      return {};
+      return {{admission::rejected, false}, {}, submit_issue::allocation_failed};
     node->line->domain = next_domain();
   }
   auto receipt = node->line->admit(*node->task, command);

@@ -107,6 +107,17 @@ caors::errc prepare_bindings(native_task& task, resources& table, layout_cache& 
     auto layout = binding_access::get(table, params.layout);
     if (!layout)
       return invalid;
+    const auto& groups = layout->bindings->dependencies;
+    if ((graphics && !caps.pipeline.graphics) || groups.size() > caps.pipeline.max_bind_groups)
+      return errc::unsupported;
+    for (auto& group : groups) {
+      for (auto& field : group->bindings->fields) {
+        if (field.dynamic && !caps.pipeline.dynamic_offsets)
+          return errc::unsupported;
+        if (graphics ? field.kind == binding_kind::storage_buffer : category(field.kind) >= 2)
+          return errc::unsupported;
+      }
+    }
     data.dependencies.push_back(layout);
     auto add = [&](shader_entry entry) {
       auto module = binding_access::get(table, entry.module);

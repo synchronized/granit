@@ -695,6 +695,39 @@ TEST_CASE("绑定范围、用途和类型在取得保活时校验，绑定组独
 namespace {
 static_assert(!std::is_copy_constructible_v<command_encoder>);
 static_assert(!std::is_copy_constructible_v<command_buffer>);
+TEST_CASE("提交容量耗尽后保留命令并可在推进后重试", "[lifecycle]") {
+  auto root = create_instance().value();
+  auto gpu = open_ready(root);
+  auto q = gpu.default_queue();
+  auto pending = gpu.request_buffer({256, buffer_usage::copy_dst});
+  root.poll();
+  auto target = std::move(*pending.try_take()).value();
+  auto open = [&] {
+    auto encoder = gpu.create_command_encoder().value();
+    REQUIRE(encoder.clear_buffer(target.ref(), 0, 256).ok());
+    return std::move(encoder).finish().value();
+  };
+  for (unsigned i = 0; i < 32; ++i) {
+    auto cmd = open();
+    impl::latest_commands->safe = true;
+    REQUIRE(q.submit(cmd).status == submit_status::accepted);
+  }
+  auto cmd = open();
+  impl::latest_commands->safe = true;
+  auto full = q.submit(cmd);
+  REQUIRE(full.status == submit_status::rejected_reusable);
+  CHECK(full.issue == submit_issue::capacity);
+  CHECK(full.reason.code() == caors::make_error_code(caors::errc::pending));
+  REQUIRE_FALSE(cmd.empty());
+  root.poll();
+  CHECK(q.submit(cmd).status == submit_status::accepted);
+  target.reset();
+  root.request_close();
+  for (unsigned i = 0; i < 6; ++i)
+    root.poll();
+  CHECK(root.close_status().drained());
+}
+
 TEST_CASE("公开提交区分可重试拒绝、已消费拒绝和接纳不明", "[lifecycle]") {
   auto root = create_instance().value();
   auto gpu = open_ready(root);
@@ -720,6 +753,8 @@ TEST_CASE("公开提交区分可重试拒绝、已消费拒绝和接纳不明", 
   record->decision = impl::submission_evidence::indeterminate;
   auto receipt = q.submit(work);
   CHECK(receipt.status == submit_status::indeterminate);
+  CHECK(receipt.issue == submit_issue::admission_unknown);
+  CHECK(receipt.reason.failed());
   CHECK_FALSE(receipt.observer);
   CHECK(work.empty());
   root.request_close();
@@ -760,7 +795,7 @@ TEST_CASE("拒绝整条命令时不发布局部写入，保留前一次接纳的
   REQUIRE(mixed.clear_buffer(a.ref(), 0, 32).ok());
   REQUIRE(mixed.copy_buffer(b.ref(), 0, a.ref(), 32, 32).ok());
   auto dependent = std::move(mixed).finish().value();
-  CHECK(q.submit(dependent).uninitialized_read);
+  CHECK(q.submit(dependent).issue == submit_issue::uninitialized_read);
   auto reader = begin();
   REQUIRE(reader.copy_buffer(a.ref(), 0, b.ref(), 0, 32).ok());
   auto read = std::move(reader).finish().value();
@@ -774,8 +809,8 @@ TEST_CASE("拒绝整条命令时不发布局部写入，保留前一次接纳的
   CHECK(write(0, 16, impl::submission_evidence::accepted) == submit_status::accepted);
   CHECK(write(12, 20, impl::submission_evidence::rejected_consumed) ==
         submit_status::rejected_consumed);
-  CHECK(q.submit(dependent).uninitialized_read);
-  CHECK(q.submit(read).uninitialized_read);
+  CHECK(q.submit(dependent).issue == submit_issue::uninitialized_read);
+  CHECK(q.submit(read).issue == submit_issue::uninitialized_read);
   CHECK(write(12, 20, impl::submission_evidence::accepted) == submit_status::accepted);
   CHECK(q.submit(dependent).status == submit_status::accepted);
   CHECK(q.submit(read).status == submit_status::accepted);

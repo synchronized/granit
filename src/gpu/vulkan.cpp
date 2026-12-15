@@ -584,6 +584,8 @@ binding_limits query_binding_limits(native_task& task) noexcept {
   gpu.functions.vkGetPhysicalDeviceProperties(gpu.physical, &properties);
   auto& p = properties.limits;
   binding_limits caps;
+  caps.pipeline.graphics = task.rendering;
+  std::copy_n(p.maxComputeWorkGroupCount, 3, caps.pipeline.max_workgroups);
   caps.groups = p.maxBoundDescriptorSets;
   caps.alignment[0] = p.minUniformBufferOffsetAlignment;
   caps.alignment[1] = p.minStorageBufferOffsetAlignment;
@@ -1087,10 +1089,12 @@ bool command_execution::pass(pass_action action, const command_use* use, std::ui
           VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 1, &barrier, 0, nullptr, 0, nullptr);
       auto& layout = *use->target->bindings->dependencies.front();
       auto handle = static_cast<binding_allocation&>(*layout.native).pipeline;
-      auto set = static_cast<binding_allocation&>(*use->source->native).set;
       api.vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline);
-      api.vkCmdBindDescriptorSets(commands, VK_PIPELINE_BIND_POINT_COMPUTE, handle, 0, 1, &set, 0,
-                                  nullptr);
+      if (use->source) {
+        auto set = static_cast<binding_allocation&>(*use->source->native).set;
+        api.vkCmdBindDescriptorSets(commands, VK_PIPELINE_BIND_POINT_COMPUTE, handle, 0, 1, &set, 0,
+                                    nullptr);
+      }
       api.vkCmdDispatch(commands, x, y, z);
     }
     return true;

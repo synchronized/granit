@@ -9,6 +9,7 @@
 
 namespace granit::gpu::detail {
 struct binding_limits {
+  pipeline_limits pipeline{1, false, true, {65535, 65535, 65535}};
   std::uint32_t groups{4}, bindings{1000};
   std::uint64_t alignment[2]{256, 256};
   std::uint64_t range[2]{16384, 134217728};

@@ -77,14 +77,18 @@ void download_state::copy(const void* source) noexcept {
 #endif
 }
 receipt timeline::admit(native_task& task, batch& command) noexcept {
-  if (!command || !*command || !domain || isolated || gap || issued == UINT64_MAX)
-    return {};
+  if (!command || !*command)
+    return {{admission::rejected, false}, {}, submit_issue::empty_command};
+  if (isolated || gap)
+    return {{admission::rejected, false}, {}, submit_issue::closed};
+  if (!domain || issued == UINT64_MAX)
+    return {{admission::rejected, false}, {}, submit_issue::sequence_exhausted};
   for (auto& entry : entries) {
     if (entry.work || entry.result)
       continue;
     auto* record = new (std::nothrow) observation{domain, issued + 1};
     if (!record)
-      return {};
+      return {{admission::rejected, false}, {}, submit_issue::allocation_failed};
     record->output = (*command)->output;
     submission reserved(record);
     entry.retired = false;
@@ -97,9 +101,13 @@ receipt timeline::admit(native_task& task, batch& command) noexcept {
     }
     if (decision.status == admission::indeterminate)
       isolated = true;
-    return {decision, {}};
+    return {decision,
+            {},
+            decision.device_lost                          ? submit_issue::device_lost
+            : decision.status == admission::indeterminate ? submit_issue::admission_unknown
+                                                          : submit_issue::backend_failure};
   }
-  return {};
+  return {{admission::rejected, false}, {}, submit_issue::capacity};
 }
 
 bool timeline::poll(bool failed) noexcept {

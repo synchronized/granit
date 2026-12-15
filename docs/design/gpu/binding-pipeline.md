@@ -26,7 +26,7 @@ auto pipeline_request = device.request_pipeline_layout(groups);
 
 `device.binding_limits()` 给出组数、每组上限、Uniform 和 Storage 的偏移对齐、
 最大绑定范围和动态绑定数量。偏移和大小以字节计。创建时检查静态基址与范围，
-动态偏移在实际编码时另行叠加验证。首版支持普通 Uniform、只读及读写 Storage、
+动态绑定可声明，当前录制器不接受动态偏移。首版支持普通 Uniform、只读及读写 Storage、
 可过滤的二维颜色视图和普通采样器。读写 Storage 不接受顶点可见性。
 
 `request_pipeline_layout(groups, requirements)` 的第二项可选，使用 `shader_binding`
@@ -36,6 +36,14 @@ auto pipeline_request = device.request_pipeline_layout(groups);
 偏移对齐和跨设备拒绝。
 
 ## 从入口创建管线
+
+先用 `device.pipeline_limits()` 查询当前能录制的管线。`graphics` 表示图形路径可用，
+`max_workgroups` 分别限制分派的三个轴。当前最多一组，不支持动态偏移。
+独立布局仍按 `binding_limits()` 创建。多组、动态偏移、图形可写 Storage、
+计算纹理或采样器在创建管线时返回 `unsupported`。
+
+无绑定计算入口使用零组布局，在计算通道内调用 `encoder.dispatch(kernel.ref(), 1)`。
+单组布局必须显式传入匹配的组。传错组数或超出任一轴限制时拒绝该次录制。
 
 先取回模块和显式管线布局。计算入口和图形入口由参数位置指定阶段。下例的计算布局
 在第 0 组第 0 项声明 16 字节读写 Storage，图形布局以 `request_pipeline_layout({})` 创建。
