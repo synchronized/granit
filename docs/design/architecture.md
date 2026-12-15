@@ -47,6 +47,8 @@ GPU Core 提供设备、队列、资源和命令。上传、回读、帧资源�
 - GAF29：Frame/Submission/Present/Completion 分离
 - GAF30：逻辑模块与物理库边界分离
 
+GAF15–23 的[候选调用与退出顺序](gpu/device-api.md)区分已确认的生命周期原则和待评审的公共签名。
+
 ## C05-D03–06 平台契约
 
 复用 Caors 平台探测，按[PLT07 构建矩阵](build-platform.md)构建单一生产后端。Native 仅 Vulkan，Emscripten 仅 Browser WebGPU。Platform 处理宿主和目标环境，Backend 负责设备、命令、同步与呈现适配。窗口系统仍按 GC-A10 退役。

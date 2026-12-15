@@ -1,151 +1,218 @@
 <!-- SPDX-License-Identifier: MIT -->
 <!-- Copyright (c) 2026 Granit contributors -->
 
-# 设备启动与退出的候选 API
+# 设备初始化与关闭的候选 API
 
-[使用与验收](../public-api.md) · [GAF15–29](../architecture.md) · [宿主推进](../integration/window-platform.md)
+[使用侧评审](../public-api.md) · [架构](../architecture.md) · [宿主责任](../integration/window-platform.md) · [安全回收](submission-retirement.md)
 
-以下为使用侧评审后的 C++ 候选调用。`gpu` 是 `granit::gpu` 的别名。`app`、`report`、
-`start_work` 和宿主事件调度属于应用。示例尚未进入公共头。
+## 已有决定与本轮建议
 
-## 返回值约定
+v0.269 的 GAF15–23 已约定简单和高级两条路径、非阻塞初始化、初始化操作与可用
+Device 分离、稳定状态及显式排空。GWP 规定停帧后宿主仍推进，GSR 规定外部回调静默前
+保留上下文。原架构的「未决」章节保留了设备创建签名和关闭后残留句柄的选择。
+[公共 C++ 接口使用 Caors 类型](../caors-integration.md)已经确认。
 
-公共接口直接使用 Caors 类型，见[已确认的消费边界](../caors-integration.md)。
-以下签名仍是建议。普通同步创建返回 `caors::result<T>`。需要报告能力差异的请求可用
-`caors::result<T, gpu::request_error>`，错误至少含 `caors::error` 和失败阶段。
-后端确知缺失项时附所需值和可用值。无法区分无设备与能力不符时报告未匹配，
-不得编造差异。`report` 在结果离开作用域前复制或移动所需信息。
+**本轮建议让宿主持有 Instance 到最后一轮推进。** 默认路径调用
+`instance.request_device()`，无需选择 Adapter。高级路径在同一 Instance 上先选择 Adapter。
+每个宿主事件只调用一次 `instance.poll()`。请求可以提前销毁，设备可以单独关闭，
+回收工作仍有明确入口。以下为候选模型，尚未冻结签名或实现。
 
-## 默认路径 · 无窗口启动
+| 调用方案 | 启动成本 | 请求丢弃后由谁推进 |
+|---|---|---|
+| 自由函数 `gpu::request_device()` | 少一次显式创建 | 若唯一入口随请求消失，需要证明所有后端都能独立完成清理，或再交给宿主一个对象 |
+| 显式 Instance，默认跳过 Adapter | 多保存一个可复用对象 | 宿主继续推进同一 Instance，能在没有 Device 时判断是否可以退出 |
 
-宿主在启动时只发起一次请求，把请求保存在应用状态中。每次启动事件调用一次 `tick_start`。
-`start_work` 接管设备，切换到工作阶段。`report` 保存错误并退出启动阶段。
+优先验证第二种。首版不引入全局轮询函数、隐式后台线程或强制 Jobs 依赖。
+[已有 WebGPU 实现](../../../src/backend/webgpu/device.cpp)里的 `async_init_context` 保留 Instance
+并通过回调票据访问状态，说明初始化期间已有独立的寿命需求。现行实现只作调查依据。
+
+## 默认路径 · 启动、运行和退出
+
+`gpu` 代表 `granit::gpu`。下列片段共用宿主状态。`install`、`report`、`report_once`、
+`run_work`、`release_work` 和 `finish_on_return` 由应用提供。只有入口建立成功才注册事件。
 
 ```cpp
-struct app {
-  gpu::device_request opening = gpu::request_device();
+auto created = gpu::create_instance({});
+if (!created.ok()) return report(created.error());
+install(std::move(created).value());
+```
 
-  void tick_start() {
-    auto ready = opening.poll();
-    if (!ready) return;  // 尚未交付结果，交还控制权
-    if (!ready->ok()) {
-      report(ready->error());
-      return;
+`create_instance` 返回 `caors::result<gpu::instance>`，同步部分只建立本地入口。
+可能等待的探测移入请求。入口创建失败时内部已回滚，不留需要调用方轮询的操作。
+`install` 在稳定的宿主存储中构造下列对象。宿主从启动到退出一直能调度它。
+
+```cpp
+struct session {
+  gpu::instance instance;
+  gpu::device_request opening;
+  std::optional<gpu::device> device;
+  bool stopping = false;
+
+  explicit session(gpu::instance root)
+      : instance(std::move(root)), opening(instance.request_device()) {}
+
+  void stop() {
+    if (stopping) return;
+    stopping = true;
+    instance.request_close();
+    release_work();  // 即使启动未完成也可调用，释放应用持有的借用和未提交工作
+  }
+
+  void tick() {
+    instance.poll();
+    if (!stopping && !device) {
+      auto ready = opening.try_take();
+      if (!ready) return;
+      if (!ready->ok()) {
+        report(ready->error());
+        stop();
+      } else {
+        device.emplace(std::move(*ready).value());
+      }
     }
-    auto device = std::move(*ready).value();
-    start_work(std::move(device));
+    if (!stopping && device) {
+      auto fault = device->error();
+      if (fault.failed()) {
+        report_once(fault);
+        stop();
+      } else {
+        run_work(*device);  // 完成或用户退出时，宿主安排 stop()
+        return;
+      }
+    }
+    auto progress = instance.close_status();
+    if (progress.error().failed()) report_once(progress.error());
+    if (!progress.drained()) return;
+    finish_on_return();  // 本轮返回后注销事件、销毁 session，再释放宿主设施
   }
 };
 ```
 
-设备与适配器请求的 `poll()` 建议返回 `std::optional<caors::result<T, gpu::request_error>>`。
-外层空仅表示等待，内层失败保存领域错误。
-启动阶段可立即失败，统一由第一次轮询交付。即使立即成功也不返回半初始化 Device。
-请求只移动，首次取得终态后停止轮询，重复提取应得到明确的已取走错误。请求必须拥有或复制
-异步使用的输入。放弃请求撤销用户观察，后端保留迟到回调和已取得对象所需的清理责任。
+示例中 `session` 代表一次启动，应用不会在其存活期间替换 Instance。宿主的
+`release_work` 只撤销业务依赖，保留关闭仍需的事件源和资源归还路径。
+宿主将退出事件和 `tick` 串行执行，退出优先于下一次普通工作。`stop()` 可发生在首次
+`tick` 之前。停止后仍调度 `tick`，不要求再渲染一帧。例中任一启动失败都退出整个会话。
+需要重试的工具可在失败后保持 Instance 开放并发起新请求。已关闭的实例不能重开。
 
-默认路径建议同时支持 `request_device(desc)`。仅提出限制的调用者无需拆开 Instance 和 Adapter。
-`start_work` 在接管 Device 后按需调用 `device.default_queue()`，避免在初始化阶段就保存借用。
-轮询只在宿主指定的线程执行，不允许多个观察者争抢结果。等待时不反复创建请求。
-与先查询 `ready()` 再取值相比，一次轮询少一次状态查询，但调用方必须先分辨等待，再判断成败。
-应验证等待、首轮即失败、延迟成功和重复提取，尤其不能把外层有值当成设备创建成功。
+## 推进与取值
 
-## 高级路径 · 按能力选择
+| 候选操作 | 调用方可以依赖的行为 |
+|---|---|
+| `instance.poll()` | 在宿主指定线程有界推进本实例的初始化、完成交付和清理，包括关闭中的子设备。无工作也立即返回。不能递归调用。 |
+| `request.try_take()` | 只提取结果，不驱动事件。返回 `std::optional<caors::result<T, gpu::request_error>>`。外层空仅表示等待。成功时移交唯一的 Adapter 或 Device。 |
+| `request.cancel()` | 撤销尚未移交的结果，重复调用无额外效果。请求仍可提取一次取消或既有失败。不会关闭同一实例的其他请求。 |
+| `device.error()` | 返回 `caors::error`，使宿主无需业务帧、提交或日志也能观察设备故障。未报告故障不保证设备仍接纳操作。 |
+| `device.request_close()` | 停止该设备的新建和普通提交，保留必要清理。其他设备和实例仍可用。 |
+| `instance.request_close()` | 停止新请求，撤销未移交的启动结果，并请求关闭本实例全部已交付设备。无需宿主逐个找回请求。 |
+| `device.close_status()`、`instance.close_status()` | 只读快照。`drained()` 只对对应范围成立。`error()` 返回保留的 `caors::error`。`blocked_on()` 给出当前未满足的条件。 |
 
-工具需要先向用户展示候选设备能力，再创建逻辑设备。要求至少能创建 `bytes_needed` 字节的缓冲区。宿主只发起一次选择请求，
-后续事件按当前阶段推进。`pending_adapter`、`pending_device`、`desc` 和 `instance` 是应用的持久成员。
-`desc` 是默认初始化的 `gpu::device_desc`，选择和启用共用一份要求。
-`open_instance` 是宿主自定义的启动步骤。每一步失败都终止当前路径并释放已取得的对象。
+请求只移动。请求创建即使当场失败也要能通过 `try_take()` 取得原因。`request_error` 持有
+`caors::error`、失败阶段和可用的能力差异。后端未提供具体缺项时只报告未匹配。
+已取走或已移出的请求再次提取返回对应使用错误，不能重新进入等待，也不重复交付对象。
+`report` 在结果离开作用域前保存所需信息。错误分类寿命见[接入边界](../caors-integration.md)。
+
+所有控制操作在同一宿主线程按调用顺序生效。后端可在登记过程中或其他线程回调，
+只能写入已准备并独立保活的请求记录，不能重入宿主、直接发布 Device 或借用栈上的描述。
+记录按实例代和请求身份隔离。旧代只结算原记录。回调与宿主操作以记录中的同步结算顺序为准，不能用日志时间判定输赢。
+每次 `poll` 有限处理并返回，
+等待期间由宿主安排下一次事件或响应唤醒，不能自旋或同步等待浏览器 Promise。
+
+## 启动中退出与竞争
+
+**成功移交点是 `try_take()` 把对象交给应用。** 原生创建成功、回调到达或结果已缓存，
+都还没有把 Owner 交给应用。取消和成功交付由宿主线程排序。取消后不要求调用方
+再接管一个本来不想要的设备。
+
+| 先发生的事件 | 随后的事件 | 可观察结果和清理责任 |
+|---|---|---|
+| 仍待 Adapter | 取消、关实例或丢弃请求 | 不启动新的设备阶段，迟到的 Adapter 由原实例释放 |
+| Device 已创建但结果未取 | 取消或实例关闭 | 禁止移交，实例对已取得的对象执行关闭和清理。观察者可取得取消 |
+| 取消已生效 | 成功、失败或重复回调迟到 | 不覆盖取消。结算回调自身的所有权和必要故障，不重复发布或销毁 |
+| 已记录初始化失败 | 取消或实例关闭 | 保留首个失败及阶段。只清理已取得的对象，不要求应用伪造 Device |
+| 已成功取走 Device | 对原请求取消 | 无效。应用持有 Device，可单独关闭，也可整体关闭实例 |
+| 请求被销毁或被移动赋值覆盖 | 后端仍会回调 | 旧请求撤销观察并放弃未取走的对象。实例保留进度和回收责任。移走请求本身不取消操作 |
+
+若已缓存的设备在交付前丢失，取值时交付初始化失败并由实例清理，不能交付已知失效设备。
+交付后丢失则由 `device.error()` 和有关操作的结果报告。取消已经生效时保留取消结果，
+清理错误仍需通过关闭状态报告。失败后再次启动使用新记录，旧请求的回调不能覆盖新结果。
+
+只想取消本次操作时调用 `opening.cancel()`，可立即丢弃请求并继续推进同一实例。
+取消结果只说明不再交付。若调用者还需撤销宿主设施，走实例关闭流程。
+任一阶段在允许原生调用前准备回调状态、清理路径和失败交付所需容量。
+如果无法保证接手，调用前拒绝，不能把关闭时新分配成功作为安全条件。
+
+## 高级路径 · 先查看能力
+
+仅要求最低限制时使用 `instance.request_device(desc)`。需要先展示能力时按下面三步执行，
+复用同一份 `gpu::device_desc desc{}`。宿主持有 `selecting`、`opening` 和 `desc`，
+每步在上一步成功后切换阶段。每次事件仍只推进一次 Instance。`report_and_stop`
+保存错误并请求整体退出，`show_capabilities` 和 `start_compute` 属于应用。
 
 ```cpp
-// open_instance
-auto created = gpu::create_instance({});
-if (!created.ok()) return report(created.error());
-instance = std::move(created).value();
+// 首次启动
 desc.required_limits.max_buffer_size = bytes_needed;
-pending_adapter = instance.request_adapter(desc);
+selecting = instance.request_adapter(desc);
 ```
 
-适配器阶段每次事件执行以下片段。成功后切换到设备阶段。
-
 ```cpp
-auto selected = pending_adapter.poll();
+// 选择阶段的一次事件
+auto selected = selecting.try_take();
 if (!selected) return;
-if (!selected->ok()) return report(selected->error());
+if (!selected->ok()) return report_and_stop(selected->error());
 auto adapter = std::move(*selected).value();
 show_capabilities(adapter.limits());
-pending_device = adapter.request_device(desc);
+opening = adapter.request_device(desc);
 ```
 
-设备阶段每次事件执行以下片段。
-
 ```cpp
-auto opened = pending_device.poll();
+// 设备阶段的一次事件
+auto opened = opening.try_take();
 if (!opened) return;
-if (!opened->ok()) return report(opened->error());
+if (!opened->ok()) return report_and_stop(opened->error());
 auto device = std::move(*opened).value();
-if (device.limits().max_buffer_size < bytes_needed) {
-  return report_and_close(std::move(device));
-}
 start_compute(std::move(device));
 ```
 
-三段分别位于不同宿主函数，`bytes_needed`、`show_capabilities`、`report_and_close` 和 `start_compute` 由宿主提供。
-`report_and_close` 报告实际限制不符，接管设备并走下文的关闭流程。
-候选 `create_instance` 只建立本地入口，可能等待的探测交给请求。若实现需要等待才能建立实例，
-应把该步骤也纳入请求，不能在浏览器主线程忙等。适配器选择与设备启用分别验证硬性要求，
-偏好可降级。首版高级路径按条件请求一个匹配项，不要求所有后端都能枚举完整设备列表。
+每个请求在发起时保存描述和所需依赖。设备请求发起后可销毁局部 Adapter。
+硬性要求在选择和启用时分别核对，不能满足则返回失败，不能交付降级设备。
+从 `device.limits()` 读取实际启用限制。按条件请求一个适配器，不要求完整枚举。
 需要呈现时另按[平台约束](../integration/window-platform.md)提前声明需求。
+`device.default_queue()` 只借用默认队列。移动设备不改变身份，关闭后拒绝普通提交。
 
-| 对象 | 使用范围与错误反馈 |
-|---|---|
-| Instance | 应用持有入口。请求接管后续操作必需的状态，销毁局部描述不会使回调悬空。 |
-| Adapter | 表示候选能力。没有匹配项或缺少某项限制时报告选择阶段和可获得的差异。发起设备请求后允许释放局部 Adapter。 |
-| Device | 成功后查询实际启用的功能和限制。移动保留设备身份，重建取得新身份。部分创建失败不交付 Device。 |
-| Queue | `default_queue()` 借用设备的单一通用队列。移动设备不改变队列归属。关闭后拒绝普通提交，失效、跨设备或不支持的操作返回错误。 |
+## 关闭和设备丢失
 
-[现有 Vulkan 路径](../../../src/backend/vulkan/physical_device.cpp)按设备列表筛选，
-[现有 WebGPU 路径](../../../src/backend/webgpu/device.cpp)通过请求回调取得适配器和设备。
-这解释了推荐的按条件选择和统一轮询方式。后端实现细节仍由各自适配层处理。
+两个范围均沿用「开放 → 关闭中 → 已排空」。关闭请求幂等，状态不可逆。开放时即使没有工作也
+不能报告已排空。设备丢失使受影响设备停止普通接纳并进入故障清理，不自动关闭其他设备。
+已开始关闭的实例收到新请求时返回可取走的关闭错误，不启动原生操作。已交付 Adapter 也遵守此规则。
+关闭快照保留本范围首个故障。实例关闭覆盖的子设备清理失败也须上报，普通请求被取消不算清理失败。
+重复观察保留故障，`report_once` 由应用去重。设备丢失不能伪造成功完成点。
 
-## 停止工作后
+| `error().failed()` | `drained()` | 宿主动作 |
+|---|---|---|
+| 否 | 否 | 关闭中继续推进，检查阻塞条件 |
+| 是 | 否 | 保存故障，仍保留宿主设施并继续推进 |
+| 否 | 是 | 对应范围正常排空，可结束该范围 |
+| 是 | 是 | 清理已结束，向上层保留失败结果 |
 
-建议宿主在同一推进线程操作请求、设备和队列，示例不承诺并发调用。
-建议明确区分业务错误与排空证据。宿主停止普通工作，执行一次
-`closing = device.request_close()`，保留 Device 和宿主设施。后续即使不绘制也推进关闭。
-原草案在收到一次性失败后无法继续轮询同一请求。建议关闭使用可持续推进的操作，
-`poll()` 返回含 `drained()` 和 `error()` 的进度快照，错误用 `caors::error` 表达。
+`blocked_on()` 建议至少区分外部回调、未归还借用、在途工作、呈现归还、亲和销毁。
+优先返回能指导下一步的阻塞对象和条件，不要求解析日志。已排空后不再报告阻塞。
+状态查询不驱动进度。设备局部关闭时宿主仍调用同一个 `instance.poll()`，
+只对该设备检查 `device.close_status()`。其他设备的进度不得替代它的排空证据。
+尚未归还的映射、录制和呈现资格由调用方按契约结束。关闭中允许必要的归还操作。关闭单个窗口不触发设备关闭。
 
-```cpp
-auto progress = closing.poll();
-if (progress.error().failed()) report_once(progress.error());
-if (!progress.drained()) return;
-finish_close();  // 宿主停止推进并按顺序释放对象
-```
+本地关闭与已经进入的调用必须判定先后。排空需覆盖[提交与退休](submission-retirement.md)
+的全部安全条件。残留 Owner 或 Ref 不能再建立依赖，迟到析构不得访问已销毁的原生父对象。
+设备 Owner 未显式关闭就析构时请求局部关闭，稳定记录留给 Instance。单台设备排空不授权释放共享宿主设施。
+整体排空还须覆盖未交付的请求、所有子设备及仍能访问外部上下文的回调。
+合法移交必须包含继续推进的责任和必要设施，仍依赖即将撤销的宿主设施时不得报告整体排空。
 
-`report_once` 由宿主去重。已报告丢失仍可等待，排空后错误仍保留。`finish_close` 先销毁
-关闭操作、设备及其余依赖，再释放宿主设施。若无法证明安全，保持未排空并报告阻塞，
-不得因超时、取消观察或设备丢失直接释放。浏览器每次有限推进后返回事件循环。
+最后一个 Instance 由宿主持有直至整体排空。移动时连同推进责任一并移交。
+提前销毁最后入口属于调用契约违例，不能承诺正常退出。析构不得隐式等待、强制释放仍可访问的
+上下文或假报排空。实施前需验证违例时的安全保留和诊断。超时只报告未满足条件。
+宿主暂停时不保证进度，恢复后继续原状态。页面消失或强制终止不能记作正常退出。
 
-## 启动中退出
+## 评审与验收边界
 
-默认路径没有显式 Instance。建议宿主在退出事件中对未取走的请求调用一次 `opening.cancel()`，
-保留请求并在后续事件继续 `poll()`。取消不保证底层创建立即终止。
-
-| 取消与完成的顺序 | 宿主的下一步 |
-|---|---|
-| 仍在等待 | 每次事件有限推进，不能销毁回调依赖的设施 |
-| 已交付成功或成功先于取消生效 | 接管设备并走关闭流程，不启动普通工作 |
-| 取消生效或初始化失败 | 报告一次结果。只有请求承诺外部借用已解除或可靠移交，宿主才可退出 |
-
-直接丢弃请求只能撤销观察。013–015 必须明确默认路径的最后推进者，并验证无显式 Instance
-时的迟到回调。若后端必须依赖宿主继续驱动，应公开可保留的推进对象并重新评审默认路径。
-021 需验证停止绘制、先报错后排空、重复观察与长期无法排空。见[提交与退休](submission-retirement.md)。
-
-## 分段验收
-
-- 013–014 用公共头建立无窗口入口、选择设备并处理不可能满足的限制。检查失败后可重新发请求。
-- 015–016 分别走默认和高级路径，读取启用限制、取得队列，移动设备后仍能定位同一队列。
-  跨设备提交在具备可提交工作后复验。不能为测试强制暴露原生句柄或内部序号。
-- 021–025 停止绘制继续推进，分别记录原生和浏览器的成功、失败和清理结果。
-  M1 允许后端内部最小工作验证真实完成，公共绘制与计算留给 046–048。
+上述方法名、最后一个 Instance 的责任及取消排序是本轮建议。验证前不宣称已有公共能力。
+先用[生命周期验收矩阵](../diagnostics-testing.md)重放顺序，再分别验证 Vulkan 和真实浏览器。
+实例建立的本地工作量、无帧唤醒、回调静默证据和异常退出的安全保留都需要后端实测。
