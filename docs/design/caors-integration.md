@@ -6,14 +6,19 @@
 [目标设计](README.md) · 上游交付由 Caors 验收，Granit 负责核对实际消费结果。
 两者使用独立消费者，避免循环等待。
 
-## 候选基线
+## 上游交接基线
 
 [Caors v0.13.0 验收记录](https://github.com/synchronized/caors-core/blob/06f7622a217ae150ea28468edef4379ab725cf74/docs/versions/v0.13.0-acceptance.md)
 对应发布提交 `c60a5ebbd61550476b8b583779e352d0682ce225`。
 [源码归档](https://github.com/synchronized/caors-core/releases/tag/v0.13.0) 的 SHA-256 为
 `e8b4e8c79cd0c42f54d21d5f6a7a9caf7445dab7d6f85ab5cf77fe1c3516d00e`。
 
-正式依赖尚未固定。先确认上游必需范围的验收和交接，再由 GRANIT-002 验证
+GRANIT-000 已核对上游版本记录。发布提交的 Linux、Windows、Emscripten、ASan/TSan
+验收和安装后独立消费者 32/32 由上游记录。Granit 侧重新下载源码包，核对 SHA-256
+并单独安装 CaorsBuild 组件。该版本为 MIT 许可的源码预发布，构建模块按此版本消费，
+不会给 GPU Core 增加运行库或 GLM 链接要求。运行库的正式固定及验证留给 GRANIT-003。
+
+GRANIT-002 验证
 `cmake/CaorsBuild.cmake` 与独立安装组件。GRANIT-003 核实实际解析的版本、来源、配置、
 目标和 ABI。上游按组件暴露接口，但底层可共用一份运行库。分别核对源代码构建依赖、
 链接需求和最终运行闭包，不能只看 Target 名称判定隔离。
