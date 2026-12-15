@@ -17,12 +17,11 @@ namespace sdl = granit::integration::sdl3;
 #include <windows.h>
 #endif
 
-#ifndef __EMSCRIPTEN__
-#endif
 #include <array>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <granit/render_graph/graph.h>
 #include <limits>
 #include <optional>
 #include <string>
@@ -38,6 +37,7 @@ namespace sdl = granit::integration::sdl3;
 
 namespace {
 namespace gpu = granit::gpu;
+namespace rg = granit::render_graph;
 
 #define CHECK_STEP(expr)                                                                           \
   do {                                                                                             \
@@ -809,6 +809,32 @@ struct recording_case {
     CHECK_STEP(tail && d.memory_usage().value().staging.in_flight >= large_size);
     large.reset();
     auto from = src.ref(), to = dst.ref();
+    rg::builder builder;
+    auto input = builder.import_buffer("input", 128, gpu::buffer_usage::copy_src).value();
+    auto output = builder.import_buffer("output", 256, gpu::buffer_usage::copy_dst).value();
+    auto copy = builder.add_pass("copy").value();
+    CHECK_STEP(builder.read(copy, input.initial()).ok());
+    auto written = builder.write(copy, output.initial(), rg::write_mode::discard);
+    CHECK_STEP(written.ok());
+    auto graph = std::move(builder).finish().value();
+    rg::binding imports[] = {{output, to}, {input, from}};
+    CHECK_STEP(graph.validate_imports(d, imports).ok());
+    CHECK_STEP(graph.validate_imports(peer, imports).error() == rg::issue::expired_resource);
+    CHECK_STEP(graph.validate_imports(d, {}).error() == rg::issue::missing_binding);
+    imports[0] = {input, to};
+    CHECK_STEP(graph.validate_imports(d, imports).error() == rg::issue::duplicate_binding);
+    imports[0] = {output, from};
+    CHECK_STEP(graph.validate_imports(d, imports).error() == rg::issue::alias);
+    imports[1] = {input, to};
+    CHECK_STEP(graph.validate_imports(d, imports).ok());
+    rg::builder other;
+    auto bigger = other.import_buffer("input", 257, gpu::buffer_usage::copy_src).value();
+    CHECK_STEP(other.read(other.add_pass("read").value(), bigger.initial()).ok());
+    rg::binding too_small[] = {{bigger, from}};
+    CHECK_STEP(graph.validate_imports(d, too_small).error() == rg::issue::invalid_resource);
+    auto larger_graph = std::move(other).finish().value();
+    CHECK_STEP(larger_graph.validate_imports(d, too_small).error() ==
+               rg::issue::incompatible_resource);
     auto access = d.query_access(from).value();
     CHECK_STEP(access.direct == gpu::map_access::none && access.copy_src && access.copy_dst);
     CHECK_STEP(peer.query_access(from).failed());
@@ -850,6 +876,7 @@ struct recording_case {
     auto pending = d.create_command_encoder().value();
     CHECK_STEP(pending.clear_buffer(from, 0, 4).ok());
     src.reset();
+    CHECK_STEP(graph.validate_imports(d, imports).error() == rg::issue::expired_resource);
     dst.reset();
     CHECK_STEP(pending.clear_buffer(from, 0, 4).failed());
     held = std::move(pending).finish().value();
@@ -1439,6 +1466,28 @@ struct session {
       CHECK_STEP(ready->ok());
       auto image = std::move(*ready).value();
       auto id = image.ref();
+      auto shape = first->describe(id).value();
+      CHECK_STEP(shape.width == 64 && shape.layers == 3 && shape.mip_levels == 7);
+      auto check_shape = [&](gpu::texture_desc desc) {
+        rg::builder builder;
+        auto slot = builder.import_texture("image", desc).value();
+        CHECK_STEP(builder.read(builder.add_pass("sample").value(), slot.initial()).ok());
+        rg::binding inputs[] = {{slot, id}};
+        return std::move(builder).finish().value().validate_imports(*first, inputs);
+      };
+      shape.usage = gpu::texture_usage::sampled;
+      CHECK_STEP(check_shape(shape).ok());
+      auto wrong = shape;
+      wrong.layers--;
+      CHECK_STEP(check_shape(wrong).error() == rg::issue::incompatible_resource);
+      wrong = shape;
+      wrong.usage = gpu::texture_usage::copy_dst;
+      CHECK_STEP(check_shape(wrong).error() == rg::issue::incompatible_resource);
+      wrong = shape;
+      wrong.format = shape.format == gpu::texture_format::rgba8_unorm
+                         ? gpu::texture_format::bgra8_unorm
+                         : gpu::texture_format::rgba8_unorm;
+      CHECK_STEP(check_shape(wrong).error() == rg::issue::incompatible_resource);
       CHECK_STEP(first->contains(id) && !second->contains(id));
       CHECK_STEP(second->request_texture_view(id).try_take()->failed());
       auto rejected = first->request_texture_view(id, {6, 2}).try_take();
@@ -1451,6 +1500,7 @@ struct session {
       full_request = first->request_texture_view(id);
       view_request = first->request_texture_view(id, {6, 1, 2, 1});
       image.reset();
+      CHECK_STEP(check_shape(shape).error() == rg::issue::expired_resource);
       CHECK_STEP(!first->contains(id));
       CHECK_STEP(first->request_texture_view(id).try_take()->failed());
       step = phase::views;

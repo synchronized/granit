@@ -5,6 +5,43 @@
 
 [目标设计](../README.md) · GRG。以下为重建契约，具体签名和实现以各任务验收为准。
 
+## 100–102 从导入资源开始
+
+从 `GranitGPU` 包链接静态目标 `granit::render_graph`，它公开依赖 `granit::gpu`。
+包含 `<granit/render_graph/graph.h>`。下例省略错误分支，
+两个外部缓冲区由宿主持有。声明读写只描述依赖，实际复制将在录制阶段指定。
+
+```cpp
+namespace rg = granit::render_graph;
+namespace gpu = granit::gpu;
+rg::builder b;
+auto src = b.import_buffer("src", 256, gpu::buffer_usage::copy_src).value();
+auto usage = gpu::buffer_usage::copy_dst | gpu::buffer_usage::copy_src;
+auto dst = b.import_buffer("dst", 256, usage).value();
+auto copy = b.add_pass("copy").value();
+if (b.read(copy, src.initial()).failed()) return;
+auto written = b.write(copy, dst.initial(), rg::write_mode::discard).value();
+auto consume = b.add_pass("consume").value();
+if (b.read(consume, written).failed()) return;
+auto definition = std::move(b).finish().value();
+
+rg::binding inputs[] = {{src, from.ref()}, {dst, to.ref()}};
+if (definition.validate_imports(device, inputs).failed()) return;
+```
+
+- builder 单线程构建，复制名字，槽和 Pass 分别要求非空、无内嵌零且名称唯一。
+  每个 Pass 至少有一次访问。成功冻结后只读，旧 builder 拒绝继续使用。
+  标识仅在所属定义中有效，不能借其他图中相同的位置访问资源。
+- 槽的初始版本代表外部输入。写必须从当前末版派生，保留写需要旧内容，
+  丢弃写不保证初始化。允许其他 Pass 读取旧版本，后续编译据此建立反依赖。
+  同一 Pass 对同一资源只声明一次，读改写使用 preserve。注册顺序不决定执行顺序。
+- 每次准备时传入完整绑定表，顺序任意。缓冲区至少满足字节数，纹理尺寸、层数、
+  mip 和格式精确匹配，用途可为超集。拒绝缺失、重复、跨图、跨设备、过期及别名。
+  检查仅在调用期借用，不能代替录制时重新解析和提交时的初始化校验。
+  宿主按设备线程约定保活资源，直至命令取得实际引用。预检不录制或提交工作。
+- 定义和导入校验错误通过 `caors::result<T, rg::issue>` 返回，失败不发布新版本。
+  构建阶段的标准容器分配沿用宿主异常配置。此阶段不提供编译计划与执行器。
+
 ## 定义与资源
 
 - GRG01：Definition、Compiled Plan、Execution 分离

@@ -8,6 +8,10 @@
 Buffer、Texture 与 Texture View 创建和借用已实现，录制与提交见[命令录制](command-recording.md)。`gpu` 代表 `granit::gpu`。宿主持有可用的 `device` 和
 借用的 `queue`，提供 `report`、`verify` 和完成结果处理函数。
 
+设备线程通过 `device::describe(buffer_ref)` 或 `device::describe(texture_ref)`
+取得描述副本。跨设备、失效引用和关闭后的查询失败。副本不会延长资源寿命，
+内存意图仍表示创建请求。实际映射能力由 `query_access` 查询。
+
 ## Buffer 请求与交付
 
 030 的[内部校验](../../../src/gpu/memory/buffer_validation.h)先覆盖复制源和目标。用设备启用上限

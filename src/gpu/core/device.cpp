@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Granit contributors
 
+#include "../../resource_shape.h"
 #include "command/recording.h"
 #include "command/timeline.h"
 #include "core/resource_owner.h"
@@ -818,10 +819,7 @@ link link::allocate(request_stage kind, const resource_params& params) const noe
         sampling.address_w > address_mode::mirror_repeat || sampling.compare > compare_mode::always)
       code = caors::errc::invalid_argument;
   } else if (kind == request_stage::texture) {
-    const auto bits = static_cast<std::uint32_t>(image.usage);
-    if (!image.width || !image.height || !image.layers || !image.mip_levels ||
-        image.mip_levels > static_cast<unsigned>(std::bit_width(image.width | image.height)) ||
-        image.format > texture_format::bgra8_unorm || !bits || (bits & ~15u))
+    if (!valid_texture_shape(image))
       code = caors::errc::invalid_argument;
   } else if (kind == request_stage::texture_view) {
     if (ptr_->table)
@@ -1011,6 +1009,23 @@ caors::errc link::unmap(bool commit) noexcept {
     result = ptr_->closing ? errc::cancelled : errc::invalid_argument;
   ptr_->stop();
   return result;
+}
+caors::result<buffer_desc> link::describe_buffer(resource_id ref) const noexcept {
+  if (!ptr_ || ptr_->closing || !ptr_->table)
+    return caors::unexpected{caors::error{caors::errc::cancelled}};
+  auto obj = ptr_->table->retain(std::bit_cast<resources::ref>(ref));
+  if (!obj || obj->kind != request_stage::buffer)
+    return caors::unexpected{caors::error{caors::errc::invalid_argument}};
+  return obj->desc;
+}
+caors::result<texture_desc> link::describe_texture(resource_id ref) const noexcept {
+  if (!ptr_ || ptr_->closing || !ptr_->table)
+    return caors::unexpected{caors::error{caors::errc::cancelled}};
+  auto obj = ptr_->table->retain(std::bit_cast<resources::ref>(ref));
+  if (!obj || obj->kind != request_stage::texture ||
+      (obj->chain && (obj->expired.load() || !obj->chain->current())))
+    return caors::unexpected{caors::error{caors::errc::invalid_argument}};
+  return obj->image;
 }
 caors::result<buffer_access> link::access(resource_id ref) const noexcept {
   if (!ptr_ || ptr_->closing)

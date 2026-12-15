@@ -16,6 +16,7 @@ granit_prepare_catch2_test_dependency()
 
 find_package(caors ${granit_caors_version} EXACT CONFIG REQUIRED COMPONENTS core containers diagnostics platform)
 add_executable(granit_gpu_contract
+  ../render_graph/definition_test.cpp "${root}/src/render_graph/graph.cpp"
   core/submission_test.cpp core/resource_test.cpp
   mock/mock_backend_test.cpp mock/fault_test.cpp mock/diagnostics_test.cpp mock/lifecycle_test.cpp
   ${gpu_common_sources}
@@ -32,7 +33,8 @@ if(gpu_target_SYSTEM STREQUAL "Windows" AND caors_linkage STREQUAL "SHARED_LIBRA
 endif()
 target_compile_features(granit_gpu_contract PRIVATE cxx_std_20)
 caors_target_warnings(granit_gpu_contract LEVEL STRICT WARNINGS_AS_ERRORS ON)
-add_test(NAME granit.gpu.submission COMMAND granit_gpu_contract "~[mock]~[fault]~[diagnostics]~[resource]~[lifecycle]")
+add_test(NAME granit.gpu.submission COMMAND granit_gpu_contract "~[mock]~[fault]~[diagnostics]~[resource]~[lifecycle]~[graph]")
+add_test(NAME granit.render_graph.definition COMMAND granit_gpu_contract "[graph]")
 add_test(NAME granit.gpu.mock COMMAND granit_gpu_contract "[mock]")
 add_test(NAME granit.gpu.fault COMMAND granit_gpu_contract "[fault]")
 add_test(NAME granit.gpu.diagnostics COMMAND granit_gpu_contract "[diagnostics]")

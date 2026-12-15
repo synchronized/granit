@@ -386,6 +386,11 @@ Vulkan 另测映射写入、GPU 复制、冲突拒绝与映射读取。WebGPU �
 
 ## M5 渲染图 · GRG
 
+100–102 已接入[图定义、逻辑版本与导入预检](design/rendering/render-graph.md#100102-从导入资源开始)。
+[定义测试](../tests/render_graph/definition_test.cpp)覆盖旧读、冲突写、跨图和失败后修正。
+[独立消费者](../tests/packaging/gpu/lifecycle.cpp)用真实资源检查槽位重绑、别名、描述和失效。
+当前预检只检查资源身份与描述，实际内容和录制寿命由 111、113–114 回验。
+
 | 任务 | 范围 | 验收条件 | 技术输入 | 验收前置 |
 |---|---|---|---|---|
 | GRANIT-100 | Definition | GRG：定义与执行分离，非法定义拒绝。 | 004 | — |

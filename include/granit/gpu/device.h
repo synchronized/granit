@@ -540,6 +540,8 @@ public:
   link allocate(request_stage, const resource_params&) const noexcept;
   resource_id identity() const noexcept;
   bool contains(resource_id, request_stage) const noexcept;
+  caors::result<buffer_desc> describe_buffer(resource_id) const noexcept;
+  caors::result<texture_desc> describe_texture(resource_id) const noexcept;
   caors::result<buffer_access> access(resource_id) const noexcept;
   link map(resource_id, map_access, std::uint64_t, std::uint64_t) const noexcept;
   std::span<std::byte> mapped(map_access) const noexcept;
@@ -1165,6 +1167,14 @@ public:
                                                        std::uint64_t offset,
                                                        std::uint64_t size) const noexcept {
     return request<mapping_lease>(link_.map(ref.id_, access, offset, size));
+  }
+  /** 设备线程查询创建描述副本。失效、跨设备或关闭时失败，不延长借用寿命。 */
+  [[nodiscard]] caors::result<buffer_desc> describe(buffer_ref ref) const noexcept {
+    return link_.describe_buffer(ref.id_);
+  }
+  /** 设备线程查询纹理描述副本。失效、跨设备或关闭时失败，不延长借用寿命。 */
+  [[nodiscard]] caors::result<texture_desc> describe(texture_ref ref) const noexcept {
+    return link_.describe_texture(ref.id_);
   }
   /** 查询本设备有效缓冲的直接访问和复制许可，关闭后拒绝。 */
   [[nodiscard]] caors::result<buffer_access> query_access(buffer_ref ref) const noexcept {
