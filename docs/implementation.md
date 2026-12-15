@@ -431,6 +431,11 @@ Vulkan 另测映射写入、GPU 复制、冲突拒绝与映射读取。WebGPU �
 [独立消费者](../tests/packaging/gpu/lifecycle.cpp)释放网格后提交录制好的命令并回读索引。
 此处只验证数据与保活。顶点输入、索引绘制和实际材质匹配仍须结合绘制路径验证。
 
+123–130 已接入[材质定义与发布](design/rendering/material.md#123126-从参数到-uniform)。
+[打包与迁移](../tests/rendering/material_test.cpp)核对稳定编号、布局和覆盖策略。
+[独立消费者](../tests/packaging/gpu/material_case.h)验证同源 Shader 的新旧绑定与像素回读。
+当前管线解析仅覆盖无顶点流的三角列表，几何布局兼容和索引绘制尚未接入。
+
 | 任务 | 范围 | 验收条件 | 技术输入 | 验收前置 |
 |---|---|---|---|---|
 | GRANIT-120 | Geometry | GSC/GMS/GRP/GSI：几何布局及范围验证。 | 030 | — |

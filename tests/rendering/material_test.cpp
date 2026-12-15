@@ -1,0 +1,91 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Granit contributors
+
+#include "../packaging/gpu/portable.h"
+#include <catch2/catch_test_macros.hpp>
+#include <cmath>
+#include <cstring>
+#include <granit/rendering/material.h>
+
+namespace granit::rendering {
+namespace {
+// 单元测试构造不同布局的反射样本，只用于 CPU 打包，不交给驱动。
+gpu::shader_library fixture(std::uint64_t offset = 16) {
+  gpu::shader_binding bindings[] = {
+      {0, 0, gpu::binding_kind::uniform_buffer, gpu::shader_stage::fragment, 48}};
+  gpu::shader_member fields[] = {{"color", 0, 0, offset, 16, 16}, {"factor", 0, 0, 0, 4, 4}};
+  gpu::reflected_entry entries[] = {{"main", gpu::shader_stage::fragment, bindings, fields}};
+  auto info = gpu::shader_reflection::create(entries).value();
+  gpu::shader_artifact artifacts[] = {
+      {"f", gpu::shader_code::wgsl(portable::sample_text), info},
+      {"f", gpu::shader_code::validated_spirv(portable::sample_words), info}};
+  return gpu::shader_library::load(artifacts).value();
+}
+}
+TEST_CASE("材质模板复制参数并校验逻辑类型、目标入口与布局", "[lifecycle]") {
+  auto library = fixture();
+  std::string name = "color";
+  parameter_desc fields[] = {{3, name, "color", float4{0, 0, 0, 1}}, {4, "factor", "factor", 0.5f}};
+  auto create = [&] {
+    return material_template::create("surface", library, "f", "main", 0, fields);
+  };
+  auto schema = create().value();
+  name[0] = 'C';
+  CHECK(schema.parameters()[0].name == "color");
+  CHECK(material_template::create("surface", library, "f", "other", 0, fields).failed());
+  CHECK(material_template::create("surface", library, "f", "main", 1, fields).failed());
+  fields[1].id = 3;
+  CHECK(create().failed());
+  fields[1].id = 4;
+  fields[1].initial = float4{};
+  CHECK(create().failed());
+  fields[1].initial = INFINITY;
+  CHECK(create().failed());
+  material_instance instance(schema);
+  CHECK(instance.get(0).failed());
+  CHECK(instance.set(4, 2u).failed());
+  CHECK(instance.set(4, NAN).failed());
+  CHECK(instance.set(3, float4{0, INFINITY, 1, 1}).failed());
+  CHECK(instance.revision() == 1);
+  auto original = instance.pack().value();
+  CHECK(instance.set(4, 0.25f).ok());
+  auto packed = instance.pack().value();
+  REQUIRE(packed.view().size() == 48);
+  float f{};
+  std::memcpy(&f, packed.view().data(), 4);
+  CHECK(f == 0.25f);
+  std::memcpy(&f, original.view().data(), 4);
+  CHECK(f == 0.5f);
+  for (auto b : packed.view().subspan(4, 12))
+    CHECK(b == std::byte{});
+}
+TEST_CASE("迁移按稳定编号覆盖，重命名和布局变化不丢失参数", "[lifecycle]") {
+  parameter_desc fields[] = {{3, "color", "color", float4{}}, {4, "factor", "factor", 1.f}};
+  auto create = [&](const char* family, unsigned offset) {
+    return material_template::create(family, fixture(offset), "f", "main", 0, fields).value();
+  };
+  material_instance instance(create("a", 16));
+  float4 tint{0, 1, 0, 1};
+  REQUIRE(instance.set(3, tint).ok());
+  REQUIRE(instance.set(4, 0.f).ok());
+  fields[0].name = "renamed";
+  CHECK(instance.migrate(create("b", 32)).failed());
+  auto report = instance.migrate(create("a", 32)).value();
+  CHECK(report.applied);
+  CHECK(report.retained.size() == 2);
+  auto packed = instance.pack().value();
+  CHECK(std::memcmp(packed.view().data() + 32, tint.data(), 16) == 0);
+  fields[0].id = 9;
+  fields[1].initial = 1u;
+  auto next = create("a", 16);
+  auto revision = instance.revision();
+  report = instance.migrate(next).value();
+  CHECK_FALSE(report.applied);
+  CHECK(report.removed == std::vector<parameter_id>{3});
+  CHECK(report.incompatible == std::vector<parameter_id>{4});
+  CHECK(instance.revision() == revision);
+  CHECK(std::get<float4>(instance.get(3).value()) == tint);
+  CHECK(instance.migrate(next, migration_policy::drop_incompatible).value().applied);
+  CHECK(std::get<std::uint32_t>(instance.get(4).value()) == 1u);
+}
+} // namespace granit::rendering

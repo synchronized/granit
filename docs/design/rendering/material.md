@@ -5,6 +5,67 @@
 
 [目标设计](../README.md) · GMS。以下为重建契约，具体签名和实现以各任务验收为准。
 
+## 123–126 从参数到 Uniform
+
+包含 `<granit/rendering/material.h>`，链接 `granit::rendering`。定义取已加载的
+Shader Library 快照、目标名称和片元入口。逻辑类型由参数声明提供，成员名用于找到
+反射中的物理布局。下例使用同源采样着色器的 tint，省略错误处理。
+
+```cpp
+namespace rd = granit::rendering;
+rd::parameter_desc params[] = {{7, "颜色", "tint", rd::float4{1, 1, 1, 1}}};
+auto definition = rd::material_template::create("surface", library, "sample", "main",
+                                                 0, params).value();
+rd::material_instance instance(definition);
+if (instance.set(7, rd::float4{1, 0, 0, 1}).failed()) return;
+auto packed = instance.pack().value();
+```
+
+- 逻辑 ID 非零，在同一个定义族内稳定。参数名和 Shader 成员名可分别修改。
+  模板保存不可变制品和布局，实例单线程编辑，无需创建设备。未知 ID、类型不符、
+  非有限浮点或修订耗尽时拒绝更新，原值与修订保持不变。
+- 首批处理第零组一个 Uniform 块中的 32 位浮点标量与向量、有符号和无符号整数标量。
+  每个参数对应一个成员，允许单元素数组。拒绝重复、缺失及布局不兼容。
+  打包按反射偏移写入，填充清零。返回的字节快照不受后续编辑影响。
+- 逻辑类型由制品生产者和参数声明约定。当前物理反射只验证宽度、对齐和范围，
+  不从相同大小推断 Shader 的数值类型。纹理和采样器单独绑定。
+
+## 127–129 准备、发布与迁移
+
+```cpp
+rd::material_resources resources[] = {{1, image.ref()}, {2, sampler.ref()}};
+auto candidate = instance.prepare(device, resources).value();
+// 宿主推进实例，下一轮再查询。等待期间保留 candidate。
+auto ready = candidate.poll(device);
+if (ready.failed() || !ready.value()) return;
+if (instance.publish(device, std::move(candidate)).failed()) return;
+auto snapshot = instance.current(device).value();
+```
+
+每次准备复制资源标识并捕获参数修订。后发准备使此前的候选过期。宿主把外部引用
+保活至发布，选择新资源时重新准备。控制线程串行编辑、准备、轮询和发布。
+候选使用独立 Uniform 分配，上传完成且绑定创建成功才可发布。取消时直接释放候选，
+已提交的上传继续由 GPU Core 排空。发布时复核实例、设备、修订和实际资源。
+已有快照共享旧绑定和制品。新候选失败时旧组合仍可单独使用。
+
+`migrate(next)` 仅接受同一族，按 ID 迁移显式覆盖，未覆盖项采用新默认值。
+报告列出保留、删除和类型冲突的 ID。默认遇到不兼容覆盖整批拒绝，调用方可显式
+指定 `migration_policy::drop_incompatible` 后重新迁移。迁移不隐式发布新绑定。
+
+## 130 绘制管线解析
+
+```cpp
+auto request = rd::draw_pipeline_request::begin(device, snapshot, library,
+    "triangle", "main", gpu::texture_format::rgba8_unorm).value();
+// 宿主推进实例后调用。空结果表示继续等待。
+auto result = request.try_take(device);
+```
+
+解析使用材质快照的片元代码、入口和绑定布局，调用方提供顶点制品与附件格式。
+首批处理按顶点编号绘制的单采样三角列表，顶点入口无绑定。调用 GPU Core 的模块、
+布局与图形管线请求，共用设备内创建和兼容性检查。释放请求仅撤回本次观察。
+材质不缓存唯一管线。几何输入布局将在接入索引绘制时加入解析条件。
+
 ## 材质与模板
 
 - GMS01：Material System 不限定于 PBR
@@ -84,4 +145,7 @@ Definition → CPU Instance → Prepared Material → immutable Binding。参数
 
 ## 验收
 
-旧 submission 与新参数并存、失败保留旧 binding、跨 device 重建、参数重命名、布局变化、预算不足、取消与 stale publication。未编译或测试。
+[CPU 测试](../../../tests/rendering/material_test.cpp)检查迁移、布局、非法输入和打包快照。
+[模拟设备](../../../tests/gpu/mock/lifecycle_test.cpp)约束参数缓冲区预算，检查发布与释放。
+[独立消费者](../../../tests/packaging/gpu/material_case.h)用两份绑定先后录制红色与蓝色，
+在新版本发布后统一检查两个回读结果，覆盖过期候选、交叉设备和撤回管线请求。

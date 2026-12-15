@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Granit contributors
 
 #include "graph_case.h"
+#include "material_case.h"
 #include "portable.h"
 #include <granit/gpu/shader_library.h>
 #include <granit/gpu/surface_source.h>
@@ -1187,6 +1188,7 @@ struct window_pair {
 };
 struct session {
   graph_test::scenario graph_case;
+  material_test::scenario materials;
   gpu::buffer_request geometry_request;
   std::optional<gpu::readback> geometry_bytes;
   window_pair windows;
@@ -1232,6 +1234,7 @@ struct session {
     completion,
     graph_execution,
     geometry,
+    materials,
     display,
     returning,
     local_close,
@@ -1744,6 +1747,13 @@ struct session {
                                                    std::as_bytes(std::span(indices))));
       geometry_bytes.reset();
       std::puts("geometry-retained-ok");
+      materials.start(*first);
+      step = phase::materials;
+      break;
+    }
+    case phase::materials: {
+      if (!materials.advance(*first, *second))
+        return false;
       step = phase::display;
       break;
     }

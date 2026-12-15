@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Granit contributors
 
 #include "../../packaging/gpu/pipeline_words.h"
+#include "../../packaging/gpu/portable.h"
 #include "command/recording.h"
 #include "command/timeline.h"
 #include "pipeline/pipeline_cache.h"
@@ -9,6 +10,7 @@
 #include <granit/gpu/surface_source.h>
 #include <granit/render_graph/graph.h>
 #include <granit/rendering/geometry.h>
+#include <granit/rendering/material.h>
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -373,6 +375,64 @@ device open_ready(instance& root) {
   latest->ready = latest->quiet = true;
   root.poll();
   return std::move(*opening.try_take()).value();
+}
+TEST_CASE("材质失败和迟到候选不撤回有效快照，设备预算按实际绑定寿命归还", "[lifecycle]") {
+  namespace rd = granit::rendering;
+  auto root = create_instance().value();
+  device_desc options{};
+  options.budget.resources = 32;
+  auto opening = root.request_device(options);
+  latest->ready = latest->quiet = true;
+  root.poll();
+  auto d = std::move(*opening.try_take()).value();
+  {
+    shader_binding bindings[] = {{0, 0, binding_kind::uniform_buffer, shader_stage::fragment, 16}};
+    shader_member members[] = {{"tint", 0, 0, 0, 16, 16}};
+    reflected_entry entries[] = {{"main", shader_stage::fragment, bindings, members}};
+    shader_artifact code[] = {{"sample", shader_code::validated_spirv(portable::sample_words),
+                               shader_reflection::create(entries).value()}};
+    rd::parameter_desc fields[] = {{1, "color", "tint", rd::float4{1, 0, 0, 1}}};
+    auto definition = rd::material_template::create("a", shader_library::load(code).value(),
+                                                    "sample", "main", 0, fields)
+                          .value();
+    rd::material_instance instance(definition), other(definition);
+    auto prepare = [&] {
+      auto candidate = instance.prepare(d).value();
+      auto previous = latest->submits;
+      for (int i = 0; i < 8 && latest->submits == previous; ++i) {
+        root.poll();
+        REQUIRE_FALSE(candidate.poll(d).value());
+      }
+      REQUIRE(latest->submits == previous + 1);
+      impl::latest_commands->safe = true;
+      root.poll();
+      REQUIRE(candidate.poll(d).value());
+      return candidate;
+    };
+    auto first = prepare();
+    CHECK(other.publish(d, std::move(first)).error() == rd::material_issue::stale);
+    REQUIRE(instance.publish(d, std::move(first)).ok());
+    auto original = instance.current(d).value().group();
+    auto late = prepare();
+    CHECK(instance.set(1, rd::float4{0, 0, 1, 1}).ok());
+    auto blocked = instance.prepare(d).value();
+    root.poll();
+    CHECK(blocked.poll(d).error() == rd::material_issue::allocation_failed);
+    CHECK(instance.current(d).value().group() == original);
+    CHECK(instance.publish(d, std::move(late)).error() == rd::material_issue::stale);
+    CHECK(late.poll(d).error() == rd::material_issue::stale);
+    root.poll();
+    auto next = prepare();
+    REQUIRE(instance.publish(d, std::move(next)).ok());
+    CHECK_FALSE(d.contains(original));
+    CHECK(instance.current(d).value().revision() == instance.revision());
+  }
+  root.poll();
+  CHECK(d.memory_usage().value().resources.backing == 0);
+  root.request_close();
+  for (int i = 0; i < 8; ++i)
+    root.poll();
+  CHECK(root.close_status().drained());
 }
 TEST_CASE("几何共享范围并核对布局、索引及材质槽", "[lifecycle]") {
   namespace rd = granit::rendering;

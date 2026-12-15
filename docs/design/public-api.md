@@ -50,6 +50,7 @@ M2 的[着色器模块请求](rendering/shader.md#033-从目标代码请求模�
 
 [几何与网格](rendering/render-scene.md#120122-几何与网格)使用 `granit::rendering`，
 通过类型化描述共享顶点和索引缓冲区。
+[材质](rendering/material.md#123126-从参数到-uniform)由 CPU 实例编辑，异步准备后在设备线程发布。
 
 ## 先走通一个离屏工具
 
