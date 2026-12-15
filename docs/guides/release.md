@@ -132,10 +132,15 @@ GitHub Release。Linux/macOS 使用对应的 `release.sh --commit` 和 `publish.
 
 ### 发布前自动收口门禁
 
-版本准备必须在 release 分支完成版本文档、实施计划、验收记录和 CHANGELOG 的最终收口，再合并到
-main。正式发布脚本会重复检查：版本文档不能仍处于“规划中”，实施计划不能仍处于“规划中/实施中”，
-验收记录必须包含“发布状态”章节，CHANGELOG 对应版本章节不能为空。任一检查失败都会阻止创建
-tag 或 GitHub Release。
+在 release 分支完成以下工作，将通过检查的提交合入 main 后再发布。
+
+1. 在 `docs/versions/vX.Y.Z.md` 填写“状态”“固定范围”“实施计划”和“发布门槛”。
+   状态不得为规划中或实施中。实际完成后，实施计划正文以 `**已完成。**` 开头，简述结果与偏差。
+2. 按[验收模板](../templates/version-acceptance.md)准备 `docs/versions/vX.Y.Z-acceptance.md`。
+   “发布状态”记录实际进度，区分候选验收、正式发布与公开下载复核。
+3. 在 CHANGELOG 中填写唯一的 `## X.Y.Z - YYYY-MM-DD` 章节和面向用户的变更说明。
+4. 在仓库根目录运行 `cmake "-DGRANIT_VERSION=X.Y.Z" -P scripts/check_release_docs.cmake`，
+   用实际版本替换 X.Y.Z。两个发布脚本都需要 CMake 3.23 或更新版本执行此检查，失败时不得创建标签或 Release。
 
 这样发布 tag 指向的提交已经包含完整的版本事实；发布后只需记录公开制品复核，不应再进行常规的
 版本状态修正。

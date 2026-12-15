@@ -127,4 +127,4 @@ H-09E 的 CSV schema 5 额外输出材质 Bind Group 数、Render Pipeline 逐 D
 
 已提交的基线摘要见 [results/README.md](results/README.md)。
 H-09 的四项独立结论及重新评估条件见
-[高级渲染能力评估记录](../docs/records/H-09-advanced-rendering-evaluation.md)。
+[高级渲染能力评估记录](https://github.com/synchronized/granit/blob/2b9a6fd55a21ca07dc1b0bd7d3ba97cc6853647a/docs/records/H-09-advanced-rendering-evaluation.md)。
