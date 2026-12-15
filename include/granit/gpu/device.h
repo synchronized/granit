@@ -20,7 +20,29 @@ struct device_desc {
   device_limits required_limits{};
 };
 struct instance_desc {};
-enum class request_stage : std::uint8_t { instance, adapter, device, queue, delivery };
+/** 传输许可，可按位组合。 */
+enum class buffer_usage : std::uint32_t { copy_src = 1, copy_dst = 2 };
+constexpr buffer_usage operator|(buffer_usage a, buffer_usage b) noexcept {
+  return static_cast<buffer_usage>(static_cast<std::uint32_t>(a) | static_cast<std::uint32_t>(b));
+}
+/** 容量以字节计，大小和用途均不得为零。 */
+struct buffer_desc {
+  std::uint64_t size{};
+  buffer_usage usage{};
+};
+
+namespace detail {
+class link;
+}
+/** 非拥有身份，移动所有者不影响借用。实际使用仍须验证。 */
+class buffer_ref {
+  friend class detail::link;
+  std::uint64_t id_[2]{};
+
+public:
+  friend bool operator==(buffer_ref, buffer_ref) noexcept = default;
+};
+enum class request_stage : std::uint8_t { instance, adapter, device, queue, delivery, buffer };
 /** 补充通用错误码，区分需要重新选择、重新创建实例和修正调用顺序的情况。 */
 enum class request_issue : std::uint8_t { none, closed, empty, already_taken, adapter_consumed };
 struct request_error {
@@ -93,6 +115,10 @@ public:
   ~link();
   static link create() noexcept;
   [[nodiscard]] bool valid() const noexcept { return ptr_ != nullptr; }
+  link allocate(buffer_desc) const noexcept;
+  buffer_ref identity() const noexcept;
+  bool contains(buffer_ref) const noexcept;
+  void release_buffer() noexcept;
   link start(device_desc, bool) const noexcept;
   void poll() noexcept;
   void stop() noexcept;
@@ -142,6 +168,7 @@ public:
 private:
   friend class instance;
   friend class adapter;
+  friend class device;
   explicit request(detail::link value) noexcept : link_(std::move(value)) {}
   detail::link link_;
 };
@@ -202,6 +229,33 @@ private:
   detail::link link_;
 };
 
+/** 只移动的缓冲区所有者。在设备的宿主线程操作，重置立即撤销借用。 */
+class buffer {
+public:
+  buffer() noexcept = default;
+  buffer(buffer&&) noexcept = default;
+  buffer& operator=(buffer&& other) noexcept {
+    if (this != &other) {
+      reset();
+      link_ = std::move(other.link_);
+    }
+    return *this;
+  }
+  ~buffer() { reset(); }
+  void reset() noexcept {
+    link_.release_buffer();
+    link_ = {};
+  }
+  [[nodiscard]] buffer_ref ref() const noexcept { return link_.identity(); }
+  [[nodiscard]] bool empty() const noexcept { return !link_.valid(); }
+
+private:
+  friend class request<buffer>;
+  explicit buffer(detail::link value) noexcept : link_(std::move(value)) {}
+  detail::link link_;
+};
+using buffer_request = request<buffer>;
+
 /** 唯一设备所有者。由创建实例的宿主线程使用。销毁请求局部关闭，不等待。 */
 class device {
 public:
@@ -214,6 +268,12 @@ public:
     return *this;
   }
   ~device() { request_close(); }
+  /** 非阻塞创建。保留请求并通过所属实例推进，校验成功后才交付。 */
+  [[nodiscard]] buffer_request request_buffer(buffer_desc desc) const noexcept {
+    return buffer_request(link_.allocate(desc));
+  }
+  /** 仅检查当前设备的有效借用，不延长寿命。 */
+  [[nodiscard]] bool contains(buffer_ref ref) const noexcept { return link_.contains(ref); }
   [[nodiscard]] device_limits limits() const noexcept { return link_.limits(); }
   [[nodiscard]] queue default_queue() const noexcept { return queue(link_); }
   [[nodiscard]] caors::error error() const noexcept { return link_.error(); }

@@ -1,19 +1,19 @@
 <!-- SPDX-License-Identifier: MIT -->
 <!-- Copyright (c) 2026 Granit contributors -->
 
-# 资源创建、借用与提交的候选 API
+# 资源创建、借用与提交的 API
 
 [使用与验收](../public-api.md) · [设备入口](device-api.md) · [资源契约](resource-ownership.md)
 
-以下为使用侧评审后的候选 C++ 片段，尚未编译。`gpu` 代表 `granit::gpu`。宿主持有可用的 `device` 和
-借用的 `queue`，提供 `report`、`verify` 和完成结果处理函数。描述字段、方法和返回形态均为候选。
+Buffer 创建与借用已实现，录制和提交示例仍为候选。`gpu` 代表 `granit::gpu`。宿主持有可用的 `device` 和
+借用的 `queue`，提供 `report`、`verify` 和完成结果处理函数。
 
-## Buffer 交付时点待决
+## Buffer 请求与交付
 
 030 的[内部校验](../../../src/gpu/buffer_validation.h)先覆盖复制源和目标。用设备启用上限
 检查非零容量，复制时另查用途、非空区间和四字节对齐。先比较偏移再做减法。
 [资源测试](../../../tests/gpu/resource_test.cpp)覆盖溢出、跨设备、移动和重置。
-目前没有公开 Buffer 创建入口。
+[独立消费者](../../../tests/packaging/gpu/lifecycle.cpp)只通过公共头验证请求与借用。
 
 Chrome 158.0.8127.108、Emscripten 5.0.6 和 emdawnwebgpu v20251002.162335 下，
 对两个 256 字节描述分别包围独立的 validation 错误作用域，分别传入零用途和 CopyDst。
@@ -23,16 +23,15 @@ Chrome 158.0.8127.108、Emscripten 5.0.6 和 emdawnwebgpu v20251002.162335 下�
 参见 [WebGPU Buffer 创建](https://www.w3.org/TR/webgpu/#buffer-creation)
 和[错误作用域](https://www.w3.org/TR/webgpu/#error-scopes)。
 
-- 请求式候选为 `auto pending = device.request_buffer(desc)`。保留请求，在宿主事件中
-  `instance.poll()` 后调用 `pending.try_take()`。结果未到就归还控制权，校验通过才交付
-  Owner。允许原生端立即取值，也允许一次发起多个请求。设备丢失仍需独立判断。
-- 下文保留原同步草案供比较。若立即交付 Owner，成功只能覆盖已知的本地校验与接纳，
-  后续使用必须处理迟到错误及派生对象失效。两种模型的取舍尚未确认。
+调用方保留 `device.request_buffer(desc)` 返回的 `buffer_request`，通过所属实例推进。
+`try_take()` 返回 `std::optional<caors::result<buffer, request_error>>`。空表示继续等待，
+本地拒绝可立即取值。Vulkan 创建并绑定内存，WebGPU 等待校验、内存和内部错误作用域
+全部返回，成功后才发布资源。取消或关闭会阻止未交付结果，宿主仍须推进至排空。
+同一宿主线程使用。设备关闭后 `contains` 返回假，残留 Owner 可以安全重置。
 
 ## 普通路径先看一次借用
 
-同步候选 `device.create_buffer(desc)` 返回 `caors::result<gpu::buffer>`，
-`device.create_texture(desc)` 和 `image.create_view(desc)` 同样返回包含对应 Owner 的结果。
+以下录制和提交接口为候选。
 无成功载荷的同步录制操作用 `caors::result<void>`。不额外提供一套输出参数形式。
 以下函数只录制复制，调用方已准备好同设备、用途相符且大小足够的资源。
 
@@ -57,10 +56,16 @@ caors::result<void> record_copy(gpu::command_encoder& encoder,
 gpu::buffer_desc desc{};
 desc.size = 256;
 desc.usage = gpu::buffer_usage::copy_src | gpu::buffer_usage::copy_dst;
-auto created = device.create_buffer(desc);
-if (!created.ok()) return report(created.error());
+auto pending = device.request_buffer(desc); // 只发起一次，跨宿主事件保存
+```
 
-gpu::buffer source = std::move(created).value();
+```cpp
+// 宿主事件中
+instance.poll();
+auto created = pending.try_take();
+if (!created) return;
+if (created->failed()) return report(created->error().reason);
+gpu::buffer source = std::move(*created).value();
 gpu::buffer_ref borrowed = source.ref();
 gpu::buffer owned = std::move(source);
 verify(source.empty());

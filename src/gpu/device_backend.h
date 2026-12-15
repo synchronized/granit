@@ -9,6 +9,13 @@ namespace granit::gpu::detail {
 
 // 任务由实例持有至后端确认回调已结束。只有宿主线程访问这一层。
 struct native_task;
+struct native_buffer {
+  virtual ~native_buffer() = default;
+  caors::errc code{};
+  unsigned pending{};
+  bool lost{};
+};
+native_buffer* create_buffer(native_task&, buffer_desc) noexcept;
 struct progress {
   close_blocker waiting{};
   caors::errc code{};

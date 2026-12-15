@@ -93,6 +93,8 @@ C++20 调用方包含 `<granit/gpu/backend.h>`，通过 `granit::gpu::compiled_b
   正常 `progress.html` 的前两项为 `hold-progress`、`host-event`。
   `lifecycle.html?startup` 测首次启动后立即退出，依次输出 `host-event`、
   `startup-drained`、`gpu-live-ok`。浏览器使用定时器推进，无需绘制帧。
+  `lifecycle.html?buffer-error` 仅在浏览器后端将首个缓冲区用途改成零，需看到
+  `buffer-rejected` 后再看到 `gpu-live-ok`，验证相邻有效请求仍成功。
   用 `consumer-check/parent` 可复查父工程。页面中止或一直等待都不算通过。
 
 设备消费者验证多设备隔离。静态提交程序通过内部入口生成最小工作。

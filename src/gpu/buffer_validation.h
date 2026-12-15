@@ -7,16 +7,8 @@
 
 namespace granit::gpu::detail {
 
-// 先实现离屏传输需要的两项许可。Buffer 的字节容量本身不要求复制对齐。
-enum class buffer_usage : std::uint32_t { copy_src = 1, copy_dst = 2 };
-constexpr buffer_usage operator|(buffer_usage a, buffer_usage b) noexcept {
-  return static_cast<buffer_usage>(static_cast<std::uint32_t>(a) | static_cast<std::uint32_t>(b));
-}
-struct buffer_desc {
-  std::uint64_t size{};
-  buffer_usage usage{};
-};
-
+using granit::gpu::buffer_desc;
+using granit::gpu::buffer_usage;
 [[nodiscard]] constexpr caors::errc validate_buffer(buffer_desc desc,
                                                     device_limits limits) noexcept {
   constexpr auto known =

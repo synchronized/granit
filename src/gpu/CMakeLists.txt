@@ -37,7 +37,7 @@ endif()
 caors_resolve_linkage(OUT_VAR linkage REQUEST AUTO)
 message(STATUS "Granit GPU: ${gpu_target_SYSTEM} / ${backend} / ${linkage}")
 
-find_package(caors ${granit_caors_version} EXACT CONFIG REQUIRED COMPONENTS base)
+find_package(caors ${granit_caors_version} EXACT CONFIG REQUIRED COMPONENTS base containers)
 get_target_property(caors_linkage caors_runtime::caors TYPE)
 if(linkage STREQUAL "SHARED" AND caors_linkage STREQUAL "STATIC_LIBRARY")
   message(FATAL_ERROR "共享 GPU Core 需要共享 Caors，避免创建多个运行库身份域")

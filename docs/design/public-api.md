@@ -5,7 +5,7 @@
 
 [设计索引](README.md) · [架构与公共边界](architecture.md) · [实施清单](../implementation.md)
 
-从调用方要完成的工作开始评审。本文针对重建中的 C++ GPU Core，设备初始化与队列检查已提供公开入口。已提供提交观察类型，公开命令生产者仍为候选。现行 SDK 请查[文档中心](../README.md)。B01/B02 已确认的名字沿用架构表，
+从调用方要完成的工作开始评审。本文针对重建中的 C++ GPU Core，设备初始化与队列检查已提供公开入口。已提供[缓冲区请求与借用](gpu/resource-api.md)和提交观察类型，公开命令生产者仍为候选。现行 SDK 请查[文档中心](../README.md)。B01/B02 已确认的名字沿用架构表，
 已确认公共 C++ API 直接使用 [Caors 类型](caors-integration.md)。设备用法见[当前入口](gpu/device-api.md)。
 
 ## 今天能调用什么

@@ -269,6 +269,73 @@ struct probe final : execution {
 }
 batch make_probe() noexcept { return std::unique_ptr<execution>(new (std::nothrow) probe); }
 
+namespace {
+struct allocation final : native_buffer {
+  native_task& task;
+  VkBuffer handle{};
+  VkDeviceMemory memory{};
+  explicit allocation(native_task& t) : task(t) {}
+  ~allocation() override {
+    auto& f = task.functions;
+    if (handle)
+      f.vkDestroyBuffer(task.device, handle, nullptr);
+    if (memory)
+      f.vkFreeMemory(task.device, memory, nullptr);
+  }
+  VkResult init(buffer_desc desc) noexcept {
+    auto& f = task.functions;
+    VkBufferCreateInfo info{};
+    info.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
+    info.size = desc.size;
+    if ((desc.usage | buffer_usage::copy_src) == desc.usage)
+      info.usage |= VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
+    if ((desc.usage | buffer_usage::copy_dst) == desc.usage)
+      info.usage |= VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+    VkBuffer tmp{};
+    auto result = f.vkCreateBuffer(task.device, &info, nullptr, &tmp);
+    if (result != VK_SUCCESS)
+      return result;
+    handle = tmp;
+    VkMemoryRequirements req{};
+    f.vkGetBufferMemoryRequirements(task.device, handle, &req);
+    VkPhysicalDeviceMemoryProperties props{};
+    task.selected->functions.vkGetPhysicalDeviceMemoryProperties(task.selected->physical, &props);
+    VkMemoryAllocateInfo alloc{};
+    alloc.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
+    alloc.allocationSize = req.size;
+    for (std::uint32_t i = 0; i < props.memoryTypeCount; ++i) {
+      if (!(req.memoryTypeBits & (1u << i)) ||
+          (props.memoryTypes[i].propertyFlags &
+           (VK_MEMORY_PROPERTY_PROTECTED_BIT | VK_MEMORY_PROPERTY_LAZILY_ALLOCATED_BIT)))
+        continue;
+      alloc.memoryTypeIndex = i;
+      VkDeviceMemory block{};
+      result = f.vkAllocateMemory(task.device, &alloc, nullptr, &block);
+      if (result == VK_ERROR_OUT_OF_DEVICE_MEMORY)
+        continue;
+      if (result != VK_SUCCESS)
+        return result;
+      memory = block;
+      return f.vkBindBufferMemory(task.device, handle, memory, 0);
+    }
+    return VK_ERROR_OUT_OF_DEVICE_MEMORY;
+  }
+};
+}
+native_buffer* create_buffer(native_task& task, buffer_desc desc) noexcept {
+  auto* out = new (std::nothrow) allocation(task);
+  if (!out)
+    return nullptr;
+  auto result = out->init(desc);
+  if (result != VK_SUCCESS) {
+    out->lost = result == VK_ERROR_DEVICE_LOST;
+    out->code = (result == VK_ERROR_OUT_OF_DEVICE_MEMORY || result == VK_ERROR_OUT_OF_HOST_MEMORY)
+                    ? caors::errc::out_of_memory
+                    : caors::errc::backend_failure;
+  }
+  return out;
+}
+
 void dispose(native_task* task) noexcept { delete task; }
 } // namespace detail
 } // namespace granit::gpu

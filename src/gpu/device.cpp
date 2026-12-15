@@ -1,15 +1,26 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Granit contributors
 
+#include "buffer_validation.h"
+#include "resource_owner.h"
 #include "timeline.h"
 #include <atomic>
+#include <bit>
 
 #include <cstdio>
 #include <new>
 
 namespace granit::gpu::detail {
 
+struct buffer_record {
+  buffer_desc desc;
+  std::unique_ptr<native_buffer> native;
+};
+using buffers = resource_table<buffer_record>;
 struct state {
+  std::shared_ptr<buffers> table;
+  std::shared_ptr<buffer_record> creating;
+  resource_owner<buffer_record> owned;
   // root 为空且 is_root 为假时，该记录已脱离实例，仅保留结果和身份。
   state* root{};
   state* next{};
@@ -55,9 +66,9 @@ struct state {
     if (closing)
       return;
     closing = true;
+    for (auto* child = head; child; child = child->next)
+      child->stop();
     if (is_root) {
-      for (auto* child = head; child; child = child->next)
-        child->stop();
       drained = !head;
     } else if (!taken && failure.reason.ok()) {
       failure = {caors::errc::cancelled, request_stage::delivery};
@@ -89,9 +100,58 @@ void drop(state* value) noexcept {
   delete value;
 }
 
+// 设备保留未交付请求，已交付的 Owner 只弱引用设备资源表。
+void pump_buffers(state& device) noexcept {
+  auto* last = device.tail;
+  for (unsigned i = 0; i < 32 && device.head; ++i) {
+    auto* op = device.head;
+    const bool end = op == last;
+    device.head = op->next;
+    if (!device.head)
+      device.tail = nullptr;
+    op->next = nullptr;
+    if (op->creating && !op->creating->native->pending) {
+      auto& native = *op->creating->native;
+      if (native.lost) {
+        device.report(close_fault::device_lost);
+        device.stop();
+      }
+      if (!op->closing && !device.closing && native.code == caors::errc::success) {
+#if defined(__cpp_exceptions)
+        try {
+#endif
+          op->owned = resource_owner<buffer_record>::create(device.table, op->creating);
+          op->ready = !op->owned.empty();
+          if (!op->ready)
+            native.code = caors::errc::out_of_memory;
+#if defined(__cpp_exceptions)
+        } catch (...) {
+          native.code = caors::errc::out_of_memory;
+        }
+#endif
+      }
+      if (!op->ready && op->failure.reason.ok()) {
+        op->failure = {native.code == caors::errc::success ? caors::errc::cancelled : native.code,
+                       request_stage::buffer};
+        op->stop();
+      }
+      op->creating.reset();
+    }
+    if (!op->creating && (op->taken || op->closing)) {
+      if (!op->taken)
+        op->owned.reset();
+      drop(op);
+    } else
+      device.append(op);
+    if (end)
+      break;
+  }
+}
+
 bool step(state& item) noexcept {
   // 推进原生通知，但在最后一项释放前不得销毁设备。
-  auto info = advance(*item.task, item.closing && !item.line, item.root->initializing);
+  auto info = advance(*item.task, item.closing && !item.line && !item.head && !item.table,
+                      item.root->initializing);
   item.blocker = info.waiting;
   if (info.code != caors::errc::success) {
     if (item.taken || item.closing) {
@@ -102,6 +162,8 @@ bool step(state& item) noexcept {
     }
     item.stop();
   }
+  if (item.head)
+    pump_buffers(item);
   if (item.line) {
     // 接纳不明只隔离后续工作。已接纳的独立提交仍按自身证据结算。
     bool pending = item.line->poll(item.lost);
@@ -127,6 +189,12 @@ bool step(state& item) noexcept {
   if (!item.closing) {
     item.enabled = info.limits;
     item.ready = true;
+    return false;
+  }
+  if (item.head || item.table) {
+    item.blocker = item.head ? close_blocker::callback : close_blocker::cleanup;
+    if (!item.head)
+      item.table.reset();
     return false;
   }
   dispose(item.task);
@@ -190,6 +258,53 @@ link link::start(device_desc desc, bool adapter_only) const noexcept {
   root->append(item);
   ++item->references;
   return link(item);
+}
+
+link link::allocate(buffer_desc desc) const noexcept {
+  link out;
+  if (!ptr_ || ptr_->closing) {
+    out.issue_ = request_issue::closed;
+    return out;
+  }
+  out.issue_ = request_issue::none;
+  out.immediate_ = caors::errc::out_of_memory;
+  std::unique_ptr<state> op(new (std::nothrow) state);
+  if (!op)
+    return out;
+  auto code = validate_buffer(desc, ptr_->enabled);
+  if (code != caors::errc::success) {
+    op->failure = {code, request_stage::buffer, desc.size, ptr_->enabled.max_buffer_size};
+    return link(op.release());
+  }
+#if defined(__cpp_exceptions)
+  try {
+#endif
+    if (!ptr_->table)
+      ptr_->table = std::make_shared<buffers>();
+    op->creating = std::make_shared<buffer_record>();
+#if defined(__cpp_exceptions)
+  } catch (...) {
+    return out;
+  }
+#endif
+  op->creating->desc = desc;
+  op->creating->native.reset(create_buffer(*ptr_->task, desc));
+  if (!op->creating->native)
+    return out;
+  ++op->references;
+  ptr_->append(op.get());
+  return link(op.release());
+}
+buffer_ref link::identity() const noexcept {
+  return ptr_ && !ptr_->owned.empty() ? std::bit_cast<buffer_ref>(ptr_->owned.ref()) : buffer_ref{};
+}
+bool link::contains(buffer_ref ref) const noexcept {
+  return ptr_ && !ptr_->closing && ptr_->table &&
+         ptr_->table->retain(std::bit_cast<buffers::ref>(ref));
+}
+void link::release_buffer() noexcept {
+  if (ptr_)
+    ptr_->owned.reset();
 }
 
 void link::poll() noexcept {

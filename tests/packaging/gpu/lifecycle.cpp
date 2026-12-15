@@ -44,10 +44,17 @@ struct session {
   std::optional<gpu::device> first;
   std::optional<gpu::device> second;
   gpu::queue borrowed;
+  bool inject_buffer{};
+  gpu::buffer_request invalid_native;
+  gpu::buffer_request allocating;
+  gpu::buffer survivor;
+  static constexpr gpu::buffer_desc desc{256,
+                                         gpu::buffer_usage::copy_src | gpu::buffer_usage::copy_dst};
   enum class phase {
     initial,
     selecting,
     creating,
+    buffers,
     local_close,
     loss,
     closing
@@ -186,7 +193,49 @@ struct session {
                  repeated->error().issue == gpu::request_issue::already_taken);
       CHECK_STEP(second->limits().max_buffer_size >= 256);
       CHECK_STEP(borrowed.check(*second, gpu::queue_operation::graphics).failed());
+      auto invalid = first->request_buffer({}).try_take();
+      CHECK_STEP(invalid && invalid->failed() &&
+                 invalid->error().stage == gpu::request_stage::buffer);
+      auto oversized = first->request_buffer({UINT64_MAX, desc.usage}).try_take();
+      CHECK_STEP(oversized && oversized->failed() &&
+                 oversized->error().available == first->limits().max_buffer_size);
+      if (inject_buffer)
+        invalid_native = first->request_buffer(desc);
+      allocating = first->request_buffer(desc);
+      auto abandoned = first->request_buffer(desc);
+      abandoned.cancel();
+      auto cancelled = abandoned.try_take();
+      CHECK_STEP(cancelled && cancelled->failed());
+      step = phase::buffers;
+      break;
+    }
+    case phase::buffers: {
+      if (inject_buffer) {
+        auto rejected_buffer = invalid_native.try_take();
+        if (!rejected_buffer)
+          return false;
+        CHECK_STEP(rejected_buffer->failed());
+        CHECK_STEP(rejected_buffer->error().stage == gpu::request_stage::buffer);
+        CHECK_STEP(rejected_buffer->error().reason.code() ==
+                   caors::make_error_code(caors::errc::backend_failure));
+        inject_buffer = false;
+        std::puts("buffer-rejected");
+      }
+      auto ready = allocating.try_take();
+      if (!ready)
+        return false;
+      CHECK_STEP(ready->ok());
+      auto buffer = std::move(*ready).value();
+      auto id = buffer.ref();
+      survivor = std::move(buffer);
+      CHECK_STEP(buffer.empty() && first->contains(id) && !second->contains(id));
+      survivor.reset();
+      CHECK_STEP(!first->contains(id));
+      auto pending = first->request_buffer(desc);
       first->request_close();
+      CHECK_STEP(pending.try_take()->failed());
+      CHECK_STEP(first->request_buffer(desc).try_take()->error().issue ==
+                 gpu::request_issue::closed);
       CHECK_STEP(borrowed.check(*first, gpu::queue_operation::graphics).failed());
       step = phase::local_close;
       break;
@@ -270,6 +319,8 @@ int main(int argc, char** argv) {
     app.emplace(std::move(created).value(), true);
     if (startup)
       app->exit_during_startup();
+    else if (argc > 2 && std::string_view(argv[2]) == "buffer-error")
+      app->inject_buffer = true;
     else if (argc > 2)
       app->loss_order = std::string_view(argv[2]) == "close-first" ? 1 : 2;
     emscripten_set_main_loop(

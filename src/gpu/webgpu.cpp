@@ -231,6 +231,52 @@ struct probe final : execution {
 }
 batch make_probe() noexcept { return std::unique_ptr<execution>(new (std::nothrow) probe); }
 
+namespace {
+struct allocation final : native_buffer {
+  WGPUBuffer handle{};
+  ~allocation() override {
+    if (handle)
+      wgpuBufferRelease(handle);
+  }
+};
+}
+native_buffer* create_buffer(native_task& task, buffer_desc desc) noexcept {
+  auto* out = new (std::nothrow) allocation;
+  if (!out)
+    return nullptr;
+  auto info = WGPU_BUFFER_DESCRIPTOR_INIT;
+  info.size = desc.size;
+  if ((desc.usage | buffer_usage::copy_src) == desc.usage)
+    info.usage |= WGPUBufferUsage_CopySrc;
+  if ((desc.usage | buffer_usage::copy_dst) == desc.usage)
+    info.usage |= WGPUBufferUsage_CopyDst;
+  // 独立作用域包围一次创建。全部回调返回前不能发布或释放记录。
+  wgpuDevicePushErrorScope(task.device, WGPUErrorFilter_Validation);
+  wgpuDevicePushErrorScope(task.device, WGPUErrorFilter_OutOfMemory);
+  wgpuDevicePushErrorScope(task.device, WGPUErrorFilter_Internal);
+  out->handle = wgpuDeviceCreateBuffer(task.device, &info);
+  if (!out->handle)
+    out->code = caors::errc::backend_failure;
+  auto cb = WGPU_POP_ERROR_SCOPE_CALLBACK_INFO_INIT;
+  cb.mode = WGPUCallbackMode_AllowProcessEvents;
+  cb.userdata1 = out;
+  cb.callback = [](WGPUPopErrorScopeStatus status, WGPUErrorType type, WGPUStringView, void* data,
+                   void*) {
+    auto& value = *static_cast<allocation*>(data);
+    if (status != WGPUPopErrorScopeStatus_Success || type != WGPUErrorType_NoError)
+      value.code = type == WGPUErrorType_OutOfMemory ? caors::errc::out_of_memory
+                                                     : caors::errc::backend_failure;
+    --value.pending;
+  };
+  out->pending = 3;
+  for (int i = 0; i < 3; ++i)
+    if (!wgpuDevicePopErrorScope(task.device, cb).id) {
+      --out->pending;
+      out->code = caors::errc::backend_failure;
+    }
+  return out;
+}
+
 void dispose(native_task* task) noexcept { delete task; }
 } // namespace detail
 } // namespace granit::gpu

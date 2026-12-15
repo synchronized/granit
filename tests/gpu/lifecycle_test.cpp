@@ -20,6 +20,11 @@ namespace {
 native_task* latest{};
 unsigned live{};
 }
+native_buffer* last_buffer{};
+native_buffer* create_buffer(native_task&, buffer_desc) noexcept {
+  last_buffer = new (std::nothrow) native_buffer;
+  return last_buffer;
+}
 native_task* prepare(device_desc, bool, native_task*) noexcept {
   latest = new (std::nothrow) native_task{};
   if (latest)
@@ -391,5 +396,37 @@ TEST_CASE("同轮丢失优先于尚未交付的成功，关闭后仍推进安全
     CHECK(observed->status()->failed());
     CHECK(loss.retired == 1);
   }
+}
+}
+
+namespace {
+TEST_CASE("缓冲区校验失败、取消和设备排空不会交付旧资源", "[lifecycle]") {
+  auto root = create_instance().value();
+  auto gpu = open_ready(root);
+  buffer_desc desc{256, buffer_usage::copy_dst};
+  auto bad = gpu.request_buffer(desc);
+  impl::last_buffer->code = caors::errc::out_of_memory;
+  auto good = gpu.request_buffer(desc);
+  root.poll();
+  REQUIRE(bad.try_take()->failed());
+  auto ready = good.try_take();
+  REQUIRE((ready && ready->ok()));
+  auto owner = std::move(*ready).value();
+  auto ref = owner.ref();
+  REQUIRE(gpu.contains(ref));
+  auto cancelled = gpu.request_buffer(desc);
+  auto* delayed = impl::last_buffer;
+  delayed->pending = 1;
+  cancelled.cancel();
+  root.request_close();
+  root.poll();
+  CHECK_FALSE(gpu.contains(ref));
+  CHECK_FALSE(root.close_status().drained());
+  delayed->pending = 0;
+  root.poll();
+  root.poll();
+  CHECK(root.close_status().drained());
+  owner.reset();
+  CHECK(cancelled.try_take()->failed());
 }
 }
