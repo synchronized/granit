@@ -88,6 +88,18 @@ void recorder::clear_texture(version dst, std::uint32_t mip, std::uint32_t layer
   if (check(dst, view, true))
     state_.commands.push_back({detail::action::clear_texture, dst.index_, {}, 0, 0, view});
 }
+void recorder::draw_color(version dst, gpu::graphics_pipeline_ref pipeline,
+                          gpu::bind_group_ref inputs, std::uint32_t vertices, std::uint32_t mip,
+                          std::uint32_t layer) {
+  if (!vertices || vertices % 3 || pipeline == gpu::graphics_pipeline_ref{}) {
+    fail();
+    return;
+  }
+  gpu::texture_view_desc view{mip, 1, layer, 1};
+  if (check(dst, view, true))
+    state_.commands.push_back(
+        {detail::action::draw_color, dst.index_, {}, 0, 0, view, pipeline, inputs, vertices});
+}
 void recorder::read_texture(version src, std::uint32_t mip, std::uint32_t layer) {
   if (state_.download) {
     fail();

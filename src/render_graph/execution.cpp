@@ -44,6 +44,9 @@ bool encode(gpu::command_encoder& encoder, const detail::command& c,
     return encoder.read_buffer(src, c.bytes.offset, c.bytes.size).ok();
   case detail::action::clear_texture:
     return encoder.begin_render_pass(view.view.ref()).ok() && encoder.end_pass().ok();
+  case detail::action::draw_color:
+    return encoder.begin_render_pass(view.view.ref(), gpu::attachment_load::clear, c.inputs).ok() &&
+           encoder.draw(c.pipeline, c.vertices).ok() && encoder.end_pass().ok();
   case detail::action::read_texture:
     return encoder.read_texture(view.view.ref()).ok();
   }
@@ -81,7 +84,8 @@ struct execution::state {
       views.resize(operations.size());
       for (std::size_t i = 0; i < operations.size(); ++i) {
         auto& op = operations[i];
-        if (op.op == detail::action::clear_texture || op.op == detail::action::read_texture)
+        if (op.op == detail::action::draw_color || op.op == detail::action::clear_texture ||
+            op.op == detail::action::read_texture)
           views[i].request = device.request_texture_view(objects[op.resource].image, op.view);
       }
     }

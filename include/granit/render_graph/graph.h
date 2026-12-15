@@ -115,6 +115,9 @@ public:
   void read_buffer(version src, buffer_range range);
   /** 清除单层单级颜色附件。 */
   void clear_texture(version dst, std::uint32_t mip = 0, std::uint32_t layer = 0);
+  /** 清除并绘制三角列表。组仅允许图外不可变输入，调用方保活管线和组至编码。 */
+  void draw_color(version dst, gpu::graphics_pipeline_ref pipeline, gpu::bind_group_ref inputs,
+                  std::uint32_t vertices, std::uint32_t mip = 0, std::uint32_t layer = 0);
   /** 回读单层单级颜色附件。 */
   void read_texture(version src, std::uint32_t mip = 0, std::uint32_t layer = 0);
   /** 主动放弃本次录制。 */

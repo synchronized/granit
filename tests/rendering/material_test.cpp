@@ -88,4 +88,36 @@ TEST_CASE("迁移按稳定编号覆盖，重命名和布局变化不丢失参数
   CHECK(instance.migrate(next, migration_policy::drop_incompatible).value().applied);
   CHECK(std::get<std::uint32_t>(instance.get(4).value()) == 1u);
 }
+
+TEST_CASE("标准材质按逻辑名称识别并拒绝物理错位", "[lifecycle]") {
+  constexpr auto stage = gpu::shader_stage::fragment;
+  gpu::shader_binding bindings[] = {{0, 0, gpu::binding_kind::uniform_buffer, stage, 48}};
+  gpu::shader_member fields[] = {{"surface_factors", 0, 0, 32, 16, 16},
+                                 {"base_color", 0, 0, 0, 16, 16},
+                                 {"emission_metallic", 0, 0, 16, 16, 16}};
+  auto make = [&] {
+    gpu::reflected_entry entries[] = {{"main", stage, bindings, fields}};
+    auto info = gpu::shader_reflection::create(entries).value();
+    gpu::shader_artifact artifacts[] = {
+        {"f", gpu::shader_code::wgsl(portable::custom_text), info},
+        {"f", gpu::shader_code::validated_spirv(portable::custom_words), info}};
+    return standard_surface::create(gpu::shader_library::load(artifacts).value(), "f");
+  };
+  auto schema = make().value();
+  CHECK(standard_surface::matches(schema));
+  material_instance instance(schema);
+  auto packed = instance.pack().value();
+  std::array<float, 12> expected = {1, 1, 1, 1, 0, 0, 0, 0, 1, 1, 1, 0.5f};
+  REQUIRE(packed.view().size() == sizeof(expected));
+  CHECK(std::memcmp(packed.view().data(), expected.data(), sizeof(expected)) == 0);
+  std::swap(fields[0].offset, fields[1].offset);
+  CHECK(make().error() == material_issue::incompatible);
+  std::swap(fields[0].offset, fields[1].offset);
+  fields[0].name = "extra";
+  CHECK(make().failed());
+  fields[0].name = "surface_factors";
+  bindings[0].min_size = 64;
+  CHECK(make().failed());
+  CHECK(standard_surface::create(fixture(), "f").failed());
+}
 } // namespace granit::rendering

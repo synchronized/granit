@@ -40,7 +40,7 @@ struct definition {
   std::vector<resource> resources;
   std::vector<node> passes;
 };
-enum class action { clear, copy, read, clear_texture, read_texture };
+enum class action { clear, copy, read, clear_texture, draw_color, read_texture };
 struct command {
   action op;
   std::size_t resource;
@@ -48,6 +48,9 @@ struct command {
   std::size_t target{};
   std::uint64_t offset{};
   gpu::texture_view_desc view{};
+  gpu::graphics_pipeline_ref pipeline{};
+  gpu::bind_group_ref inputs{};
+  std::uint32_t vertices{};
 };
 struct plan {
   std::shared_ptr<const definition> source;

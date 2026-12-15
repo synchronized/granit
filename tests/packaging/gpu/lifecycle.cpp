@@ -4,6 +4,7 @@
 #include "graph_case.h"
 #include "material_case.h"
 #include "portable.h"
+#include "unlit_case.h"
 #include <granit/gpu/shader_library.h>
 #include <granit/gpu/surface_source.h>
 #ifdef GPU_TEST_SDL3
@@ -1189,6 +1190,7 @@ struct window_pair {
 struct session {
   graph_test::scenario graph_case;
   material_test::scenario materials;
+  unlit_test::scenario unlit;
   gpu::buffer_request geometry_request;
   std::optional<gpu::readback> geometry_bytes;
   window_pair windows;
@@ -1752,7 +1754,7 @@ struct session {
       break;
     }
     case phase::materials: {
-      if (!materials.advance(*first, *second))
+      if (!materials.advance(*first, *second) || !unlit.advance(*first))
         return false;
       step = phase::display;
       break;

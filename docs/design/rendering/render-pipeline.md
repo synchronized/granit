@@ -115,3 +115,13 @@ Feature 在 prepare/build 阶段解析本次所需的兼容组合，record 只�
 `publish_history`，保证传入的是该提交完整写入的单层单级颜色纹理。
 实例检查设备、提交成功、描述和最新构建身份，失败不接管纹理。首版只保留一份已完成结果，
 未完成时不等待。控制线程释放所有者，已接纳的命令按 GPU 规则保活。
+
+## 151 独立无光照输出
+
+在设备线程用 `unlit_request::begin(device, material, library, vertex, entry, format)`
+异步准备标准材质与无顶点流的三角列表。宿主推进实例，`try_take(device)` 成功返回
+可共享的 `unlit`。定义以 `recipe.add(requirement::required, [pass](const auto&) { return pass; })`
+登记，后续特性通过 `pass.output()` 取键并声明对颜色版本的读取或保留。
+每次构建创建帧尺寸的单层颜色目标。无需 Scene、光源或 PBR。
+格式或设备不匹配在准备阶段报告，用户片元与默认入口共用同一条路径。
+本配置使用三个程序化顶点，网格顶点输入及深度附件由后续技术扩展。

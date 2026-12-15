@@ -149,3 +149,26 @@ Definition → CPU Instance → Prepared Material → immutable Binding。参数
 [模拟设备](../../../tests/gpu/mock/lifecycle_test.cpp)约束参数缓冲区预算，检查发布与释放。
 [独立消费者](../../../tests/packaging/gpu/material_case.h)用两份绑定先后录制红色与蓝色，
 在新版本发布后统一检查两个回读结果，覆盖过期候选、交叉设备和撤回管线请求。
+
+## 150 标准材质与自定义 HLSL
+
+标准渲染向用户开放 HLSL 接入。满足相应技术约定的入口可以替换默认着色器，
+复用材质、视图及该技术提供的场景和光照数据。每种技术明确可用输入，离线检查
+逻辑接口及双目标布局，运行时按目标反射复核。约定只在标准渲染层生效。
+通用 GPU 与自定义 Feature 保留显式布局。首个配置为无光照、无纹理的颜色输出。
+
+`standard_surface` 约定片元第 0 组第 0 项为 48 字节 Uniform。HLSL 使用
+`[[vk::binding(0, 0)]] ConstantBuffer<Surface> surface;`，结构按下表声明。
+输出为线性 RGBA，入口返回 `float4 : SV_Target0`。顶点入口暂以 SV_VertexID 生成位置。
+
+| 成员名 | 字节偏移 | float4 分量 | 默认值 |
+|---|---|---|---|
+| base_color | 0 | 线性 sRGB 基色、覆盖率 | 1, 1, 1, 1 |
+| emission_metallic | 16 | 线性自发光 RGB、金属度 | 0, 0, 0, 0 |
+| surface_factors | 32 | 粗糙度、遮蔽、法线强度、透明裁剪阈值 | 1, 1, 1, 0.5 |
+
+使用 `standard_surface::create(library, "custom", "main")` 生成模板，
+将结果传给 `material_instance`，用 `standard_surface::base_color` 等稳定 ID 设置参数。
+发布、迁移和失败保留规则沿用通用材质。无光照默认入口只使用基色与自发光。
+参数值须有限，数值范围由技术解释。逻辑成员名称由离线定义提供，不能依赖回译后的标识符。
+物理反射核对偏移、宽度、数量和对齐，源码的浮点类型由制品生产者保证。

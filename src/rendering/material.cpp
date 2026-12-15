@@ -87,6 +87,53 @@ material_template::create(std::string_view family, gpu::shader_library library,
   }
   return material_template(std::move(d));
 }
+namespace {
+const parameter_desc surface_fields[] = {
+    {standard_surface::base_color, "base_color", "base_color", float4{1, 1, 1, 1}},
+    {standard_surface::emission_metallic, "emission_metallic", "emission_metallic", float4{}},
+    {standard_surface::surface_factors, "surface_factors", "surface_factors",
+     float4{1, 1, 1, 0.5f}}};
+
+bool surface_layout(const gpu::reflected_entry* info) noexcept {
+  if (!info || info->bindings.size() != 1 || info->members.size() != 3)
+    return false;
+  auto& binding = info->bindings.front();
+  if (binding.group || binding.binding || binding.kind != gpu::binding_kind::uniform_buffer ||
+      binding.min_size != 48 || binding.visibility != gpu::shader_stage::fragment)
+    return false;
+  for (std::size_t i = 0; i < std::size(surface_fields); ++i) {
+    auto f = std::ranges::find(info->members, surface_fields[i].member, &gpu::shader_member::name);
+    if (f == info->members.end() || f->size != 16 || f->count != 1 || f->offset != 16 * i ||
+        f->alignment != 16 || f->stride)
+      return false;
+  }
+
+  return true;
+}
+}
+bool standard_surface::matches(const material_template& t) noexcept {
+  if (!t.data_ || !surface_layout(t.data_->entry))
+    return false;
+  for (auto& p : surface_fields) {
+    auto i = locate(t.parameters(), p.id);
+    if (i == t.parameters().size() || t.parameters()[i].member != p.member ||
+        !std::holds_alternative<float4>(t.parameters()[i].initial))
+      return false;
+  }
+  return true;
+}
+material_result<material_template> standard_surface::create(gpu::shader_library library,
+                                                            std::string_view shader,
+                                                            std::string_view entry) {
+  auto* artifact = library.find(shader, gpu::target_shader_format());
+  if (!artifact)
+    return caors::unexpected{material_issue::invalid_definition};
+  auto* info = artifact->reflection.find(entry, gpu::shader_stage::fragment);
+  if (!surface_layout(info))
+    return caors::unexpected{material_issue::incompatible};
+  return material_template::create("granit.standard_surface", std::move(library), shader, entry, 0,
+                                   surface_fields);
+}
 std::string_view material_template::family() const noexcept { return data_->family; }
 std::span<const parameter_desc> material_template::parameters() const noexcept {
   return data_->parameters;

@@ -28,7 +28,8 @@ auto inspect(const fs::path& path) {
   return reflect_portable(words);
 }
 void compare(const fs::path& root) {
-  for (auto name : {"triangle", "sample", "empty", "strides", "unsupported", "dynamic"}) {
+  for (auto name :
+       {"triangle", "sample", "unlit", "custom", "empty", "strides", "unsupported", "dynamic"}) {
     auto a = inspect(root / (std::string(name) + ".spv"));
     auto b = inspect(root / (std::string(name) + ".rt.spv"));
     if (std::string_view(name) == "unsupported") {
@@ -42,6 +43,19 @@ void compare(const fs::path& root) {
     if (b.failed())
       throw std::runtime_error(b.error().message);
     auto& info = a.value();
+    if (std::string_view(name) == "unlit" || std::string_view(name) == "custom") {
+      std::vector<resource_layout> expected = {
+          {0, 0, resource_kind::uniform, {{0, 16, 1, 0}, {16, 16, 1, 0}, {32, 16, 1, 0}}}};
+      check(info.target == stage::fragment && info.resources == expected, "标准材质的布局不匹配");
+      // Tint 回译把三个连续向量表示为同一 48 字节块。只接受已核对的等距布局。
+      auto round_trip = b.value();
+      const std::vector<resource_layout> packed = {
+          {0, 0, resource_kind::uniform, {{0, 48, 3, 16}}}};
+      if (round_trip.resources == packed)
+        round_trip.resources = expected;
+      check(info == round_trip && info.entry == "main", "标准材质回译接口不一致");
+      continue;
+    }
     check(info == b.value() && info.entry == "main", "双目标接口不一致");
     if (std::string_view(name) == "triangle")
       check(info.target == stage::vertex && info.resources.empty(), "顶点接口不匹配");
@@ -118,6 +132,8 @@ int main(int argc, char** argv) try {
   };
   for (auto [name, target] : {std::pair{"triangle", stage::vertex},
                               {"sample", stage::fragment},
+                              {"unlit", stage::fragment},
+                              {"custom", stage::fragment},
                               {"empty", stage::compute},
                               {"strides", stage::compute},
                               {"unsupported", stage::compute},

@@ -35,6 +35,7 @@ template <class T> using material_result = caors::result<T, material_issue>;
 /** 单个片元接口的不可变参数模板，副本共享着色器库和布局。 */
 class material_template {
   friend class draw_pipeline_request;
+  friend struct standard_surface;
   struct data;
   std::shared_ptr<const data> data_;
   explicit material_template(std::shared_ptr<const data> data) : data_(std::move(data)) {}
@@ -50,6 +51,14 @@ public:
   [[nodiscard]] std::string_view family() const noexcept;
   /** 借用至最后一份模板释放。 */
   [[nodiscard]] std::span<const parameter_desc> parameters() const noexcept;
+};
+/** 标准颜色材质。逻辑 ID 与 HLSL 成员偏移独立，供标准或用户片元入口使用。 */
+struct standard_surface {
+  static constexpr parameter_id base_color = 1, emission_metallic = 2, surface_factors = 3;
+  [[nodiscard]] static bool matches(const material_template&) noexcept;
+  /** 校验目标对应的完整入口反射。失败不发起设备请求。 */
+  [[nodiscard]] static material_result<material_template>
+  create(gpu::shader_library library, std::string_view shader, std::string_view entry = "main");
 };
 enum class migration_policy { preserve_all, drop_incompatible };
 struct migration_report {
