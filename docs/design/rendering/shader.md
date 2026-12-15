@@ -58,13 +58,13 @@ WGSL 对照使用同一 `main` 入口和 1×1×1 工作组。此例只验证模�
 ## 086–087 离线制品与模块复用
 
 包含 `<granit/gpu/shader_library.h>`。不需要实例或设备即可从已解码的目标代码和
-反射记录构建不可变库。反射由制品生产者提供，可单独持有。下例的入口读写由四个
-32 位整数组成的 Storage 数组。示例省略失败处理。
+反射记录构建不可变库。反射由制品生产者提供，可单独持有。下例的入口读写
+元素类型为 `uint4` 的 Storage 运行时数组。示例省略失败处理。
 
 ```cpp
 gpu::shader_binding bindings[] = {{0, 0, gpu::binding_kind::storage_buffer,
                                    gpu::shader_stage::compute, 16}};
-gpu::shader_member members[] = {{"dest", 0, 0, 0, 4, 4, 4, 4}};
+gpu::shader_member members[] = {{"dest", 0, 0, 0, 16, 16, 16, 0}};
 gpu::reflected_entry entries[] = {{"main", gpu::shader_stage::compute, bindings, members}};
 auto reflection = gpu::shader_reflection::create(entries).value();
 gpu::shader_artifact artifacts[] = {{"scale", code, reflection}};
@@ -79,8 +79,8 @@ auto module = device.request_shader_module(item->code);
 
 入口按名称与单一阶段区分，绑定可见性须等于该阶段，组内编号唯一。
 成员按所属缓冲区的相对字节偏移描述，要求对齐为二的幂，固定数组步长符合元素对齐。
-同一绑定内的成员名称唯一，覆盖范围不能重叠或超过最小绑定大小。首版只描述平铺成员
-和定长数组，不推导宿主结构布局。
+同一绑定内的成员名称唯一，覆盖范围不能重叠或超过最小绑定大小。运行时数组
+只校验首元素能否放入最小范围，实际长度由有效绑定范围决定。
 
 同名制品允许不同目标，查找精确匹配。库复制代码和名称，反射复制所有嵌套记录。
 返回的指针和视图借用对应快照。已提交的模块请求独立保留所选代码，不保活整库。
@@ -188,12 +188,14 @@ auto interface_info = tools::reflect_portable(shader.value().spirv);
 比较入口、阶段、计算工作组、组与绑定、资源种类和 Uniform 字节布局。
 回译允许物理标量表示变化，不能由相同偏移推断逻辑类型完全一致。
 首版范围为第零组、平铺标量或向量及其一维定长数组、二维颜色纹理和普通采样器。
-Storage 暂不进入该子集。[反例](../../../tests/shader_tools/dynamic.hlsl)的
-`RWStructuredBuffer` 编译为运行时长度数组，两端检查均定位到 `main [0][0]`。
+计算阶段还允许第零组的可写 [RWStructuredBuffer](../../../tests/shader_tools/dynamic.hlsl)。
+块内仅含一个从零偏移开始的运行时数组，元素限紧排的 32 位标量、二或四分量向量。
+反射用 count 为零表示运行时长度，size 和 stride 均为单元素字节数。布局最小范围
+至少覆盖一个元素。着色器用 GetDimensions 查询有效绑定范围内的完整元素数。
+[结构体元素](../../../tests/shader_tools/unsupported.hlsl)在两个目标都应定位到 `main [0][0]`。
 
-[消费样例](../../../tests/packaging/gpu/lifecycle.cpp)使用同源生成的顶点、片元和无绑定
-计算制品，绘制验证颜色常量、采样与像素回读。原有带 Storage 回写的计算样例仍是
-分目标提供的 086 固定样本，不计入同源生成验收。
+[消费样例](../../../tests/packaging/gpu/lifecycle.cpp)使用同源生成的顶点、片元、无绑定
+计算与 Storage 制品，验证颜色、采样、动态偏移、计算回写和绑定范围外的数据。
 
 ## 实现方向
 

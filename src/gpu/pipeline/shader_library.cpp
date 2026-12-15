@@ -82,14 +82,19 @@ bool valid_entry(const reflected_entry& entry) {
     auto binding = std::ranges::find_if(
         entry.bindings, [&](auto& b) { return b.group == m.group && b.binding == m.binding; });
     if (binding == entry.bindings.end() || binding->kind >= binding_kind::texture_2d ||
-        !valid_name(m.name) || !m.size || !m.count || !std::has_single_bit(m.alignment) ||
+        !valid_name(m.name) || !m.size || !std::has_single_bit(m.alignment) ||
         m.offset % m.alignment || m.offset > binding->min_size ||
         m.size > binding->min_size - m.offset)
       return false;
     // 用剩余容量除以步长，避免数组末端计算溢出。
-    if ((m.count > 1 || m.stride) &&
-        (m.stride < m.size || m.stride % m.alignment ||
-         m.count - 1 > (binding->min_size - m.offset - m.size) / m.stride))
+    if (!m.count) {
+      if (entry.stage != shader_stage::compute || binding->kind != binding_kind::storage_buffer ||
+          m.offset || m.stride != m.size || m.alignment != m.size ||
+          (m.size != 4 && m.size != 8 && m.size != 16))
+        return false;
+    } else if ((m.count > 1 || m.stride) &&
+               (m.stride < m.size || m.stride % m.alignment ||
+                m.count - 1 > (binding->min_size - m.offset - m.size) / m.stride))
       return false;
     for (auto& prior : entry.members.first(i)) {
       if (prior.group != m.group || prior.binding != m.binding)
@@ -97,7 +102,8 @@ bool valid_entry(const reflected_entry& entry) {
       auto end = [](auto& field) {
         return field.offset + (field.count - 1) * field.stride + field.size;
       };
-      if (prior.name == m.name || (m.offset < end(prior) && prior.offset < end(m)))
+      if (!prior.count || !m.count || prior.name == m.name ||
+          (m.offset < end(prior) && prior.offset < end(m)))
         return false;
     }
   }

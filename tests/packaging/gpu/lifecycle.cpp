@@ -18,7 +18,6 @@ namespace sdl = granit::integration::sdl3;
 #endif
 
 #ifndef __EMSCRIPTEN__
-#include "pipeline_words.h"
 #endif
 #include <array>
 #include <cstdio>
@@ -206,11 +205,13 @@ struct pipeline_case {
                green[3] == std::byte{255});
     sampled.reset();
     saved = result->value().bytes;
-    CHECK_STEP(saved.view().size() == 16);
-    std::uint32_t words[4]{};
-    std::memcpy(words, saved.view().data(), 16);
-    for (unsigned i = 0; i < 4; ++i)
-      CHECK_STEP(words[i] == (i + 7) * 3 + i);
+    CHECK_STEP(saved.view().size() == 48);
+    std::uint32_t words[12]{};
+    std::memcpy(words, saved.view().data(), sizeof words);
+    for (unsigned i = 0; i < 8; ++i)
+      CHECK_STEP(words[i] == (i + 7) * 3 + i % 4 + (i / 4) * 2);
+    for (unsigned i = 8; i < 12; ++i)
+      CHECK_STEP(words[i] == i + 7);
     pixels.reset();
     values.reset();
     return true;
@@ -248,20 +249,16 @@ struct pipeline_case {
     simple = d.request_shader_module(gpu::shader_code::wgsl(portable::empty_text));
     vs = d.request_shader_module(gpu::shader_code::wgsl(portable::triangle_text));
     fs = d.request_shader_module(gpu::shader_code::wgsl(portable::sample_text));
-    auto code = gpu::shader_code::wgsl(R"(
-      @group(0) @binding(0) var<storage,read_write> dest:array<u32,4>;
-      @compute @workgroup_size(8) fn main(@builtin(local_invocation_index) i:u32){
-        if(i<4u){ dest[i]=dest[i]*3u+i; }
-      })");
+    auto code = gpu::shader_code::wgsl(portable::dynamic_text);
 #else
     simple = d.request_shader_module(gpu::shader_code::validated_spirv(portable::empty_words));
     vs = d.request_shader_module(gpu::shader_code::validated_spirv(portable::triangle_words));
     fs = d.request_shader_module(gpu::shader_code::validated_spirv(portable::sample_words));
-    auto code = gpu::shader_code::validated_spirv(comp_words);
+    auto code = gpu::shader_code::validated_spirv(portable::dynamic_words);
 #endif
     gpu::shader_binding requirements[] = {
         {0, 0, gpu::binding_kind::storage_buffer, gpu::shader_stage::compute, 16}};
-    gpu::shader_member members[] = {{"dest", 0, 0, 0, 4, 4, 4, 4}};
+    gpu::shader_member members[] = {{"dest", 0, 0, 0, 16, 16, 16, 0}};
     gpu::reflected_entry entries[] = {{"main", gpu::shader_stage::compute, requirements, members}};
     gpu::shader_artifact artifacts[] = {
         {"scale", code, gpu::shader_reflection::create(entries).value()}};
@@ -288,7 +285,7 @@ struct pipeline_case {
     std::swap(fields[0], fields[2]);
     reordered_request = d.request_bind_group_layout(fields);
     abandoned.cancel();
-    allocating = d.request_buffer({storage_offset + 16, gpu::buffer_usage::storage |
+    allocating = d.request_buffer({storage_offset + 48, gpu::buffer_usage::storage |
                                                             gpu::buffer_usage::copy_dst |
                                                             gpu::buffer_usage::copy_src});
     for (unsigned i = 0; i < 2; ++i) {
@@ -308,7 +305,7 @@ struct pipeline_case {
       return false;
     if (!collect(dynamic_request, dynamic_group) || !collect(allocating, storage))
       return false;
-    gpu::binding entries[] = {{3, tint.ref(), tint_offset[0], 16}, {0, storage.ref(), 0, 16}};
+    gpu::binding entries[] = {{3, tint.ref(), tint_offset[0], 16}, {0, storage.ref(), 0, 32}};
     gpu::bind_group_layout_ref two[] = {groups[0].ref(), groups[1].ref()},
                                dyn[] = {dynamic_group.ref()};
     extra[0] = d.request_pipeline_layout({});
@@ -319,7 +316,7 @@ struct pipeline_case {
     for (unsigned i = 0; i < 2; ++i) {
       gpu::bind_group_layout_ref refs[] = {groups[i].ref()};
       auto* entry = reflected.find("main", gpu::shader_stage::compute);
-      CHECK_STEP(entry && entry->members.front().stride == 4);
+      CHECK_STEP(entry && entry->members.front().stride == 16 && !entry->members.front().count);
       if (i == 1)
         CHECK_STEP(d.request_pipeline_layout(refs, entry->bindings).try_take()->failed());
       layouts[i] = i == 0 ? d.request_pipeline_layout(refs, entry->bindings)
@@ -550,7 +547,7 @@ struct pipeline_case {
     CHECK_STEP(encoder.end_pass().ok());
     CHECK_STEP(encoder.dispatch(kernel.ref(), binding.ref(), 1).failed());
     CHECK_STEP(encoder.read_buffer(storage.ref(), 2, 16).failed());
-    CHECK_STEP(encoder.read_buffer(storage.ref(), storage_offset, 16).ok());
+    CHECK_STEP(encoder.read_buffer(storage.ref(), storage_offset, 48).ok());
     auto dispatch = std::move(encoder).finish().value();
     binding.reset();
     kernel.reset();
@@ -569,7 +566,9 @@ struct pipeline_case {
       auto cmd = std::move(c).finish().value();
       CHECK_STEP(q.submit(cmd).status == gpu::submit_status::accepted);
     };
-    initialize(8);
+    // 前两个向量属于绑定，第三个向量紧邻范围末尾，用于检测越界写入。
+    for (unsigned base = 40; base > 0; base -= 8)
+      initialize(base);
     CHECK_STEP(q.submit(dispatch).issue == gpu::submit_issue::uninitialized_read);
     initialize(0);
     storage.reset();
@@ -1702,7 +1701,7 @@ struct session {
       if (!first->close_status().drained())
         return false;
       CHECK_STEP(recordings.frames->close_status().drained());
-      CHECK_STEP(pipelines.saved.view().size() == 16 && pipelines.saved.view()[0] == std::byte{21});
+      CHECK_STEP(pipelines.saved.view().size() == 48 && pipelines.saved.view()[0] == std::byte{21});
       CHECK_STEP(second->default_queue().check(*second, gpu::queue_operation::transfer).ok());
       CHECK_STEP(!second->close_status().drained());
       CHECK_STEP(!first->contains(full.ref()));

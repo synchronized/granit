@@ -37,7 +37,8 @@ struct compiled_shader {
 [[nodiscard]] caors::result<compiled_shader, diagnostic>
 compile_hlsl(compile_input input, const include_resolver& resolve = {});
 
-enum class resource_kind { uniform, texture_2d, sampler };
+enum class resource_kind { uniform, texture_2d, sampler, storage };
+/** count 为零表示计算 Storage 运行时数组，size 和 stride 均为单元素字节数。 */
 struct field_layout {
   std::uint32_t offset, size, count, stride;
   bool operator==(const field_layout&) const = default;

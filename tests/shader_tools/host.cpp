@@ -28,10 +28,10 @@ auto inspect(const fs::path& path) {
   return reflect_portable(words);
 }
 void compare(const fs::path& root) {
-  for (auto name : {"triangle", "sample", "empty", "dynamic"}) {
+  for (auto name : {"triangle", "sample", "empty", "strides", "unsupported", "dynamic"}) {
     auto a = inspect(root / (std::string(name) + ".spv"));
     auto b = inspect(root / (std::string(name) + ".rt.spv"));
-    if (std::string_view(name) == "dynamic") {
+    if (std::string_view(name) == "unsupported") {
       check(a.failed() && b.failed() && a.error().location == "main [0][0]" &&
                 b.error().location == a.error().location,
             "缺少 Storage 位置诊断");
@@ -49,6 +49,17 @@ void compare(const fs::path& root) {
       check(info.target == stage::compute && info.resources.empty() && info.workgroup[0] == 1 &&
                 info.workgroup[1] == 1 && info.workgroup[2] == 1,
             "计算接口不匹配");
+    if (std::string_view(name) == "strides") {
+      std::vector<resource_layout> expected = {{0, 0, resource_kind::storage, {{0, 4, 0, 4}}},
+                                               {0, 1, resource_kind::storage, {{0, 8, 0, 8}}}};
+      check(info.resources == expected, "标量或二分量向量步长不匹配");
+    }
+    if (std::string_view(name) == "dynamic") {
+      std::vector<resource_layout> expected = {{0, 0, resource_kind::storage, {{0, 16, 0, 16}}}};
+      check(info.target == stage::compute && info.workgroup[0] == 8 && info.workgroup[1] == 1 &&
+                info.workgroup[2] == 1 && info.resources == expected,
+            "运行时数组接口不匹配");
+    }
     if (std::string_view(name) == "sample") {
       check(info.target == stage::fragment, "片元阶段不匹配");
       std::vector<resource_layout> expected = {{0, 0, resource_kind::uniform, {{0, 16, 1, 16}}},
@@ -108,6 +119,8 @@ int main(int argc, char** argv) try {
   for (auto [name, target] : {std::pair{"triangle", stage::vertex},
                               {"sample", stage::fragment},
                               {"empty", stage::compute},
+                              {"strides", stage::compute},
+                              {"unsupported", stage::compute},
                               {"dynamic", stage::compute}}) {
     auto file = std::string(name) + ".hlsl";
     auto text = read(root / file);

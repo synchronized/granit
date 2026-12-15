@@ -156,7 +156,8 @@ auto draw = device.request_graphics_pipeline(desc, pipeline_use::warmup);
 首批可移植图形用例以顶点编号生成三角列表，片元在位置 0 输出四分量浮点颜色。
 单个 RGBA8 或 BGRA8 Unorm 附件，单采样，无混合、深度或顶点缓冲。原生端要求动态渲染。
 计算样例使用固定工作组大小。原生端按实际入口检查阶段、设备工作组限制和静态绑定范围，
-暂不支持运行时长度数组、推送常量和用户跨阶段输入。浏览器由 WebGPU 校验实际接口。
+计算 Storage 允许[单一运行时数组](../rendering/shader.md#宿主编译与定义)。
+暂不支持推送常量和用户跨阶段输入。浏览器由 WebGPU 校验实际接口。
 首批样例不保证两端接受的全部着色器特性一致。
 
 [消费者](../../../tests/packaging/gpu/lifecycle.cpp)同时覆盖 WGSL 和

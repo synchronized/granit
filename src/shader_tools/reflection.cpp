@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Granit contributors
 
+#include "../spirv_storage.h"
 #include <algorithm>
 #include <granit/shader_tools/compiler.h>
 #include <spirv_reflect.h>
@@ -72,8 +73,14 @@ reflect_portable(std::span<const std::uint32_t> words) {
           item.fields.push_back({f.offset, f.size, count, f.array.stride});
         }
         break;
-      case SPV_REFLECT_DESCRIPTOR_TYPE_STORAGE_BUFFER:
-        return fail("当前可移植子集不接受 Storage（含运行时长度数组）", location);
+      case SPV_REFLECT_DESCRIPTOR_TYPE_STORAGE_BUFFER: {
+        auto stride = granit::detail::runtime_storage_stride(b);
+        if (out.target != stage::compute || !stride)
+          return fail("仅支持计算可写 Storage 的紧排标量、二或四分量向量运行时数组", location);
+        item.kind = resource_kind::storage;
+        item.fields.push_back({0, stride, 0, stride});
+        break;
+      }
       default:
         return fail("不支持的绑定种类", location);
       }

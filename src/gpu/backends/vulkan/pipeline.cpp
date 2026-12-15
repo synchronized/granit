@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Granit contributors
 
 #include "pipeline.h"
+#include "../../../spirv_storage.h"
 #include <spirv_reflect.h>
 
 namespace granit::gpu::detail {
@@ -61,7 +62,13 @@ bool check_binding(const SpvReflectDescriptorBinding& b, const binding_data& lay
                           : binding_kind::storage_buffer;
     if (!uniform && !readonly && stage != shader_stage::compute)
       return false;
-    // 存储块的总大小可能为零。只接受能确定静态范围的成员。
+    // 运行时数组至少绑定一个完整元素，实际元素数由分派时的绑定范围决定。
+    if (stage == shader_stage::compute) {
+      if (auto stride = granit::detail::runtime_storage_stride(b)) {
+        req.min_size = stride;
+        break;
+      }
+    }
     for (unsigned i = 0; i < b.block.member_count; ++i) {
       auto& member = b.block.members[i];
       if (!member.size || !member.type_description ||

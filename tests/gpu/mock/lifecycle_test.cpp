@@ -1348,6 +1348,23 @@ TEST_CASE("强制布局哈希碰撞仍逐字段、逐组判断等价性", "[life
   CHECK(again == pair);
 }
 
+TEST_CASE("计算 Storage 运行时数组要求独占绑定和完整元素", "[lifecycle]") {
+  shader_binding bindings[] = {{0, 0, binding_kind::storage_buffer, shader_stage::compute, 32}};
+  shader_member fields[] = {{"data", 0, 0, 0, 16, 16, 16, 0}, {"extra", 0, 0, 16, 4, 4}};
+  reflected_entry entries[] = {{"main", shader_stage::compute, bindings, fields}};
+  CHECK(shader_reflection::create(entries).failed());
+  entries[0].members = std::span(fields).first(1);
+  CHECK(shader_reflection::create(entries).ok());
+  fields[0].stride = 0;
+  CHECK(shader_reflection::create(entries).failed());
+  fields[0].stride = 16;
+  bindings[0].min_size = 8;
+  CHECK(shader_reflection::create(entries).failed());
+  bindings[0].min_size = 16;
+  bindings[0].kind = binding_kind::uniform_buffer;
+  CHECK(shader_reflection::create(entries).failed());
+}
+
 TEST_CASE("离线反射与制品深复制输入，错误候选不影响当前版本", "[lifecycle]") {
   using enum shader_stage;
   shader_library active;

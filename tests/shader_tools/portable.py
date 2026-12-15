@@ -36,12 +36,12 @@ def main():
              "// clang-format off\nnamespace portable {"]
     with tempfile.TemporaryDirectory() as temp:
         run(host, source, temp)
-        for name in ("triangle", "sample", "empty", "dynamic"):
+        for name in ("triangle", "sample", "empty", "strides", "unsupported", "dynamic"):
             spv = Path(temp, name + ".spv")
             wgsl = spv.with_suffix(".wgsl")
             back = spv.with_suffix(".rt.spv")
             back.write_bytes(translate(spv, wgsl, tint, validator))
-            if name != "dynamic":
+            if name not in ("strides", "unsupported"):
                 parts.append(emit(name, spv, wgsl))
         run(host, "--compare", temp)
         # 输入验证通过后让 Tint 启动失败，既有交付文件仍须可用。

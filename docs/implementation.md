@@ -354,7 +354,7 @@ Vulkan 另测映射写入、GPU 复制、冲突拒绝与映射读取。WebGPU �
 088–090 已接入[宿主编译与定义](design/rendering/shader.md#宿主编译与定义)。
 [测试](../tests/shader_tools/host.cpp)验证 Include 依赖、定位诊断与定义引用。
 [双目标复验](../tests/shader_tools/portable.py)重新生成制品、比对物理接口及交付样例，
-独立消费者运行生成的绘制与无绑定计算管线。当前可移植子集不接受 Storage。
+独立消费者运行同源绘制、无绑定计算与运行时 Storage 数组分派，回读核对有效范围和边界。
 
 | 任务 | 范围 | 验收条件 | 技术输入 | 验收前置 |
 |---|---|---|---|---|
