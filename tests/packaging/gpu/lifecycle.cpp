@@ -3,10 +3,12 @@
 
 #include <granit/gpu/device.h>
 
+#include <array>
 #include <cstdio>
 #include <cstdlib>
 #include <limits>
 #include <optional>
+#include <string>
 #include <string_view>
 #include <utility>
 
@@ -36,7 +38,20 @@ namespace gpu = granit::gpu;
   return done && !done->failed() && !prefix.failed() && prefix.value();
 }
 
+// 对应 shader.comp。用 glslc --target-env=vulkan1.3 -O 编译并用 spirv-val 校验。
+// 固定样例避免向安装消费者引入宿主工具链。
+constexpr std::uint32_t compute_words[] = {
+    0x07230203u, 0x00010600u, 0x000d000bu, 0x00000006u, 0x00000000u, 0x00020011u, 0x00000001u,
+    0x0006000bu, 0x00000001u, 0x4c534c47u, 0x6474732eu, 0x3035342eu, 0x00000000u, 0x0003000eu,
+    0x00000000u, 0x00000001u, 0x0005000fu, 0x00000005u, 0x00000004u, 0x6e69616du, 0x00000000u,
+    0x00060010u, 0x00000004u, 0x00000011u, 0x00000001u, 0x00000001u, 0x00000001u, 0x00020013u,
+    0x00000002u, 0x00030021u, 0x00000003u, 0x00000002u, 0x00050036u, 0x00000002u, 0x00000004u,
+    0x00000000u, 0x00000003u, 0x000200f8u, 0x00000005u, 0x000100fdu, 0x00010038u};
+constexpr std::string_view compute_text = "@compute @workgroup_size(1) fn main() {}";
 struct session {
+  gpu::shader_module_request valid_module;
+  gpu::shader_module_request invalid_module;
+  bool saw_invalid{};
   int loss_order{};
   gpu::instance root;
   gpu::device_request opening;
@@ -62,6 +77,7 @@ struct session {
     image,
     views,
     sampling,
+    modules,
     local_close,
     loss,
     closing
@@ -307,6 +323,54 @@ struct session {
       CHECK_STEP(first->contains(id) && !second->contains(id));
       moved.reset();
       CHECK_STEP(!first->contains(id));
+#ifdef __EMSCRIPTEN__
+      auto wrong = gpu::shader_code::validated_spirv(compute_words);
+      invalid_module =
+          first->request_shader_module(gpu::shader_code::wgsl("@compute fn broken( {"));
+      std::string temporary(compute_text);
+      valid_module = first->request_shader_module(gpu::shader_code::wgsl(temporary));
+#else
+      auto wrong = gpu::shader_code::wgsl(compute_text);
+      auto truncated = std::span(compute_words).first(6);
+      invalid_module = first->request_shader_module(gpu::shader_code::validated_spirv(truncated));
+      auto temporary = std::to_array(compute_words);
+      valid_module = first->request_shader_module(gpu::shader_code::validated_spirv(temporary));
+#endif
+      auto mismatch = first->request_shader_module(wrong).try_take();
+      CHECK_STEP(mismatch && mismatch->failed());
+      CHECK_STEP(mismatch->error().issue == gpu::request_issue::wrong_shader_target);
+      step = phase::modules;
+      break;
+    }
+    case phase::modules: {
+      if (!saw_invalid) {
+        auto bad = invalid_module.try_take();
+        if (!bad)
+          return false;
+        CHECK_STEP(bad->failed() && bad->error().stage == gpu::request_stage::shader_module);
+        CHECK_STEP(bad->error().issue == gpu::request_issue::invalid_shader);
+#ifdef __EMSCRIPTEN__
+        CHECK_STEP(bad->error().line == 1 && bad->error().column > 0);
+#endif
+        saw_invalid = true;
+      }
+      auto ready = valid_module.try_take();
+      if (!ready)
+        return false;
+      CHECK_STEP(ready->ok());
+      auto module = std::move(*ready).value();
+      auto id = module.ref();
+      CHECK_STEP(first->contains(id) && !second->contains(id));
+      module.reset();
+      CHECK_STEP(!first->contains(id));
+#ifdef __EMSCRIPTEN__
+      auto cancelled = first->request_shader_module(gpu::shader_code::wgsl(compute_text));
+#else
+      auto cancelled =
+          first->request_shader_module(gpu::shader_code::validated_spirv(compute_words));
+#endif
+      cancelled.cancel();
+      CHECK_STEP(cancelled.try_take()->failed());
       auto pending = first->request_buffer(desc);
       first->request_close();
       CHECK_STEP(pending.try_take()->failed());

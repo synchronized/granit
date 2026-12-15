@@ -473,6 +473,33 @@ native_resource* create_sampler(native_task& task, sampler_desc d) noexcept {
   return finish(out, result);
 }
 
+namespace {
+struct module_allocation final : native_resource {
+  native_task& task;
+  VkShaderModule handle{};
+  explicit module_allocation(native_task& owner) : task(owner) {}
+  ~module_allocation() override {
+    if (handle)
+      task.functions.vkDestroyShaderModule(task.device, handle, nullptr);
+  }
+};
+}
+shader_format shader_target() noexcept { return shader_format::spirv; }
+native_resource* create_shader(native_task& task, shader_code code) noexcept {
+  auto* out = new (std::nothrow) module_allocation(task);
+  if (!out)
+    return nullptr;
+  VkShaderModuleCreateInfo info{};
+  info.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
+  info.codeSize = static_cast<std::size_t>(code.count()) * sizeof(std::uint32_t);
+  info.pCode = static_cast<const std::uint32_t*>(code.data());
+  VkShaderModule module{};
+  auto result = task.functions.vkCreateShaderModule(task.device, &info, nullptr, &module);
+  if (result == VK_SUCCESS)
+    out->handle = module;
+  return finish(out, result);
+}
+
 void dispose(native_task* task) noexcept { delete task; }
 } // namespace detail
 } // namespace granit::gpu

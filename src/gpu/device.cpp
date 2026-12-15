@@ -138,7 +138,12 @@ void pump_resources(state& device) noexcept {
       }
       if (!op->ready && op->failure.reason.ok()) {
         op->failure = {native.code == caors::errc::success ? caors::errc::cancelled : native.code,
-                       op->creating->kind};
+                       op->creating->kind,
+                       0,
+                       0,
+                       native.issue,
+                       native.line,
+                       native.column};
         op->stop();
       }
       op->creating.reset();
@@ -266,8 +271,60 @@ link link::start(device_desc desc, bool adapter_only) const noexcept {
   return link(item);
 }
 
-link link::allocate(request_stage kind, buffer_desc desc, texture_desc image, resource_id id,
-                    texture_view_desc view, sampler_desc sampling) const noexcept {
+namespace {
+// 制品须预先通过目标环境验证。这里拦截截断、错误封装和缺失必要指令。
+bool valid_module(shader_code shader) noexcept {
+  if (!shader.count() || !shader.data())
+    return false;
+  if (shader.format() == shader_format::wgsl) {
+    std::string_view text(static_cast<const char*>(shader.data()),
+                          static_cast<std::size_t>(shader.count()));
+    return text.find(char{}) == text.npos;
+  }
+  auto words = std::span(static_cast<const std::uint32_t*>(shader.data()),
+                         static_cast<std::size_t>(shader.count()));
+  if (words.size() < 5 || words[0] != 0x07230203u || words[1] < 0x10000u || words[1] > 0x10600u ||
+      (words[1] & 255u) || !words[3] || words[4])
+    return false;
+  bool capability = false, memory = false, entry = false, function = false;
+  for (auto rest = words.subspan(5); !rest.empty();) {
+    const auto n = rest.front() >> 16;
+    if (!n || n > rest.size())
+      return false;
+    switch (rest.front() & 0xffffu) {
+    case 17:
+      if (n != 2)
+        return false;
+      capability |= rest[1] == 1;
+      break;
+    case 14:
+      if (n != 3 || memory)
+        return false;
+      memory = true;
+      break;
+    case 15:
+      if (n < 4 || !rest[2] || rest[2] >= words[3])
+        return false;
+      entry = true;
+      break;
+    case 54:
+      if (n != 5 || function)
+        return false;
+      function = true;
+      break;
+    case 56:
+      if (n != 1 || !function)
+        return false;
+      function = false;
+      break;
+    }
+    rest = rest.subspan(n);
+  }
+  return capability && memory && entry && !function && words.back() == 0x10038u;
+}
+}
+link link::allocate(request_stage kind, const resource_params& params) const noexcept {
+  auto [desc, image, id, view, sampling, shader] = params;
   link out;
   if (!ptr_ || ptr_->closing) {
     out.issue_ = request_issue::closed;
@@ -280,7 +337,16 @@ link link::allocate(request_stage kind, buffer_desc desc, texture_desc image, re
     return out;
   std::shared_ptr<resource_record> parent;
   auto code = caors::errc::success;
-  if (kind == request_stage::buffer)
+  if (kind == request_stage::shader_module) {
+    if (shader.format() != shader_target()) {
+      op->failure = {caors::errc::unsupported, kind, 0, 0, request_issue::wrong_shader_target};
+      return link(op.release());
+    }
+    if (!valid_module(shader)) {
+      op->failure = {caors::errc::invalid_argument, kind, 0, 0, request_issue::invalid_shader};
+      return link(op.release());
+    }
+  } else if (kind == request_stage::buffer)
     code = validate_buffer(desc, ptr_->enabled);
   else if (kind == request_stage::sampler) {
     if (sampling.min_filter > filter_mode::linear || sampling.mag_filter > filter_mode::linear ||
@@ -350,6 +416,8 @@ link link::allocate(request_stage kind, buffer_desc desc, texture_desc image, re
     record.native.reset(create_texture(*ptr_->task, image));
   else if (kind == request_stage::sampler)
     record.native.reset(create_sampler(*ptr_->task, sampling));
+  else if (kind == request_stage::shader_module)
+    record.native.reset(create_shader(*ptr_->task, shader));
   else
     record.native.reset(create_view(*ptr_->task, *record.parent->native, view));
   if (!op->creating->native)

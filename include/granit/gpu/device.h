@@ -8,6 +8,8 @@
 
 #include <cstdint>
 #include <optional>
+#include <span>
+#include <string_view>
 #include <utility>
 
 namespace granit::gpu {
@@ -58,6 +60,29 @@ struct sampler_desc {
   filter_mode min_filter{}, mag_filter{}, mip_filter{};
   address_mode address_u{}, address_v{}, address_w{};
 };
+enum class shader_format : std::uint8_t { spirv, wgsl };
+/** 仅借用输入到 request_shader_module 返回。模块不选择入口或阶段。 */
+class shader_code {
+public:
+  /** 输入须为经过验证且符合目标设备功能的 SPIR-V，长度按 32 位字计。 */
+  static constexpr shader_code validated_spirv(std::span<const std::uint32_t> words) noexcept {
+    return {shader_format::spirv, words.data(), words.size()};
+  }
+  /** UTF-8 文本，无需终止符。 */
+  static constexpr shader_code wgsl(std::string_view text) noexcept {
+    return {shader_format::wgsl, text.data(), text.size()};
+  }
+  [[nodiscard]] constexpr shader_format format() const noexcept { return format_; }
+  [[nodiscard]] constexpr const void* data() const noexcept { return data_; }
+  [[nodiscard]] constexpr std::uint64_t count() const noexcept { return count_; }
+
+private:
+  constexpr shader_code(shader_format f, const void* data, std::uint64_t count) noexcept
+      : format_(f), data_(data), count_(count) {}
+  shader_format format_;
+  const void* data_;
+  std::uint64_t count_;
+};
 enum class request_stage : std::uint8_t {
   instance,
   adapter,
@@ -67,7 +92,8 @@ enum class request_stage : std::uint8_t {
   buffer,
   texture,
   texture_view,
-  sampler
+  sampler,
+  shader_module
 };
 namespace detail {
 struct resource_id {
@@ -86,18 +112,29 @@ public:
   resource_ref() noexcept = default;
   friend bool operator==(resource_ref, resource_ref) noexcept = default;
 };
+using shader_module_ref = resource_ref<request_stage::shader_module>;
 using sampler_ref = resource_ref<request_stage::sampler>;
 using buffer_ref = resource_ref<request_stage::buffer>;
 using texture_ref = resource_ref<request_stage::texture>;
 using texture_view_ref = resource_ref<request_stage::texture_view>;
 /** 补充通用错误码，区分需要重新选择、重新创建实例和修正调用顺序的情况。 */
-enum class request_issue : std::uint8_t { none, closed, empty, already_taken, adapter_consumed };
+enum class request_issue : std::uint8_t {
+  none,
+  closed,
+  empty,
+  already_taken,
+  adapter_consumed,
+  wrong_shader_target,
+  invalid_shader
+};
 struct request_error {
   caors::error reason;
   request_stage stage;
   std::uint64_t required{};
   std::uint64_t available{};
   request_issue issue{};
+  /** WGSL 首个编译错误的位置，零表示后端未提供。 */
+  std::uint64_t line{}, column{};
 };
 enum class queue_operation : std::uint8_t { graphics, compute, transfer };
 enum class close_blocker : std::uint8_t {
@@ -152,6 +189,14 @@ struct state;
 struct timeline;
 struct observation;
 // 导出边界只传递不透明状态和固定宽度值。结果容器在调用方构造。
+struct resource_params {
+  buffer_desc buffer{};
+  texture_desc image{};
+  resource_id parent{};
+  texture_view_desc view{};
+  sampler_desc sampling{};
+  shader_code shader = shader_code::wgsl({});
+};
 class GRANIT_GPU_API link {
 public:
   link() noexcept = default;
@@ -162,8 +207,7 @@ public:
   ~link();
   static link create() noexcept;
   [[nodiscard]] bool valid() const noexcept { return ptr_ != nullptr; }
-  link allocate(request_stage, buffer_desc = {}, texture_desc = {}, resource_id = {},
-                texture_view_desc = {}, sampler_desc = {}) const noexcept;
+  link allocate(request_stage, const resource_params&) const noexcept;
   resource_id identity() const noexcept;
   bool contains(resource_id, request_stage) const noexcept;
   void release_resource() noexcept;
@@ -303,6 +347,8 @@ private:
   detail::link link_;
 };
 using sampler = resource<sampler_ref>;
+using shader_module = resource<shader_module_ref>;
+using shader_module_request = request<shader_module>;
 using sampler_request = request<sampler>;
 using buffer = resource<buffer_ref>;
 using texture = resource<texture_ref>;
@@ -325,21 +371,25 @@ public:
   ~device() { request_close(); }
   /** 非阻塞创建。保留请求并通过所属实例推进，校验成功后才交付。 */
   [[nodiscard]] buffer_request request_buffer(buffer_desc desc) const noexcept {
-    return buffer_request(link_.allocate(request_stage::buffer, desc));
+    return buffer_request(link_.allocate(request_stage::buffer, {.buffer = desc}));
   }
   /** 请求创建纹理。与缓冲区共用宿主线程和实例推进约定。 */
   [[nodiscard]] texture_request request_texture(texture_desc desc) const noexcept {
-    return texture_request(link_.allocate(request_stage::texture, {}, desc));
+    return texture_request(link_.allocate(request_stage::texture, {.image = desc}));
   }
   /** 请求时取得纹理保活。成功后视图可独立于原所有者使用。 */
   [[nodiscard]] texture_view_request
   request_texture_view(texture_ref image, texture_view_desc desc = {}) const noexcept {
     return texture_view_request(
-        link_.allocate(request_stage::texture_view, {}, {}, image.id_, desc));
+        link_.allocate(request_stage::texture_view, {.parent = image.id_, .view = desc}));
   }
   /** 请求不可变采样器。通过设备所属实例推进并在宿主线程取值。 */
   [[nodiscard]] sampler_request request_sampler(sampler_desc desc = {}) const noexcept {
-    return sampler_request(link_.allocate(request_stage::sampler, {}, {}, {}, {}, desc));
+    return sampler_request(link_.allocate(request_stage::sampler, {.sampling = desc}));
+  }
+  /** 在宿主线程发起请求。通过实例推进，失败不发布模块。 */
+  [[nodiscard]] shader_module_request request_shader_module(shader_code code) const noexcept {
+    return shader_module_request(link_.allocate(request_stage::shader_module, {.shader = code}));
   }
   /** 仅检查当前设备的有效借用，不延长寿命。 */
   template <request_stage Kind> [[nodiscard]] bool contains(resource_ref<Kind> ref) const noexcept {

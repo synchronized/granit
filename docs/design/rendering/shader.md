@@ -20,6 +20,38 @@
 - GSH11：Reflection 不等同 Caors Meta
 - GSH12：不依赖 Native Layout
 
+## 033 从目标代码请求模块
+
+调用方按目标提供已验证的 SPIR-V 字序列或 UTF-8 WGSL 文本。输入只借用到发起调用返回，
+入口与阶段由后续 Pipeline 指定。示例分两次宿主事件执行。
+
+```cpp
+auto code = gpu::shader_code::wgsl("@compute @workgroup_size(1) fn main() {}");
+auto pending = device.request_shader_module(code);
+```
+
+```cpp
+instance.poll();
+auto result = pending.try_take();
+if (!result) return;
+if (result->failed()) return report(result->error());
+auto module = std::move(*result).value();
+```
+
+原生端使用 `gpu::shader_code::validated_spirv(words)`。
+[Vulkan 要求有效的 SPIR-V](https://docs.vulkan.org/refpages/latest/refpages/source/VkShaderModuleCreateInfo.html)。
+完整语义及设备功能适配由制品生产者保证，外部输入应先用与目标匹配的工具验证。
+Core 只检查头部、指令边界和必要结构。浏览器等待编译信息与错误作用域。
+目标不符返回 `wrong_shader_target`，代码错误返回 `invalid_shader`。
+失败请求不发布身份。模块缓存属于 087。
+
+[独立消费者](../../../tests/packaging/gpu/lifecycle.cpp)内嵌最小计算模块。
+[源文件](../../../tests/packaging/gpu/shader.comp)用 Vulkan SDK 1.4.321.1 的 glslc
+执行 `glslc --target-env=vulkan1.3 -O shader.comp -o shader.spv`，
+再用 SPIRV-Tools 2025.3 执行 `spirv-val --target-env vulkan1.3 shader.spv`。
+小端二进制 SHA256 为 `53f78b6b1fce9e479fc7027b3a6fec54a470ac41058fce4b32111be0a4058acf`。
+WGSL 对照使用同一 `main` 入口和 1×1×1 工作组。此例只验证模块交付。
+
 ## 反射与布局
 
 - GSH13：独立不可变 Reflection

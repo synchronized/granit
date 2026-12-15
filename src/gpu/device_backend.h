@@ -12,6 +12,8 @@ struct native_task;
 struct native_resource {
   virtual ~native_resource() = default;
   caors::errc code{};
+  request_issue issue{};
+  std::uint64_t line{}, column{};
   unsigned pending{};
   bool lost{};
 };
@@ -19,6 +21,8 @@ native_resource* create_buffer(native_task&, buffer_desc) noexcept;
 native_resource* create_texture(native_task&, texture_desc) noexcept;
 native_resource* create_view(native_task&, native_resource&, texture_view_desc) noexcept;
 native_resource* create_sampler(native_task&, sampler_desc) noexcept;
+shader_format shader_target() noexcept;
+native_resource* create_shader(native_task&, shader_code) noexcept;
 struct progress {
   close_blocker waiting{};
   caors::errc code{};

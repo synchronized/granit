@@ -39,6 +39,10 @@ native_resource* create_view(native_task&, native_resource&, texture_view_desc) 
 native_resource* create_sampler(native_task&, sampler_desc) noexcept {
   return new (std::nothrow) native_resource;
 }
+shader_format shader_target() noexcept { return shader_format::spirv; }
+native_resource* create_shader(native_task&, shader_code) noexcept {
+  return new (std::nothrow) native_resource;
+}
 native_task* prepare(device_desc, bool, native_task*) noexcept {
   latest = new (std::nothrow) native_task{};
   if (latest)
@@ -512,6 +516,28 @@ TEST_CASE("采样器过滤和寻址校验，取消后仍可重试", "[lifecycle]
   root.request_close();
   CHECK_FALSE(gpu.contains(id));
   root.poll();
+  root.poll();
+  CHECK(root.close_status().drained());
+}
+}
+
+namespace {
+TEST_CASE("模块目标不符和损坏指令在调用后端前拒绝", "[lifecycle]") {
+  auto root = create_instance().value();
+  auto gpu = open_ready(root);
+  auto wrong = gpu.request_shader_module(shader_code::wgsl("")).try_take();
+  REQUIRE(wrong);
+  REQUIRE(wrong->failed());
+  CHECK(wrong->error().issue == request_issue::wrong_shader_target);
+  std::uint32_t words[] = {0x07230203, 0x10600, 0, 4, 0, 0};
+  for (auto last : {0u, 0xffff0001u, 0x10011u, 0x10036u, 0x10038u}) {
+    words[5] = last;
+    auto failed = gpu.request_shader_module(shader_code::validated_spirv(words)).try_take();
+    REQUIRE(failed);
+    REQUIRE(failed->failed());
+    CHECK(failed->error().issue == request_issue::invalid_shader);
+  }
+  root.request_close();
   root.poll();
   CHECK(root.close_status().drained());
 }

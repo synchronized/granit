@@ -1,0 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Granit contributors
+
+#version 450
+layout(local_size_x = 1) in;
+void main() {}
