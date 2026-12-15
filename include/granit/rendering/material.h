@@ -72,6 +72,8 @@ struct material_resources {
 };
 /** 已发布快照，持有原定义、布局和绑定，公开引用随快照或设备失效。 */
 class material {
+  friend class opaque_request;
+  gpu::buffer_ref parameters() const noexcept;
   struct data;
   std::shared_ptr<const data> data_;
   friend class material_instance;
@@ -128,6 +130,11 @@ public:
 };
 /** 使用设备管线服务解析无顶点流的三角列表。宿主线程调用，释放请求即取消观察。 */
 class draw_pipeline_request {
+  friend class opaque_request;
+  static material_result<draw_pipeline_request>
+  prepare(const gpu::device&, material, const gpu::shader_library&, std::string_view vertex,
+          std::string_view entry, gpu::texture_format, gpu::depth_state, gpu::bind_group_layout_ref,
+          const gpu::shader_artifact&, const gpu::reflected_entry&);
   struct state;
   std::unique_ptr<state> state_;
   explicit draw_pipeline_request(std::unique_ptr<state>);

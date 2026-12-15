@@ -503,7 +503,13 @@ Vulkan 另测映射写入、GPU 复制、冲突拒绝与映射读取。WebGPU �
 [可控测试](../tests/gpu/mock/lifecycle_test.cpp)核对跨设备、尺寸、保留前初始化与管线缓存。
 [独立消费者](../tests/packaging/gpu/unlit_case.h)交换远近物体的绘制次序和材质，
 验证近处颜色遮挡远处颜色。目前按绘制项分别开启通道，后续项保留前一项的颜色和深度。
-此处只覆盖程序化顶点。来自场景的网格流、索引、实例与光照仍需另验。
+此处只覆盖程序化顶点。来自场景的网格流、索引与实例仍需另验。
+
+153–156 已接入[米制世界、光源打包和直接光照](design/rendering/render-pipeline.md#153156-米制世界与直接光照)。
+[打包测试](../tests/rendering/lighting_test.cpp)核对容量、单位、方向和非法参数。
+[自定义 HLSL 入口](../tests/shader_tools/lit.hlsl)调用安装的光照函数，
+[独立消费者](../tests/packaging/gpu/unlit_case.h)在固定着色点验证方向光、点光、聚光、
+多光源、无光照自发光和金属响应。验证使用线性 UNORM 目标，尚未覆盖场景插值、阴影、IBL 或 HDR。
 
 
 | 任务 | 范围 | 验收条件 | 技术输入 | 验收前置 |

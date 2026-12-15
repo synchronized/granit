@@ -133,3 +133,48 @@ Feature 在 prepare/build 阶段解析本次所需的兼容组合，record 只�
 `color()` 和 `depth()` 分别提供两个输出键。录制时清一次颜色和深度，
 随后保留两个附件，逐项应用 less 比较和深度写入。准备失败不发布部分结果。
 管线和绑定由冻结图保活。该路径先验证程序化顶点的双附件输出，网格流另行接入。
+
+## 153–156 米制世界与直接光照
+
+标准渲染统一 **1 世界单位 = 1 米**。宿主在场景提取时统一换算位置、模型尺寸、包围体、
+LOD 距离、相机裁剪距离、光源范围与阴影距离。方向和法线无量纲。自定义 HLSL 使用相同约定。
+采用右手坐标，视图朝负 Z，普通投影近面深度为 0，远面为 1。
+
+调用 `forward_lighting::pack(eye, lights)` 创建拥有型视图常量。颜色为非负线性 sRGB 乘数，
+白色 (1,1,1) 保持给定强度。方向表示光的传播方向，打包时归一化。方向光用垂直入射照度
+lux，点光和聚光用轴向光强 candela。局部光距离以米计，照度按距离平方反比衰减，
+最近计算距离 1 厘米。光源中心方向未定义，返回零贡献。范围缺省时无限，显式范围必须为正，
+乘以 max(0, 1 − (距离 / 范围)⁴)。聚光内外半角为弧度，满足 0 ≤ 内角 < 外角 ≤ π/2，
+余弦空间线性插值后平方。参考 [KHR_lights_punctual](https://github.com/KhronosGroup/glTF/blob/main/extensions/2.0/Khronos/KHR_lights_punctual/README.md)。
+
+首个 Forward 配置容纳 16 盏灯。容量仅适用于本技术，超限和非法值返回错误。
+第 0 组第 0 项沿用标准材质，第 1 项为 65 个 float4。首行是相机位置与数量。
+随后每灯四行依次为位置与类型、方向与范围（0 表示无限）、颜色与强度、内外角余弦和两项保留零。
+类型 0、1、2 分别为方向光、点光、聚光。
+
+调用 `opaque_request::begin_lit` 选择独立片元制品和视图常量，复用已发布材质的参数区。
+每次请求复制输入并异步准备，使用同一批次的绘制共享一份视图上传。改变视图不修改材质版本。
+片元入口调用 `granit_direct_pbr(world_position, world_normal)` 返回线性颜色，
+采用 GGX、相关 Smith 可见性和 Schlick Fresnel，非金属正入射反射率取 0.04。
+粗糙度下限 0.045。遮蔽参数留给间接光，直接光不乘环境遮蔽。自发光只加一次。
+参考 [Filament 材质模型](https://google.github.io/filament/Filament.html)。
+
+使用示例可参照[计算点光照的入口](../../../tests/shader_tools/lit.hlsl)，包含
+[直接光照函数](../../../include/granit/rendering/hlsl/pbr.hlsli)后传入表面的世界位置与法线。
+[光源声明](../../../include/granit/rendering/hlsl/lighting.hlsli)与材质声明可分别复用。
+片元制品须保留三个标准材质成员和第二个 Uniform 的 rows 数组反射。
+
+```cpp
+namespace rd = granit::rendering;
+rd::light lights[] = {
+    rd::directional_light{{0, -1, 0}, 5000},
+    rd::point_light{{0, 2, 0}, 120, 8},
+};
+auto view_lights = rd::forward_lighting::pack({0, 1, 3}, lights);
+if (view_lights.failed()) return report(view_lights.error());
+auto request = rd::opaque_request::begin_lit(device, items, format, view_lights.value(),
+                                              library, "lit");
+```
+
+宿主在设备线程推进实例并观察 `try_take`。成功后将结果作为普通不透明特性登记。
+视图位置、光源、材质或目标改变时重新准备，不能将旧视图的常量当作新视图使用。

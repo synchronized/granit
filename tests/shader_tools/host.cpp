@@ -28,7 +28,7 @@ auto inspect(const fs::path& path) {
   return reflect_portable(words);
 }
 void compare(const fs::path& root) {
-  for (auto name : {"triangle", "distant", "sample", "unlit", "custom", "empty", "strides",
+  for (auto name : {"triangle", "distant", "sample", "unlit", "lit", "custom", "empty", "strides",
                     "unsupported", "dynamic"}) {
     auto a = inspect(root / (std::string(name) + ".spv"));
     auto b = inspect(root / (std::string(name) + ".rt.spv"));
@@ -43,14 +43,18 @@ void compare(const fs::path& root) {
     if (b.failed())
       throw std::runtime_error(b.error().message);
     auto& info = a.value();
-    if (std::string_view(name) == "unlit" || std::string_view(name) == "custom") {
+    if (std::string_view(name) == "lit" || std::string_view(name) == "unlit" ||
+        std::string_view(name) == "custom") {
       std::vector<resource_layout> expected = {
           {0, 0, resource_kind::uniform, {{0, 16, 1, 0}, {16, 16, 1, 0}, {32, 16, 1, 0}}}};
+      if (std::string_view(name) == "lit")
+        expected.push_back({0, 1, resource_kind::uniform, {{0, 1040, 65, 16}}});
       check(info.target == stage::fragment && info.resources == expected, "标准材质的布局不匹配");
       // Tint 回译把三个连续向量表示为同一 48 字节块。只接受已核对的等距布局。
       auto round_trip = b.value();
-      const std::vector<resource_layout> packed = {
-          {0, 0, resource_kind::uniform, {{0, 48, 3, 16}}}};
+      std::vector<resource_layout> packed = {{0, 0, resource_kind::uniform, {{0, 48, 3, 16}}}};
+      if (expected.size() > 1)
+        packed.push_back(expected.back());
       if (round_trip.resources == packed)
         round_trip.resources = expected;
       check(info == round_trip && info.entry == "main", "标准材质回译接口不一致");
@@ -127,7 +131,8 @@ int main(int argc, char** argv) try {
   int calls = 0;
   auto resolve = [&](std::string_view name) -> std::optional<std::string> {
     ++calls;
-    if (name == "granit/rendering/hlsl/surface.hlsli")
+    if (name == "granit/rendering/hlsl/surface.hlsli" ||
+        name == "granit/rendering/hlsl/lighting.hlsli" || name == "granit/rendering/hlsl/pbr.hlsli")
       return read(headers / name);
     if (name != "color.hlsli")
       return {};
@@ -137,6 +142,7 @@ int main(int argc, char** argv) try {
                               {"distant", stage::vertex},
                               {"sample", stage::fragment},
                               {"unlit", stage::fragment},
+                              {"lit", stage::fragment},
                               {"custom", stage::fragment},
                               {"empty", stage::compute},
                               {"strides", stage::compute},
@@ -148,9 +154,13 @@ int main(int argc, char** argv) try {
     if (result.failed())
       throw std::runtime_error(result.error().message);
     auto& output = result.value();
-    check(output.includes.size() ==
-              (target == stage::vertex || file == "unlit.hlsl" || file == "custom.hlsl" ? 1u : 0u),
-          "依赖数量错误");
+    check(
+        output.includes.size() ==
+            (file == "lit.hlsl"
+                 ? 3u
+                 : (target == stage::vertex || file == "unlit.hlsl" || file == "custom.hlsl" ? 1u
+                                                                                             : 0u)),
+        "依赖数量错误");
     if (argc == 3) {
       std::ofstream f(fs::path(argv[2]) / (std::string(name) + ".spv"), std::ios::binary);
       f.write(reinterpret_cast<const char*>(output.spirv.data()),
@@ -159,7 +169,7 @@ int main(int argc, char** argv) try {
       check(f.good(), "写入失败");
     }
   }
-  check(calls == 4, "重复查询或访问未启用的依赖");
+  check(calls == 7, "重复查询或访问未启用的依赖");
   return 0;
 } catch (const std::exception& e) {
   std::cerr << e.what() << '\n';

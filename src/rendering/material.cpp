@@ -211,7 +211,9 @@ struct material::data {
   std::uint64_t revision;
   gpu::bind_group_layout layout;
   gpu::bind_group group;
+  gpu::buffer parameters;
 };
+gpu::buffer_ref material::parameters() const noexcept { return data_->parameters.ref(); }
 gpu::bind_group_ref material::group() const noexcept { return data_->group.ref(); }
 gpu::bind_group_layout_ref material::layout() const noexcept { return data_->layout.ref(); }
 std::uint64_t material::revision() const noexcept { return data_->revision; }
@@ -361,8 +363,8 @@ material_result<void> material_instance::publish(const gpu::device& d,
   if (valid.failed())
     return caors::unexpected{valid.error()};
   // 绑定组已保活实际参数区间和纹理，发布后不再暴露可写缓冲区。
-  auto next = std::make_shared<material::data>(
-      material::data{definition_, revision_, std::move(s->layout), std::move(s->group)});
+  auto next = std::make_shared<material::data>(material::data{
+      definition_, revision_, std::move(s->layout), std::move(s->group), std::move(s->buffer)});
   current_ = material(std::move(next));
   pending_.reset();
   s.reset();
@@ -370,7 +372,7 @@ material_result<void> material_instance::publish(const gpu::device& d,
 }
 struct draw_pipeline_request::state {
   material snapshot;
-  std::string vertex_entry;
+  std::string vertex_entry, fragment_entry;
   gpu::texture_format format;
   gpu::depth_state depth;
   gpu::pipeline_layout_request layout;
@@ -389,6 +391,15 @@ material_result<draw_pipeline_request>
 draw_pipeline_request::begin(const gpu::device& d, material m, gpu::shader_library library,
                              std::string_view vertex, std::string_view entry,
                              gpu::texture_format format, gpu::depth_state depth) {
+  auto& fragment = *m.definition().data_;
+  return prepare(d, m, library, vertex, entry, format, depth, m.layout(), *fragment.artifact,
+                 *fragment.entry);
+}
+material_result<draw_pipeline_request> draw_pipeline_request::prepare(
+    const gpu::device& d, material m, const gpu::shader_library& library, std::string_view vertex,
+    std::string_view entry, gpu::texture_format format, gpu::depth_state depth,
+    gpu::bind_group_layout_ref layout, const gpu::shader_artifact& fragment,
+    const gpu::reflected_entry& fs) {
   if (!d.contains(m.group()))
     return caors::unexpected{device_mismatch};
   auto* shader = library.find(vertex, gpu::target_shader_format());
@@ -397,13 +408,13 @@ draw_pipeline_request::begin(const gpu::device& d, material m, gpu::shader_libra
   auto* info = shader->reflection.find(entry, gpu::shader_stage::vertex);
   if (!info || !info->bindings.empty())
     return caors::unexpected{incompatible};
-  auto& fragment = *m.definition().data_;
   auto s = std::make_unique<state>(m, entry, format);
   s->depth = depth;
-  gpu::bind_group_layout_ref groups[] = {m.layout()};
-  s->layout = d.request_pipeline_layout(groups, fragment.entry->bindings);
+  s->fragment_entry = fs.name;
+  gpu::bind_group_layout_ref groups[] = {layout};
+  s->layout = d.request_pipeline_layout(groups, fs.bindings);
   s->vs = d.request_shader_module(shader->code);
-  s->fs = d.request_shader_module(fragment.artifact->code);
+  s->fs = d.request_shader_module(fragment.code);
   return draw_pipeline_request(std::move(s));
 }
 std::optional<material_result<gpu::graphics_pipeline>>
@@ -427,13 +438,12 @@ draw_pipeline_request::try_take(const gpu::device& d) {
     }
     if (waiting)
       return std::nullopt;
-    s.pipeline =
-        d.request_graphics_pipeline({s.owner.ref(),
-                                     {s.vertex.ref(), s.vertex_entry},
-                                     {s.fragment.ref(), s.snapshot.definition().data_->entry->name},
-                                     s.format,
-                                     1,
-                                     s.depth});
+    s.pipeline = d.request_graphics_pipeline({s.owner.ref(),
+                                              {s.vertex.ref(), s.vertex_entry},
+                                              {s.fragment.ref(), s.fragment_entry},
+                                              s.format,
+                                              1,
+                                              s.depth});
   }
   auto result = s.pipeline->try_take();
   if (!result)

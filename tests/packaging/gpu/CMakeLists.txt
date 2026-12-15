@@ -57,7 +57,7 @@ if(NOT DEFINED GPU_SOURCE)
   # 仅在明确请求场景组件后引入数学依赖。
   find_package(GranitGPU CONFIG REQUIRED COMPONENTS rendering)
   get_target_property(headers granit::rendering HEADER_SET)
-  foreach(shader IN ITEMS surface.hlsli unlit.hlsl)
+  foreach(shader IN ITEMS surface.hlsli lighting.hlsli pbr.hlsli unlit.hlsl)
     set(files "${headers}")
     list(FILTER files INCLUDE REGEX "granit/rendering/hlsl/${shader}$")
     if(NOT files OR NOT EXISTS "${files}")

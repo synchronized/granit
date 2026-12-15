@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Granit contributors
 
 #pragma once
+#include <granit/rendering/lighting.h>
 #include <granit/rendering/pipeline.h>
 namespace granit::rendering {
 /** 使用标准片元布局和无资源的程序化顶点入口，名称只借用到 begin 返回。 */
@@ -29,11 +30,19 @@ public:
 class opaque_request {
   std::shared_ptr<forward_opaque::data> data_;
   std::vector<draw_pipeline_request> requests_;
+  struct lighting_job;
+  std::shared_ptr<lighting_job> lighting_;
+  material_result<bool> prepare_lighting(const gpu::device&);
   opaque_request() = default;
 
 public:
   [[nodiscard]] static material_result<opaque_request>
   begin(const gpu::device&, std::span<const opaque_item>, gpu::texture_format);
+  /** 复用标准材质参数，使用指定片元入口和独立视图光照。复制所有借用至返回。 */
+  [[nodiscard]] static material_result<opaque_request>
+  begin_lit(const gpu::device&, std::span<const opaque_item>, gpu::texture_format,
+            const forward_lighting&, gpu::shader_library, std::string_view fragment,
+            std::string_view entry = "main");
   /** 空表示等待。终态后仅可销毁或重新赋值。 */
   [[nodiscard]] std::optional<material_result<forward_opaque>> try_take(const gpu::device&);
 };
