@@ -1221,7 +1221,7 @@ public:
   [[nodiscard]] gpu::pipeline_limits pipeline_limits() const noexcept {
     return link_.pipeline_caps();
   }
-  /** 组内按编号匹配。所有描述仅借用到发起请求返回。 */
+  /** 按编号匹配，顺序无关。描述仅借用到调用返回，等价请求各自取得独立所有者。 */
   [[nodiscard]] bind_group_layout_request
   request_bind_group_layout(std::span<const binding_layout> fields) const noexcept {
     return bind_group_layout_request(link_.allocate(
@@ -1235,7 +1235,7 @@ public:
         link_.allocate(request_stage::bind_group,
                        {.parent = layout.id_, .entries = entries.data(), .count = entries.size()}));
   }
-  /** 组号由下标确定，按需核对显式接口声明。 */
+  /** 组号由下标确定，等价布局可互换。每次请求均按需核对显式接口声明。 */
   [[nodiscard]] pipeline_layout_request
   request_pipeline_layout(std::span<const bind_group_layout_ref> groups,
                           std::span<const shader_binding> requirements = {}) const noexcept {

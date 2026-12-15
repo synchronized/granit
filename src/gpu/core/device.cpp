@@ -5,6 +5,7 @@
 #include "command/timeline.h"
 #include "core/resource_owner.h"
 #include "memory/buffer_validation.h"
+#include "pipeline/layout_cache.h"
 #include <algorithm>
 #include <atomic>
 #include <bit>
@@ -80,7 +81,7 @@ struct state {
   std::unique_ptr<memory_pool> memory;
   std::unique_ptr<frame_pool> frames;
   std::shared_ptr<resources> table;
-  layout_cache layouts;
+  std::unique_ptr<layout_cache> layouts;
   std::vector<std::unique_ptr<recording>> recordings;
   std::shared_ptr<resource_record> creating;
   resource_owner<resource_record> owned;
@@ -347,22 +348,24 @@ void pump_resources(state& device) noexcept {
         device.report(close_fault::device_lost);
         device.stop();
       }
-      if (!op->closing && !device.closing && native.code == caors::errc::success) {
+      // 布局可由多个请求共享，发布单个身份失败不能修改底层创建结果。
+      auto delivery = native.code;
+      if (!op->closing && !device.closing && delivery == caors::errc::success) {
 #if defined(__cpp_exceptions)
         try {
 #endif
           op->owned = resource_owner<resource_record>::create(device.table, op->creating);
           op->ready = !op->owned.empty();
           if (!op->ready)
-            native.code = caors::errc::out_of_memory;
+            delivery = caors::errc::out_of_memory;
 #if defined(__cpp_exceptions)
         } catch (...) {
-          native.code = caors::errc::out_of_memory;
+          delivery = caors::errc::out_of_memory;
         }
 #endif
       }
       if (!op->ready && op->failure.reason.ok()) {
-        op->failure = {native.code == caors::errc::success ? caors::errc::cancelled : native.code,
+        op->failure = {delivery == caors::errc::success ? caors::errc::cancelled : delivery,
                        op->creating->kind,
                        native.budget_required,
                        native.budget_available,
@@ -452,6 +455,7 @@ bool step(state& item) noexcept {
     if (item.head && (item.head->frames || item.head->mapping))
       item.blocker = item.head->blocker;
     if (!item.head) {
+      item.layouts.reset();
       item.table.reset();
       item.memory.reset();
     }

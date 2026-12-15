@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Granit contributors
 
 #include "pipeline/bindings.h"
+#include "pipeline/layout_cache.h"
 #include <algorithm>
 #include <bit>
 
@@ -94,8 +95,65 @@ bool compatible(const binding_data& data, const shader_binding& req) {
   return false;
 }
 
-caors::errc prepare_bindings(native_task& task, resources& table, layout_cache& cache,
-                             const resource_params& params, retained& record) {
+std::uint64_t layout_hash(const resource_record& layout) noexcept {
+  // 逐字段混合，不读取填充字节，也不使用公开身份或对象地址。
+  std::uint64_t hash = static_cast<std::uint64_t>(layout.kind);
+  auto mix = [&](std::uint64_t value) {
+    hash ^= value + 0x9e3779b97f4a7c15ULL + (hash << 6) + (hash >> 2);
+  };
+  auto fields = [&](const binding_data& data) {
+    mix(data.fields.size());
+    for (auto& field : data.fields) {
+      mix(field.binding);
+      mix(static_cast<unsigned>(field.kind));
+      mix(static_cast<unsigned>(field.visibility));
+      mix(field.min_size);
+      mix(field.dynamic);
+    }
+  };
+  fields(*layout.bindings);
+  mix(layout.bindings->dependencies.size());
+  for (auto& group : layout.bindings->dependencies)
+    fields(*group->bindings);
+  return hash;
+}
+
+bool layout_cache::reuse_or_track(std::uint64_t hash, retained& layout) {
+  // 仅在索引增长时清理冷桶，避免每次请求遍历设备的所有布局。
+  if (buckets_.size() >= next_sweep_) {
+    std::erase_if(buckets_, [](auto& item) {
+      return std::ranges::all_of(item.second, [](auto& weak) { return weak.expired(); });
+    });
+    next_sweep_ = buckets_.size() * 2 + 64;
+  }
+  auto& candidates = buckets_[hash];
+  const auto& key = *layout->bindings;
+  for (auto it = candidates.begin(); it != candidates.end();) {
+    auto old = it->lock();
+    if (!old || !old->native || old->native->lost || old->native->code != errc::success) {
+      it = candidates.erase(it);
+      continue;
+    }
+    ++it;
+    if (old->kind != layout->kind)
+      continue;
+    const auto& data = *old->bindings;
+    auto same_group = [](const retained& a, const retained& b) {
+      return a->bindings->fields == b->bindings->fields;
+    };
+    if (data.fields == key.fields &&
+        std::ranges::equal(data.dependencies, key.dependencies, same_group)) {
+      layout = std::move(old);
+      return true;
+    }
+  }
+  candidates.emplace_back(layout);
+  return false;
+}
+
+caors::errc prepare_bindings(native_task& task, resources& table,
+                             std::unique_ptr<layout_cache>& cache, const resource_params& params,
+                             retained& record) {
   const auto caps = query_binding_limits(task);
   auto kind = record->kind;
   record->bindings = std::make_unique<binding_data>();
@@ -182,18 +240,10 @@ caors::errc prepare_bindings(native_task& task, resources& table, layout_cache& 
         return invalid;
   }
   if (kind != request_stage::bind_group) {
-    // 复用内部布局，发布时仍由资源表为每位调用方分配独立身份。
-    std::erase_if(cache, [](const auto& weak) { return weak.expired(); });
-    for (auto& weak : cache) {
-      auto old = weak.lock();
-      if (old && old->kind == kind && old->native && old->native->code == errc::success &&
-          old->bindings->fields == data.fields &&
-          old->bindings->dependencies == data.dependencies) {
-        record = std::move(old);
-        return errc::success;
-      }
-    }
-    cache.emplace_back(record);
+    if (!cache)
+      cache = std::make_unique<layout_cache>();
+    if (cache->reuse_or_track(layout_hash(*record), record))
+      return errc::success;
   }
   record->native.reset(create_bindings(task, *record));
   return record->native ? errc::success : errc::out_of_memory;

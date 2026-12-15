@@ -49,11 +49,11 @@ struct resource_record {
 };
 using resources = resource_table<resource_record>;
 
-using layout_cache = std::vector<std::weak_ptr<resource_record>>;
+class layout_cache;
 binding_limits query_binding_limits(native_task&) noexcept;
 bool compatible(const binding_data&, const shader_binding&);
 native_resource* create_pipeline(native_task&, const resource_record&, const resource_params&);
 native_resource* create_bindings(native_task&, const resource_record&);
-caors::errc prepare_bindings(native_task&, resources&, layout_cache&, const resource_params&,
-                             retained&);
+caors::errc prepare_bindings(native_task&, resources&, std::unique_ptr<layout_cache>&,
+                             const resource_params&, retained&);
 } // namespace granit::gpu::detail

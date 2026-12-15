@@ -3,6 +3,7 @@
 
 #include "command/recording.h"
 #include "command/timeline.h"
+#include "pipeline/layout_cache.h"
 #include <granit/gpu/surface_source.h>
 
 #include <catch2/catch_test_macros.hpp>
@@ -101,13 +102,15 @@ native_resource* create_shader(native_task&, shader_code) noexcept {
   return new (std::nothrow) native_resource;
 }
 unsigned binding_creations{};
+native_resource* last_binding{};
 binding_limits query_binding_limits(native_task&) noexcept { return {}; }
 native_resource* create_pipeline(native_task&, const resource_record&, const resource_params&) {
   return new native_resource;
 }
 native_resource* create_bindings(native_task&, const resource_record&) {
   ++binding_creations;
-  return new native_resource;
+  last_binding = new native_resource;
+  return last_binding;
 }
 native_chain* configure_target(native_task& owner, const surface_target&,
                                swapchain_desc desc) noexcept {
@@ -1264,6 +1267,106 @@ TEST_CASE("模块目标不符和损坏指令在调用后端前拒绝", "[lifecyc
 }
 
 namespace {
+TEST_CASE("强制布局哈希碰撞仍逐字段、逐组判断等价性", "[lifecycle]") {
+  impl::layout_cache cache;
+  constexpr std::uint64_t collision = 42;
+  using K = binding_kind;
+  using S = shader_stage;
+  auto group = [](binding_layout field) {
+    auto record = std::make_shared<impl::resource_record>();
+    record->kind = request_stage::bind_group_layout;
+    record->bindings = std::make_unique<impl::binding_data>();
+    record->bindings->fields.push_back(field);
+    record->native = std::make_unique<impl::native_resource>();
+    return record;
+  };
+  auto pipeline = [](std::initializer_list<impl::retained> groups) {
+    auto record = std::make_shared<impl::resource_record>();
+    record->kind = request_stage::pipeline_layout;
+    record->bindings = std::make_unique<impl::binding_data>();
+    record->bindings->dependencies = groups;
+    record->native = std::make_unique<impl::native_resource>();
+    return record;
+  };
+  binding_layout base{0, K::uniform_buffer, S::vertex, 16};
+  auto first = group(base);
+  REQUIRE_FALSE(cache.reuse_or_track(collision, first));
+  binding_layout variants[] = {{1, K::uniform_buffer, S::vertex, 16},
+                               {0, K::read_only_storage, S::vertex, 16},
+                               {0, K::uniform_buffer, S::fragment, 16},
+                               {0, K::uniform_buffer, S::vertex, 32},
+                               {0, K::uniform_buffer, S::vertex, 16, true}};
+  for (auto field : variants) {
+    auto changed = group(field);
+    REQUIRE_FALSE(cache.reuse_or_track(collision, changed));
+    auto copy = group(field);
+    REQUIRE(cache.reuse_or_track(collision, copy));
+    CHECK(copy == changed);
+  }
+  auto second = group(variants[0]);
+  auto pair = pipeline({first, second});
+  auto reversed = pipeline({second, first});
+  auto single = pipeline({first});
+  auto equal = pipeline({group(base), group(variants[0])});
+  CHECK(impl::layout_hash(*pair) == impl::layout_hash(*equal));
+  CHECK_FALSE(cache.reuse_or_track(collision, pair));
+  CHECK_FALSE(cache.reuse_or_track(collision, reversed));
+  CHECK_FALSE(cache.reuse_or_track(collision, single));
+  CHECK(cache.reuse_or_track(collision, equal));
+  CHECK(equal == pair);
+  auto empty = group(base);
+  empty->bindings->fields.clear();
+  auto no_groups = pipeline({});
+  CHECK_FALSE(cache.reuse_or_track(collision, empty));
+  CHECK_FALSE(cache.reuse_or_track(collision, no_groups));
+  // 跨越多轮清理，已释放的记录不应被缓存保活，存活的碰撞项仍能命中。
+  for (unsigned i = 0; i < 160; ++i) {
+    auto temporary = group({i, K::sampler, S::fragment});
+    std::weak_ptr<impl::resource_record> weak = temporary;
+    REQUIRE_FALSE(cache.reuse_or_track(impl::layout_hash(*temporary), temporary));
+    temporary.reset();
+    CHECK(weak.expired());
+  }
+  auto again = pipeline({first, second});
+  REQUIRE(cache.reuse_or_track(collision, again));
+  CHECK(again == pair);
+}
+
+TEST_CASE("布局共享在途创建，取消只影响当前请求，失败或释放后可重新创建", "[lifecycle]") {
+  auto root = create_instance().value();
+  auto gpu = open_ready(root);
+  binding_layout fields[] = {{0, binding_kind::uniform_buffer, shader_stage::vertex, 16}};
+  auto count = impl::binding_creations;
+  auto cancelled = gpu.request_bind_group_layout(fields);
+  auto* pending = impl::last_binding;
+  pending->pending = 1;
+  auto keep = gpu.request_bind_group_layout(fields);
+  REQUIRE(impl::binding_creations == count + 1);
+  cancelled.cancel();
+  root.poll();
+  CHECK_FALSE(keep.try_take());
+  pending->pending = 0;
+  root.poll();
+  auto owner = std::move(*keep.try_take()).value();
+  auto stale = owner.ref();
+  owner.reset();
+  CHECK_FALSE(gpu.contains(stale));
+  auto failed = gpu.request_bind_group_layout(fields);
+  REQUIRE(impl::binding_creations == count + 2);
+  impl::last_binding->code = caors::errc::backend_failure;
+  auto retry = gpu.request_bind_group_layout(fields);
+  REQUIRE(impl::binding_creations == count + 3);
+  root.poll();
+  CHECK(failed.try_take()->failed());
+  auto fresh = std::move(*retry.try_take()).value();
+  CHECK(fresh.ref() != stale);
+  CHECK(gpu.contains(fresh.ref()));
+  root.request_close();
+  for (int i = 0; i < 6; ++i)
+    root.poll();
+  CHECK(root.close_status().drained());
+}
+
 TEST_CASE("布局按完整内容复用，公开身份独立，组号按输入顺序验证", "[lifecycle]") {
   auto root = create_instance().value();
   auto gpu = open_ready(root);
@@ -1298,6 +1401,12 @@ TEST_CASE("布局按完整内容复用，公开身份独立，组号按输入顺
   bind_group_layout_ref layouts[] = {second.ref(), plain.ref()};
   shader_binding req[] = {{0, 1, K::uniform_buffer, S::vertex, 64}};
   auto good = gpu.request_pipeline_layout(layouts, req);
+  auto equivalent = gpu.request_pipeline_layout(layouts);
+  CHECK(impl::binding_creations == count + 4);
+  std::swap(layouts[0], layouts[1]);
+  auto reversed = gpu.request_pipeline_layout(layouts);
+  CHECK(impl::binding_creations == count + 5);
+  std::swap(layouts[0], layouts[1]);
   req[0].min_size = 128;
   CHECK(gpu.request_pipeline_layout(layouts, req).try_take()->failed());
   req[0].min_size = 64;
@@ -1310,7 +1419,14 @@ TEST_CASE("布局按完整内容复用，公开身份独立，组号按输入顺
   REQUIRE(rejected);
   CHECK(rejected->error().reason.code() == caors::make_error_code(caors::errc::unsupported));
   root.poll();
-  CHECK(good.try_take()->ok());
+  auto layout = std::move(*good.try_take()).value();
+  auto sibling = std::move(*equivalent.try_take()).value();
+  CHECK(reversed.try_take()->ok());
+  auto stale = layout.ref();
+  CHECK(stale != sibling.ref());
+  layout.reset();
+  CHECK_FALSE(gpu.contains(stale));
+  CHECK(gpu.contains(sibling.ref()));
   root.request_close();
   root.poll();
   root.poll();

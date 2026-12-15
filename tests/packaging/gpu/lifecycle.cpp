@@ -173,8 +173,10 @@ struct pipeline_case {
   gpu::buffer tint;
   gpu::sampler_request filter_request;
   gpu::sampler filter;
-  gpu::bind_group_layout_request inputs_request;
-  gpu::bind_group_layout inputs;
+  gpu::bind_group_layout_request inputs_request, reordered_request;
+  gpu::bind_group_layout inputs, reordered;
+  gpu::pipeline_layout_request equivalent_request;
+  gpu::pipeline_layout equivalent;
   gpu::bind_group_request sampling_requests[2];
   gpu::bind_group sampling[2];
   caors::shared_byte_buffer saved;
@@ -274,7 +276,11 @@ struct pipeline_case {
         {0, gpu::binding_kind::uniform_buffer, gpu::shader_stage::fragment, 16},
         {1, gpu::binding_kind::texture_2d, gpu::shader_stage::fragment},
         {2, gpu::binding_kind::sampler, gpu::shader_stage::fragment}};
+    auto abandoned = d.request_bind_group_layout(fields);
     inputs_request = d.request_bind_group_layout(fields);
+    std::swap(fields[0], fields[2]);
+    reordered_request = d.request_bind_group_layout(fields);
+    abandoned.cancel();
     allocating = d.request_buffer({64, gpu::buffer_usage::storage | gpu::buffer_usage::copy_dst |
                                            gpu::buffer_usage::copy_src});
     for (unsigned i = 0; i < 2; ++i) {
@@ -287,9 +293,9 @@ struct pipeline_case {
     for (unsigned i = 0; i < 2; ++i)
       if (!collect(group_requests[i], groups[i]))
         return false;
-    if (!collect(inputs_request, inputs) || !collect(tint_request, tint) ||
-        !collect(filter_request, filter) || !collect(colors[0], targets[0]) ||
-        !collect(colors[1], targets[1]))
+    if (!collect(inputs_request, inputs) || !collect(reordered_request, reordered) ||
+        !collect(tint_request, tint) || !collect(filter_request, filter) ||
+        !collect(colors[0], targets[0]) || !collect(colors[1], targets[1]))
       return false;
     if (!collect(dynamic_request, dynamic_group) || !collect(allocating, storage))
       return false;
@@ -312,9 +318,17 @@ struct pipeline_case {
       sampling_requests[i] = d.request_bind_group(inputs.ref(), declared);
     }
     filter.reset();
+    // 绑定组与实际绘制的管线分别使用顺序不同的等价布局。
     gpu::bind_group_layout_ref refs[] = {inputs.ref()};
-    layouts[2] = d.request_pipeline_layout(refs);
+    equivalent_request = d.request_pipeline_layout(refs);
+    auto stale = inputs.ref();
+    CHECK_STEP(stale != reordered.ref());
     inputs.reset();
+    CHECK_STEP(!d.contains(stale) && d.contains(reordered.ref()));
+    CHECK_STEP(d.request_pipeline_layout(refs).try_take()->failed());
+    refs[0] = reordered.ref();
+    layouts[2] = d.request_pipeline_layout(refs);
+    reordered.reset();
     return true;
   }
   bool create(gpu::device& d, gpu::device& peer) {
@@ -328,6 +342,12 @@ struct pipeline_case {
     for (unsigned i = 0; i < 3; ++i)
       if (!collect(extra[i], additional[i]))
         return false;
+    if (!collect(equivalent_request, equivalent))
+      return false;
+    auto stale = equivalent.ref();
+    CHECK_STEP(stale != owners[2].ref());
+    equivalent.reset();
+    CHECK_STEP(!d.contains(stale) && d.contains(owners[2].ref()));
     auto layout = owners[0].ref();
     std::string name = "main";
     gpu::shader_entry entry{compute.ref(), name};

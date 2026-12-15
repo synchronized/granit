@@ -35,6 +35,29 @@ auto pipeline_request = device.request_pipeline_layout(groups);
 [独立消费者](../../../tests/packaging/gpu/lifecycle.cpp)覆盖两组布局、交换组号、
 偏移对齐和跨设备拒绝。
 
+### 等价布局与独立所有权
+
+调用方直接使用描述数组，不需要计算键或管理缓存。同一设备上，以下两个请求可以分别取值、
+取消或释放。用一个结果创建绑定组，用另一个结果创建管线布局，二者仍然兼容。
+
+```cpp
+gpu::binding_layout fields[] = {
+    {2, gpu::binding_kind::sampler, gpu::shader_stage::fragment},
+    {0, gpu::binding_kind::uniform_buffer, gpu::shader_stage::fragment, 16}};
+auto for_group = device.request_bind_group_layout(fields);
+std::swap(fields[0], fields[1]);
+auto for_pipeline = device.request_bind_group_layout(fields);
+```
+
+- 绑定组布局按编号排序，完整比较编号、种类、可见阶段、最小字节数和动态偏移标志。
+  重复编号仍是输入错误。管线布局按组号依次比较各组内容，组数和顺序都有意义。
+  `requirements` 只约束本次请求，每次都校验，不改变布局内容。
+- 哈希只缩小查找范围，不是公开身份或持久化键。相同哈希仍须核对完整描述。
+  两种布局和不同设备互不替代，绑定组及其资源不进入布局缓存。
+- 同设备的等价请求可共用尚在创建的底层布局。单个请求取消或分配公开身份失败，
+  不改变其他请求的结果。后端创建失败时，后续请求可以重新创建。
+  缓存只保留弱引用，最后一个所有者和依赖释放后，不保证下次复用原对象。
+
 ## 从入口创建管线
 
 先用 `device.pipeline_limits()` 查询当前能录制的管线。`graphics` 表示图形路径可用，
