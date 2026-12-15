@@ -85,6 +85,11 @@ C++20 调用方包含 `<granit/gpu/backend.h>`，通过 `granit::gpu::compiled_b
   `gpu.lifecycle.startup`。静态配置另跑 `granit.gpu.progress`。可在当前终端为进程设置
   `VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation` 和 `VK_LOADER_DEBUG=layer,error`，
   从 Loader 输出确认验证层实际加载并检查错误。
+- Windows 实机模式还运行 `gpu.lifecycle.surfaces`。额外指定
+  `-DGRANIT_GPU_TEST_SDL3_DIR=<包含 SDL3Config.cmake 的目录>` 可同时验证
+  [SDL3 宿主](../design/gpu/presentation-api.md#060-可选-sdl3-适配)（测试使用 SDL 3.4）。
+  `consumer-check/sdl-installed` 和 `consumer-check/sdl-parent` 各自构建，保留原有
+  Win32 消费者。清空该缓存变量即可关闭附加测试。
 - Web 构建完成并运行打包测试后，在对应的 `consumer-check/installed` 目录执行
   `python -m http.server 8000 --bind 127.0.0.1`。使用支持 WebGPU 的浏览器打开
   `http://127.0.0.1:8000/lifecycle.html`。只有 `gpu-live-ok` 表示真实设备用例通过。
@@ -97,6 +102,8 @@ C++20 调用方包含 `<granit/gpu/backend.h>`，通过 `granit::gpu::compiled_b
   `startup-drained`、`gpu-live-ok`。浏览器使用定时器推进，无需绘制帧。
   `lifecycle.html?buffer-error` 仅在浏览器后端将首个缓冲区用途改成零，需看到
   `buffer-rejected` 后再看到 `gpu-live-ok`，验证相邻有效请求仍成功。
+  `lifecycle.html?surfaces` 检查双 Canvas 共享设备、跨事件过期和局部退出，依次看到
+  `multi-window-ok`、`swapchain-ok`、`window-draw-ok`、`surface-pair-ok` 和 `gpu-live-ok`。
   用 `consumer-check/parent` 可复查父工程。页面中止或一直等待都不算通过。
 
 设备消费者验证多设备隔离。静态提交程序通过内部入口生成最小工作。

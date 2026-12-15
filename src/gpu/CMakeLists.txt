@@ -62,7 +62,8 @@ generate_export_header(granit_gpu
 )
 target_sources(granit_gpu PUBLIC FILE_SET HEADERS
   BASE_DIRS "${root}/include" "${generated}"
-  FILES "${root}/include/granit/gpu/surface_source.h"
+  FILES "${root}/include/granit/integrations/sdl3/gpu_surface.h"
+    "${root}/include/granit/gpu/surface_source.h"
     "${root}/include/granit/gpu/device.h" "${root}/include/granit/gpu/backend.h" "${generated}/granit/gpu/export.h"
 )
 if(backend STREQUAL "VULKAN")
@@ -104,6 +105,10 @@ if(PROJECT_IS_TOP_LEVEL)
   include(CTest)
   if(BUILD_TESTING)
     option(GRANIT_GPU_TEST_LIVE "运行真实 Vulkan 设备消费者" OFF)
+    set(GRANIT_GPU_TEST_SDL3_DIR "" CACHE PATH "额外验证 Win32 SDL3 宿主的 SDL3Config.cmake 目录")
+    if(GRANIT_GPU_TEST_SDL3_DIR AND NOT (WIN32 AND GRANIT_GPU_TEST_LIVE))
+      message(FATAL_ERROR "SDL3 窗口测试需要 Windows 和 GRANIT_GPU_TEST_LIVE=ON")
+    endif()
     add_subdirectory("${root}/tests/gpu" contract-tests)
     if(DEFINED GRANIT_CAORS_SOURCE_DIR)
       set(caors "${GRANIT_CAORS_SOURCE_DIR}")
@@ -113,6 +118,7 @@ if(PROJECT_IS_TOP_LEVEL)
       set(source_mode OFF)
     endif()
     add_test(NAME granit.gpu.packaging COMMAND "${CMAKE_COMMAND}"
+      "-Dsdl3=${GRANIT_GPU_TEST_SDL3_DIR}"
       "-Dlive=${GRANIT_GPU_TEST_LIVE}" "-Dbinary=${CMAKE_CURRENT_BINARY_DIR}" "-Dsource=${CMAKE_CURRENT_SOURCE_DIR}"
       "-Dgenerator=${CMAKE_GENERATOR}" "-Dplatform=${CMAKE_GENERATOR_PLATFORM}"
       "-Dtoolset=${CMAKE_GENERATOR_TOOLSET}" "-Dcompiler=${CMAKE_CXX_COMPILER}"

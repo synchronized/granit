@@ -16,6 +16,7 @@ namespace granit::gpu::detail {
 struct native_task {
   bool ready{};
   bool busy{};
+  unsigned delay{}, retire_calls{}, submits{}, presents{};
   bool quiet{};
   bool failed{};
 };
@@ -38,7 +39,10 @@ struct simulated_commands final : recorded_work {
   }
   void encode(const command_use&, std::uint64_t) noexcept override {}
   bool finish() noexcept override { return true; }
-  submission_evidence start(native_task&) noexcept override { return decision; }
+  submission_evidence start(native_task& task) noexcept override {
+    ++task.submits;
+    return decision;
+  }
   evidence inspect() noexcept override {
     if (mapping)
       return {caors::errc::success, false, lost, false};
@@ -88,14 +92,25 @@ native_resource* create_bindings(native_task&, const resource_record&) {
   ++binding_creations;
   return new native_resource;
 }
-native_chain* configure_target(native_task&, const surface_target&, swapchain_desc desc) noexcept {
+native_chain* configure_target(native_task& owner, const surface_target&,
+                               swapchain_desc desc) noexcept {
   struct test_chain final : native_chain {
+    native_task& task;
+    explicit test_chain(native_task& source) : task(source) {}
+    bool retire() noexcept override {
+      ++task.retire_calls;
+      if (!task.delay)
+        return true;
+      task.busy = --task.delay != 0;
+      return !task.busy;
+    }
     acquire_error acquire(resource_record&) noexcept override { return {}; }
     present_receipt present() noexcept override {
+      ++task.presents;
       return {present_disposition::queued, target_state::ready, {}};
     }
   };
-  auto* gen = new test_chain;
+  auto* gen = new test_chain(owner);
   gen->actual = desc;
   if (desc.mode != present_mode::fifo)
     gen->code = caors::errc::unsupported;
@@ -515,6 +530,68 @@ TEST_CASE("双窗口共用帧槽，快速窗口呈现后仍需等待慢提交", 
   for (unsigned i = 0; i < 8; ++i)
     root.poll();
   CHECK(root.close_status().drained());
+}
+
+TEST_CASE("左窗延迟退休时右窗仅重试未完成的操作", "[lifecycle]") {
+  for (bool submitted : {false, true}) {
+    surface_kind kinds[] = {surface_kind::canvas};
+    auto root = create_instance({kinds}).value();
+    auto d = open_ready(root);
+    auto a = root.create_surface(from_canvas("#left")).value();
+    auto b = root.create_surface(from_canvas("#right")).value();
+    auto desc = d.query_surface(a.ref()).value().recommend({64, 32}).value();
+    auto left = d.request_swapchain(a.ref(), desc);
+    auto right = d.request_swapchain(b.ref(), desc);
+    root.poll();
+    auto first = std::move(*left.try_take()).value();
+    auto second = std::move(*right.try_take()).value();
+    auto image = second.try_acquire().value();
+    auto encoder = d.create_command_encoder().value();
+    REQUIRE(encoder.begin_render_pass(image.view()).ok());
+    REQUIRE(encoder.end_pass().ok());
+    impl::latest_commands->safe = true;
+    auto cmd = std::move(encoder).finish().value();
+    auto queue = d.default_queue();
+    std::optional<completion_point> point;
+    auto submit = [&] {
+      auto result = queue.submit(cmd);
+      REQUIRE(result.observer);
+      point = result.observer->point();
+    };
+    if (submitted)
+      submit();
+    latest->delay = 4;
+    a.request_close();
+    for (unsigned event = 1; event <= 3; ++event) {
+      root.poll();
+      REQUIRE(latest->retire_calls == event);
+      CHECK_FALSE(first.close_status().drained());
+      if (submitted) {
+        auto retry = second.present(image, *point);
+        CHECK(retry.disposition == present_disposition::retained);
+        CHECK(retry.error.code() == caors::make_error_code(caors::errc::pending));
+      } else {
+        auto retry = queue.submit(cmd);
+        CHECK(retry.status == submit_status::rejected_reusable);
+        CHECK(retry.issue == submit_issue::capacity);
+        CHECK_FALSE(cmd.empty());
+      }
+      CHECK_FALSE(image.empty());
+      CHECK(latest->submits == (submitted ? 1u : 0u));
+      CHECK(latest->presents == 0);
+    }
+    root.poll();
+    REQUIRE(first.close_status().drained());
+    if (!submitted)
+      submit();
+    CHECK(second.present(image, *point).disposition == present_disposition::queued);
+    CHECK(latest->submits == 1);
+    CHECK(latest->presents == 1);
+    root.request_close();
+    for (unsigned i = 0; i < 8; ++i)
+      root.poll();
+    CHECK(root.close_status().drained());
+  }
 }
 
 TEST_CASE("取得资格绑定目标和一次提交，未释放录制阻止退休", "[lifecycle]") {

@@ -53,6 +53,15 @@ foreach(mode IN ITEMS installed parent)
   run("${CMAKE_COMMAND}" --build "${dir}" ${configuration})
   run("${CMAKE_CTEST_COMMAND}" --test-dir "${dir}" ${ctest_config}
     --no-tests=error --output-on-failure)
+  if(sdl3)
+    # 隔离可选宿主，保留无 SDL3 的父工程及安装消费检查。
+    set(dir "${work}/sdl-${mode}")
+    run("${CMAKE_COMMAND}" -S "${fixture}" -B "${dir}" ${args} ${inputs}
+      -DGPU_TEST_SDL3=ON "-DSDL3_DIR=${sdl3}")
+    run("${CMAKE_COMMAND}" --build "${dir}" ${configuration} --target lifecycle)
+    run("${CMAKE_CTEST_COMMAND}" --test-dir "${dir}" ${ctest_config}
+      -R "^gpu[.]lifecycle[.]surfaces$" --no-tests=error --output-on-failure)
+  endif()
 endforeach()
 
 function(expect_failure name expected)

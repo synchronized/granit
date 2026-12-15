@@ -6,7 +6,7 @@
 [设计索引](../README.md) · [窗口归属](../integration/window-platform.md) ·
 [帧与呈现](frame-presentation.md) · [使用侧复审](../public-api.md#m2-使用侧复审)
 
-**050–059 已接入。** 现在可以配置目标、取得图像、提交并呈现。
+**050–062 已接入。** 现在可以配置目标、取得图像、提交并呈现。
 基础交换链和增强路径的验收分开记录，见[实施清单](../../implementation.md#m3-帧与呈现--gfpgwp)。
 现有离屏应用不提供窗口来源，不创建交换链，也不需要帧槽。
 
@@ -15,6 +15,18 @@
 宿主已有两个窗口或 Canvas。希望共用一个 Device，单个目标最小化、过期或关闭时，
 另一个目标仍可提交。先明确需要支持哪些窗口系统，再创建 Instance。给已存在的
 离屏设备增加窗口时先查询能力，失败不销毁设备，也不自动重建设备。
+
+### 060 可选 SDL3 适配
+
+宿主链接 `granit::gpu` 和 `SDL3::SDL3`，包含 `<granit/integrations/sdl3/gpu_surface.h>`。
+在主线程初始化视频后，调用 `granit::integration::sdl3::presentation_source()`，
+把成功返回的种类放入 `instance_desc::presentation_sources`。每个窗口分别调用
+`granit::integration::sdl3::create_surface(instance, window)`，直接取得
+`caors::result<gpu::surface>`。创建失败不占用窗口，允许修正实例配置后重试。
+成功后保持原生窗口及其属性有效到对应 Surface 排空，再由宿主销毁窗口。
+
+适配头读取 Win32、Wayland 或 Emscripten 属性。X11 宿主用 Xlib-xcb 取得连接，
+直接使用下表的 `from_xcb`。未知驱动返回 `unsupported`。直接使用来源工厂无需 SDL3。
 
 ### 050–052 来源与选择
 
@@ -260,7 +272,7 @@ Surface。每次事件继续 `instance.poll()` 并推进其他窗口。即使交
 也要等该 Surface 的 `close_status().drained()` 才销毁窗口或解除 Canvas 依赖。
 全局退出再归还共享帧租约、关闭设备和实例，直至整体排空。故障与超时不能代替排空。
 
-### 验收前必须证明
+### 验收要点
 
 - 050–052 同一宿主分别传错平台种类、失效目标、跨实例引用及不兼容的第二目标。
   失败后仍能离屏工作，外部宿主保持所有权。

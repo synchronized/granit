@@ -2,6 +2,12 @@
 // Copyright (c) 2026 Granit contributors
 
 #include <granit/gpu/surface_source.h>
+#ifdef GPU_TEST_SDL3
+#include <SDL3/SDL_events.h>
+#include <SDL3/SDL_init.h>
+#include <granit/integrations/sdl3/gpu_surface.h>
+namespace sdl = granit::integration::sdl3;
+#endif
 #ifdef _WIN32
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -558,11 +564,25 @@ struct recording_case {
 };
 struct window_pair {
   std::optional<gpu::surface> left, right;
-#ifdef _WIN32
+#ifdef GPU_TEST_SDL3
+  SDL_Window* windows[2]{};
+#elif defined(_WIN32)
   HWND windows[2]{};
 #endif
   void create(gpu::instance& root) {
 #ifdef _WIN32
+#ifdef GPU_TEST_SDL3
+    for (auto& handle : windows) {
+      handle = SDL_CreateWindow("Granit", 160, 120, SDL_WINDOW_HIDDEN);
+      CHECK_STEP(handle);
+    }
+    CHECK_STEP(sdl::create_surface(root, nullptr).failed());
+    auto offscreen = gpu::create_instance().value();
+    CHECK_STEP(sdl::create_surface(offscreen, windows[0]).failed());
+    offscreen.request_close();
+    auto a = sdl::create_surface(root, windows[0]);
+    auto b = sdl::create_surface(root, windows[1]);
+#else
     auto module = GetModuleHandleW(nullptr);
     CHECK_STEP(root.create_surface(gpu::from_win32(module, nullptr)).failed());
     for (auto& handle : windows) {
@@ -572,6 +592,7 @@ struct window_pair {
     }
     auto a = root.create_surface(gpu::from_win32(module, windows[0]));
     auto b = root.create_surface(gpu::from_win32(module, windows[1]));
+#endif
 #elif defined(__EMSCRIPTEN__)
     CHECK_STEP(root.create_surface(gpu::from_canvas("#missing")).failed());
     CHECK_STEP(root.create_surface(gpu::from_canvas("[")).failed());
@@ -595,7 +616,9 @@ struct window_pair {
       CHECK_STEP(caps.value().modes().front() == gpu::present_mode::fifo);
     }
   }
-  gpu::swapchain_request opening;
+  gpu::swapchain_request opening, left_opening;
+  std::optional<gpu::swapchain> left_chain;
+  bool pausing{}, detached{};
   std::optional<gpu::swapchain> chain;
   gpu::swapchain_desc config{};
   unsigned pass{}, presented{};
@@ -620,11 +643,20 @@ struct window_pair {
       auto caps = owner.query_surface(right->ref());
       CHECK_STEP(caps.ok());
       config = caps.value().recommend({160, 120}).value();
+      auto left_config = owner.query_surface(left->ref()).value().recommend({160, 120}).value();
+      left_opening = owner.request_swapchain(left->ref(), left_config);
       opening = owner.request_swapchain(right->ref(), config);
       auto rejected = peer.request_swapchain(right->ref(), config).try_take();
       CHECK_STEP(rejected && rejected->failed());
       ++pass;
       return false;
+    }
+    if (!left_chain) {
+      auto value = left_opening.try_take();
+      if (!value)
+        return false;
+      CHECK_STEP(value->ok());
+      left_chain.emplace(std::move(*value).value());
     }
     if (!chain) {
       auto value = opening.try_take();
@@ -632,6 +664,62 @@ struct window_pair {
         return false;
       CHECK_STEP(value->ok());
       chain.emplace(std::move(*value).value());
+    }
+    if (!pausing) {
+      auto got = left_chain->try_acquire();
+      if (got.failed()) {
+        CHECK_STEP(got.error().issue == gpu::acquire_issue::not_ready);
+        return false;
+      }
+      auto image = std::move(got).value();
+      auto encoder = owner.create_command_encoder().value();
+      CHECK_STEP(encoder.begin_render_pass(image.view()).ok());
+      CHECK_STEP(encoder.end_pass().ok());
+      auto cmd = std::move(encoder).finish().value();
+      auto submitted = owner.default_queue().submit(cmd);
+      CHECK_STEP(submitted.observer);
+      CHECK_STEP(left_chain->present(image, submitted.observer->point()).error.ok());
+      auto pause = config;
+      pause.pixels = {};
+      CHECK_STEP(left_chain->request_reconfigure(pause).ok());
+      pausing = true;
+      return false;
+    }
+    if (!detached) {
+      if (left_chain->state() == gpu::target_state::reconfiguring)
+        return false;
+      CHECK_STEP(left_chain->try_acquire().error().issue == gpu::acquire_issue::paused);
+      // 右窗已在左窗暂停期间完成呈现，此时让左侧宿主目标退出。
+      if (presented) {
+#ifdef __EMSCRIPTEN__
+        EM_ASM({
+          const old = document.querySelector('#left');
+          old.replaceWith(old.cloneNode());
+        });
+        CHECK_STEP(owner.query_surface(left->ref()).failed());
+#endif
+        left->request_close();
+        CHECK_STEP(owner.query_surface(left->ref()).failed());
+        CHECK_STEP(owner.query_surface(right->ref()).ok());
+        detached = true;
+      }
+    }
+    if (detached && presented == 1) {
+      if (!left->close_status().drained())
+        return false;
+      CHECK_STEP(left_chain->close_status().drained());
+#ifdef GPU_TEST_SDL3
+      if (windows[0]) {
+        CHECK_STEP(SDL_GetWindowID(windows[0]));
+        SDL_DestroyWindow(windows[0]);
+        windows[0] = nullptr;
+      }
+#elif defined(_WIN32)
+      if (windows[0]) {
+        CHECK_STEP(IsWindow(windows[0]) && DestroyWindow(windows[0]));
+        windows[0] = nullptr;
+      }
+#endif
     }
     if (chain->state() == gpu::target_state::reconfiguring) {
       CHECK_STEP(chain->configuration().failed());
@@ -715,6 +803,7 @@ struct window_pair {
             CHECK_STEP(chain->request_reconfigure(config).ok());
           return false;
         }
+        std::puts("multi-window-ok");
         std::puts("swapchain-ok");
       }
     }
@@ -724,11 +813,16 @@ struct window_pair {
   void release() {
     if (!left)
       return;
+    CHECK_STEP(left_chain && left_chain->close_status().drained() && detached);
     CHECK_STEP(chain && chain->close_status().drained());
     CHECK_STEP(left->close_status().drained() && right->close_status().drained());
-#ifdef _WIN32
-    for (auto handle : windows)
-      CHECK_STEP(IsWindow(handle) && DestroyWindow(handle));
+#ifdef GPU_TEST_SDL3
+    CHECK_STEP(!windows[0] && SDL_GetWindowID(windows[1]));
+    SDL_DestroyWindow(windows[1]);
+    SDL_Quit();
+    std::puts("sdl-borrow-ok");
+#elif defined(_WIN32)
+    CHECK_STEP(!windows[0] && IsWindow(windows[1]) && DestroyWindow(windows[1]));
 #elif defined(__EMSCRIPTEN__)
     CHECK_STEP(EM_ASM_INT({ return document.querySelector('#right').isConnected; }));
 #endif
@@ -951,18 +1045,6 @@ struct session {
       CHECK_STEP(ready->ok());
       second.emplace(std::move(*ready).value());
       windows.check(*second);
-      if (windows.left) {
-#ifdef __EMSCRIPTEN__
-        EM_ASM({
-          const old = document.querySelector('#left');
-          old.replaceWith(old.cloneNode());
-        });
-        CHECK_STEP(first->query_surface(windows.left->ref()).failed());
-#endif
-        windows.left->request_close();
-        CHECK_STEP(first->query_surface(windows.left->ref()).failed());
-        CHECK_STEP(first->query_surface(windows.right->ref()).ok());
-      }
       auto repeated = opening.try_take();
       CHECK_STEP(repeated && repeated->failed() &&
                  repeated->error().issue == gpu::request_issue::already_taken);
@@ -1330,6 +1412,12 @@ int main(int argc, char** argv) {
   surfaces = argc > 2 && std::string_view(argv[2]) == "surfaces";
 #ifdef _WIN32
   gpu::surface_kind kinds[] = {gpu::surface_kind::win32};
+#ifdef GPU_TEST_SDL3
+  if (surfaces) {
+    CHECK_STEP(SDL_Init(SDL_INIT_VIDEO));
+    kinds[0] = sdl::presentation_source().value();
+  }
+#endif
 #else
   gpu::surface_kind kinds[] = {gpu::surface_kind::canvas};
 #endif
@@ -1371,6 +1459,10 @@ int main(int argc, char** argv) {
     app_local.exit_during_startup();
   while (!app_local.tick()) {
 #ifdef _WIN32
+#ifdef GPU_TEST_SDL3
+    if (surfaces)
+      SDL_PumpEvents();
+#endif
     MSG msg{};
     while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
       TranslateMessage(&msg);
