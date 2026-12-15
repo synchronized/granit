@@ -1,0 +1,79 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Granit contributors
+
+#pragma once
+
+#include "backends/device_backend.h"
+#include <granit/gpu/backend.h>
+
+#include <caors/platform/config.h>
+
+static_assert(caors::config::has_background_threads && caors::config::has_dynamic_libraries,
+              "Vulkan 初始化和呈现清理需要后台线程，Volk 需要动态加载");
+
+#if CAORS_PLATFORM_WINDOWS
+#define VK_USE_PLATFORM_WIN32_KHR
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#elif CAORS_PLATFORM_LINUX
+#define VK_USE_PLATFORM_WAYLAND_KHR
+#if __has_include(<xcb/xcb.h>)
+#define VK_USE_PLATFORM_XCB_KHR
+#endif
+#endif
+#define VOLK_NAMESPACE
+#include <algorithm>
+#include <string>
+#include <volk.h>
+
+#include <atomic>
+#include <cstring>
+#include <memory>
+#include <mutex>
+#include <thread>
+#include <vector>
+
+static_assert(VK_HEADER_VERSION == 350 && VOLK_HEADER_VERSION == VK_HEADER_VERSION);
+
+namespace granit::gpu::detail {
+
+struct selection {
+  VkInstance instance{};
+  VolkInstanceTable functions{};
+  VkPhysicalDevice physical{};
+  std::uint32_t family{};
+  device_limits limits{};
+  std::uint64_t atom{};
+  bool swapchain{};
+  bool khr_surface{}, ext_surface{};
+  const char* maintenance{};
+
+  ~selection() {
+    if (instance)
+      functions.vkDestroyInstance(instance, nullptr);
+  }
+};
+struct native_task {
+  device_desc desc;
+  bool adapter_only;
+  presentation requested{};
+  std::shared_ptr<selection> selected;
+  VkDevice device{};
+  VkQueue queue{};
+  bool rendering{};
+  bool maintenance{}, khr_release{}, waiting_queue{};
+  VolkDeviceTable functions{};
+  std::thread worker;
+  std::atomic<bool> done{};
+  progress result{};
+  ~native_task() {
+    if (device)
+      functions.vkDestroyDevice(device, nullptr);
+  }
+
+  progress initialize();
+};
+
+} // namespace granit::gpu::detail

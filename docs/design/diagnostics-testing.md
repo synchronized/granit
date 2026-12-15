@@ -68,7 +68,7 @@
 
 ## 实施摘要
 
-[内部错误记录](../../src/gpu/diagnostics.h)保存失败原因、设备代和代内操作号。
+[内部错误记录](../../src/gpu/diagnostics/diagnostics.h)保存失败原因、设备代和代内操作号。
 操作号在调用后端前分配，拒绝后重试使用新号，不依赖已接纳的提交序号。
 先保存业务结果，再尝试向 Caors 写入 `granit.gpu` 日志。`source` 标识失败原因，
 `context.trace` 和 `context.span` 分别复制设备代和操作号。日志不持有资源，
@@ -93,7 +93,7 @@ T0 CPU、T1 Mock、T2 实际 backend、T3 图像回归（容差）、T4 性能/�
 
 ## 生命周期验收矩阵
 
-004 的[提交契约测试](../../tests/gpu/submission_test.cpp)已覆盖命令消费与保活计数。[模拟队列](../../tests/gpu/mock_backend_test.cpp)和[故障注入](../../tests/gpu/fault_test.cpp)
+004 的[提交契约测试](../../tests/gpu/core/submission_test.cpp)已覆盖命令消费与保活计数。[模拟队列](../../tests/gpu/mock/mock_backend_test.cpp)和[故障注入](../../tests/gpu/mock/fault_test.cpp)
 覆盖部分 T1 场景，范围见[实施清单](../implementation.md)。下列场景仍需端到端验证。数字沿用 GRANIT 任务后缀。按[录制与状态](gpu/command-recording.md)、[提交与退休](gpu/submission-retirement.md)、[取得与呈现](gpu/frame-presentation.md)与[宿主推进](integration/window-platform.md)检查，不另建任务或公共追踪接口。
 
 | 任务 | 复现场景 | 判定与最低证据 |

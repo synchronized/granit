@@ -3,8 +3,8 @@
 
 #pragma once
 
-#include "diagnostics.h"
-#include "submission.h"
+#include "command/submission.h"
+#include "diagnostics/diagnostics.h"
 
 #include <array>
 #include <cstddef>

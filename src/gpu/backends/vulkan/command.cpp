@@ -1,0 +1,417 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Granit contributors
+
+#include "command/recording.h"
+#include "pipeline.h"
+#include "swapchain.h"
+
+namespace granit::gpu::detail {
+
+namespace {
+struct command_execution final : recorded_work {
+  ~command_execution() override { retire(); }
+
+  native_task* owner{};
+  VkFence fence{};
+  VkDeviceMemory download_memory{};
+  VkCommandPool pool{};
+  VkCommandBuffer commands{};
+  bool stage(command_use&, const std::byte*) noexcept override;
+  bool pass(pass_action, const command_use*, std::uint32_t, std::uint32_t,
+            std::uint32_t) noexcept override;
+  void transfer_barrier() noexcept;
+  void render_barrier(bool entering) noexcept;
+  VkImage presenting{};
+  void encode(const command_use&, std::uint64_t) noexcept override;
+  bool finish() noexcept override {
+    for (const auto& use : uses) {
+      if (!use.target || !use.target->native || use.target->native->direct != map_access::read)
+        continue;
+      VkMemoryBarrier host{};
+      host.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+      host.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+      host.dstAccessMask = VK_ACCESS_HOST_READ_BIT;
+      owner->functions.vkCmdPipelineBarrier(commands, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                                            VK_PIPELINE_STAGE_HOST_BIT, 0, 1, &host, 0, nullptr, 0,
+                                            nullptr);
+      break;
+    }
+    return owner->functions.vkEndCommandBuffer(commands) == VK_SUCCESS;
+  }
+  bool begin(native_task& task) noexcept {
+    owner = &task;
+    rendering = task.rendering;
+    VkPhysicalDeviceProperties props{};
+    task.selected->functions.vkGetPhysicalDeviceProperties(task.selected->physical, &props);
+    std::copy_n(props.limits.maxComputeWorkGroupCount, 3, max_groups);
+    auto& api = task.functions;
+    VkFenceCreateInfo sync{};
+    sync.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
+    VkCommandPoolCreateInfo desc{};
+    desc.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
+    desc.queueFamilyIndex = task.selected->family;
+    if (api.vkCreateFence(task.device, &sync, nullptr, &fence) != VK_SUCCESS ||
+        api.vkCreateCommandPool(task.device, &desc, nullptr, &pool) != VK_SUCCESS)
+      return false;
+    VkCommandBufferAllocateInfo allocate{};
+    allocate.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
+    allocate.commandPool = pool;
+    allocate.commandBufferCount = 1;
+
+    VkCommandBufferBeginInfo begin{};
+    begin.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
+    begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+    if (api.vkAllocateCommandBuffers(task.device, &allocate, &commands) != VK_SUCCESS ||
+        api.vkBeginCommandBuffer(commands, &begin) != VK_SUCCESS)
+      return false;
+    return true;
+  }
+  submission_evidence start(native_task& task) noexcept override {
+    if (!owner && (!begin(task) || !finish()))
+      return submission_evidence::rejected_consumed;
+    auto& api = task.functions;
+    VkSubmitInfo info{};
+    info.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
+    info.commandBufferCount = 1;
+    info.pCommandBuffers = &commands;
+    if (acquired) {
+      info.signalSemaphoreCount = 1;
+      info.pSignalSemaphores = render_signal(*acquired->chain);
+    }
+    const auto result = api.vkQueueSubmit(task.queue, 1, &info, fence);
+    if (result == VK_ERROR_DEVICE_LOST)
+      return submission_evidence::device_lost;
+    if (result == VK_SUCCESS)
+      return submission_evidence::accepted;
+    return submission_evidence::indeterminate;
+  }
+  evidence inspect() noexcept override {
+    // 仅该次 fence 等待覆盖的使用在丢失时可解除。提交返回丢失本身没有此保证。
+    auto result = owner->functions.vkWaitForFences(owner->device, 1, &fence, VK_TRUE, 0);
+    if (result == VK_ERROR_DEVICE_LOST)
+      return {caors::errc::backend_failure, true, true};
+    if (result == VK_TIMEOUT)
+      return {};
+    if (result == VK_SUCCESS) {
+      if (download_memory) {
+        auto& api = owner->functions;
+        void* data{};
+        auto status = api.vkMapMemory(owner->device, download_memory, 0, VK_WHOLE_SIZE, 0, &data);
+        if (status == VK_SUCCESS) {
+          VkMappedMemoryRange range{};
+          range.sType = VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE;
+          range.memory = download_memory;
+          range.size = VK_WHOLE_SIZE;
+          status = api.vkInvalidateMappedMemoryRanges(owner->device, 1, &range);
+          if (status == VK_SUCCESS)
+            output->copy(data);
+          api.vkUnmapMemory(owner->device, download_memory);
+        }
+        if (status == VK_ERROR_DEVICE_LOST)
+          return {caors::errc::backend_failure, true, true};
+      }
+      return {caors::errc::success, true};
+    }
+    return {caors::errc::backend_failure, false};
+  }
+  void retire() noexcept override {
+    if (pool)
+      owner->functions.vkDestroyCommandPool(owner->device, std::exchange(pool, VkCommandPool{}),
+                                            nullptr);
+    uses.clear();
+    if (fence)
+      owner->functions.vkDestroyFence(owner->device, std::exchange(fence, VkFence{}), nullptr);
+  }
+};
+}
+batch make_probe() noexcept {
+  return std::unique_ptr<execution>(new (std::nothrow) command_execution);
+}
+namespace {
+// 无颜色附件用途的纹理不能切换到附件布局。录制顺序独立，统一在操作后恢复。
+VkImageLayout resting_layout(const texture_desc& desc) noexcept {
+  return (desc.usage | texture_usage::render_attachment) == desc.usage
+             ? VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL
+             : VK_IMAGE_LAYOUT_GENERAL;
+}
+}
+bool command_execution::stage(command_use& use, const std::byte* input) noexcept {
+  auto& api = owner->functions;
+  allocation* buffer{};
+  if (input) {
+    auto alignment = owner->selected->atom;
+    stage_error = memory->upload(
+        use.slice, use.size, alignment,
+        [&](std::uint64_t capacity, memory_account& account) -> native_resource* {
+          auto* page = new (std::nothrow) allocation(*owner);
+          if (!page)
+            return nullptr;
+          auto result = page->init({capacity, buffer_usage::copy_src, memory_intent::upload},
+                                   account, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT, true);
+          return granit::gpu::detail::finish(page, result);
+        },
+        [&](const upload_slice& slice) {
+          buffer = static_cast<allocation*>(slice.page->buffer.get());
+          void* dst{};
+          if (api.vkMapMemory(owner->device, buffer->memory, 0, VK_WHOLE_SIZE, 0, &dst) !=
+              VK_SUCCESS)
+            return false;
+          use.copy_input(static_cast<std::byte*>(dst) + slice.offset, input);
+          // 切片不共享非一致缓存原子，刷新不能触及另一份在途上传。
+          VkMappedMemoryRange range{};
+          range.sType = VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE;
+          range.memory = buffer->memory;
+          range.offset = slice.offset;
+          range.size = slice.page->dedicated ? VK_WHOLE_SIZE : slice.reserved;
+          auto status = api.vkFlushMappedMemoryRanges(owner->device, 1, &range);
+          api.vkUnmapMemory(owner->device, buffer->memory);
+          return status == VK_SUCCESS;
+        },
+        1, &rejection);
+    if (stage_error != caors::errc::success)
+      return false;
+  } else {
+    buffer = new (std::nothrow) allocation(*owner);
+    if (!buffer)
+      return false;
+    use.staging.reset(buffer);
+    auto result = buffer->init({use.size, buffer_usage::copy_dst, memory_intent::readback},
+                               memory->readback, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT);
+    if (result != VK_SUCCESS) {
+      stage_error = granit::gpu::detail::finish(buffer, result)->code;
+      return false;
+    }
+    download_memory = buffer->memory;
+  }
+  if (use.kind == access_kind::read_texture || use.kind == access_kind::upload_texture) {
+    auto& target = *use.target;
+    auto& native = input ? target.native : target.parent->native;
+    auto mip = input ? use.region.mip : target.view.base_mip;
+    auto layer = input ? use.region.layer : target.view.base_layer;
+    auto resting = resting_layout(target.image);
+    VkImageMemoryBarrier image{};
+    image.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+    image.srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT;
+    image.dstAccessMask = input ? VK_ACCESS_TRANSFER_WRITE_BIT : VK_ACCESS_TRANSFER_READ_BIT;
+    image.oldLayout = input && use.complete ? VK_IMAGE_LAYOUT_UNDEFINED : resting;
+    image.newLayout =
+        input ? VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL : VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+    image.srcQueueFamilyIndex = image.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    image.image = static_cast<image_allocation&>(*native).handle;
+    image.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, mip, 1, layer, 1};
+    api.vkCmdPipelineBarrier(commands, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+                             VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 1, &image);
+    VkBufferImageCopy region{};
+    region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, mip, layer, 1};
+    if (input) {
+      region.bufferOffset = use.slice->offset;
+      region.bufferRowLength = static_cast<std::uint32_t>(use.pitch / 4);
+      region.imageOffset = {static_cast<std::int32_t>(use.region.x),
+                            static_cast<std::int32_t>(use.region.y), 0};
+      region.imageExtent = {use.region.width, use.region.height, 1};
+      api.vkCmdCopyBufferToImage(commands, buffer->handle, image.image, image.newLayout, 1,
+                                 &region);
+    } else {
+      region.bufferRowLength = static_cast<std::uint32_t>(output->pitch / 4);
+      region.imageExtent = {output->data.width, output->data.height, 1};
+      api.vkCmdCopyImageToBuffer(commands, image.image, image.newLayout, buffer->handle, 1,
+                                 &region);
+    }
+    image.oldLayout = image.newLayout;
+    image.newLayout = resting;
+    image.srcAccessMask = image.dstAccessMask;
+    image.dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT;
+    api.vkCmdPipelineBarrier(commands, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                             VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, nullptr, 0, nullptr, 1,
+                             &image);
+    return true;
+  } else {
+    transfer_barrier();
+    auto handle = static_cast<allocation&>(*use.target->native).handle;
+    VkBufferCopy region{input ? use.slice->offset : use.offset, input ? use.offset : 0, use.size};
+    api.vkCmdCopyBuffer(commands, input ? buffer->handle : handle, input ? handle : buffer->handle,
+                        1, &region);
+  }
+  if (!input) {
+    VkMemoryBarrier host{};
+    host.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+    host.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+    host.dstAccessMask = VK_ACCESS_HOST_READ_BIT;
+    api.vkCmdPipelineBarrier(commands, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT,
+                             0, 1, &host, 0, nullptr, 0, nullptr);
+  }
+  return true;
+}
+void command_execution::render_barrier(bool entering) noexcept {
+  if (!render_inputs)
+    return;
+  auto& api = owner->functions;
+  constexpr VkPipelineStageFlags shaders =
+      VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
+  if (entering) {
+    VkMemoryBarrier memory{};
+    memory.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+    memory.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_SHADER_WRITE_BIT;
+    memory.dstAccessMask = VK_ACCESS_UNIFORM_READ_BIT | VK_ACCESS_SHADER_READ_BIT;
+    api.vkCmdPipelineBarrier(commands,
+                             VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                             shaders, 0, 1, &memory, 0, nullptr, 0, nullptr);
+  }
+  // 在动态渲染外完成采样转换，结束后恢复队列约定的颜色附件布局。
+  for (auto& resource : render_inputs->bindings->dependencies) {
+    if (resource->kind != request_stage::texture_view)
+      continue;
+    auto& view = resource->view;
+    VkImageMemoryBarrier image{};
+    image.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+    image.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+    image.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+    image.oldLayout = resting_layout(resource->image);
+    image.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    image.srcQueueFamilyIndex = image.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    image.image = static_cast<image_allocation&>(*resource->parent->native).handle;
+    image.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, view.base_mip, 1, view.base_layer, 1};
+    VkPipelineStageFlags src = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, dst = shaders;
+    if (!entering) {
+      std::swap(image.oldLayout, image.newLayout);
+      std::swap(src, dst);
+      image.srcAccessMask = VK_ACCESS_SHADER_READ_BIT;
+      image.dstAccessMask =
+          VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_COLOR_ATTACHMENT_READ_BIT;
+    }
+    api.vkCmdPipelineBarrier(commands, src, dst, 0, 0, nullptr, 0, nullptr, 1, &image);
+  }
+}
+bool command_execution::pass(pass_action action, const command_use* use, std::uint32_t x,
+                             std::uint32_t y, std::uint32_t z) noexcept {
+  auto& api = owner->functions;
+  if (action == pass_action::end) {
+    if (active == pass_kind::render) {
+      api.vkCmdEndRendering(commands);
+      if (presenting) {
+        VkImageMemoryBarrier transition{};
+        transition.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+        transition.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+        transition.oldLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+        transition.newLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+        transition.srcQueueFamilyIndex = transition.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        transition.image = std::exchange(presenting, VkImage{});
+        transition.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+        api.vkCmdPipelineBarrier(commands, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+                                 VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0, 0, nullptr, 0, nullptr, 1,
+                                 &transition);
+      }
+      render_barrier(false);
+    }
+    return true;
+  }
+  if (action == pass_action::compute)
+    return true;
+  if (action == pass_action::draw || action == pass_action::dispatch) {
+    auto pipeline = static_cast<pipeline_allocation&>(*use->target->native).handle;
+    if (action == pass_action::draw) {
+      api.vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
+      if (render_inputs) {
+        auto& layout = *use->target->bindings->dependencies.front();
+        auto handle = static_cast<binding_allocation&>(*layout.native).pipeline;
+        auto set = static_cast<binding_allocation&>(*render_inputs->native).set;
+        api.vkCmdBindDescriptorSets(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, handle, 0, 1, &set,
+                                    0, nullptr);
+      }
+      api.vkCmdDraw(commands, x, 1, 0, 0);
+    } else {
+      VkMemoryBarrier barrier{};
+      barrier.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+      barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_SHADER_WRITE_BIT;
+      barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
+      api.vkCmdPipelineBarrier(
+          commands,
+          VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT |
+              VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+          VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 1, &barrier, 0, nullptr, 0, nullptr);
+      auto& layout = *use->target->bindings->dependencies.front();
+      auto handle = static_cast<binding_allocation&>(*layout.native).pipeline;
+      api.vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline);
+      if (use->source) {
+        auto set = static_cast<binding_allocation&>(*use->source->native).set;
+        api.vkCmdBindDescriptorSets(commands, VK_PIPELINE_BIND_POINT_COMPUTE, handle, 0, 1, &set, 0,
+                                    nullptr);
+      }
+      api.vkCmdDispatch(commands, x, y, z);
+    }
+    return true;
+  }
+  render_barrier(true);
+  auto& target = *use->target;
+  auto& view = target.view;
+  bool load = action == pass_action::load;
+  VkImageMemoryBarrier image{};
+  image.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+  image.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+  image.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+  image.oldLayout = load ? VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL : VK_IMAGE_LAYOUT_UNDEFINED;
+  image.newLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+  image.srcQueueFamilyIndex = image.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+  image.image = static_cast<image_allocation&>(*target.parent->native).handle;
+  if (target.chain)
+    presenting = image.image;
+  image.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, view.base_mip, 1, view.base_layer, 1};
+  api.vkCmdPipelineBarrier(commands, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+                           VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, 0, 0, nullptr, 0, nullptr,
+                           1, &image);
+  VkRenderingAttachmentInfo color{};
+  color.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
+  color.imageView = static_cast<view_allocation&>(*target.native).handle;
+  color.imageLayout = image.newLayout;
+  color.loadOp = load ? VK_ATTACHMENT_LOAD_OP_LOAD : VK_ATTACHMENT_LOAD_OP_CLEAR;
+  color.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+  VkRenderingInfo info{};
+  info.sType = VK_STRUCTURE_TYPE_RENDERING_INFO;
+  auto& extent = info.renderArea.extent;
+  extent = {std::max(1u, target.image.width >> view.base_mip),
+            std::max(1u, target.image.height >> view.base_mip)};
+  info.layerCount = info.colorAttachmentCount = 1;
+  info.pColorAttachments = &color;
+  api.vkCmdBeginRendering(commands, &info);
+  // 与 WebGPU 一致，裁剪空间的正 Y 指向图像上方。
+  VkViewport viewport{0,
+                      static_cast<float>(extent.height),
+                      static_cast<float>(extent.width),
+                      -static_cast<float>(extent.height),
+                      0,
+                      1};
+  api.vkCmdSetViewport(commands, 0, 1, &viewport);
+  api.vkCmdSetScissor(commands, 0, 1, &info.renderArea);
+  return true;
+}
+void command_execution::transfer_barrier() noexcept {
+  auto& api = owner->functions;
+  // 同步整个缓冲区，覆盖此前的传输和计算读写。
+  VkMemoryBarrier barrier{};
+  barrier.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+  barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_SHADER_WRITE_BIT;
+  barrier.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
+  api.vkCmdPipelineBarrier(commands,
+                           VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT |
+                               VK_PIPELINE_STAGE_VERTEX_SHADER_BIT |
+                               VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+                           VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1, &barrier, 0, nullptr, 0, nullptr);
+}
+void command_execution::encode(const command_use& use, std::uint64_t start) noexcept {
+  auto& api = owner->functions;
+  transfer_barrier();
+  auto handle = [](const retained& r) { return static_cast<allocation&>(*r->native).handle; };
+  if (use.source) {
+    VkBufferCopy region{start, use.offset, use.size};
+    api.vkCmdCopyBuffer(commands, handle(use.source), handle(use.target), 1, &region);
+  } else
+    api.vkCmdFillBuffer(commands, handle(use.target), use.offset, use.size, 0);
+}
+std::unique_ptr<recorded_work> begin_commands(native_task& task) noexcept {
+  std::unique_ptr<command_execution> work(new (std::nothrow) command_execution);
+  if (!work || !work->begin(task))
+    return {};
+  return work;
+}
+
+} // namespace granit::gpu::detail

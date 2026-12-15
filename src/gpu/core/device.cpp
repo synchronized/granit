@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Granit contributors
 
-#include "buffer_validation.h"
-#include "recording.h"
-#include "resource_owner.h"
-#include "timeline.h"
+#include "command/recording.h"
+#include "command/timeline.h"
+#include "core/resource_owner.h"
+#include "memory/buffer_validation.h"
 #include <algorithm>
 #include <atomic>
 #include <bit>

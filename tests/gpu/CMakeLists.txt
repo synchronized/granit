@@ -15,8 +15,12 @@ include("${root}/cmake/granit_test_dependencies.cmake")
 granit_prepare_catch2_test_dependency()
 
 find_package(caors ${granit_caors_version} EXACT CONFIG REQUIRED COMPONENTS core containers diagnostics platform)
-add_executable(granit_gpu_contract submission_test.cpp mock_backend_test.cpp fault_test.cpp
-  diagnostics_test.cpp resource_test.cpp lifecycle_test.cpp "${root}/src/gpu/device.cpp" "${root}/src/gpu/timeline.cpp" "${root}/src/gpu/bindings.cpp" "${root}/src/gpu/recording.cpp")
+add_executable(granit_gpu_contract
+  core/submission_test.cpp core/resource_test.cpp
+  mock/mock_backend_test.cpp mock/fault_test.cpp mock/diagnostics_test.cpp mock/lifecycle_test.cpp
+  ${gpu_common_sources}
+)
+target_include_directories(granit_gpu_contract PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 target_compile_definitions(granit_gpu_contract PRIVATE GRANIT_GPU_STATIC_DEFINE)
 target_include_directories(granit_gpu_contract PRIVATE "${root}/include" "${generated}")
 target_include_directories(granit_gpu_contract PRIVATE "${root}/src/gpu")
@@ -37,7 +41,7 @@ add_test(NAME granit.gpu.lifecycle COMMAND granit_gpu_contract "[lifecycle]")
 
 # 内部生产者仅在静态验证程序中使用，不向动态库增加测试导出。
 if(linkage STREQUAL "STATIC")
-  add_executable(granit_gpu_progress progress.cpp)
+  add_executable(granit_gpu_progress backends/progress.cpp)
   target_link_libraries(granit_gpu_progress PRIVATE granit::gpu caors::platform)
   target_include_directories(granit_gpu_progress PRIVATE "${root}/src/gpu")
   caors_target_warnings(granit_gpu_progress LEVEL STRICT WARNINGS_AS_ERRORS ON)

@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Granit contributors
 
-#include "buffer_validation.h"
-#include "mock_backend.h"
-#include "resource_owner.h"
+#include "core/resource_owner.h"
+#include "memory/buffer_validation.h"
+#include "mock/mock_backend.h"
 
 #include <caors/config.h>
 #include <catch2/catch_test_macros.hpp>

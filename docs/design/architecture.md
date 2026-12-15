@@ -14,6 +14,31 @@ GPU Core 提供设备、队列、资源和命令。上传、回读、帧资源�
 一个通用逻辑队列不限制后端物理队列数量。设备创建操作的签名、具体库和导出目标待核验。
 物理组织和旧模块处置见[重建策略](reconstruction.md)。
 
+### GPU Core 源码布局
+
+公共头位于 [include/granit/gpu](../../include/granit/gpu/)，按使用场景组织。宿主只链接
+`granit::gpu`。新增资源和命令接口时按功能拆分公共头，后端类型留在实现目录中。
+
+[GPU Core](../../src/gpu/CMakeLists.txt) 按职责组织私有实现。目录不对应独立的安装组件。
+
+| 目录 | 职责 |
+| --- | --- |
+| `core/` | 设备生命周期、资源身份和所有权 |
+| `memory/` | 资源校验、内存预算与暂存空间 |
+| `command/` | 录制、提交、完成与回收 |
+| `pipeline/` | 绑定布局、管线契约和校验 |
+| `presentation/` | 跨后端的表面目标和呈现能力匹配 |
+| `diagnostics/` | 操作标识、错误分类和日志适配 |
+| `backends/` | [设备后端契约](../../src/gpu/backends/device_backend.h)与原生实现 |
+
+构建按目标平台选择 [Vulkan](../../src/gpu/backends/vulkan/backend.cmake) 或
+[WebGPU](../../src/gpu/backends/webgpu/backend.cmake)。各自维护设备、资源、命令、
+管线和交换链实现。原生头和回调状态只在所属后端共享。公共实现通过后端契约调用，
+两个后端不互相包含。Vulkan 的 Volk 实现只在设备翻译单元中实例化。
+
+[内部测试](../../tests/gpu/CMakeLists.txt)按核心契约、模拟后端和真实后端分组。
+[外部消费者](../../tests/packaging/gpu/)独立检查公开头、链接及宿主集成。
+
 ## 基础契约
 
 - GAF01：Granit 独立可复用。支持独立构建、安装 Package 与固定源码消费。复用宿主提供的兼容依赖，冲突明确失败。GPU Core 不依赖 SDL3。可选 SDL3 Surface Integration 与 Gneiss Host 共享兼容依赖，不恢复 Window Backend。

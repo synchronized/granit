@@ -2,9 +2,9 @@
 // Copyright (c) 2026 Granit contributors
 
 #pragma once
-#include "bindings.h"
-#include "staging.h"
-#include "timeline.h"
+#include "command/timeline.h"
+#include "memory/staging.h"
+#include "pipeline/bindings.h"
 #include <atomic>
 #include <cstring>
 

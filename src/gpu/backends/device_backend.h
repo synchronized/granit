@@ -3,38 +3,13 @@
 
 #pragma once
 
-#include "memory.h"
+#include "memory/memory.h"
+#include "presentation/surface.h"
 
 namespace granit::gpu::detail {
 
 // 任务由实例持有至后端确认回调已结束。只有宿主线程访问这一层。
 struct native_task;
-inline bool supports(const surface_caps& caps, swapchain_desc desc) noexcept {
-  for (auto color : caps.formats()) {
-    if (color.format != desc.color.format || color.space != desc.color.space)
-      continue;
-    for (auto mode : caps.modes())
-      if (mode == desc.mode)
-        return true;
-  }
-  return false;
-}
-struct caps_builder {
-  static surface_caps make(bool rgba, bool bgra, bool mailbox, bool immediate) noexcept {
-    return surface_caps(rgba, bgra, mailbox, immediate);
-  }
-};
-struct surface_target {
-  surface_kind kind{};
-  void* host{};
-  void* window{};
-  std::uint32_t id{};
-};
-struct presentation {
-  unsigned kinds{};
-  std::span<const surface_target> targets{};
-};
-constexpr unsigned bit(surface_kind k) noexcept { return 1u << static_cast<unsigned>(k); }
 unsigned supported_sources() noexcept;
 caors::errc bind_target(surface_target&, std::string_view) noexcept;
 void unbind_target(surface_target&) noexcept;

@@ -55,7 +55,14 @@ include(GNUInstallDirs)
 include(GenerateExportHeader)
 get_filename_component(root "${CMAKE_CURRENT_SOURCE_DIR}/../.." ABSOLUTE)
 set(generated "${CMAKE_CURRENT_BINARY_DIR}/include")
-add_library(granit_gpu ${linkage} runtime.cpp device.cpp timeline.cpp bindings.cpp recording.cpp)
+set(gpu_common_sources
+  "${CMAKE_CURRENT_SOURCE_DIR}/core/device.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/command/timeline.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/pipeline/bindings.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/command/recording.cpp"
+)
+add_library(granit_gpu ${linkage} core/runtime.cpp ${gpu_common_sources})
+target_include_directories(granit_gpu PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(granit_gpu PUBLIC caors::base caors::core PRIVATE caors::platform caors::containers)
 # 与 Caors C++ 探测独立核对。只传给库本身，不改动宿主工具链或下游定义。
 target_compile_definitions(granit_gpu PRIVATE GRANIT_GPU_TARGET_OS=${gpu_os})
@@ -83,27 +90,9 @@ target_sources(granit_gpu PUBLIC FILE_SET HEADERS
     "${root}/include/granit/gpu/device.h" "${root}/include/granit/gpu/backend.h" "${generated}/granit/gpu/export.h"
 )
 if(backend STREQUAL "VULKAN")
-  # 仅检查目标模块的入口和资源，不引入宿主编译工具链。
-  enable_language(C)
-  set(reflect_dir "${root}/3rd/spirv-reflect-1.4.350.0")
-  set(spirv_dir "${root}/3rd/spirv-headers-1.4.350.0")
-  add_library(granit_gpu_reflect OBJECT "${reflect_dir}/spirv_reflect.c")
-  set_target_properties(granit_gpu_reflect PROPERTIES POSITION_INDEPENDENT_CODE ON C_VISIBILITY_PRESET hidden)
-  foreach(target IN ITEMS granit_gpu_reflect granit_gpu)
-    target_compile_definitions(${target} PRIVATE SPIRV_REFLECT_USE_SYSTEM_SPIRV_H)
-    target_include_directories(${target} SYSTEM PRIVATE "${reflect_dir}" "${spirv_dir}/include")
-  endforeach()
-  target_sources(granit_gpu PRIVATE vulkan.cpp $<TARGET_OBJECTS:granit_gpu_reflect>)
-  install(FILES "${reflect_dir}/LICENSE" DESTINATION "${CMAKE_INSTALL_DATADIR}/licenses/GranitGPU/spirv-reflect")
-  install(FILES "${spirv_dir}/LICENSE" DESTINATION "${CMAKE_INSTALL_DATADIR}/licenses/GranitGPU/spirv-headers")
-  target_include_directories(granit_gpu SYSTEM PRIVATE "${root}/3rd/volk-1.4.350")
-  find_package(Threads REQUIRED)
-  target_link_libraries(granit_gpu PRIVATE Threads::Threads ${CMAKE_DL_LIBS})
-  target_include_directories(granit_gpu PRIVATE "${root}/3rd/Vulkan-Headers-1.4.350/include")
+  include(backends/vulkan/backend.cmake)
 else()
-  target_sources(granit_gpu PRIVATE webgpu.cpp)
-  include("${root}/cmake/granit_web.cmake")
-  granit_target_webgpu(granit_gpu)
+  include(backends/webgpu/backend.cmake)
 endif()
 
 install(TARGETS granit_gpu EXPORT GranitGPU

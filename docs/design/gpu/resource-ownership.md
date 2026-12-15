@@ -48,11 +48,11 @@
 
 ## 内部资源表
 
-[资源表](../../../src/gpu/resource_table.h)按设备代和记录类型分别使用 `caors::slot_map`。
+[资源表](../../../src/gpu/core/resource_table.h)按设备代和记录类型分别使用 `caors::slot_map`。
 引用只携带表域、槽位和代次，限于同一 Caors Runtime。表锁覆盖校验和取得强引用的全过程。
 删除时先移出强引用并撤销槽位，再在锁外解除保活。底层记录在表项搬移时保持地址稳定。
 
-[内部 Owner](../../../src/gpu/resource_owner.h)弱引用表。移动赋值先撤销目标旧身份，
+[内部 Owner](../../../src/gpu/core/resource_owner.h)弱引用表。移动赋值先撤销目标旧身份，
 设备先销毁时，残留 Owner 仍能安全重置。同一 Owner 的操作由调用方串行化。
 这里验证的是记录寿命。真实后端还需在合法的销毁域执行清理，见下文 GRO28。
 

@@ -34,9 +34,9 @@ M0 的 000–007 已按原范围完成。M1 的 010–012 已验证内部资源�
 ### 021–022 关闭和丢失
 
 - 021 的[独立消费者](../tests/packaging/gpu/lifecycle.cpp)验证设备局部关闭、其他设备继续使用、
-  实例整体排空和停止接纳。[提交用例](../tests/gpu/progress.cpp)在提交后停止普通工作，
+  实例整体排空和停止接纳。[提交用例](../tests/gpu/backends/progress.cpp)在提交后停止普通工作，
   仅靠宿主事件推进。故障和排空按[公共快照](design/gpu/device-api.md#关闭和设备丢失)分别判断。
-- 022 的[可控后端](../tests/gpu/lifecycle_test.cpp)覆盖接纳不明、同轮丢失、迟到通知、
+- 022 的[可控后端](../tests/gpu/mock/lifecycle_test.cpp)覆盖接纳不明、同轮丢失、迟到通知、
   先解除执行载荷再等待回调。Chrome 通过[测试页](guides/build.md#验证无窗口设备)注入丢失，
   只用公开结果判断故障。在途用例延迟真实完成通知，验证先失败、再排空。
 - Vulkan 正常提交在 Windows 上实测。按[设备丢失规则](https://docs.vulkan.org/spec/latest/chapters/devsandqueues.html#devsandqueues-lost-device)
@@ -46,11 +46,11 @@ M0 的 000–007 已按原范围完成。M1 的 010–012 已验证内部资源�
 ### 017–020 提交观察与退休
 
 [调用方式](design/gpu/submission-retirement.md#017020-从调用方观察一次提交)和
-[状态机](../src/gpu/timeline.cpp)已接入默认队列。生产提交的入口仍在内部。
+[状态机](../src/gpu/command/timeline.cpp)已接入默认队列。生产提交的入口仍在内部。
 
-- 017–018 的[契约测试](../tests/gpu/lifecycle_test.cpp)覆盖跨队列、乱序、失败缺口、
+- 017–018 的[契约测试](../tests/gpu/mock/lifecycle_test.cpp)覆盖跨队列、乱序、失败缺口、
   槽位和序号耗尽、回滚与隔离。最后一个观察者可先离开，历史副本可跨越设备释放。
-- 019 的[静态验证程序](../tests/gpu/progress.cpp)在 Windows Vulkan 和 Chrome WebGPU
+- 019 的[静态验证程序](../tests/gpu/backends/progress.cpp)在 Windows Vulkan 和 Chrome WebGPU
   各提交一个最小命令缓冲，立即关闭，靠宿主推进至排空，再读取成功终态。
   原生启用 `GRANIT_GPU_TEST_LIVE` 后运行 `granit.gpu.progress`。浏览器用 localhost
   提供构建目录的 `contract-tests/progress.html`，成功输出 `gpu-live-ok`。
@@ -81,7 +81,7 @@ M0 的 000–007 已按原范围完成。M1 的 010–012 已验证内部资源�
 - 016 移动设备后保留队列归属，跨设备、非法操作和关闭后检查均失败。队列实际提交在 040 回验，
   不同队列的完成值隔离在 017–019 验证。
 
-[模拟生命周期](../tests/gpu/lifecycle_test.cpp)链接真实请求状态机与测试后端，
+[模拟生命周期](../tests/gpu/mock/lifecycle_test.cpp)链接真实请求状态机与测试后端，
 覆盖交付前取消、失败重试和旧回调、丢失、超过单轮预算后继续排空。驱动实际丢失和
 永久未静默仍未验证。Windows Clang 共享与静态使用 Vulkan，Emscripten 静态在 Node
 验证非硬件路径，真实设备另用 Chrome 验证。Linux 未运行。未提交绘制或计算工作。
@@ -110,7 +110,7 @@ M0 的 000–007 已按原范围完成。M1 的 010–012 已验证内部资源�
 
 ### 010–012 设备身份与资源保活验证
 
-[资源测试](../tests/gpu/resource_test.cpp)覆盖[所有权与借用](design/gpu/resource-ownership.md)的内部实现。
+[资源测试](../tests/gpu/core/resource_test.cpp)覆盖[所有权与借用](design/gpu/resource-ownership.md)的内部实现。
 
 - 010 用两个设备域和同址重建验证跨域及旧代拒绝，资源类型由编译期区分。
 - 011 检查创建中断、表项搬移、槽位复用和最后一次释放。Windows 另用拒绝分配的内存资源
@@ -123,7 +123,7 @@ Windows Clang 共享和静态、Emscripten 静态（Node）的 granit.gpu.resour
 
 ### 007 诊断验证
 
-[诊断测试](../tests/gpu/diagnostics_test.cpp)用模拟设备和 Caors 的真实日志缓冲验证
+[诊断测试](../tests/gpu/mock/diagnostics_test.cpp)用模拟设备和 Caors 的真实日志缓冲验证
 [错误归属](design/diagnostics-testing.md#实施摘要)。关闭接收、缓冲关闭或满载时，业务记录
 仍保留失败原因和操作身份，确认安全后仅释放一次。设备销毁后可以读取已缓冲的错误。
 Windows Clang 共享和静态、Emscripten 静态（Node）的 granit.gpu.diagnostics 各通过
@@ -131,22 +131,22 @@ Windows Clang 共享和静态、Emscripten 静态（Node）的 granit.gpu.diagno
 
 ### 006 故障注入验证
 
-[故障测试](../tests/gpu/fault_test.cpp)在取得资源后、预留记录时、提交返回时及回调登记和交付时
+[故障测试](../tests/gpu/mock/fault_test.cpp)在取得资源后、预留记录时、提交返回时及回调登记和交付时
 注入失败。拒绝不占序号，接纳不明时停止受影响队列，回调失败只报告一次终态。
 重复清理后按资源核对释放次数。Windows Clang 共享和静态、Emscripten 静态（Node）的
 granit.gpu.fault 均通过。结果限于 T1，未覆盖真实驱动或多线程竞争。
 
 ### 005 模拟队列验证
 
-[模拟后端](../tests/gpu/mock_backend.h)只用于 T1 测试。测试线程显式交付事件，
-[重放用例](../tests/gpu/mock_backend_test.cpp)对照预期序列核对跨队列共享资源、
+[模拟后端](../tests/gpu/mock/mock_backend.h)只用于 T1 测试。测试线程显式交付事件，
+[重放用例](../tests/gpu/mock/mock_backend_test.cpp)对照预期序列核对跨队列共享资源、
 乱序完成、重复通知及设备丢失后的清理。Windows Clang 共享和静态、Emscripten 静态
 （Node）的 granit.gpu.mock 均通过。没有运行真实 GPU 队列。
 
 ### 004 提交契约验证
 
 [内部契约](design/gpu/submission-retirement.md)按可证明的接纳范围移交资源。
-[计数测试](../tests/gpu/submission_test.cpp)覆盖本地拒绝、未入队时的命令消费差异、
+[计数测试](../tests/gpu/core/submission_test.cpp)覆盖本地拒绝、未入队时的命令消费差异、
 已接纳与接纳不明的保活，以及多次调用部分接纳。Windows Clang 共享和静态、
 Emscripten 静态（Node）各通过 4 个用例、60 条断言。测试由 CPU 模拟后端返回值及
 安全释放时点，真实队列的接纳证据、设备丢失与完成通知仍需后续验证。
@@ -244,9 +244,9 @@ Linux 尚未运行。这里不包含运行库接入、设备创建、GPU 完成�
 | 046 离屏三角形 | 第 1 级 mip 的 32×16 图像。上传红色，先采样透明黑，核对三角形内部 (8,12) 红色及外部 (8,3)、(31,15) 透明黑。交换输入和附件后采样红色，核对 (8,12) 变绿。 |
 | 047 无窗口计算 | 分两段上传 7、8、9、10。仅后半段有效时拒绝提交，前半段补齐后重试同一命令。按元素计算三倍加索引，逐项核对 21、25、29、33。 |
 
-[可控后端](../tests/gpu/lifecycle_test.cpp)补充拒绝、接纳不明、安全释放、前序失败、
+[可控后端](../tests/gpu/mock/lifecycle_test.cpp)补充拒绝、接纳不明、安全释放、前序失败、
 映射失败和设备丢失。两个设备的默认队列分别验证归属和完成前缀。
-[无帧推进](../tests/gpu/progress.cpp)覆盖放弃观察和通知延后。
+[无帧推进](../tests/gpu/backends/progress.cpp)覆盖放弃观察和通知延后。
 048 按上述无窗口范围通过。Windows Clang 静态 8/8、共享 7/7，父工程及安装消费者
 共四组启用 Vulkan 验证层，未见同步或接口错误。Emscripten 静态 7/7，另在 Chrome
 单线程 WebGPU 完成十组消费者运行与三组进度运行。仅正常与缓冲区错误恢复路径核对实际内容。
@@ -263,7 +263,7 @@ Linux 尚未运行。这里不包含运行库接入、设备创建、GPU 完成�
 Windows 用 `lifecycle --live surfaces` 运行双窗口探测，浏览器用
 [`lifecycle.html?surfaces`](../tests/packaging/gpu/lifecycle.html) 验证双 Canvas、
 不兼容的第二目标和同名替换。两端都要核对默认与显式选择、局部关闭后继续离屏工作、
-排空后宿主仍持有窗口。[可控后端](../tests/gpu/lifecycle_test.cpp)覆盖跨实例和
+排空后宿主仍持有窗口。[可控后端](../tests/gpu/mock/lifecycle_test.cpp)覆盖跨实例和
 选择过程中关闭。Linux XCB 与 Wayland 实机验收待补。053 复用双目标入口检查实际配置、零宽暂停、
 恢复与关闭。另以可控后端验证重配失败后不暴露旧配置。双目标用例还按 BGRA8 离屏绘制、
 采样并核对字节顺序。这些检查不计入取得和呈现验收。
@@ -311,7 +311,7 @@ Win32，浏览器直接使用 Canvas。057 的增强路径、Linux 窗口与真�
 070–072 已接入[内存意图、预算与上传暂存池](design/gpu/transfer-api.md)。
 [独立消费者](../tests/packaging/gpu/lifecycle.cpp)检查偏好与硬要求、跨设备查询、
 独立大块上传后立即覆盖源、读回末尾字节、零预算下普通提交和在途统计。
-[可控测试](../tests/gpu/lifecycle_test.cpp)覆盖共享资源去重、乱序归还、空闲切片复用、
+[可控测试](../tests/gpu/mock/lifecycle_test.cpp)覆盖共享资源去重、乱序归还、空闲切片复用、
 整页释放和预算拒绝。
 
 073–075 已接入[批量上传、纹理布局和映射租约](design/gpu/transfer-api.md)。

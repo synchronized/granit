@@ -40,15 +40,15 @@ GPU Core 私有链接 `caors::platform` 和 `caors::containers`。静态包通�
 ### GPU Core 能力复用
 
 - **平台与编译器**。按[构建与平台设计](build-platform.md)，CaorsBuild 探测目标系统、
-  C++ 编译器并解析链接方式。[编译期检查](../../src/gpu/runtime.cpp)用 Caors C++ 的
+  C++ 编译器并解析链接方式。[编译期检查](../../src/gpu/core/runtime.cpp)用 Caors C++ 的
   `target_os` 和 `target_compiler` 核对系统与已映射的编译器。后端用 Caors 配置检查
   后台线程和动态库等前提。窗口系统头文件、驱动与设备扩展仍需分别检查。
-- **容器与内存**。[资源表](../../src/gpu/resource_table.h)用 `caors::slot_map` 管理槽位和代数，
+- **容器与内存**。[资源表](../../src/gpu/core/resource_table.h)用 `caors::slot_map` 管理槽位和代数，
   支持注入 `caors::memory_resource`。Granit 负责并发访问和在途资源保活。
-  [暂存空间](../../src/gpu/staging.h)的对齐、预算和回收取决于 GPU 提交进度，
+  [暂存空间](../../src/gpu/memory/staging.h)的对齐、预算和回收取决于 GPU 提交进度，
   通用 CPU 分配器不能单独决定何时复用。
-- **诊断**。[模拟后端](../../tests/gpu/mock_backend.h)通过
-  [诊断适配](../../src/gpu/diagnostics.h)验证 Caors 日志。生产路径尚未接入该日志接口，
+- **诊断**。[模拟后端](../../tests/gpu/mock/mock_backend.h)通过
+  [诊断适配](../../src/gpu/diagnostics/diagnostics.h)验证 Caors 日志。生产路径尚未接入该日志接口，
   未完成排空就销毁实例的警告仍写入标准错误。接入前需明确日志接收方的有效期和调用线程。
 
 ## 上游交接基线

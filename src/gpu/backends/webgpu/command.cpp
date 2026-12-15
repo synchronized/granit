@@ -1,0 +1,316 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Granit contributors
+
+#include "command/recording.h"
+#include "pipeline.h"
+
+namespace granit::gpu::detail {
+
+namespace {
+struct web_page final : native_resource {
+  WGPUBuffer handle{};
+  std::unique_ptr<std::byte[]> data;
+  ~web_page() override {
+    if (handle)
+      wgpuBufferRelease(handle);
+  }
+};
+struct command_execution final : recorded_work {
+  ~command_execution() override { retire(); }
+
+  WGPUCommandBuffer commands{};
+  WGPUCommandEncoder encoder{};
+  WGPUBuffer download_buffer{};
+  bool mapping{}, mapped{};
+  WGPURenderPassEncoder render{};
+  WGPUComputePassEncoder compute{};
+  WGPUDevice device{};
+  unsigned callbacks{};
+  bool failed{};
+  bool quiet() const noexcept override { return callbacks == 0; }
+  template <class F> void checked(F action) noexcept {
+    wgpuDevicePushErrorScope(device, WGPUErrorFilter_Validation);
+    action();
+    auto cb = WGPU_POP_ERROR_SCOPE_CALLBACK_INFO_INIT;
+    cb.mode = WGPUCallbackMode_AllowProcessEvents;
+    cb.userdata1 = this;
+    cb.callback = [](WGPUPopErrorScopeStatus status, WGPUErrorType type, WGPUStringView, void* data,
+                     void*) {
+      auto& self = *static_cast<command_execution*>(data);
+      self.failed |= status != WGPUPopErrorScopeStatus_Success || type != WGPUErrorType_NoError;
+      --self.callbacks;
+    };
+    ++callbacks;
+    if (!wgpuDevicePopErrorScope(device, cb).id) {
+      --callbacks;
+      failed = true;
+    }
+  }
+  bool stage(command_use&, const std::byte*) noexcept override;
+  bool pass(pass_action, const command_use*, std::uint32_t, std::uint32_t,
+            std::uint32_t) noexcept override;
+  void encode(const command_use&, std::uint64_t) noexcept override;
+  bool finish() noexcept override {
+    if (!encoder || failed)
+      return false;
+    checked([&] { commands = wgpuCommandEncoderFinish(encoder, nullptr); });
+    wgpuCommandEncoderRelease(std::exchange(encoder, nullptr));
+    return commands && !failed;
+  }
+  evidence result{};
+  submission_evidence start(native_task& task) noexcept override {
+    if (!commands) {
+      device = task.device;
+      encoder = wgpuDeviceCreateCommandEncoder(device, nullptr);
+      if (!encoder)
+        return submission_evidence::rejected_consumed;
+      commands = wgpuCommandEncoderFinish(encoder, nullptr);
+      wgpuCommandEncoderRelease(std::exchange(encoder, nullptr));
+      if (!commands)
+        return submission_evidence::rejected_consumed;
+    }
+    auto callback = WGPU_QUEUE_WORK_DONE_CALLBACK_INFO_INIT;
+    callback.mode = WGPUCallbackMode_AllowProcessEvents;
+    callback.userdata1 = this;
+    callback.callback = [](WGPUQueueWorkDoneStatus status, WGPUStringView, void* data, void*) {
+      auto& self = *static_cast<command_execution*>(data);
+      if (status == WGPUQueueWorkDoneStatus_Success)
+        self.result = {caors::errc::success, true};
+      else
+        self.result = {caors::errc::backend_failure, false};
+    };
+    checked([&] {
+      // 私有页只在统一提交时写入队列，录制或拒绝不产生队列工作。
+      for (auto& use : uses) {
+        if (!use.slice)
+          continue;
+        auto& page = static_cast<web_page&>(*use.slice->page->buffer);
+        wgpuQueueWriteBuffer(task.queue, page.handle, use.slice->offset,
+                             page.data.get() + use.slice->offset,
+                             static_cast<std::size_t>(use.size));
+      }
+      wgpuQueueSubmit(task.queue, 1, &commands);
+    });
+    if (!wgpuQueueOnSubmittedWorkDone(task.queue, callback).id)
+      return submission_evidence::indeterminate;
+    return submission_evidence::accepted;
+  }
+  evidence inspect() noexcept override {
+    if (!quiet())
+      return {{}, false, false, false};
+    if (download_buffer && !failed && result.safe && result.outcome == caors::errc::success) {
+      if (!mapping) {
+        mapping = true;
+        auto cb = WGPU_BUFFER_MAP_CALLBACK_INFO_INIT;
+        cb.mode = WGPUCallbackMode_AllowProcessEvents;
+        cb.userdata1 = this;
+        cb.callback = [](WGPUMapAsyncStatus status, WGPUStringView, void* data, void*) {
+          auto& work = *static_cast<command_execution*>(data);
+          if (status == WGPUMapAsyncStatus_Success) {
+            work.output->copy(
+                wgpuBufferGetConstMappedRange(work.download_buffer, 0, work.output->size));
+            wgpuBufferUnmap(work.download_buffer);
+          }
+          work.mapped = true;
+        };
+        if (!wgpuBufferMapAsync(download_buffer, WGPUMapMode_Read, 0, output->size, cb).id)
+          mapped = true;
+      }
+      // 队列可以先完成，映射回调仍借用命令和暂存缓冲区。
+      if (!mapped)
+        return {caors::errc::success, false, false, false};
+    }
+    auto current = result;
+    if (failed)
+      current.outcome = caors::errc::backend_failure;
+    return current;
+  }
+  void retire() noexcept override {
+    if (render)
+      wgpuRenderPassEncoderRelease(std::exchange(render, nullptr));
+    if (compute)
+      wgpuComputePassEncoderRelease(std::exchange(compute, nullptr));
+    if (encoder)
+      wgpuCommandEncoderRelease(std::exchange(encoder, nullptr));
+    // 异步验证失败后隔离相关页，已借出的切片仍独立保活至安全结束。
+    if (failed)
+      for (auto& use : uses)
+        if (use.slice)
+          use.slice->page->dedicated = true;
+    uses.clear();
+    if (commands)
+      wgpuCommandBufferRelease(std::exchange(commands, nullptr));
+  }
+};
+}
+batch make_probe() noexcept {
+  return std::unique_ptr<execution>(new (std::nothrow) command_execution);
+}
+bool command_execution::stage(command_use& use, const std::byte* input) noexcept {
+  if (input) {
+    stage_error = memory->upload(
+        use.slice, use.size, 4,
+        [&](std::uint64_t capacity, memory_account& account) -> native_resource* {
+          auto page = std::unique_ptr<web_page>(new (std::nothrow) web_page);
+          if (!page || capacity > SIZE_MAX || !page->charge.reserve(account, capacity * 2, 0))
+            return nullptr;
+          page->data.reset(new (std::nothrow) std::byte[static_cast<std::size_t>(capacity)]);
+          if (!page->data)
+            return nullptr;
+          auto info = WGPU_BUFFER_DESCRIPTOR_INIT;
+          info.size = capacity;
+          info.usage = WGPUBufferUsage_CopySrc | WGPUBufferUsage_CopyDst;
+          checked([&] { page->handle = wgpuDeviceCreateBuffer(device, &info); });
+          if (!page->handle)
+            page->code = caors::errc::backend_failure;
+          return page.release();
+        },
+        [&](const upload_slice& slice) {
+          auto& page = static_cast<web_page&>(*slice.page->buffer);
+          use.copy_input(page.data.get() + slice.offset, input);
+          if (use.kind == access_kind::upload_texture) {
+            auto src = WGPU_TEXEL_COPY_BUFFER_INFO_INIT;
+            src.buffer = page.handle;
+            src.layout.offset = slice.offset;
+            src.layout.bytesPerRow = static_cast<std::uint32_t>(use.pitch);
+            src.layout.rowsPerImage = use.region.height;
+            auto dst = WGPU_TEXEL_COPY_TEXTURE_INFO_INIT;
+            dst.texture = static_cast<image_allocation&>(*use.target->native).handle;
+            dst.mipLevel = use.region.mip;
+            dst.origin = {use.region.x, use.region.y, use.region.layer};
+            WGPUExtent3D extent{use.region.width, use.region.height, 1};
+            checked([&] { wgpuCommandEncoderCopyBufferToTexture(encoder, &src, &dst, &extent); });
+            return !failed;
+          }
+          auto target = static_cast<allocation&>(*use.target->native).handle;
+          checked([&] {
+            wgpuCommandEncoderCopyBufferToBuffer(encoder, page.handle, slice.offset, target,
+                                                 use.offset, use.size);
+          });
+          return !failed;
+        },
+        2, &rejection); // CPU 副本和队列复制源各计一次。
+    return stage_error == caors::errc::success;
+  }
+  auto* buffer = new (std::nothrow) allocation;
+  if (!buffer)
+    return false;
+  use.staging.reset(buffer);
+  if (!buffer->charge.reserve(memory->readback, use.size, use.size)) {
+    stage_error = caors::errc::out_of_memory;
+    return false;
+  }
+  checked([&] {
+    auto info = WGPU_BUFFER_DESCRIPTOR_INIT;
+    info.size = use.size;
+    info.usage = WGPUBufferUsage_CopyDst | WGPUBufferUsage_MapRead;
+    buffer->handle = wgpuDeviceCreateBuffer(device, &info);
+    if (!buffer->handle) {
+      failed = true;
+      return;
+    }
+    download_buffer = buffer->handle;
+    if (use.kind == access_kind::read_texture) {
+      auto src = WGPU_TEXEL_COPY_TEXTURE_INFO_INIT;
+      src.texture = static_cast<image_allocation&>(*use.target->parent->native).handle;
+      src.mipLevel = use.target->view.base_mip;
+      src.origin.z = use.target->view.base_layer;
+      auto dst = WGPU_TEXEL_COPY_BUFFER_INFO_INIT;
+      dst.buffer = buffer->handle;
+      dst.layout.bytesPerRow = static_cast<std::uint32_t>(output->pitch);
+      dst.layout.rowsPerImage = output->data.height;
+      WGPUExtent3D extent{output->data.width, output->data.height, 1};
+      wgpuCommandEncoderCopyTextureToBuffer(encoder, &src, &dst, &extent);
+    } else {
+      auto handle = static_cast<allocation&>(*use.target->native).handle;
+      wgpuCommandEncoderCopyBufferToBuffer(encoder, handle, use.offset, buffer->handle, 0,
+                                           use.size);
+    }
+  });
+  return !failed;
+}
+bool command_execution::pass(pass_action action, const command_use* use, std::uint32_t x,
+                             std::uint32_t y, std::uint32_t z) noexcept {
+  if (failed)
+    return false;
+  checked([&] {
+    switch (action) {
+    case pass_action::clear:
+    case pass_action::load: {
+      auto color = WGPU_RENDER_PASS_COLOR_ATTACHMENT_INIT;
+      color.view = static_cast<view_allocation&>(*use->target->native).handle;
+      color.loadOp = action == pass_action::clear ? WGPULoadOp_Clear : WGPULoadOp_Load;
+      color.storeOp = WGPUStoreOp_Store;
+      color.clearValue = {0, 0, 0, 0};
+      auto info = WGPU_RENDER_PASS_DESCRIPTOR_INIT;
+      info.colorAttachmentCount = 1;
+      info.colorAttachments = &color;
+      render = wgpuCommandEncoderBeginRenderPass(encoder, &info);
+      failed |= !render;
+      break;
+    }
+    case pass_action::compute:
+      compute = wgpuCommandEncoderBeginComputePass(encoder, nullptr);
+      failed |= !compute;
+      break;
+    case pass_action::draw: {
+      using pipeline = binding_allocation<WGPURenderPipeline, wgpuRenderPipelineRelease>;
+      wgpuRenderPassEncoderSetPipeline(render, static_cast<pipeline&>(*use->target->native).handle);
+      if (render_inputs)
+        wgpuRenderPassEncoderSetBindGroup(
+            render, 0, static_cast<group_object&>(*render_inputs->native).handle, 0, nullptr);
+      wgpuRenderPassEncoderDraw(render, x, 1, 0, 0);
+      break;
+    }
+    case pass_action::dispatch: {
+      using pipeline = binding_allocation<WGPUComputePipeline, wgpuComputePipelineRelease>;
+      wgpuComputePassEncoderSetPipeline(compute,
+                                        static_cast<pipeline&>(*use->target->native).handle);
+      if (use->source)
+        wgpuComputePassEncoderSetBindGroup(
+            compute, 0, static_cast<group_object&>(*use->source->native).handle, 0, nullptr);
+      wgpuComputePassEncoderDispatchWorkgroups(compute, x, y, z);
+      break;
+    }
+    case pass_action::end:
+      if (render) {
+        wgpuRenderPassEncoderEnd(render);
+        wgpuRenderPassEncoderRelease(std::exchange(render, nullptr));
+      } else {
+        wgpuComputePassEncoderEnd(compute);
+        wgpuComputePassEncoderRelease(std::exchange(compute, nullptr));
+      }
+      break;
+    }
+  });
+  return !failed;
+}
+
+void command_execution::encode(const command_use& use, std::uint64_t start) noexcept {
+  auto handle = [](const retained& r) { return static_cast<allocation&>(*r->native).handle; };
+  checked([&] {
+    if (use.source)
+      wgpuCommandEncoderCopyBufferToBuffer(encoder, handle(use.source), start, handle(use.target),
+                                           use.offset, use.size);
+    else
+      wgpuCommandEncoderClearBuffer(encoder, handle(use.target), use.offset, use.size);
+  });
+}
+std::unique_ptr<recorded_work> begin_commands(native_task& task) noexcept {
+  std::unique_ptr<command_execution> work(new (std::nothrow) command_execution);
+  if (!work)
+    return {};
+  work->device = task.device;
+  work->rendering = true;
+  auto limits = WGPU_LIMITS_INIT;
+  if (wgpuDeviceGetLimits(task.device, &limits) != WGPUStatus_Success)
+    return {};
+  for (auto& n : work->max_groups)
+    n = limits.maxComputeWorkgroupsPerDimension;
+  work->encoder = wgpuDeviceCreateCommandEncoder(task.device, nullptr);
+  if (!work->encoder)
+    return {};
+  return work;
+}
+
+} // namespace granit::gpu::detail

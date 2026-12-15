@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Granit contributors
 
-#include "submission.h"
+#include "command/submission.h"
 
 #include <catch2/catch_test_macros.hpp>
 

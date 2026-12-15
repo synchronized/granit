@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Granit contributors
 
-#include "recording.h"
+#include "command/recording.h"
 #include <algorithm>
 #include <bit>
 #include <map>

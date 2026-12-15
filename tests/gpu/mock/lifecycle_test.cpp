@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Granit contributors
 
-#include "recording.h"
-#include "timeline.h"
+#include "command/recording.h"
+#include "command/timeline.h"
 #include <granit/gpu/surface_source.h>
 
 #include <catch2/catch_test_macros.hpp>

@@ -2,8 +2,8 @@
 // Copyright (c) 2026 Granit contributors
 
 #pragma once
-#include "device_backend.h"
-#include "submission.h"
+#include "backends/device_backend.h"
+#include "command/submission.h"
 #include <array>
 #include <memory>
 

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Granit contributors
 
-#include "timeline.h"
+#include "command/timeline.h"
 #include <caors/platform/detection.h>
 #include <cstdio>
 #include <string_view>

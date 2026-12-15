@@ -2,8 +2,8 @@
 // Copyright (c) 2026 Granit contributors
 
 #pragma once
-#include "device_backend.h"
-#include "resource_table.h"
+#include "backends/device_backend.h"
+#include "core/resource_table.h"
 #include <array>
 #include <atomic>
 #include <vector>

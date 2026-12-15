@@ -3,7 +3,7 @@
 
 #pragma once
 
-#include "resource_table.h"
+#include "core/resource_table.h"
 
 namespace granit::gpu::detail {
 

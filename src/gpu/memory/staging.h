@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Granit contributors
 
 #pragma once
-#include "device_backend.h"
+#include "backends/device_backend.h"
 #include <memory>
 #include <new>
 
