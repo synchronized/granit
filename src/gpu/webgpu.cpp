@@ -334,6 +334,34 @@ native_resource* create_view(native_task& task, native_resource& image,
   });
 }
 
+namespace {
+struct sampler_allocation final : native_resource {
+  WGPUSampler handle{};
+  ~sampler_allocation() override {
+    if (handle)
+      wgpuSamplerRelease(handle);
+  }
+};
+}
+native_resource* create_sampler(native_task& task, sampler_desc d) noexcept {
+  auto* out = new (std::nothrow) sampler_allocation;
+  if (!out)
+    return nullptr;
+  auto info = WGPU_SAMPLER_DESCRIPTOR_INIT;
+  constexpr WGPUAddressMode addresses[] = {WGPUAddressMode_ClampToEdge, WGPUAddressMode_Repeat,
+                                           WGPUAddressMode_MirrorRepeat};
+  info.addressModeU = addresses[static_cast<unsigned>(d.address_u)];
+  info.addressModeV = addresses[static_cast<unsigned>(d.address_v)];
+  info.addressModeW = addresses[static_cast<unsigned>(d.address_w)];
+  info.minFilter =
+      d.min_filter == filter_mode::linear ? WGPUFilterMode_Linear : WGPUFilterMode_Nearest;
+  info.magFilter =
+      d.mag_filter == filter_mode::linear ? WGPUFilterMode_Linear : WGPUFilterMode_Nearest;
+  info.mipmapFilter = d.mip_filter == filter_mode::linear ? WGPUMipmapFilterMode_Linear
+                                                          : WGPUMipmapFilterMode_Nearest;
+  return checked_create(task, out, [&] { return wgpuDeviceCreateSampler(task.device, &info); });
+}
+
 void dispose(native_task* task) noexcept { delete task; }
 } // namespace detail
 } // namespace granit::gpu

@@ -36,6 +36,9 @@ native_resource* create_texture(native_task&, texture_desc) noexcept {
 native_resource* create_view(native_task&, native_resource&, texture_view_desc) noexcept {
   return new (std::nothrow) native_resource;
 }
+native_resource* create_sampler(native_task&, sampler_desc) noexcept {
+  return new (std::nothrow) native_resource;
+}
 native_task* prepare(device_desc, bool, native_task*) noexcept {
   latest = new (std::nothrow) native_task{};
   if (latest)
@@ -483,5 +486,33 @@ TEST_CASE("视图在请求时保活纹理，最后一份视图释放才回收", 
   root.poll();
   CHECK(root.close_status().drained());
   CHECK(impl::textures == 0);
+}
+}
+
+namespace {
+TEST_CASE("采样器过滤和寻址校验，取消后仍可重试", "[lifecycle]") {
+  auto root = create_instance().value();
+  auto gpu = open_ready(root);
+  sampler_desc d{};
+  d.address_w = static_cast<address_mode>(255);
+  auto invalid = gpu.request_sampler(d).try_take();
+  REQUIRE(invalid);
+  REQUIRE(invalid->failed());
+  CHECK(invalid->error().stage == request_stage::sampler);
+  auto cancelled = gpu.request_sampler();
+  cancelled.cancel();
+  auto good = gpu.request_sampler();
+  root.poll();
+  CHECK(cancelled.try_take()->failed());
+  auto result = good.try_take();
+  REQUIRE(result);
+  REQUIRE(result->ok());
+  auto id = result->value().ref();
+  CHECK(gpu.contains(id));
+  root.request_close();
+  CHECK_FALSE(gpu.contains(id));
+  root.poll();
+  root.poll();
+  CHECK(root.close_status().drained());
 }
 }

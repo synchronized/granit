@@ -437,6 +437,42 @@ native_resource* create_view(native_task& task, native_resource& image,
     out->handle = tmp;
   return finish(out, result);
 }
+
+namespace {
+struct sampler_allocation final : native_resource {
+  native_task& task;
+  VkSampler handle{};
+  explicit sampler_allocation(native_task& owner) : task(owner) {}
+  ~sampler_allocation() override {
+    if (handle)
+      task.functions.vkDestroySampler(task.device, handle, nullptr);
+  }
+};
+}
+native_resource* create_sampler(native_task& task, sampler_desc d) noexcept {
+  auto* out = new (std::nothrow) sampler_allocation(task);
+  if (!out)
+    return nullptr;
+  VkSamplerCreateInfo info{};
+  info.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO;
+  constexpr VkSamplerAddressMode addresses[] = {VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
+                                                VK_SAMPLER_ADDRESS_MODE_REPEAT,
+                                                VK_SAMPLER_ADDRESS_MODE_MIRRORED_REPEAT};
+  info.addressModeU = addresses[static_cast<unsigned>(d.address_u)];
+  info.addressModeV = addresses[static_cast<unsigned>(d.address_v)];
+  info.addressModeW = addresses[static_cast<unsigned>(d.address_w)];
+  info.minFilter = d.min_filter == filter_mode::linear ? VK_FILTER_LINEAR : VK_FILTER_NEAREST;
+  info.magFilter = d.mag_filter == filter_mode::linear ? VK_FILTER_LINEAR : VK_FILTER_NEAREST;
+  info.mipmapMode = d.mip_filter == filter_mode::linear ? VK_SAMPLER_MIPMAP_MODE_LINEAR
+                                                        : VK_SAMPLER_MIPMAP_MODE_NEAREST;
+  info.maxLod = VK_LOD_CLAMP_NONE;
+  VkSampler tmp{};
+  auto result = task.functions.vkCreateSampler(task.device, &info, nullptr, &tmp);
+  if (result == VK_SUCCESS)
+    out->handle = tmp;
+  return finish(out, result);
+}
+
 void dispose(native_task* task) noexcept { delete task; }
 } // namespace detail
 } // namespace granit::gpu

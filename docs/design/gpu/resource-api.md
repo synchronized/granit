@@ -122,6 +122,20 @@ case gpu::submit_disposition::indeterminate:
 多次调用部分接纳时必须逐项保留结果，不能用最后一次拒绝覆盖之前的接纳。
 与只返回错误码相比，专用错误增加了一个分支类型，但避免调用方猜测能否安全重提。
 
+## 采样器请求
+
+离屏工具可分别设置放大、缩小和 mip 过滤，以及三个方向的寻址模式。默认最近点过滤、
+边缘钳制。超出最近点与线性、边缘钳制与两种重复模式的枚举值在本地拒绝。
+通过 `instance.poll()` 推进后再取值，保持 Owner 至绑定建立。
+
+```cpp
+gpu::sampler_desc filtering{};
+filtering.min_filter = gpu::filter_mode::linear;
+filtering.mag_filter = gpu::filter_mode::linear;
+filtering.address_u = gpu::address_mode::repeat;
+auto pending_sampler = device.request_sampler(filtering);
+```
+
 ## 从纹理创建视图
 
 首版为二维、单采样 `rgba8_unorm` 纹理，层数与 mip 级数默认均为 1。

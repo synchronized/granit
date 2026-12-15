@@ -48,6 +48,7 @@ struct session {
   gpu::buffer_request invalid_native;
   gpu::buffer_request allocating;
   gpu::buffer survivor;
+  gpu::sampler_request sampler_request;
   gpu::texture_request image_request;
   gpu::texture_view_request view_request;
   gpu::texture_view_request full_request;
@@ -60,6 +61,7 @@ struct session {
     buffers,
     image,
     views,
+    sampling,
     local_close,
     loss,
     closing
@@ -283,6 +285,28 @@ struct session {
         CHECK_STEP(!first->contains(id) && first->contains(full.ref()));
       } else
         return false;
+      gpu::sampler_desc filtering{};
+      filtering.mag_filter = static_cast<gpu::filter_mode>(255);
+      auto failed = first->request_sampler(filtering).try_take();
+      CHECK_STEP(failed && failed->failed() &&
+                 failed->error().stage == gpu::request_stage::sampler);
+      filtering.min_filter = filtering.mag_filter = filtering.mip_filter = gpu::filter_mode::linear;
+      filtering.address_u = gpu::address_mode::repeat;
+      filtering.address_v = gpu::address_mode::mirror_repeat;
+      sampler_request = first->request_sampler(filtering);
+      step = phase::sampling;
+      break;
+    }
+    case phase::sampling: {
+      auto ready = sampler_request.try_take();
+      if (!ready)
+        return false;
+      CHECK_STEP(ready->ok());
+      auto id = ready->value().ref();
+      auto moved = std::move(*ready).value();
+      CHECK_STEP(first->contains(id) && !second->contains(id));
+      moved.reset();
+      CHECK_STEP(!first->contains(id));
       auto pending = first->request_buffer(desc);
       first->request_close();
       CHECK_STEP(pending.try_take()->failed());

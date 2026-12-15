@@ -51,6 +51,13 @@ struct texture_desc {
 struct texture_view_desc {
   std::uint32_t base_mip{}, mip_count{}, base_layer{}, layer_count{};
 };
+enum class filter_mode : std::uint8_t { nearest, linear };
+enum class address_mode : std::uint8_t { clamp_to_edge, repeat, mirror_repeat };
+/** 默认最近点过滤并钳制到边缘。仅使用普通颜色采样。 */
+struct sampler_desc {
+  filter_mode min_filter{}, mag_filter{}, mip_filter{};
+  address_mode address_u{}, address_v{}, address_w{};
+};
 enum class request_stage : std::uint8_t {
   instance,
   adapter,
@@ -59,7 +66,8 @@ enum class request_stage : std::uint8_t {
   delivery,
   buffer,
   texture,
-  texture_view
+  texture_view,
+  sampler
 };
 namespace detail {
 struct resource_id {
@@ -78,6 +86,7 @@ public:
   resource_ref() noexcept = default;
   friend bool operator==(resource_ref, resource_ref) noexcept = default;
 };
+using sampler_ref = resource_ref<request_stage::sampler>;
 using buffer_ref = resource_ref<request_stage::buffer>;
 using texture_ref = resource_ref<request_stage::texture>;
 using texture_view_ref = resource_ref<request_stage::texture_view>;
@@ -154,7 +163,7 @@ public:
   static link create() noexcept;
   [[nodiscard]] bool valid() const noexcept { return ptr_ != nullptr; }
   link allocate(request_stage, buffer_desc = {}, texture_desc = {}, resource_id = {},
-                texture_view_desc = {}) const noexcept;
+                texture_view_desc = {}, sampler_desc = {}) const noexcept;
   resource_id identity() const noexcept;
   bool contains(resource_id, request_stage) const noexcept;
   void release_resource() noexcept;
@@ -293,6 +302,8 @@ private:
   explicit resource(detail::link value) noexcept : link_(std::move(value)) {}
   detail::link link_;
 };
+using sampler = resource<sampler_ref>;
+using sampler_request = request<sampler>;
 using buffer = resource<buffer_ref>;
 using texture = resource<texture_ref>;
 using texture_view = resource<texture_view_ref>;
@@ -325,6 +336,10 @@ public:
   request_texture_view(texture_ref image, texture_view_desc desc = {}) const noexcept {
     return texture_view_request(
         link_.allocate(request_stage::texture_view, {}, {}, image.id_, desc));
+  }
+  /** 请求不可变采样器。通过设备所属实例推进并在宿主线程取值。 */
+  [[nodiscard]] sampler_request request_sampler(sampler_desc desc = {}) const noexcept {
+    return sampler_request(link_.allocate(request_stage::sampler, {}, {}, {}, {}, desc));
   }
   /** 仅检查当前设备的有效借用，不延长寿命。 */
   template <request_stage Kind> [[nodiscard]] bool contains(resource_ref<Kind> ref) const noexcept {

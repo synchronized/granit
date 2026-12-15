@@ -18,6 +18,7 @@ struct native_resource {
 native_resource* create_buffer(native_task&, buffer_desc) noexcept;
 native_resource* create_texture(native_task&, texture_desc) noexcept;
 native_resource* create_view(native_task&, native_resource&, texture_view_desc) noexcept;
+native_resource* create_sampler(native_task&, sampler_desc) noexcept;
 struct progress {
   close_blocker waiting{};
   caors::errc code{};

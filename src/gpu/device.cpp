@@ -17,6 +17,7 @@ struct resource_record {
   buffer_desc desc{};
   texture_desc image{};
   texture_view_desc view{};
+  sampler_desc sampling{};
   // 逆序析构，先释放原生视图，再撤销父纹理保活。
   std::shared_ptr<resource_record> parent;
   std::unique_ptr<native_resource> native;
@@ -266,7 +267,7 @@ link link::start(device_desc desc, bool adapter_only) const noexcept {
 }
 
 link link::allocate(request_stage kind, buffer_desc desc, texture_desc image, resource_id id,
-                    texture_view_desc view) const noexcept {
+                    texture_view_desc view, sampler_desc sampling) const noexcept {
   link out;
   if (!ptr_ || ptr_->closing) {
     out.issue_ = request_issue::closed;
@@ -281,7 +282,14 @@ link link::allocate(request_stage kind, buffer_desc desc, texture_desc image, re
   auto code = caors::errc::success;
   if (kind == request_stage::buffer)
     code = validate_buffer(desc, ptr_->enabled);
-  else if (kind == request_stage::texture) {
+  else if (kind == request_stage::sampler) {
+    if (sampling.min_filter > filter_mode::linear || sampling.mag_filter > filter_mode::linear ||
+        sampling.mip_filter > filter_mode::linear ||
+        sampling.address_u > address_mode::mirror_repeat ||
+        sampling.address_v > address_mode::mirror_repeat ||
+        sampling.address_w > address_mode::mirror_repeat)
+      code = caors::errc::invalid_argument;
+  } else if (kind == request_stage::texture) {
     const auto bits = static_cast<std::uint32_t>(image.usage);
     if (!image.width || !image.height || !image.layers || !image.mip_levels ||
         image.mip_levels > static_cast<unsigned>(std::bit_width(image.width | image.height)) ||
@@ -334,11 +342,14 @@ link link::allocate(request_stage kind, buffer_desc desc, texture_desc image, re
   record.kind = kind;
   record.image = image;
   record.view = view;
+  record.sampling = sampling;
   record.parent = std::move(parent);
   if (kind == request_stage::buffer)
     record.native.reset(create_buffer(*ptr_->task, desc));
   else if (kind == request_stage::texture)
     record.native.reset(create_texture(*ptr_->task, image));
+  else if (kind == request_stage::sampler)
+    record.native.reset(create_sampler(*ptr_->task, sampling));
   else
     record.native.reset(create_view(*ptr_->task, *record.parent->native, view));
   if (!op->creating->native)
