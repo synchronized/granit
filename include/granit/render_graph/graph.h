@@ -98,6 +98,11 @@ public:
   binding(texture_slot s, gpu::texture_ref ref) : input_(s.initial()), ref_(ref) {}
 };
 
+struct opaque_draw {
+  gpu::graphics_pipeline_ref pipeline;
+  gpu::bind_group_ref inputs;
+  std::uint32_t vertices;
+};
 /** 仅在回调内可用。错误会使整批录制失败，后续操作无效。 */
 class recorder {
   friend class compiled_plan;
@@ -118,6 +123,8 @@ public:
   /** 清除并绘制三角列表。组仅允许图外不可变输入，调用方保活管线和组至编码。 */
   void draw_color(version dst, gpu::graphics_pipeline_ref pipeline, gpu::bind_group_ref inputs,
                   std::uint32_t vertices, std::uint32_t mip = 0, std::uint32_t layer = 0);
+  /** 清除并保留颜色和深度。复制绘制列表，组只允许图外不可变输入。 */
+  void draw_opaque(version color, version depth, std::span<const opaque_draw> draws);
   /** 回读单层单级颜色附件。 */
   void read_texture(version src, std::uint32_t mip = 0, std::uint32_t layer = 0);
   /** 主动放弃本次录制。 */

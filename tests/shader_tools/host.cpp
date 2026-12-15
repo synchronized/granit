@@ -28,8 +28,8 @@ auto inspect(const fs::path& path) {
   return reflect_portable(words);
 }
 void compare(const fs::path& root) {
-  for (auto name :
-       {"triangle", "sample", "unlit", "custom", "empty", "strides", "unsupported", "dynamic"}) {
+  for (auto name : {"triangle", "distant", "sample", "unlit", "custom", "empty", "strides",
+                    "unsupported", "dynamic"}) {
     auto a = inspect(root / (std::string(name) + ".spv"));
     auto b = inspect(root / (std::string(name) + ".rt.spv"));
     if (std::string_view(name) == "unsupported") {
@@ -57,7 +57,7 @@ void compare(const fs::path& root) {
       continue;
     }
     check(info == b.value() && info.entry == "main", "双目标接口不一致");
-    if (std::string_view(name) == "triangle")
+    if (std::string_view(name) == "triangle" || std::string_view(name) == "distant")
       check(info.target == stage::vertex && info.resources.empty(), "顶点接口不匹配");
     if (std::string_view(name) == "empty")
       check(info.target == stage::compute && info.resources.empty() && info.workgroup[0] == 1 &&
@@ -134,6 +134,7 @@ int main(int argc, char** argv) try {
     return read(root / name);
   };
   for (auto [name, target] : {std::pair{"triangle", stage::vertex},
+                              {"distant", stage::vertex},
                               {"sample", stage::fragment},
                               {"unlit", stage::fragment},
                               {"custom", stage::fragment},
@@ -158,7 +159,7 @@ int main(int argc, char** argv) try {
       check(f.good(), "写入失败");
     }
   }
-  check(calls == 3, "重复查询或访问未启用的依赖");
+  check(calls == 4, "重复查询或访问未启用的依赖");
   return 0;
 } catch (const std::exception& e) {
   std::cerr << e.what() << '\n';

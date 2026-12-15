@@ -21,7 +21,9 @@ constexpr bool valid_texture_shape(texture_desc d) noexcept {
   auto bits = static_cast<std::uint32_t>(d.usage);
   return d.width && d.height && d.layers && d.mip_levels &&
          d.mip_levels <= static_cast<unsigned>(std::bit_width(d.width | d.height)) &&
-         d.format <= texture_format::bgra8_unorm && bits && !(bits & ~known);
+         (d.format == texture_format::depth32_float
+              ? d.usage == texture_usage::render_attachment
+              : d.format <= texture_format::bgra8_unorm && bits && !(bits & ~known));
 }
 inline std::uint64_t texture_bytes(texture_desc d) noexcept {
   std::uint64_t total{};

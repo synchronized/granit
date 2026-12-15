@@ -85,8 +85,14 @@ void recorder::read_buffer(version src, buffer_range range) {
 }
 void recorder::clear_texture(version dst, std::uint32_t mip, std::uint32_t layer) {
   gpu::texture_view_desc view{mip, 1, layer, 1};
-  if (check(dst, view, true))
-    state_.commands.push_back({detail::action::clear_texture, dst.index_, {}, 0, 0, view});
+  if (!check(dst, view, true))
+    return;
+  if (std::get<gpu::texture_desc>(state_.graph.resources[dst.index_].desc).format ==
+      gpu::texture_format::depth32_float) {
+    fail();
+    return;
+  }
+  state_.commands.push_back({detail::action::clear_texture, dst.index_, {}, 0, 0, view});
 }
 void recorder::draw_color(version dst, gpu::graphics_pipeline_ref pipeline,
                           gpu::bind_group_ref inputs, std::uint32_t vertices, std::uint32_t mip,
@@ -96,9 +102,37 @@ void recorder::draw_color(version dst, gpu::graphics_pipeline_ref pipeline,
     return;
   }
   gpu::texture_view_desc view{mip, 1, layer, 1};
-  if (check(dst, view, true))
-    state_.commands.push_back(
-        {detail::action::draw_color, dst.index_, {}, 0, 0, view, pipeline, inputs, vertices});
+  if (!check(dst, view, true))
+    return;
+  if (std::get<gpu::texture_desc>(state_.graph.resources[dst.index_].desc).format ==
+      gpu::texture_format::depth32_float) {
+    fail();
+    return;
+  }
+  state_.commands.push_back(
+      {detail::action::draw_color, dst.index_, {}, 0, 0, view, pipeline, inputs, vertices});
+}
+void recorder::draw_opaque(version color, version depth, std::span<const opaque_draw> draws) {
+  gpu::texture_view_desc view{0, 1, 0, 1};
+  if (!check(color, view, true) || !check(depth, view, true))
+    return;
+  auto& a = std::get<gpu::texture_desc>(state_.graph.resources[color.index_].desc);
+  auto& b = std::get<gpu::texture_desc>(state_.graph.resources[depth.index_].desc);
+  if (a.format == gpu::texture_format::depth32_float ||
+      b.format != gpu::texture_format::depth32_float || a.width != b.width ||
+      a.height != b.height || a.layers != 1 || b.layers != 1 || a.mip_levels != 1 ||
+      b.mip_levels != 1) {
+    fail();
+    return;
+  }
+  for (auto& draw : draws)
+    if (!draw.vertices || draw.vertices % 3 || draw.pipeline == gpu::graphics_pipeline_ref{}) {
+      fail();
+      return;
+    }
+  detail::command op{detail::action::draw_opaque, color.index_, {}, depth.index_, 0, view};
+  op.draws.assign(draws.begin(), draws.end());
+  state_.commands.push_back(std::move(op));
 }
 void recorder::read_texture(version src, std::uint32_t mip, std::uint32_t layer) {
   if (state_.download) {

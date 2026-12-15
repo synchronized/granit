@@ -374,6 +374,29 @@ bool command_execution::pass(pass_action action, const command_use* use, std::ui
             std::max(1u, target.image.height >> view.base_mip)};
   info.layerCount = info.colorAttachmentCount = 1;
   info.pColorAttachments = &color;
+  VkRenderingAttachmentInfo depth{};
+  if (use->depth) {
+    auto& z = *use->depth;
+    bool preserve = use->depth_load == attachment_load::load;
+    // 深度读写可发生在早测或晚测阶段，清除也要等前一次使用结束。
+    constexpr auto stages =
+        VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
+    image.srcAccessMask = VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+    image.dstAccessMask =
+        VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+    image.newLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+    image.oldLayout = preserve ? image.newLayout : VK_IMAGE_LAYOUT_UNDEFINED;
+    image.image = static_cast<image_allocation&>(*z.parent->native).handle;
+    image.subresourceRange = {VK_IMAGE_ASPECT_DEPTH_BIT, z.view.base_mip, 1, z.view.base_layer, 1};
+    api.vkCmdPipelineBarrier(commands, stages, stages, 0, 0, nullptr, 0, nullptr, 1, &image);
+    depth.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
+    depth.imageView = static_cast<view_allocation&>(*z.native).handle;
+    depth.imageLayout = image.newLayout;
+    depth.loadOp = preserve ? VK_ATTACHMENT_LOAD_OP_LOAD : VK_ATTACHMENT_LOAD_OP_CLEAR;
+    depth.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+    depth.clearValue.depthStencil.depth = use->depth_clear;
+    info.pDepthAttachment = &depth;
+  }
   api.vkCmdBeginRendering(commands, &info);
   // 与 WebGPU 一致，裁剪空间的正 Y 指向图像上方。
   VkViewport viewport{0,

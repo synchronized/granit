@@ -5,6 +5,7 @@
 #include "portable.h"
 #include <cstdio>
 #include <cstdlib>
+#include <granit/rendering/opaque.h>
 #include <granit/rendering/unlit.h>
 
 namespace unlit_test {
@@ -30,16 +31,19 @@ inline gpu::shader_library library() {
   gpu::reflected_entry vertex[] = {{"main", gpu::shader_stage::vertex}};
   auto info = gpu::shader_reflection::create(entries).value();
 #ifdef __EMSCRIPTEN__
+  auto distant = gpu::shader_code::wgsl(portable::distant_text);
   auto vs = gpu::shader_code::wgsl(portable::triangle_text);
   auto base = gpu::shader_code::wgsl(portable::unlit_text);
   auto custom = gpu::shader_code::wgsl(portable::custom_text);
 #else
+  auto distant = gpu::shader_code::validated_spirv(portable::distant_words);
   auto vs = gpu::shader_code::validated_spirv(portable::triangle_words);
   auto base = gpu::shader_code::validated_spirv(portable::unlit_words);
   auto custom = gpu::shader_code::validated_spirv(portable::custom_words);
 #endif
   gpu::shader_artifact artifacts[] = {
       {"triangle", vs, gpu::shader_reflection::create(vertex).value()},
+      {"distant", distant, gpu::shader_reflection::create(vertex).value()},
       {"unlit", base, info},
       {"custom", custom, info}};
   return gpu::shader_library::load(artifacts).value();
@@ -58,6 +62,8 @@ struct download {
 };
 class scenario {
   unsigned round_{};
+  std::vector<rd::material> surfaces_;
+  std::optional<rd::opaque_request> opaque_;
   std::optional<rd::material_instance> edited_;
   std::optional<rd::prepared_material> pending_;
   std::optional<rd::unlit_request> preparing_;
@@ -67,7 +73,7 @@ class scenario {
 
 public:
   bool advance(gpu::device& device) {
-    if (round_ == 2)
+    if (round_ == 5)
       return true;
     if (result_) {
       auto bytes = result_->status();
@@ -78,13 +84,16 @@ public:
       UNLIT_CHECK(data.size() == 32 * 16 * 4);
       auto pixel = data.subspan((32 * 12 + 8) * 4, 4);
       // 默认红色，自定义重排为半强度绿色。两者都应叠加蓝色自发光。
-      UNLIT_CHECK(pixel[0] == std::byte(round_ ? 0 : 255));
-      UNLIT_CHECK(pixel[1] == std::byte(round_ ? 128 : 0));
+      bool green = round_ == 1 || round_ == 4;
+      UNLIT_CHECK(pixel[0] == std::byte(green ? 0 : 255));
+      UNLIT_CHECK(pixel[1] == std::byte(green ? 128 : 0));
       UNLIT_CHECK(pixel[2] == std::byte{64} && pixel[3] == std::byte{255});
       UNLIT_CHECK(data[3] == std::byte{0});
       result_.reset();
       ++round_;
-      return round_ == 2;
+      if (round_ == 5)
+        surfaces_.clear();
+      return round_ == 5;
     }
     if (execution_) {
       auto ready = execution_->poll(device);
@@ -97,17 +106,10 @@ public:
       execution_.reset();
       return false;
     }
-    if (preparing_) {
-      auto ready = preparing_->try_take(device);
-      if (!ready)
-        return false;
-      UNLIT_CHECK(ready->ok());
-      auto pass = std::move(*ready).value();
-      preparing_.reset();
+    auto execute = [&](auto pass, auto key) {
       rd::pipeline_definition recipe;
       recipe.add(rd::requirement::required, [pass](const auto&) { return pass; });
-      recipe.add(rd::requirement::required,
-                 [key = pass.output()](const auto&) { return download{key}; });
+      recipe.add(rd::requirement::required, [key](const auto&) { return download{key}; });
       auto runtime = recipe.instantiate(device).value();
       rd::frame frame{1, 1, 1, 32, 16, gpu::texture_format::bgra8_unorm};
       UNLIT_CHECK(runtime.build(device, frame).error().reason == rd::readiness::unavailable);
@@ -116,6 +118,33 @@ public:
       UNLIT_CHECK(built.plan.order().size() == 2);
       execution_.emplace(std::move(built.plan));
       UNLIT_CHECK(execution_->begin(device).ok());
+    };
+    if (round_ >= 2) {
+      if (!opaque_) {
+        // 两种绘制顺序都应留下近处颜色，再交换远近物体的材质。
+        unsigned near_id = round_ == 4 ? 1u : 0u;
+        rd::opaque_item items[] = {{surfaces_[near_id], library(), "triangle"},
+                                   {surfaces_[1 - near_id], library(), "distant"}};
+        if (round_ == 3)
+          std::swap(items[0], items[1]);
+        opaque_ = rd::opaque_request::begin(device, items, format).value();
+      }
+      auto done = opaque_->try_take(device);
+      if (!done)
+        return false;
+      UNLIT_CHECK(done->ok());
+      execute(done->value(), done->value().color());
+      opaque_.reset();
+      return false;
+    }
+    if (preparing_) {
+      auto ready = preparing_->try_take(device);
+      if (!ready)
+        return false;
+      UNLIT_CHECK(ready->ok());
+      auto pass = std::move(*ready).value();
+      preparing_.reset();
+      execute(pass, pass.output());
       return false;
     }
     if (!pending_) {
@@ -132,6 +161,7 @@ public:
     if (!ready.value())
       return false;
     UNLIT_CHECK(edited_->publish(device, std::move(*pending_)).ok());
+    surfaces_.push_back(edited_->current(device).value());
     preparing_ = rd::unlit_request::begin(device, edited_->current(device).value(), library(),
                                           "triangle", "main", format)
                      .value();

@@ -496,7 +496,14 @@ Vulkan 另测映射写入、GPU 复制、冲突拒绝与映射读取。WebGPU �
 [宿主](../tests/shader_tools/host.cpp)校验[默认](../include/granit/rendering/hlsl/unlit.hlsl)
 与[自定义](../tests/shader_tools/custom.hlsl)入口的双目标布局。
 [独立消费者](../tests/packaging/gpu/unlit_case.h)复用同一组参数，组合绘制与回读并核对像素。
-目前使用程序化三角形和只读常量，尚未接入场景顶点流、深度和光照。
+无光照配置使用程序化三角形和只读常量。
+
+152 已接入[独立的深度附件](design/gpu/binding-pipeline.md#152-深度附件)
+及[不透明双输出](design/rendering/render-pipeline.md#152-不透明颜色与深度)。
+[可控测试](../tests/gpu/mock/lifecycle_test.cpp)核对跨设备、尺寸、保留前初始化与管线缓存。
+[独立消费者](../tests/packaging/gpu/unlit_case.h)交换远近物体的绘制次序和材质，
+验证近处颜色遮挡远处颜色。目前按绘制项分别开启通道，后续项保留前一项的颜色和深度。
+此处只覆盖程序化顶点。来自场景的网格流、索引、实例与光照仍需另验。
 
 
 | 任务 | 范围 | 验收条件 | 技术输入 | 验收前置 |

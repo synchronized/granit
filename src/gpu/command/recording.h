@@ -40,6 +40,7 @@ struct command_use {
   void flight(bool entering) noexcept {
     track(source, entering);
     track(target, entering);
+    track(depth, entering);
     if (staging)
       staging->charge.flight(entering);
     if (slice)
@@ -51,7 +52,9 @@ struct command_use {
       flight(false);
   }
   access_kind kind{access_kind::transfer};
-  retained source, target;
+  retained source, target, depth;
+  attachment_load depth_load{};
+  float depth_clear{};
   std::unique_ptr<native_resource> staging;
   texture_region region{};
   std::size_t stride{}, pitch{};
@@ -86,6 +89,7 @@ struct recorded_work : execution {
   const resource_record* render_inputs{};
   resource_record* acquired{};
   texture_format attachment_format{};
+  bool has_depth{};
   std::uint32_t max_groups[3]{};
   bool rendering{};
   virtual bool stage(command_use&, const std::byte*) noexcept = 0;

@@ -139,7 +139,7 @@ public:
   /** 复制所需制品和绑定快照，拒绝跨设备和有资源绑定的顶点入口。 */
   [[nodiscard]] static material_result<draw_pipeline_request>
   begin(const gpu::device&, material, gpu::shader_library, std::string_view vertex,
-        std::string_view entry, gpu::texture_format);
+        std::string_view entry, gpu::texture_format, gpu::depth_state depth = {});
   /** 单次取值，空表示等待实例推进。 */
   [[nodiscard]] std::optional<material_result<gpu::graphics_pipeline>> try_take(const gpu::device&);
 };

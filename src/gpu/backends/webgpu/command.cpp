@@ -247,6 +247,15 @@ bool command_execution::pass(pass_action action, const command_use* use, std::ui
       auto info = WGPU_RENDER_PASS_DESCRIPTOR_INIT;
       info.colorAttachmentCount = 1;
       info.colorAttachments = &color;
+      auto depth = WGPU_RENDER_PASS_DEPTH_STENCIL_ATTACHMENT_INIT;
+      if (use->depth) {
+        depth.view = static_cast<view_allocation&>(*use->depth->native).handle;
+        depth.depthLoadOp =
+            use->depth_load == attachment_load::clear ? WGPULoadOp_Clear : WGPULoadOp_Load;
+        depth.depthClearValue = use->depth_clear;
+        depth.depthStoreOp = WGPUStoreOp_Store;
+        info.depthStencilAttachment = &depth;
+      }
       render = wgpuCommandEncoderBeginRenderPass(encoder, &info);
       failed |= !render;
       break;

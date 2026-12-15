@@ -147,6 +147,8 @@ std::uint64_t pipeline_hash(const resource_record& record) {
   mix(static_cast<unsigned>(record.kind));
   mix(static_cast<unsigned>(record.image.format));
   mix(state.samples);
+  mix(static_cast<unsigned>(state.depth.compare));
+  mix(state.depth.write);
   mix(std::hash<std::string_view>{}(state.entry));
   mix(std::hash<std::string_view>{}(state.fragment));
   for (std::size_t i = 1; i < deps.size(); ++i)
@@ -215,7 +217,9 @@ caors::errc prepare_bindings(native_task& task, resources& table,
   auto& data = *record->bindings;
   if (kind == request_stage::graphics_pipeline || kind == request_stage::compute_pipeline) {
     const bool graphics = kind == request_stage::graphics_pipeline;
-    if (graphics && (params.samples != 1 || params.color > texture_format::bgra8_unorm))
+    if (graphics && (params.samples != 1 || params.depth.compare > compare_mode::always ||
+                     (params.depth.compare == compare_mode::disabled && params.depth.write) ||
+                     params.color > texture_format::bgra8_unorm))
       return errc::unsupported;
     auto layout = binding_access::get(table, params.layout);
     if (!layout)
@@ -246,6 +250,7 @@ caors::errc prepare_bindings(native_task& task, resources& table,
     if (graphics)
       data.pipeline->fragment = params.fragment.name;
     data.pipeline->samples = params.samples;
+    data.pipeline->depth = params.depth;
     if (!cache)
       cache = std::make_unique<pipeline_cache>();
     if (cache->reuse_or_track(pipeline_hash(*record), record))

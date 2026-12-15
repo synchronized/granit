@@ -44,6 +44,7 @@ struct module_source {
 struct pipeline_state {
   std::string entry, fragment;
   std::uint32_t samples{};
+  depth_state depth{};
   bool operator==(const pipeline_state&) const = default;
 };
 struct binding_data {

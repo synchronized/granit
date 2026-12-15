@@ -372,6 +372,7 @@ struct draw_pipeline_request::state {
   material snapshot;
   std::string vertex_entry;
   gpu::texture_format format;
+  gpu::depth_state depth;
   gpu::pipeline_layout_request layout;
   gpu::shader_module_request vs, fs;
   gpu::pipeline_layout owner;
@@ -387,7 +388,7 @@ draw_pipeline_request::~draw_pipeline_request() = default;
 material_result<draw_pipeline_request>
 draw_pipeline_request::begin(const gpu::device& d, material m, gpu::shader_library library,
                              std::string_view vertex, std::string_view entry,
-                             gpu::texture_format format) {
+                             gpu::texture_format format, gpu::depth_state depth) {
   if (!d.contains(m.group()))
     return caors::unexpected{device_mismatch};
   auto* shader = library.find(vertex, gpu::target_shader_format());
@@ -398,6 +399,7 @@ draw_pipeline_request::begin(const gpu::device& d, material m, gpu::shader_libra
     return caors::unexpected{incompatible};
   auto& fragment = *m.definition().data_;
   auto s = std::make_unique<state>(m, entry, format);
+  s->depth = depth;
   gpu::bind_group_layout_ref groups[] = {m.layout()};
   s->layout = d.request_pipeline_layout(groups, fragment.entry->bindings);
   s->vs = d.request_shader_module(shader->code);
@@ -429,7 +431,9 @@ draw_pipeline_request::try_take(const gpu::device& d) {
         d.request_graphics_pipeline({s.owner.ref(),
                                      {s.vertex.ref(), s.vertex_entry},
                                      {s.fragment.ref(), s.snapshot.definition().data_->entry->name},
-                                     s.format});
+                                     s.format,
+                                     1,
+                                     s.depth});
   }
   auto result = s.pipeline->try_take();
   if (!result)

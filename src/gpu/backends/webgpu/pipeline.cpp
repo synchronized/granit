@@ -189,6 +189,19 @@ native_resource* create_pipeline(native_task& task, const resource_record& recor
   info.vertex.module = module(1);
   info.vertex.entryPoint = entry;
   info.fragment = &fragment;
+  auto z = WGPU_DEPTH_STENCIL_STATE_INIT;
+  if (params.depth.compare != compare_mode::disabled) {
+    constexpr WGPUCompareFunction operations[] = {
+        WGPUCompareFunction_Undefined, WGPUCompareFunction_Never,
+        WGPUCompareFunction_Less,      WGPUCompareFunction_Equal,
+        WGPUCompareFunction_LessEqual, WGPUCompareFunction_Greater,
+        WGPUCompareFunction_NotEqual,  WGPUCompareFunction_GreaterEqual,
+        WGPUCompareFunction_Always};
+    z.format = WGPUTextureFormat_Depth32Float;
+    z.depthCompare = operations[static_cast<unsigned>(params.depth.compare)];
+    z.depthWriteEnabled = params.depth.write ? WGPUOptionalBool_True : WGPUOptionalBool_False;
+    info.depthStencil = &z;
+  }
   info.primitive.topology = WGPUPrimitiveTopology_TriangleList;
   using object = binding_allocation<WGPURenderPipeline, wgpuRenderPipelineRelease>;
   auto callback = WGPU_CREATE_RENDER_PIPELINE_ASYNC_CALLBACK_INFO_INIT;

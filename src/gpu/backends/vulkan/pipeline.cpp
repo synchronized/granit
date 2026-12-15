@@ -136,7 +136,7 @@ bool check_entry(const SpvReflectEntryPoint& entry, const binding_data& layout, 
   }
   return false;
 }
-VkResult graphics(native_task& task, VkFormat format, VkPipelineLayout layout,
+VkResult graphics(native_task& task, depth_state depth, VkFormat format, VkPipelineLayout layout,
                   const VkPipelineShaderStageCreateInfo* stages, VkPipeline& result) {
   VkPipelineVertexInputStateCreateInfo vertex{};
   vertex.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
@@ -170,6 +170,21 @@ VkResult graphics(native_task& task, VkFormat format, VkPipelineLayout layout,
   rendering.pColorAttachmentFormats = &format;
   VkGraphicsPipelineCreateInfo info{};
   info.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
+  VkPipelineDepthStencilStateCreateInfo z{};
+  if (depth.compare != compare_mode::disabled) {
+    constexpr VkCompareOp operations[] = {
+        VK_COMPARE_OP_NEVER,         VK_COMPARE_OP_NEVER,
+        VK_COMPARE_OP_LESS,          VK_COMPARE_OP_EQUAL,
+        VK_COMPARE_OP_LESS_OR_EQUAL, VK_COMPARE_OP_GREATER,
+        VK_COMPARE_OP_NOT_EQUAL,     VK_COMPARE_OP_GREATER_OR_EQUAL,
+        VK_COMPARE_OP_ALWAYS};
+    rendering.depthAttachmentFormat = VK_FORMAT_D32_SFLOAT;
+    z.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
+    z.depthTestEnable = VK_TRUE;
+    z.depthWriteEnable = depth.write;
+    z.depthCompareOp = operations[static_cast<unsigned>(depth.compare)];
+    info.pDepthStencilState = &z;
+  }
   info.pNext = &rendering;
   info.layout = layout;
   info.stageCount = 2;
@@ -234,7 +249,7 @@ native_resource* create_pipeline(native_task& task, const resource_record& recor
     result = task.functions.vkCreateComputePipelines(task.device, task.cache, 1, &info, nullptr,
                                                      &out->handle);
   } else
-    result = graphics(task, color_format(params.color), layout, stages, out->handle);
+    result = graphics(task, params.depth, color_format(params.color), layout, stages, out->handle);
   return finish(out.release(), result);
 }
 

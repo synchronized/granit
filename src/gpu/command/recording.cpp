@@ -268,7 +268,9 @@ bool capture(recording& op, command_use& use, pass_action action, resource_id fi
       return false;
     if (action == draw) {
       if (object->kind != request_stage::graphics_pipeline ||
-          object->image.format != op.commands().attachment_format)
+          object->image.format != op.commands().attachment_format ||
+          (object->bindings->pipeline->depth.compare != compare_mode::disabled) !=
+              op.commands().has_depth)
         return false;
       auto* declared = op.commands().render_inputs;
       auto& layouts = object->bindings->dependencies.front()->bindings->dependencies;
@@ -289,7 +291,8 @@ bool capture(recording& op, command_use& use, pass_action action, resource_id fi
       }
       use.kind = access_kind::dispatch;
     } else {
-      if (object->kind != request_stage::texture_view || object->view.mip_count != 1 ||
+      if (object->kind != request_stage::texture_view ||
+          object->image.format == texture_format::depth32_float || object->view.mip_count != 1 ||
           object->view.layer_count != 1 ||
           (object->image.usage | texture_usage::render_attachment) != object->image.usage)
         return false;
@@ -310,7 +313,8 @@ bool capture(recording& op, command_use& use, pass_action action, resource_id fi
 }
 caors::errc record_pass(recording* op, pass_action action, resource_id first, resource_id second,
                         std::uint32_t x, std::uint32_t y, std::uint32_t z,
-                        std::span<const std::uint32_t> offsets) noexcept {
+                        std::span<const std::uint32_t> offsets, resource_id depth,
+                        attachment_load depth_load, float depth_clear) noexcept {
   if (!op)
     return errc::invalid_argument;
   if (op->stopped.load())
@@ -355,6 +359,25 @@ caors::errc record_pass(recording* op, pass_action action, resource_id first, re
     command_use pending;
     if (!capture(*op, pending, action, first, second))
       return errc::invalid_argument;
+    if (depth != resource_id{}) {
+      if ((action != clear && action != load) || depth_load > attachment_load::load ||
+          !(depth_clear >= 0 && depth_clear <= 1))
+        return errc::invalid_argument;
+      auto view = op->table->retain(std::bit_cast<resources::ref>(depth));
+      if (!view || view->kind != request_stage::texture_view ||
+          view->image.format != texture_format::depth32_float || view->view.mip_count != 1 ||
+          view->view.layer_count != 1)
+        return errc::invalid_argument;
+      auto extent = [](const resource_record& v) {
+        return std::pair{std::max(1u, v.image.width >> v.view.base_mip),
+                         std::max(1u, v.image.height >> v.view.base_mip)};
+      };
+      if (extent(*view) != extent(*pending.target))
+        return errc::invalid_argument;
+      pending.depth = std::move(view);
+      pending.depth_load = depth_load;
+      pending.depth_clear = depth_clear;
+    }
     if (action == draw || action == dispatch) {
       auto* group = action == draw ? work.render_inputs : pending.source.get();
       if (offsets.size() != (group ? group->bindings->dynamic.size() : 0))
@@ -380,6 +403,7 @@ caors::errc record_pass(recording* op, pass_action action, resource_id first, re
   if (action == clear || action == load) {
     if (use->target->chain)
       work.acquired = use->target.get();
+    work.has_depth = bool(use->depth);
     work.attachment_format = use->target->image.format;
     work.render_inputs = use->source.get();
   }
@@ -471,6 +495,14 @@ public:
       case access_kind::read_texture:
       case access_kind::clear_attachment:
       case access_kind::load_attachment: {
+        if (use.depth) {
+          auto& z = *use.depth;
+          auto sub = std::uint64_t(z.view.base_layer) * z.image.mip_levels + z.view.base_mip;
+          if (use.depth_load == attachment_load::clear)
+            write(z.parent, sub, 1);
+          else if (!readable(z.parent, sub, 1))
+            return false;
+        }
         inputs = use.source.get();
         if (inputs && !static_ready(*inputs))
           return false;

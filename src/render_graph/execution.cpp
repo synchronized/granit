@@ -15,8 +15,8 @@ struct allocation {
   std::optional<gpu::texture_request> image_request;
 };
 struct attachment {
-  gpu::texture_view view;
-  std::optional<gpu::texture_view_request> request;
+  gpu::texture_view view, depth;
+  std::optional<gpu::texture_view_request> request, depth_request;
 };
 template <class T>
 caors::result<bool, issue> collect(std::optional<gpu::request<T>>& pending, T& owner) {
@@ -47,6 +47,20 @@ bool encode(gpu::command_encoder& encoder, const detail::command& c,
   case detail::action::draw_color:
     return encoder.begin_render_pass(view.view.ref(), gpu::attachment_load::clear, c.inputs).ok() &&
            encoder.draw(c.pipeline, c.vertices).ok() && encoder.end_pass().ok();
+  case detail::action::draw_opaque: {
+    auto load = gpu::attachment_load::clear;
+    if (c.draws.empty())
+      return encoder.begin_render_pass(view.view.ref(), load, {}, {view.depth.ref()}).ok() &&
+             encoder.end_pass().ok();
+    for (auto& draw : c.draws) {
+      if (encoder.begin_render_pass(view.view.ref(), load, draw.inputs, {view.depth.ref(), load})
+              .failed() ||
+          encoder.draw(draw.pipeline, draw.vertices).failed() || encoder.end_pass().failed())
+        return false;
+      load = gpu::attachment_load::load;
+    }
+    return true;
+  }
   case detail::action::read_texture:
     return encoder.read_texture(view.view.ref()).ok();
   }
@@ -84,12 +98,17 @@ struct execution::state {
       views.resize(operations.size());
       for (std::size_t i = 0; i < operations.size(); ++i) {
         auto& op = operations[i];
-        if (op.op == detail::action::draw_color || op.op == detail::action::clear_texture ||
-            op.op == detail::action::read_texture)
+        if (op.op == detail::action::draw_opaque)
+          views[i].depth_request = device.request_texture_view(objects[op.target].image, op.view);
+        if (op.op == detail::action::draw_opaque || op.op == detail::action::draw_color ||
+            op.op == detail::action::clear_texture || op.op == detail::action::read_texture)
           views[i].request = device.request_texture_view(objects[op.resource].image, op.view);
       }
     }
     for (auto& v : views) {
+      auto depth = collect(v.depth_request, v.depth);
+      if (depth.failed() || !depth.value())
+        return depth;
       auto done = collect(v.request, v.view);
       if (done.failed() || !done.value())
         return done;

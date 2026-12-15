@@ -78,7 +78,7 @@ struct buffer_desc {
   bool require_mapping{};
 };
 
-enum class texture_format : std::uint8_t { rgba8_unorm, bgra8_unorm };
+enum class texture_format : std::uint8_t { rgba8_unorm, bgra8_unorm, depth32_float };
 struct pixel_extent {
   std::uint32_t width{}, height{};
 };
@@ -144,7 +144,7 @@ enum class texture_usage : std::uint32_t {
 constexpr texture_usage operator|(texture_usage a, texture_usage b) noexcept {
   return static_cast<texture_usage>(static_cast<std::uint32_t>(a) | static_cast<std::uint32_t>(b));
 }
-/** 二维单采样颜色纹理，允许多层和多级 mip。 */
+/** 二维单采样纹理。depth32_float 仅支持 render_attachment。 */
 struct texture_desc {
   std::uint32_t width{}, height{}, layers{1}, mip_levels{1};
   texture_format format{};
@@ -255,12 +255,25 @@ struct shader_entry {
   shader_module_ref module{};
   std::string_view name{};
 };
-/** 三角列表，无顶点缓冲、深度和混合。单个颜色附件。 */
+/** 启用比较时要求 depth32_float。比较禁用时不可写入。 */
+struct depth_state {
+  compare_mode compare{};
+  bool write{};
+  friend bool operator==(depth_state, depth_state) noexcept = default;
+};
+/** 借用单层单级视图至录制。清除值范围 [0,1]。 */
+struct depth_attachment {
+  texture_view_ref view{};
+  attachment_load load{};
+  float clear = 1;
+};
+/** 三角列表，无顶点缓冲和混合。一个颜色附件，可选深度。 */
 struct graphics_pipeline_desc {
   pipeline_layout_ref layout{};
   shader_entry vertex{}, fragment{};
   texture_format color = texture_format::rgba8_unorm;
   std::uint32_t samples = 1;
+  depth_state depth{};
 };
 enum class shader_stage : std::uint8_t { vertex = 1, fragment = 2, compute = 4 };
 constexpr shader_stage operator|(shader_stage a, shader_stage b) noexcept {
@@ -493,7 +506,9 @@ GRANIT_GPU_API caors::errc stage_bytes(recording*, resource_id, std::uint64_t, s
 enum class pass_action : std::uint8_t { clear, load, compute, draw, dispatch, end };
 GRANIT_GPU_API caors::errc record_pass(recording*, pass_action, resource_id = {}, resource_id = {},
                                        std::uint32_t = 1, std::uint32_t = 1, std::uint32_t = 1,
-                                       std::span<const std::uint32_t> = {}) noexcept;
+                                       std::span<const std::uint32_t> = {}, resource_id depth = {},
+                                       attachment_load depth_load = {},
+                                       float depth_clear = 1) noexcept;
 GRANIT_GPU_API caors::errc end_recording(recording*) noexcept;
 struct timeline;
 struct observation;
@@ -516,6 +531,7 @@ struct resource_params {
   pipeline_use use{};
   texture_format color{};
   std::uint32_t samples{1};
+  depth_state depth{};
 };
 class GRANIT_GPU_API link {
 public:
@@ -915,13 +931,14 @@ public:
   /** 开始单颜色附件渲染，结束时保存。单层单 mip，输入组仅支持只读资源。 */
   [[nodiscard]] caors::result<void> begin_render_pass(texture_view_ref view,
                                                       attachment_load load = attachment_load::clear,
-                                                      bind_group_ref inputs = {}) noexcept {
+                                                      bind_group_ref inputs = {},
+                                                      depth_attachment depth = {}) noexcept {
     if (load > attachment_load::load)
       return checked(caors::errc::invalid_argument);
-    return checked(detail::record_pass(work_.ptr_,
-                                       load == attachment_load::clear ? detail::pass_action::clear
-                                                                      : detail::pass_action::load,
-                                       view.id_, inputs.id_));
+    return checked(detail::record_pass(
+        work_.ptr_,
+        load == attachment_load::clear ? detail::pass_action::clear : detail::pass_action::load,
+        view.id_, inputs.id_, 1, 1, 1, {}, depth.view.id_, depth.load, depth.clear));
   }
   /** 使用通道声明的第零组绘制三角列表，顶点编号从零开始。
    * 按绑定编号升序传入所有动态字节偏移，返回前复制。数量、对齐或范围错误可修正重试。
@@ -1304,7 +1321,8 @@ public:
                                                           .fragment = desc.fragment,
                                                           .use = use,
                                                           .color = desc.color,
-                                                          .samples = desc.samples}));
+                                                          .samples = desc.samples,
+                                                          .depth = desc.depth}));
   }
   /** 仅检查当前设备的有效借用，不延长寿命。 */
   template <request_stage Kind> [[nodiscard]] bool contains(resource_ref<Kind> ref) const noexcept {

@@ -46,7 +46,8 @@ native_resource* create_texture(native_task& task, texture_desc d,
   }
   auto info = WGPU_TEXTURE_DESCRIPTOR_INIT;
   info.size = {d.width, d.height, d.layers};
-  info.format = color_format(d.format);
+  info.format = d.format == texture_format::depth32_float ? WGPUTextureFormat_Depth32Float
+                                                          : color_format(d.format);
   info.mipLevelCount = d.mip_levels;
   info.dimension = WGPUTextureDimension_2D;
   auto used = [&](texture_usage u) { return (d.usage | u) == d.usage; };

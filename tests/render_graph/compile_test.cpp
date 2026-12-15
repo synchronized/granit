@@ -125,4 +125,33 @@ TEST_CASE("计划保活只移动数据，编译不调用，重复录制核对范
     CHECK(weak.expired());
   }
 }
+TEST_CASE("不透明通道同时校验两个输出的格式、尺寸和初始化", "[graph]") {
+  for (unsigned mode = 0; mode < 5; ++mode) {
+    builder b;
+    auto pass = b.add_pass("opaque").value();
+    auto output = [&](const char* name, gpu::texture_format format, unsigned width) {
+      auto before =
+          b.create_texture(name, {width, 4, 1, 1, format, gpu::texture_usage::render_attachment})
+              .value();
+      return b.write(pass, before, discard, {}, full).value();
+    };
+    auto color = output("color", gpu::texture_format::rgba8_unorm, 4);
+    auto depth = output(
+        "depth", mode == 2 ? gpu::texture_format::rgba8_unorm : gpu::texture_format::depth32_float,
+        mode == 1 ? 8u : 4u);
+    REQUIRE(b.record(pass, mode, [color, depth](unsigned m, recorder& r) {
+               if (m == 3) {
+                 r.clear_texture(color);
+                 r.clear_texture(depth);
+               } else if (m == 4)
+                 r.draw_opaque(depth, color, {});
+               else
+                 r.draw_opaque(color, depth, {});
+             }).ok());
+    REQUIRE(b.output(color).ok());
+    REQUIRE(b.output(depth).ok());
+    auto ok = std::move(b).finish().value().compile().value().validate_recording().ok();
+    CHECK(ok == (mode == 0));
+  }
+}
 } // namespace granit::render_graph

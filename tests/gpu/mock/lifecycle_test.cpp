@@ -377,6 +377,63 @@ device open_ready(instance& root) {
   root.poll();
   return std::move(*opening.try_take()).value();
 }
+TEST_CASE("深度附件保留按提交顺序校验，拒绝跨设备和不匹配的视图", "[lifecycle]") {
+  auto root = create_instance().value();
+  {
+    auto d = open_ready(root);
+    auto peer = open_ready(root);
+    constexpr auto depth = texture_format::depth32_float;
+    auto make = [&](device& owner, texture_format format, std::uint32_t width) {
+      auto req = owner.request_texture({width, 8, 1, 1, format, texture_usage::render_attachment});
+      root.poll();
+      auto image = std::move(*req.try_take()).value();
+      auto pending = owner.request_texture_view(image.ref(), {});
+      root.poll();
+      return std::move(*pending.try_take()).value();
+    };
+    auto bad = d.request_texture({8, 8, 1, 1, depth, texture_usage::copy_src});
+    root.poll();
+    REQUIRE(bad.try_take()->failed());
+    auto color = make(d, texture_format::rgba8_unorm, 8);
+    auto z = make(d, depth, 8);
+    auto small = make(d, depth, 4);
+    auto foreign = make(peer, depth, 8);
+    auto e = d.create_command_encoder().value();
+    CHECK(e.begin_render_pass(z.ref()).failed());
+    for (auto ref : {small.ref(), foreign.ref(), color.ref()})
+      CHECK(e.begin_render_pass(color.ref(), attachment_load::clear, {}, {ref}).failed());
+    CHECK(e.begin_render_pass(color.ref(), attachment_load::clear, {},
+                              {z.ref(), attachment_load::clear, 1.25f})
+              .failed());
+    auto record_depth = [&](attachment_load load) {
+      REQUIRE(e.begin_render_pass(color.ref(), attachment_load::clear, {}, {z.ref(), load}).ok());
+      REQUIRE(e.end_pass().ok());
+      auto cmd = std::move(e).finish().value();
+      e = d.create_command_encoder().value();
+      return cmd;
+    };
+    auto* preserve_work = impl::latest_commands;
+    auto preserve = record_depth(attachment_load::load);
+    auto* clear_work = impl::latest_commands;
+    auto clear = record_depth(attachment_load::clear);
+    auto q = d.default_queue();
+    auto rejected = q.submit(preserve);
+    CHECK(rejected.issue == submit_issue::uninitialized_read);
+    CHECK(rejected.status == submit_status::rejected_reusable);
+    z.reset();
+    color.reset();
+    REQUIRE(q.submit(clear).status == submit_status::accepted);
+    clear_work->safe = true;
+    root.poll();
+    REQUIRE(q.submit(preserve).status == submit_status::accepted);
+    preserve_work->safe = true;
+    root.poll();
+  }
+  root.request_close();
+  for (int i = 0; i < 8; ++i)
+    root.poll();
+  CHECK(root.close_status().drained());
+}
 TEST_CASE("管线实例独立准备，历史只发布已完成的同代输出", "[lifecycle]") {
   namespace rd = granit::rendering;
   namespace rg = granit::render_graph;
@@ -1614,6 +1671,22 @@ TEST_CASE("强制布局哈希碰撞仍逐字段、逐组判断等价性", "[life
   auto no_groups = pipeline({});
   CHECK_FALSE(cache.reuse_or_track(collision, empty));
   CHECK_FALSE(cache.reuse_or_track(collision, no_groups));
+  auto graphics = [&](depth_state state) {
+    auto g = pipeline({no_groups});
+    g->kind = request_stage::graphics_pipeline;
+    g->bindings->pipeline = std::make_unique<impl::pipeline_state>();
+    g->bindings->pipeline->depth = state;
+    return g;
+  };
+  auto color_only = graphics({});
+  auto opaque = graphics({compare_mode::less, true});
+  auto read_only = graphics({compare_mode::less, false});
+  auto reverse = graphics({compare_mode::greater, true});
+  auto same = graphics({compare_mode::less, true});
+  for (auto* g : {&color_only, &opaque, &read_only, &reverse})
+    CHECK_FALSE(cache.reuse_or_track(collision, *g));
+  REQUIRE(cache.reuse_or_track(collision, same));
+  CHECK(same == opaque);
   // 跨越多轮清理，已释放的记录不应被缓存保活，存活的碰撞项仍能命中。
   for (unsigned i = 0; i < 160; ++i) {
     auto temporary = group({i, K::sampler, S::fragment});

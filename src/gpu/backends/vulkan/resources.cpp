@@ -45,7 +45,8 @@ VkResult image_allocation::init(texture_desc d, memory_account& account) noexcep
   VkImageCreateInfo info{};
   info.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
   info.imageType = VK_IMAGE_TYPE_2D;
-  format = color_format(d.format);
+  format =
+      d.format == texture_format::depth32_float ? VK_FORMAT_D32_SFLOAT : color_format(d.format);
   info.format = format;
   info.extent = {d.width, d.height, 1};
   info.mipLevels = d.mip_levels;
@@ -53,7 +54,8 @@ VkResult image_allocation::init(texture_desc d, memory_account& account) noexcep
   info.samples = VK_SAMPLE_COUNT_1_BIT;
   auto used = [&](texture_usage u) { return (d.usage | u) == d.usage; };
   if (used(texture_usage::render_attachment))
-    info.usage |= VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+    info.usage |= format == VK_FORMAT_D32_SFLOAT ? VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT
+                                                 : VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
   if (used(texture_usage::sampled))
     info.usage |= VK_IMAGE_USAGE_SAMPLED_BIT;
   if (used(texture_usage::copy_src))
@@ -203,8 +205,10 @@ native_resource* create_view(native_task& task, native_resource& image,
   info.image = static_cast<image_allocation&>(image).handle;
   info.viewType = d.layer_count == 1 ? VK_IMAGE_VIEW_TYPE_2D : VK_IMAGE_VIEW_TYPE_2D_ARRAY;
   info.format = static_cast<image_allocation&>(image).format;
-  info.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, d.base_mip, d.mip_count, d.base_layer,
-                           d.layer_count};
+  info.subresourceRange = {static_cast<VkImageAspectFlags>(info.format == VK_FORMAT_D32_SFLOAT
+                                                               ? VK_IMAGE_ASPECT_DEPTH_BIT
+                                                               : VK_IMAGE_ASPECT_COLOR_BIT),
+                           d.base_mip, d.mip_count, d.base_layer, d.layer_count};
   VkImageView tmp{};
   auto result = task.functions.vkCreateImageView(task.device, &info, nullptr, &tmp);
   if (result == VK_SUCCESS)
