@@ -243,6 +243,16 @@ bool command_execution::stage(command_use& use, const std::byte* input) noexcept
   return true;
 }
 void command_execution::render_barrier(bool entering) noexcept {
+  // 在渲染作用域外同步传输和计算写入，覆盖没有材质组的顶点读取。
+  if (entering) {
+    VkMemoryBarrier b{};
+    b.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+    b.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_SHADER_WRITE_BIT;
+    b.dstAccessMask = VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT | VK_ACCESS_INDEX_READ_BIT;
+    owner->functions.vkCmdPipelineBarrier(
+        commands, VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+        VK_PIPELINE_STAGE_VERTEX_INPUT_BIT, 0, 1, &b, 0, nullptr, 0, nullptr);
+  }
   if (!render_inputs)
     return;
   auto& api = owner->functions;
@@ -319,7 +329,20 @@ bool command_execution::pass(pass_action action, const command_use* use, std::ui
                                     static_cast<std::uint32_t>(use->offsets.size()),
                                     use->offsets.data());
       }
-      api.vkCmdDraw(commands, x, 1, 0, 0);
+      for (std::uint32_t i = 0; i < use->streams.size(); ++i) {
+        auto& s = use->streams[i];
+        auto buffer = static_cast<allocation&>(*s.buffer->native).handle;
+        VkDeviceSize offset = s.offset;
+        api.vkCmdBindVertexBuffers(commands, i, 1, &buffer, &offset);
+      }
+      if (use->indices.buffer) {
+        auto index = static_cast<allocation&>(*use->indices.buffer->native).handle;
+        api.vkCmdBindIndexBuffer(commands, index, use->indices.offset,
+                                 use->index_type == index_format::uint16 ? VK_INDEX_TYPE_UINT16
+                                                                         : VK_INDEX_TYPE_UINT32);
+        api.vkCmdDrawIndexed(commands, x, y, z, 0, 0);
+      } else
+        api.vkCmdDraw(commands, x, y, use->streams.empty() ? 0 : z, 0);
     } else {
       VkMemoryBarrier barrier{};
       barrier.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
@@ -328,7 +351,8 @@ bool command_execution::pass(pass_action action, const command_use* use, std::ui
       api.vkCmdPipelineBarrier(
           commands,
           VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT |
-              VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+              VK_PIPELINE_STAGE_VERTEX_INPUT_BIT | VK_PIPELINE_STAGE_VERTEX_SHADER_BIT |
+              VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
           VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 1, &barrier, 0, nullptr, 0, nullptr);
       auto& layout = *use->target->bindings->dependencies.front();
       auto handle = static_cast<binding_allocation&>(*layout.native).pipeline;
@@ -418,6 +442,7 @@ void command_execution::transfer_barrier() noexcept {
   barrier.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
   api.vkCmdPipelineBarrier(commands,
                            VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT |
+                               VK_PIPELINE_STAGE_VERTEX_INPUT_BIT |
                                VK_PIPELINE_STAGE_VERTEX_SHADER_BIT |
                                VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
                            VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1, &barrier, 0, nullptr, 0, nullptr);

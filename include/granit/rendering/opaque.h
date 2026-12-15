@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Granit contributors
 
 #pragma once
+#include <granit/rendering/draw.h>
 #include <granit/rendering/lighting.h>
 #include <granit/rendering/pipeline.h>
 namespace granit::rendering {
@@ -43,6 +44,12 @@ public:
   begin_lit(const gpu::device&, std::span<const opaque_item>, gpu::texture_format,
             const forward_lighting&, gpu::shader_library, std::string_view fragment,
             std::string_view entry = "main");
+  /** 按连续兼容包分批。复制矩阵并保活几何和材质，预算只计算实例字节。 */
+  [[nodiscard]] static material_result<opaque_request>
+  begin_scene(const gpu::device&, const draw_list&, gpu::texture_format, const forward_lighting&,
+              const caors::math::mat4_t<float>& view_projection, gpu::shader_library,
+              std::string_view vertex = "mesh", std::string_view fragment = "forward",
+              std::size_t instance_budget = SIZE_MAX);
   /** 空表示等待。终态后仅可销毁或重新赋值。 */
   [[nodiscard]] std::optional<material_result<forward_opaque>> try_take(const gpu::device&);
 };

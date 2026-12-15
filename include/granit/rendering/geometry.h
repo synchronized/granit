@@ -18,8 +18,8 @@ public:
     return owner_ ? owner_->ref() : gpu::buffer_ref{};
   }
 };
-enum class vertex_format { float1, float2, float3, float4, unorm8x4 };
-enum class index_format { uint16, uint32 };
+using vertex_format = gpu::vertex_format;
+using index_format = gpu::index_format;
 /** 顶点流的字节起点和非零步长，均为四的倍数。 */
 struct vertex_stream {
   geometry_buffer buffer;
@@ -27,10 +27,7 @@ struct vertex_stream {
   std::uint32_t stride{};
 };
 /** 同一几何内位置唯一，偏移相对单个顶点。 */
-struct vertex_attribute {
-  std::uint32_t location{}, stream{}, offset{};
-  vertex_format format{};
-};
+using vertex_attribute = gpu::vertex_attribute;
 /** 索引起点按元素宽度对齐，数量以元素计。 */
 struct index_stream {
   geometry_buffer buffer;

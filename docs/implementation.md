@@ -429,12 +429,12 @@ Vulkan 另测映射写入、GPU 复制、冲突拒绝与映射读取。WebGPU �
 120–122 已接入[几何与网格](design/rendering/render-scene.md#120122-几何与网格)。
 [可控测试](../tests/gpu/mock/lifecycle_test.cpp)核对属性、流、索引范围和共享资源寿命。
 [独立消费者](../tests/packaging/gpu/lifecycle.cpp)释放网格后提交录制好的命令并回读索引。
-此处只验证数据与保活。顶点输入、索引绘制和实际材质匹配仍须结合绘制路径验证。
+顶点与索引的实际消费见[场景网格绘制](design/rendering/render-pipeline.md#场景网格绘制)。
 
 123–130 已接入[材质定义与发布](design/rendering/material.md#123126-从参数到-uniform)。
 [打包与迁移](../tests/rendering/material_test.cpp)核对稳定编号、布局和覆盖策略。
 [独立消费者](../tests/packaging/gpu/material_case.h)验证同源 Shader 的新旧绑定与像素回读。
-当前管线解析仅覆盖无顶点流的三角列表，几何布局兼容和索引绘制尚未接入。
+材质入口可用于程序化三角形，标准场景路径按几何布局准备图形管线。
 
 131–138 已接入[场景增量、快照与视图](design/rendering/render-scene.md#131138-增量快照与可见性)。
 [场景测试](../tests/rendering/scene_test.cpp)覆盖身份失效、强保证、替换、背压和边界裁剪。
@@ -443,7 +443,7 @@ Vulkan 另测映射写入、GPU 复制、冲突拒绝与映射读取。WebGPU �
 
 139–141 已接入[绘制包、排序与实例数据](design/rendering/render-scene.md#139141-绘制包排序与实例数据)。
 独立消费者验证跨设备拒绝、稳定排序、顺序边界、分批上限和矩阵字节布局。
-此处只生成 CPU 绘制数据，尚未通过顶点输入提交实例化绘制。
+标准不透明路径消费相同的批次，并为每个实例追加世界到裁剪变换后的矩阵。
 
 142–146 已接入[组合管线与历史](design/rendering/render-pipeline.md#142146-使用侧契约)。
 [独立消费者](../tests/packaging/gpu/graph_case.h)通过两个特性传递逻辑版本，执行清除与回读。
@@ -455,7 +455,7 @@ Vulkan 另测映射写入、GPU 复制、冲突拒绝与映射读取。WebGPU �
 
 148 的[综合消费者](../tests/packaging/gpu/material_case.h)让远近两个视图消费同一旧快照，
 检查已驻留与未驻留的期望级别，撤销远视图后用近视图的材质验证新旧像素。
-图上的组合特性另测清除和回读。尚未将场景几何通过图提交，后续仍需标准绘制验收。
+清除与回读另测，网格经图提交的实测范围见 M7。
 
 | 任务 | 范围 | 验收条件 | 技术输入 | 验收前置 |
 |---|---|---|---|---|
@@ -503,13 +503,17 @@ Vulkan 另测映射写入、GPU 复制、冲突拒绝与映射读取。WebGPU �
 [可控测试](../tests/gpu/mock/lifecycle_test.cpp)核对跨设备、尺寸、保留前初始化与管线缓存。
 [独立消费者](../tests/packaging/gpu/unlit_case.h)交换远近物体的绘制次序和材质，
 验证近处颜色遮挡远处颜色。目前按绘制项分别开启通道，后续项保留前一项的颜色和深度。
-此处只覆盖程序化顶点。来自场景的网格流、索引与实例仍需另验。
+程序化入口与网格入口共用此绘制路径。
 
 153–156 已接入[米制世界、光源打包和直接光照](design/rendering/render-pipeline.md#153156-米制世界与直接光照)。
 [打包测试](../tests/rendering/lighting_test.cpp)核对容量、单位、方向和非法参数。
 [自定义 HLSL 入口](../tests/shader_tools/lit.hlsl)调用安装的光照函数，
 [独立消费者](../tests/packaging/gpu/unlit_case.h)在固定着色点验证方向光、点光、聚光、
-多光源、无光照自发光和金属响应。验证使用线性 UNORM 目标，尚未覆盖场景插值、阴影、IBL 或 HDR。
+多光源、无光照自发光和金属响应。验证使用线性 UNORM 目标，尚未覆盖阴影、IBL 或 HDR。
+
+[场景网格绘制](design/rendering/render-pipeline.md#场景网格绘制)使用[顶点流与实例](design/gpu/binding-pipeline.md#顶点流索引与实例)。
+独立消费者在释放场景后分别提交非索引、16 位及 32 位索引网格，核对两个实例与间隙的像素。
+[可控测试](../tests/gpu/mock/lifecycle_test.cpp)覆盖布局缓存、错误范围、跨设备和提交前初始化。
 
 
 | 任务 | 范围 | 验收条件 | 技术输入 | 验收前置 |

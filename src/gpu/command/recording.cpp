@@ -256,6 +256,52 @@ bool render_group(const resource_record& target, const retained& group) {
   }
   return true;
 }
+bool capture_geometry(recording& op, command_use& use, const geometry_input* geometry) {
+  auto& layout = *use.target->bindings->pipeline;
+  if (!geometry)
+    return layout.streams.empty();
+  auto& in = *geometry;
+  if (!in.vertex_count || !in.instances || !in.count || in.streams.empty() ||
+      in.streams.size() != layout.streams.size() || in.count - 1 > UINT32_MAX - in.first)
+    return false;
+  auto range = [&](draw_range& out, buffer_ref ref, buffer_usage usage, std::uint64_t offset,
+                   std::uint32_t first, std::uint32_t count, std::uint32_t stride,
+                   std::uint32_t end) {
+    auto b = op.table->retain(std::bit_cast<resources::ref>(ref));
+    if (!b || b->kind != request_stage::buffer || (b->desc.usage | usage) != b->desc.usage ||
+        offset > b->desc.size)
+      return false;
+    auto skip = std::uint64_t(first) * stride;
+    auto size = std::uint64_t(count - 1) * stride + end;
+    auto available = b->desc.size - offset;
+    if (skip > available || size > available - skip)
+      return false;
+    out = {std::move(b), offset, offset + skip, size};
+    return true;
+  };
+  if (in.indices) {
+    auto& idx = *in.indices;
+    if (idx.format > index_format::uint32)
+      return false;
+    auto width = idx.format == index_format::uint16 ? 2u : 4u;
+    if (idx.offset % width || !range(use.indices, idx.buffer, buffer_usage::index, idx.offset,
+                                     in.first, in.count, width, width))
+      return false;
+    use.index_type = idx.format;
+  } else if (in.first >= in.vertex_count || in.count > in.vertex_count - in.first)
+    return false;
+  use.streams.resize(in.streams.size());
+  for (std::size_t i = 0; i < in.streams.size(); ++i) {
+    auto& src = in.streams[i];
+    auto& stream = layout.streams[i];
+    auto first = stream.per_instance || in.indices ? 0u : in.first;
+    auto count = stream.per_instance ? in.instances : in.indices ? in.vertex_count : in.count;
+    if (src.offset % 4 || !range(use.streams[i], src.buffer, buffer_usage::vertex, src.offset,
+                                 first, count, stream.stride, layout.ends[i]))
+      return false;
+  }
+  return true;
+}
 bool capture(recording& op, command_use& use, pass_action action, resource_id first,
              resource_id second) noexcept {
   auto a = std::bit_cast<resources::ref>(first);
@@ -314,7 +360,8 @@ bool capture(recording& op, command_use& use, pass_action action, resource_id fi
 caors::errc record_pass(recording* op, pass_action action, resource_id first, resource_id second,
                         std::uint32_t x, std::uint32_t y, std::uint32_t z,
                         std::span<const std::uint32_t> offsets, resource_id depth,
-                        attachment_load depth_load, float depth_clear) noexcept {
+                        attachment_load depth_load, float depth_clear,
+                        const geometry_input* geometry) noexcept {
   if (!op)
     return errc::invalid_argument;
   if (op->stopped.load())
@@ -391,6 +438,8 @@ caors::errc record_pass(recording* op, pass_action action, resource_id first, re
 #if defined(__cpp_exceptions)
     try {
 #endif
+      if (action == draw && !capture_geometry(*op, pending, geometry))
+        return errc::invalid_argument;
       if (!offsets.empty())
         pending.offsets.assign(offsets.begin(), offsets.end());
       use = &work.uses.emplace_back(std::move(pending));
@@ -522,6 +571,12 @@ public:
         break;
       }
       case access_kind::draw:
+        for (auto& stream : use.streams)
+          if (!readable(stream.buffer, stream.begin, stream.size))
+            return false;
+        if (use.indices.buffer &&
+            !readable(use.indices.buffer, use.indices.begin, use.indices.size))
+          return false;
         if (inputs && !dynamic_ready(*inputs, use.offsets))
           return false;
         break;

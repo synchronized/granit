@@ -3,6 +3,7 @@
 
 #include "pipeline.h"
 #include "../../../spirv_storage.h"
+#include <algorithm>
 #include <spirv_reflect.h>
 
 namespace granit::gpu::detail {
@@ -105,7 +106,8 @@ static_assert(!fits_workgroup(8, 8, 5, {256, 256, 64}, 256));
 static_assert(!fits_workgroup(65536, 65536, 1, {65536, 65536, 1}, 1024));
 static_assert(!fits_workgroup(8, 0, 1, {256, 256, 64}, 256));
 bool check_entry(const SpvReflectEntryPoint& entry, const binding_data& layout, shader_stage stage,
-                 const VkPhysicalDeviceLimits& caps) {
+                 const VkPhysicalDeviceLimits& caps, vertex_layout vertices,
+                 const SpvReflectEntryPoint* producer) {
   if (entry.used_push_constant_count)
     return false;
   for (unsigned i = 0; i < entry.descriptor_set_count; ++i) {
@@ -119,10 +121,37 @@ bool check_entry(const SpvReflectEntryPoint& entry, const binding_data& layout, 
     return fits_workgroup(s.x, s.y, s.z, caps.maxComputeWorkGroupSize,
                           caps.maxComputeWorkGroupInvocations);
   }
-  // 首批图形管线仅接受内建输入，不接收顶点属性或用户跨阶段变量。
-  for (unsigned i = 0; i < entry.input_variable_count; ++i)
-    if (!(entry.input_variables[i]->decoration_flags & SPV_REFLECT_DECORATION_BUILT_IN))
+  // 顶点输入与布局逐位置核对，片元输入必须能由同一管线的顶点阶段提供。
+  for (unsigned i = 0; i < entry.input_variable_count; ++i) {
+    auto& v = *entry.input_variables[i];
+    if (v.decoration_flags & SPV_REFLECT_DECORATION_BUILT_IN)
+      continue;
+    if (v.member_count || v.array.dims_count || v.numeric.matrix.column_count ||
+        v.format == SPV_REFLECT_FORMAT_UNDEFINED)
       return false;
+    if (stage == shader_stage::vertex) {
+      auto it = std::ranges::find(vertices.attributes, v.location, &vertex_attribute::location);
+      constexpr SpvReflectFormat formats[] = {
+          SPV_REFLECT_FORMAT_R32_SFLOAT, SPV_REFLECT_FORMAT_R32G32_SFLOAT,
+          SPV_REFLECT_FORMAT_R32G32B32_SFLOAT, SPV_REFLECT_FORMAT_R32G32B32A32_SFLOAT,
+          SPV_REFLECT_FORMAT_R32G32B32A32_SFLOAT};
+      if (it == vertices.attributes.end() || formats[static_cast<unsigned>(it->format)] != v.format)
+        return false;
+    } else {
+      if (!producer)
+        return false;
+      bool found = false;
+      for (unsigned j = 0; j < producer->output_variable_count; ++j) {
+        auto& out = *producer->output_variables[j];
+        if (!(out.decoration_flags & SPV_REFLECT_DECORATION_BUILT_IN) &&
+            out.location == v.location && out.format == v.format && !out.member_count &&
+            !out.array.dims_count && !out.numeric.matrix.column_count)
+          found = true;
+      }
+      if (!found)
+        return false;
+    }
+  }
   if (stage == shader_stage::fragment)
     return entry.output_variable_count == 1 && entry.output_variables[0]->location == 0 &&
            entry.output_variables[0]->format == SPV_REFLECT_FORMAT_R32G32B32A32_SFLOAT;
@@ -136,10 +165,26 @@ bool check_entry(const SpvReflectEntryPoint& entry, const binding_data& layout, 
   }
   return false;
 }
-VkResult graphics(native_task& task, depth_state depth, VkFormat format, VkPipelineLayout layout,
-                  const VkPipelineShaderStageCreateInfo* stages, VkPipeline& result) {
+VkResult graphics(native_task& task, vertex_layout input, depth_state depth, VkFormat format,
+                  VkPipelineLayout layout, const VkPipelineShaderStageCreateInfo* stages,
+                  VkPipeline& result) {
   VkPipelineVertexInputStateCreateInfo vertex{};
   vertex.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
+  VkVertexInputBindingDescription streams[8]{};
+  VkVertexInputAttributeDescription fields[16]{};
+  constexpr VkFormat formats[] = {VK_FORMAT_R32_SFLOAT, VK_FORMAT_R32G32_SFLOAT,
+                                  VK_FORMAT_R32G32B32_SFLOAT, VK_FORMAT_R32G32B32A32_SFLOAT,
+                                  VK_FORMAT_R8G8B8A8_UNORM};
+  for (auto& s : input.streams) {
+    auto slot = vertex.vertexBindingDescriptionCount++;
+    streams[slot] = {slot, s.stride,
+                     s.per_instance ? VK_VERTEX_INPUT_RATE_INSTANCE : VK_VERTEX_INPUT_RATE_VERTEX};
+  }
+  for (auto& a : input.attributes)
+    fields[vertex.vertexAttributeDescriptionCount++] = {
+        a.location, a.stream, formats[static_cast<unsigned>(a.format)], a.offset};
+  vertex.pVertexBindingDescriptions = streams;
+  vertex.pVertexAttributeDescriptions = fields;
   VkPipelineInputAssemblyStateCreateInfo assembly{};
   assembly.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;
   assembly.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
@@ -213,6 +258,7 @@ native_resource* create_pipeline(native_task& task, const resource_record& recor
   VkPhysicalDeviceProperties properties{};
   task.selected->functions.vkGetPhysicalDeviceProperties(task.selected->physical, &properties);
   std::string names[] = {std::string(params.entry.name), std::string(params.fragment.name)};
+  const SpvReflectEntryPoint* producer = nullptr;
   VkPipelineShaderStageCreateInfo stages[2]{};
   for (unsigned i = 0; i < (compute ? 1u : 2u); ++i) {
     auto& module = static_cast<module_allocation&>(*deps[i + 1]->native);
@@ -231,7 +277,10 @@ native_resource* create_pipeline(native_task& task, const resource_record& recor
       auto& entry = module.reflection.entry_points[j];
       if (static_cast<unsigned>(entry.shader_stage) == static_cast<unsigned>(info.stage) &&
           names[i] == entry.name) {
-        found = check_entry(entry, *deps[0]->bindings, stage, properties.limits);
+        found = check_entry(entry, *deps[0]->bindings, stage, properties.limits, params.vertices,
+                            producer);
+        if (stage == shader_stage::vertex)
+          producer = &entry;
         break;
       }
     }
@@ -249,7 +298,8 @@ native_resource* create_pipeline(native_task& task, const resource_record& recor
     result = task.functions.vkCreateComputePipelines(task.device, task.cache, 1, &info, nullptr,
                                                      &out->handle);
   } else
-    result = graphics(task, params.depth, color_format(params.color), layout, stages, out->handle);
+    result = graphics(task, params.vertices, params.depth, color_format(params.color), layout,
+                      stages, out->handle);
   return finish(out.release(), result);
 }
 

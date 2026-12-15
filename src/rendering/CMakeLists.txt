@@ -18,6 +18,8 @@ target_sources(granit_rendering PUBLIC FILE_SET HEADERS BASE_DIRS "${root}/inclu
     "${root}/include/granit/rendering/lighting.h"
     "${root}/include/granit/rendering/hlsl/lighting.hlsli"
     "${root}/include/granit/rendering/hlsl/pbr.hlsli"
+    "${root}/include/granit/rendering/hlsl/mesh.hlsl"
+    "${root}/include/granit/rendering/hlsl/forward.hlsl"
     "${root}/include/granit/rendering/hlsl/surface.hlsli"
     "${root}/include/granit/rendering/hlsl/unlit.hlsl")
 install(TARGETS granit_rendering EXPORT GranitRendering

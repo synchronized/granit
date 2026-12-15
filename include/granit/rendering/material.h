@@ -134,7 +134,7 @@ class draw_pipeline_request {
   static material_result<draw_pipeline_request>
   prepare(const gpu::device&, material, const gpu::shader_library&, std::string_view vertex,
           std::string_view entry, gpu::texture_format, gpu::depth_state, gpu::bind_group_layout_ref,
-          const gpu::shader_artifact&, const gpu::reflected_entry&);
+          const gpu::shader_artifact&, const gpu::reflected_entry&, gpu::vertex_layout = {});
   struct state;
   std::unique_ptr<state> state_;
   explicit draw_pipeline_request(std::unique_ptr<state>);

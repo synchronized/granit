@@ -373,6 +373,8 @@ material_result<void> material_instance::publish(const gpu::device& d,
 struct draw_pipeline_request::state {
   material snapshot;
   std::string vertex_entry, fragment_entry;
+  std::vector<gpu::vertex_stream_layout> streams;
+  std::vector<gpu::vertex_attribute> attributes;
   gpu::texture_format format;
   gpu::depth_state depth;
   gpu::pipeline_layout_request layout;
@@ -399,7 +401,7 @@ material_result<draw_pipeline_request> draw_pipeline_request::prepare(
     const gpu::device& d, material m, const gpu::shader_library& library, std::string_view vertex,
     std::string_view entry, gpu::texture_format format, gpu::depth_state depth,
     gpu::bind_group_layout_ref layout, const gpu::shader_artifact& fragment,
-    const gpu::reflected_entry& fs) {
+    const gpu::reflected_entry& fs, gpu::vertex_layout vertices) {
   if (!d.contains(m.group()))
     return caors::unexpected{device_mismatch};
   auto* shader = library.find(vertex, gpu::target_shader_format());
@@ -409,6 +411,8 @@ material_result<draw_pipeline_request> draw_pipeline_request::prepare(
   if (!info || !info->bindings.empty())
     return caors::unexpected{incompatible};
   auto s = std::make_unique<state>(m, entry, format);
+  s->streams.assign(vertices.streams.begin(), vertices.streams.end());
+  s->attributes.assign(vertices.attributes.begin(), vertices.attributes.end());
   s->depth = depth;
   s->fragment_entry = fs.name;
   gpu::bind_group_layout_ref groups[] = {layout};
@@ -443,7 +447,8 @@ draw_pipeline_request::try_take(const gpu::device& d) {
                                               {s.fragment.ref(), s.fragment_entry},
                                               s.format,
                                               1,
-                                              s.depth});
+                                              s.depth,
+                                              {s.streams, s.attributes}});
   }
   auto result = s.pipeline->try_take();
   if (!result)

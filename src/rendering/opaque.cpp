@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Granit contributors
 
 #include <algorithm>
+#include <cmath>
 #include <granit/rendering/opaque.h>
 #include <string>
 namespace granit::rendering {
@@ -11,6 +12,8 @@ struct forward_opaque::data {
   gpu::texture_format format{};
   key<rg::version> color, depth;
   std::vector<material> materials;
+  std::vector<geometry> meshes;
+  gpu::buffer instances;
   std::vector<gpu::bind_group> groups;
   std::vector<gpu::graphics_pipeline> pipelines;
   std::vector<rg::opaque_draw> draws;
@@ -53,8 +56,12 @@ struct opaque_request::lighting_job {
   struct vertex_source {
     gpu::shader_library library;
     std::string vertex, entry;
+    std::vector<gpu::vertex_stream_layout> streams{};
+    std::vector<gpu::vertex_attribute> fields{};
   };
   std::vector<vertex_source> vertices;
+  std::vector<float4> transforms;
+  std::optional<gpu::buffer_request> instance_request;
   forward_lighting lights;
   gpu::shader_library library;
   const gpu::shader_artifact* shader;
@@ -102,6 +109,86 @@ opaque_request::begin_lit(const gpu::device& d, std::span<const opaque_item> ite
   }
   return result;
 }
+material_result<opaque_request>
+opaque_request::begin_scene(const gpu::device& d, const draw_list& list, gpu::texture_format format,
+                            const forward_lighting& lights, const caors::math::mat4_t<float>& vp,
+                            gpu::shader_library library, std::string_view vertex,
+                            std::string_view fragment, std::size_t budget) {
+  constexpr std::uint32_t stride = 128;
+  auto packets = list.packets();
+  if (packets.size() > budget / stride)
+    return caors::unexpected{material_issue::allocation_failed};
+  auto batches = list.batches(UINT32_MAX);
+  if (batches.failed())
+    return caors::unexpected{material_issue::incompatible};
+  std::vector<opaque_item> items;
+  for (auto batch : batches.value()) {
+    auto& packet = packets[batch.first];
+    auto& mesh = packet.part.source;
+    if (!mesh.valid_for(d))
+      return caors::unexpected{material_issue::device_mismatch};
+    if (mesh.streams().size() > 7)
+      return caors::unexpected{material_issue::incompatible};
+    unsigned mask = 0;
+    for (auto& a : mesh.attributes()) {
+      if (a.location >= 8)
+        return caors::unexpected{material_issue::incompatible};
+      if (a.location < 2 && a.format == vertex_format::float3)
+        mask |= 1u << a.location;
+    }
+    if (mask != 3)
+      return caors::unexpected{material_issue::incompatible};
+    items.push_back({packet.binding, library, vertex, "main", packet.part.count});
+  }
+  auto result = begin_lit(d, items, format, lights, library, fragment);
+  if (result.failed() || packets.empty())
+    return result;
+  auto& out = result.value();
+  auto& job = *out.lighting_;
+  job.transforms.reserve(packets.size() * 8);
+  // 每条记录按列写出，避免将宿主矩阵私有布局暴露给着色器。
+  for (auto& packet : packets) {
+    auto& w = packet.world;
+    if (w[0][3] != 0 || w[1][3] != 0 || w[2][3] != 0 || w[3][3] != 1)
+      return caors::unexpected{material_issue::incompatible};
+    auto clip = vp * w;
+    for (auto& matrix : {w, clip})
+      for (int col = 0; col < 4; ++col) {
+        auto v = matrix[col];
+        if (!std::isfinite(v.x) || !std::isfinite(v.y) || !std::isfinite(v.z) ||
+            !std::isfinite(v.w))
+          return caors::unexpected{material_issue::incompatible};
+        job.transforms.push_back({v.x, v.y, v.z, v.w});
+      }
+  }
+  for (std::size_t i = 0; i < items.size(); ++i) {
+    auto batch = batches.value()[i];
+    auto& part = packets[batch.first].part;
+    auto& mesh = part.source;
+    out.data_->meshes.push_back(mesh);
+    auto& draw = out.data_->draws[i];
+    auto& vs = job.vertices[i];
+    vs.fields.assign(mesh.attributes().begin(), mesh.attributes().end());
+    for (auto& stream : mesh.streams()) {
+      vs.streams.push_back({stream.stride, false});
+      draw.streams.push_back({stream.buffer.ref(), stream.offset});
+    }
+    auto slot = static_cast<std::uint32_t>(vs.streams.size());
+    vs.streams.push_back({stride, true});
+    for (unsigned col = 0; col < 8; ++col)
+      vs.fields.push_back({8 + col, slot, 16 * col, vertex_format::float4});
+    draw.streams.push_back({{}, batch.first * stride});
+    if (auto* idx = mesh.indices())
+      draw.indices = gpu::index_source{idx->buffer.ref(), idx->offset, idx->format};
+    draw.vertices = mesh.vertex_count();
+    draw.first = part.first;
+    draw.count = part.count;
+    draw.instances = batch.count;
+  }
+  job.instance_request = d.request_buffer(
+      {packets.size() * stride, gpu::buffer_usage::vertex | gpu::buffer_usage::copy_dst});
+  return result;
+}
 material_result<bool> opaque_request::prepare_lighting(const gpu::device& d) {
   auto& job = *lighting_;
   if (job.layout.empty()) {
@@ -120,11 +207,27 @@ material_result<bool> opaque_request::prepare_lighting(const gpu::device& d) {
       return caors::unexpected{material_issue::allocation_failed};
     job.buffer = std::move(*result).value();
   }
+  if (job.instance_request) {
+    auto result = job.instance_request->try_take();
+    if (!result)
+      return false;
+    if (result->failed())
+      return caors::unexpected{material_issue::allocation_failed};
+    data_->instances = std::move(*result).value();
+    for (auto& draw : data_->draws)
+      draw.streams.back().buffer = data_->instances.ref();
+    job.instance_request.reset();
+  }
   if (!job.upload) {
     auto encoder = d.create_command_encoder();
     if (encoder.failed() ||
         encoder.value()
             .upload_buffer(job.buffer.ref(), 0, std::as_bytes(job.lights.values()))
+            .failed())
+      return caors::unexpected{material_issue::upload_failed};
+    if (!job.transforms.empty() &&
+        encoder.value()
+            .upload_buffer(data_->instances.ref(), 0, std::as_bytes(std::span(job.transforms)))
             .failed())
       return caors::unexpected{material_issue::upload_failed};
     auto cmd = std::move(encoder).value().finish();
@@ -143,9 +246,9 @@ material_result<bool> opaque_request::prepare_lighting(const gpu::device& d) {
       auto& vs = job.vertices[i];
       gpu::binding entries[] = {{0, m.parameters(), 0, 48}, {1, job.buffer.ref(), 0, light_bytes}};
       job.groups.push_back(d.request_bind_group(job.layout.ref(), entries));
-      auto request = draw_pipeline_request::prepare(d, m, vs.library, vs.vertex, vs.entry,
-                                                    data_->format, {gpu::compare_mode::less, true},
-                                                    job.layout.ref(), *job.shader, *job.entry);
+      auto request = draw_pipeline_request::prepare(
+          d, m, vs.library, vs.vertex, vs.entry, data_->format, {gpu::compare_mode::less, true},
+          job.layout.ref(), *job.shader, *job.entry, {vs.streams, vs.fields});
       if (request.failed())
         return caors::unexpected{request.error()};
       requests_.push_back(std::move(request).value());

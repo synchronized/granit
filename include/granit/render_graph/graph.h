@@ -102,6 +102,9 @@ struct opaque_draw {
   gpu::graphics_pipeline_ref pipeline;
   gpu::bind_group_ref inputs;
   std::uint32_t vertices;
+  std::vector<gpu::vertex_source> streams{};
+  std::optional<gpu::index_source> indices{};
+  std::uint32_t first{}, count{}, instances = 1;
 };
 /** 仅在回调内可用。错误会使整批录制失败，后续操作无效。 */
 class recorder {

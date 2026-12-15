@@ -146,6 +146,16 @@ std::uint64_t pipeline_hash(const resource_record& record) {
   };
   mix(static_cast<unsigned>(record.kind));
   mix(static_cast<unsigned>(record.image.format));
+  for (auto& stream : state.streams) {
+    mix(stream.stride);
+    mix(stream.per_instance);
+  }
+  for (auto& a : state.attributes) {
+    mix(a.location);
+    mix(a.stream);
+    mix(a.offset);
+    mix(static_cast<unsigned>(a.format));
+  }
   mix(state.samples);
   mix(static_cast<unsigned>(state.depth.compare));
   mix(state.depth.write);
@@ -251,6 +261,29 @@ caors::errc prepare_bindings(native_task& task, resources& table,
       data.pipeline->fragment = params.fragment.name;
     data.pipeline->samples = params.samples;
     data.pipeline->depth = params.depth;
+    auto& state = *data.pipeline;
+    auto [streams, attrs] = params.vertices;
+    if (streams.size() > state.ends.size() || attrs.size() > 16)
+      return errc::unsupported;
+    unsigned used = 0;
+    for (auto& a : attrs) {
+      if (a.stream >= streams.size() || a.location >= 16 || (used & (1u << a.location)) ||
+          a.offset % 4 || a.format > vertex_format::unorm8x4)
+        return invalid;
+      auto stride = streams[a.stream].stride;
+      auto bytes =
+          a.format == vertex_format::unorm8x4 ? 4u : 4u * (1u + static_cast<unsigned>(a.format));
+      if (stride > 2048 || stride % 4 || a.offset > stride || bytes > stride - a.offset)
+        return invalid;
+      state.ends[a.stream] = std::max(state.ends[a.stream], a.offset + bytes);
+      used |= 1u << a.location;
+    }
+    for (std::size_t i = 0; i < streams.size(); ++i)
+      if (!state.ends[i])
+        return invalid;
+    state.streams.assign(streams.begin(), streams.end());
+    state.attributes.assign(attrs.begin(), attrs.end());
+    std::ranges::sort(state.attributes, {}, &vertex_attribute::location);
     if (!cache)
       cache = std::make_unique<pipeline_cache>();
     if (cache->reuse_or_track(pipeline_hash(*record), record))

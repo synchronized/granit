@@ -188,6 +188,31 @@ native_resource* create_pipeline(native_task& task, const resource_record& recor
   info.layout = layout;
   info.vertex.module = module(1);
   info.vertex.entryPoint = entry;
+  WGPUVertexBufferLayout streams[8]{};
+  WGPUVertexAttribute attrs[16]{};
+  constexpr WGPUVertexFormat formats[] = {WGPUVertexFormat_Float32, WGPUVertexFormat_Float32x2,
+                                          WGPUVertexFormat_Float32x3, WGPUVertexFormat_Float32x4,
+                                          WGPUVertexFormat_Unorm8x4};
+  std::size_t used = 0;
+  for (auto& s : params.vertices.streams) {
+    auto slot = info.vertex.bufferCount++;
+    auto& stream = streams[slot];
+    stream = WGPU_VERTEX_BUFFER_LAYOUT_INIT;
+    stream.arrayStride = s.stride;
+    stream.stepMode = s.per_instance ? WGPUVertexStepMode_Instance : WGPUVertexStepMode_Vertex;
+    stream.attributes = attrs + used;
+    for (auto& a : params.vertices.attributes) {
+      if (a.stream != slot)
+        continue;
+      auto& attr = attrs[used++];
+      attr = WGPU_VERTEX_ATTRIBUTE_INIT;
+      attr.offset = a.offset;
+      attr.shaderLocation = a.location;
+      attr.format = formats[static_cast<unsigned>(a.format)];
+      ++stream.attributeCount;
+    }
+  }
+  info.vertex.buffers = streams;
   info.fragment = &fragment;
   auto z = WGPU_DEPTH_STENCIL_STATE_INIT;
   if (params.depth.compare != compare_mode::disabled) {

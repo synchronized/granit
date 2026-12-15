@@ -21,7 +21,14 @@ enum class access_kind {
   dispatch
 };
 enum class pass_kind { outside, render, compute, failed };
+struct draw_range {
+  retained buffer;
+  std::uint64_t offset{}, begin{}, size{};
+};
 struct command_use {
+  std::vector<draw_range> streams;
+  draw_range indices;
+  index_format index_type{};
   std::vector<std::uint32_t> offsets;
   std::unique_ptr<upload_slice> slice;
   bool in_flight{};
@@ -41,6 +48,9 @@ struct command_use {
     track(source, entering);
     track(target, entering);
     track(depth, entering);
+    for (auto& s : streams)
+      track(s.buffer, entering);
+    track(indices.buffer, entering);
     if (staging)
       staging->charge.flight(entering);
     if (slice)

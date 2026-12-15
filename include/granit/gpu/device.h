@@ -267,13 +267,45 @@ struct depth_attachment {
   attachment_load load{};
   float clear = 1;
 };
-/** 三角列表，无顶点缓冲和混合。一个颜色附件，可选深度。 */
+enum class vertex_format : std::uint8_t { float1, float2, float3, float4, unorm8x4 };
+enum class index_format : std::uint8_t { uint16, uint32 };
+struct vertex_stream_layout {
+  std::uint32_t stride{};
+  bool per_instance{};
+  friend bool operator==(vertex_stream_layout, vertex_stream_layout) noexcept = default;
+};
+struct vertex_attribute {
+  std::uint32_t location{}, stream{}, offset{};
+  vertex_format format{};
+  friend bool operator==(vertex_attribute, vertex_attribute) noexcept = default;
+};
+struct vertex_layout {
+  std::span<const vertex_stream_layout> streams{};
+  std::span<const vertex_attribute> attributes{};
+};
+struct vertex_source {
+  buffer_ref buffer;
+  std::uint64_t offset{};
+};
+struct index_source {
+  buffer_ref buffer;
+  std::uint64_t offset{};
+  index_format format{};
+};
+/** first 和 count 按顶点或索引计。实际索引值由上传方保证小于 vertex_count。 */
+struct geometry_input {
+  std::span<const vertex_source> streams;
+  std::optional<index_source> indices{};
+  std::uint32_t vertex_count{}, first{}, count{}, instances = 1;
+};
+/** 三角列表，无混合。一个颜色附件，可选深度。 */
 struct graphics_pipeline_desc {
   pipeline_layout_ref layout{};
   shader_entry vertex{}, fragment{};
   texture_format color = texture_format::rgba8_unorm;
   std::uint32_t samples = 1;
   depth_state depth{};
+  vertex_layout vertices{};
 };
 enum class shader_stage : std::uint8_t { vertex = 1, fragment = 2, compute = 4 };
 constexpr shader_stage operator|(shader_stage a, shader_stage b) noexcept {
@@ -507,8 +539,8 @@ enum class pass_action : std::uint8_t { clear, load, compute, draw, dispatch, en
 GRANIT_GPU_API caors::errc record_pass(recording*, pass_action, resource_id = {}, resource_id = {},
                                        std::uint32_t = 1, std::uint32_t = 1, std::uint32_t = 1,
                                        std::span<const std::uint32_t> = {}, resource_id depth = {},
-                                       attachment_load depth_load = {},
-                                       float depth_clear = 1) noexcept;
+                                       attachment_load depth_load = {}, float depth_clear = 1,
+                                       const geometry_input* geometry = nullptr) noexcept;
 GRANIT_GPU_API caors::errc end_recording(recording*) noexcept;
 struct timeline;
 struct observation;
@@ -532,6 +564,7 @@ struct resource_params {
   texture_format color{};
   std::uint32_t samples{1};
   depth_state depth{};
+  vertex_layout vertices{};
 };
 class GRANIT_GPU_API link {
 public:
@@ -948,6 +981,14 @@ public:
     return checked(detail::record_pass(work_.ptr_, detail::pass_action::draw, pipeline.id_, {},
                                        vertices, 1, 1, offsets));
   }
+  /** 借用输入到返回，录制后保活缓冲区。按管线的流顺序传入，失败不追加绘制。 */
+  [[nodiscard]] caors::result<void>
+  draw_geometry(graphics_pipeline_ref pipeline, const geometry_input& input,
+                std::span<const std::uint32_t> offsets = {}) noexcept {
+    return checked(detail::record_pass(work_.ptr_, detail::pass_action::draw, pipeline.id_, {},
+                                       input.count, input.instances, input.first, offsets, {}, {},
+                                       1, &input));
+  }
   /** 开始独立计算通道。不能与渲染通道嵌套。 */
   [[nodiscard]] caors::result<void> begin_compute_pass() noexcept {
     return checked(detail::record_pass(work_.ptr_, detail::pass_action::compute));
@@ -1322,7 +1363,8 @@ public:
                                                           .use = use,
                                                           .color = desc.color,
                                                           .samples = desc.samples,
-                                                          .depth = desc.depth}));
+                                                          .depth = desc.depth,
+                                                          .vertices = desc.vertices}));
   }
   /** 仅检查当前设备的有效借用，不延长寿命。 */
   template <request_stage Kind> [[nodiscard]] bool contains(resource_ref<Kind> ref) const noexcept {

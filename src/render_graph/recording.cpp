@@ -126,7 +126,11 @@ void recorder::draw_opaque(version color, version depth, std::span<const opaque_
     return;
   }
   for (auto& draw : draws)
-    if (!draw.vertices || draw.vertices % 3 || draw.pipeline == gpu::graphics_pipeline_ref{}) {
+    if (!draw.vertices || !draw.instances ||
+        (draw.streams.empty() ? (draw.vertices % 3 || draw.indices || draw.first || draw.count ||
+                                 draw.instances != 1)
+                              : (!draw.count || draw.count % 3)) ||
+        draw.pipeline == gpu::graphics_pipeline_ref{}) {
       fail();
       return;
     }

@@ -1895,6 +1895,96 @@ TEST_CASE("管线索引碰撞仍需比较模块原文与固定状态", "[lifecyc
   CHECK(a == same);
 }
 
+TEST_CASE("顶点输入按真实范围验证布局、初始化、跨设备与退休", "[lifecycle]") {
+  auto root = create_instance().value();
+  {
+    auto d = open_ready(root);
+    auto peer = open_ready(root);
+    auto resolve = [&](auto r) {
+      root.poll();
+      auto v = r.try_take();
+      REQUIRE(v);
+      REQUIRE(v->ok());
+      return std::move(*v).value();
+    };
+    auto layout = resolve(d.request_pipeline_layout({}));
+    auto vertex = resolve(d.request_shader_module(shader_code::validated_spirv(vert_words)));
+    auto fragment = resolve(d.request_shader_module(shader_code::validated_spirv(frag_words)));
+    vertex_stream_layout streams[] = {{12, false}, {16, true}};
+    vertex_attribute attrs[] = {{0, 0, 0, vertex_format::float3}, {1, 1, 0, vertex_format::float4}};
+    graphics_pipeline_desc desc{layout.ref(), {vertex.ref(), "main"}, {fragment.ref(), "main"}};
+    desc.vertices = {streams, attrs};
+    auto count = impl::pipeline_creations;
+    auto pipeline = resolve(d.request_graphics_pipeline(desc));
+    std::swap(attrs[0], attrs[1]);
+    auto same = resolve(d.request_graphics_pipeline(desc));
+    REQUIRE(impl::pipeline_creations == count + 1);
+    streams[1].per_instance = false;
+    auto different = resolve(d.request_graphics_pipeline(desc));
+    REQUIRE(impl::pipeline_creations == count + 2);
+    auto reject = [&] {
+      auto r = d.request_graphics_pipeline(desc);
+      root.poll();
+      REQUIRE(r.try_take()->failed());
+    };
+    attrs[0].location = 0;
+    reject();
+    attrs[0].location = 1;
+    attrs[0].offset = 4;
+    reject();
+    attrs[0].offset = 0;
+    streams[1].stride = 2049;
+    reject();
+    auto image = resolve(d.request_texture({4, 4, 1, 1, {}, texture_usage::render_attachment}));
+    auto target = resolve(d.request_texture_view(image.ref(), {}));
+    auto usage = buffer_usage::copy_dst | buffer_usage::vertex | buffer_usage::index;
+    auto data = resolve(d.request_buffer({76, usage}));
+    auto foreign = resolve(peer.request_buffer({76, usage}));
+    auto e = d.create_command_encoder().value();
+    auto* pending = impl::latest_commands;
+    REQUIRE(e.begin_render_pass(target.ref()).ok());
+    vertex_source buffers[] = {{data.ref(), 0}, {data.ref(), 36}};
+    geometry_input input{buffers, index_source{data.ref(), 68, index_format::uint16}, 3, 1, 3, 2};
+    CHECK(e.draw(pipeline.ref(), 3).failed());
+    buffers[0].buffer = foreign.ref();
+    CHECK(e.draw_geometry(pipeline.ref(), input).failed());
+    buffers[0].buffer = data.ref();
+    input.indices->offset = 69;
+    CHECK(e.draw_geometry(pipeline.ref(), input).failed());
+    input.indices->offset = 68;
+    input.instances = 3;
+    CHECK(e.draw_geometry(pipeline.ref(), input).failed());
+    input.instances = 2;
+    input.first = UINT32_MAX;
+    CHECK(e.draw_geometry(pipeline.ref(), input).failed());
+    input.first = 1;
+    REQUIRE(e.draw_geometry(pipeline.ref(), input).ok());
+    REQUIRE(e.end_pass().ok());
+    auto command = std::move(e).finish().value();
+    auto q = d.default_queue();
+    CHECK(q.submit(command).issue == submit_issue::uninitialized_read);
+    auto clear = [&](std::uint64_t offset, std::uint64_t size) {
+      auto clear_encoder = d.create_command_encoder().value();
+      REQUIRE(clear_encoder.clear_buffer(data.ref(), offset, size).ok());
+      auto work = std::move(clear_encoder).finish().value();
+      REQUIRE(q.submit(work).observer);
+      impl::latest_commands->safe = true;
+      root.poll();
+    };
+    clear(0, 68);
+    CHECK(q.submit(command).issue == submit_issue::uninitialized_read);
+    clear(68, 8);
+    data.reset();
+    pipeline.reset();
+    REQUIRE(q.submit(command).observer);
+    pending->safe = true;
+    root.poll();
+  }
+  root.request_close();
+  for (int i = 0; i < 8; ++i)
+    root.poll();
+  CHECK(root.close_status().drained());
+}
 TEST_CASE("管线按代码与入口合并，观察者独立取消、交付和重试", "[lifecycle]") {
   auto root = create_instance().value();
   auto gpu = open_ready(root);

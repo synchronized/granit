@@ -55,7 +55,12 @@ bool encode(gpu::command_encoder& encoder, const detail::command& c,
     for (auto& draw : c.draws) {
       if (encoder.begin_render_pass(view.view.ref(), load, draw.inputs, {view.depth.ref(), load})
               .failed() ||
-          encoder.draw(draw.pipeline, draw.vertices).failed() || encoder.end_pass().failed())
+          (draw.streams.empty()
+               ? encoder.draw(draw.pipeline, draw.vertices)
+               : encoder.draw_geometry(draw.pipeline, {draw.streams, draw.indices, draw.vertices,
+                                                       draw.first, draw.count, draw.instances}))
+              .failed() ||
+          encoder.end_pass().failed())
         return false;
       load = gpu::attachment_load::load;
     }

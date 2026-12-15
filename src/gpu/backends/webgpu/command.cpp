@@ -271,7 +271,22 @@ bool command_execution::pass(pass_action action, const command_use* use, std::ui
         wgpuRenderPassEncoderSetBindGroup(
             render, 0, static_cast<group_object&>(*render_inputs->native).handle,
             static_cast<std::uint32_t>(use->offsets.size()), use->offsets.data());
-      wgpuRenderPassEncoderDraw(render, x, 1, 0, 0);
+      for (std::uint32_t i = 0; i < use->streams.size(); ++i) {
+        auto& s = use->streams[i];
+        wgpuRenderPassEncoderSetVertexBuffer(render, i,
+                                             static_cast<allocation&>(*s.buffer->native).handle,
+                                             s.offset, s.begin - s.offset + s.size);
+      }
+      auto& idx = use->indices;
+      if (idx.buffer) {
+        wgpuRenderPassEncoderSetIndexBuffer(
+            render, static_cast<allocation&>(*idx.buffer->native).handle,
+            use->index_type == index_format::uint16 ? WGPUIndexFormat_Uint16
+                                                    : WGPUIndexFormat_Uint32,
+            idx.offset, idx.begin - idx.offset + idx.size);
+        wgpuRenderPassEncoderDrawIndexed(render, x, y, z, 0, 0);
+      } else
+        wgpuRenderPassEncoderDraw(render, x, y, use->streams.empty() ? 0 : z, 0);
       break;
     }
     case pass_action::dispatch: {

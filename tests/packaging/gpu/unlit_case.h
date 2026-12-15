@@ -41,12 +41,16 @@ inline gpu::shader_library library() {
 #ifdef __EMSCRIPTEN__
   auto distant = gpu::shader_code::wgsl(portable::distant_text);
   auto lit = gpu::shader_code::wgsl(portable::lit_text);
+  auto mesh = gpu::shader_code::wgsl(portable::mesh_text);
+  auto forward = gpu::shader_code::wgsl(portable::forward_text);
   auto vs = gpu::shader_code::wgsl(portable::triangle_text);
   auto base = gpu::shader_code::wgsl(portable::unlit_text);
   auto custom = gpu::shader_code::wgsl(portable::custom_text);
 #else
   auto distant = gpu::shader_code::validated_spirv(portable::distant_words);
   auto lit = gpu::shader_code::validated_spirv(portable::lit_words);
+  auto mesh = gpu::shader_code::validated_spirv(portable::mesh_words);
+  auto forward = gpu::shader_code::validated_spirv(portable::forward_words);
   auto vs = gpu::shader_code::validated_spirv(portable::triangle_words);
   auto base = gpu::shader_code::validated_spirv(portable::unlit_words);
   auto custom = gpu::shader_code::validated_spirv(portable::custom_words);
@@ -54,6 +58,8 @@ inline gpu::shader_library library() {
   gpu::shader_artifact artifacts[] = {
       {"triangle", vs, gpu::shader_reflection::create(vertex).value()},
       {"distant", distant, gpu::shader_reflection::create(vertex).value()},
+      {"mesh", mesh, gpu::shader_reflection::create(vertex).value()},
+      {"forward", forward, lit_info},
       {"lit", lit, lit_info},
       {"unlit", base, info},
       {"custom", custom, info}};
@@ -118,10 +124,71 @@ class scenario {
   std::optional<rg::execution> execution_;
   std::optional<gpu::readback> result_;
   static constexpr auto format = gpu::texture_format::rgba8_unorm;
+  std::optional<gpu::buffer_request> mesh_request_;
+  bool prepare_mesh(gpu::device& device) {
+    constexpr auto usage =
+        gpu::buffer_usage::vertex | gpu::buffer_usage::index | gpu::buffer_usage::copy_dst;
+    if (!mesh_request_)
+      mesh_request_ = device.request_buffer({88, usage});
+    auto ready = mesh_request_->try_take();
+    if (!ready)
+      return false;
+    UNLIT_CHECK(ready->ok());
+    auto buffer = rd::geometry_buffer::adopt(device, std::move(*ready).value()).value();
+    mesh_request_.reset();
+    float vertices[] = {-0.28f, -0.35f, 0, 0, 0,     1, 0.28f, -0.35f, 0,
+                        0,      0,      1, 0, 0.35f, 0, 0,     0,      1};
+    std::uint16_t short_indices[] = {0, 0, 1, 2};
+    std::uint32_t long_indices[] = {0, 0, 1, 2};
+    auto upload = device.create_command_encoder().value();
+    UNLIT_CHECK(upload.upload_buffer(buffer.ref(), 0, std::as_bytes(std::span(vertices))).ok());
+    if (round_ == 17)
+      UNLIT_CHECK(
+          upload.upload_buffer(buffer.ref(), 72, std::as_bytes(std::span(short_indices))).ok());
+    if (round_ == 18)
+      UNLIT_CHECK(
+          upload.upload_buffer(buffer.ref(), 72, std::as_bytes(std::span(long_indices))).ok());
+    auto cmd = std::move(upload).finish().value();
+    UNLIT_CHECK(device.default_queue().submit(cmd).observer);
+    rd::vertex_stream streams[] = {{buffer, 0, 24}};
+    rd::vertex_attribute attrs[] = {{0, 0, 0, rd::vertex_format::float3},
+                                    {1, 0, 12, rd::vertex_format::float3}};
+    std::optional<rd::index_stream> indices;
+    if (round_ > 16)
+      indices = rd::index_stream{
+          buffer, 72, 4, round_ == 17 ? rd::index_format::uint16 : rd::index_format::uint32};
+    auto geo = rd::geometry::create(device, 3, streams, attrs, indices).value();
+    rd::primitive parts[] = {{geo, indices ? 1u : 0u, 3, 0}};
+    auto mesh = rd::mesh::create(device, parts, 1).value();
+    rd::object objects[2];
+    for (unsigned i = 0; i < 2; ++i) {
+      auto& obj = objects[i];
+      obj.world[3][0] = i ? 0.5f : -0.5f;
+      obj.world[3][2] = 0.5f;
+      obj.bounds = caors::math::sphere{{obj.world[3][0], 0, 0.5f}, 0.5f};
+      obj.materials.push_back(surfaces_.front());
+      obj.levels = {{0, mesh}};
+    }
+    rd::scene scene(1);
+    UNLIT_CHECK(scene.replace({1, 0}, objects).ok());
+    rd::view camera;
+    caors::math::frustum clip = {{{1, 0, 0}, 1},  {{-1, 0, 0}, 1}, {{0, 1, 0}, 1},
+                                 {{0, -1, 0}, 1}, {{0, 0, 1}, 1},  {{0, 0, -1}, 1}};
+    UNLIT_CHECK(camera.consume(scene.publish().value(), clip, {0, 0, 100}).ok());
+    auto list = rd::draw_list::collect(device, camera).value();
+    UNLIT_CHECK(list.batches(2).value().size() == 1);
+    auto lights = rd::forward_lighting::pack({0, 0, 100}, illumination(5).lights).value();
+    caors::math::mat4_t<float> vp{1.f};
+    UNLIT_CHECK(rd::opaque_request::begin_scene(device, list, format, lights, vp, library(), "mesh",
+                                                "forward", 255)
+                    .failed());
+    opaque_ = rd::opaque_request::begin_scene(device, list, format, lights, vp, library()).value();
+    return true;
+  }
 
 public:
   bool advance(gpu::device& device) {
-    if (round_ == 16)
+    if (round_ == 19)
       return true;
     if (result_) {
       auto bytes = result_->status();
@@ -131,23 +198,33 @@ public:
       auto data = bytes->value().bytes.view();
       UNLIT_CHECK(data.size() == 32 * 16 * 4);
       auto pixel = data.subspan((32 * 12 + 8) * 4, 4);
-      // 默认红色，自定义重排为半强度绿色。两者都应叠加蓝色自发光。
-      if (round_ >= 5) {
-        auto expected = illumination(round_).expected;
-        UNLIT_CHECK(std::abs(std::to_integer<int>(pixel[0]) - expected) <= 1);
-        UNLIT_CHECK(pixel[1] == std::byte{0});
+      if (round_ >= 16) {
+        for (unsigned x : {8u, 24u}) {
+          auto hit = data.subspan((32 * 8 + x) * 4, 4);
+          UNLIT_CHECK(std::abs(std::to_integer<int>(hit[0]) - 198) <= 1);
+          UNLIT_CHECK(hit[1] == std::byte{0} && hit[2] == std::byte{64} &&
+                      hit[3] == std::byte{255});
+        }
+        UNLIT_CHECK(data[(32 * 8 + 16) * 4 + 3] == std::byte{0});
       } else {
-        bool green = round_ == 1 || round_ == 4;
-        UNLIT_CHECK(pixel[0] == std::byte(green ? 0 : 255));
-        UNLIT_CHECK(pixel[1] == std::byte(green ? 128 : 0));
+        // 默认红色，自定义重排为半强度绿色。两者都应叠加蓝色自发光。
+        if (round_ >= 5) {
+          auto expected = illumination(round_).expected;
+          UNLIT_CHECK(std::abs(std::to_integer<int>(pixel[0]) - expected) <= 1);
+          UNLIT_CHECK(pixel[1] == std::byte{0});
+        } else {
+          bool green = round_ == 1 || round_ == 4;
+          UNLIT_CHECK(pixel[0] == std::byte(green ? 0 : 255));
+          UNLIT_CHECK(pixel[1] == std::byte(green ? 128 : 0));
+        }
+        UNLIT_CHECK(pixel[2] == std::byte{64} && pixel[3] == std::byte{255});
       }
-      UNLIT_CHECK(pixel[2] == std::byte{64} && pixel[3] == std::byte{255});
       UNLIT_CHECK(data[3] == std::byte{0});
       result_.reset();
       ++round_;
-      if (round_ == 16)
+      if (round_ == 19)
         surfaces_.clear();
-      return round_ == 16;
+      return round_ == 19;
     }
     if (execution_) {
       auto ready = execution_->poll(device);
@@ -175,13 +252,19 @@ public:
     };
     if (round_ >= 5 && (round_ != 15 || surfaces_.size() == 3)) {
       if (!opaque_) {
-        auto test = illumination(round_);
-        auto lights = rd::forward_lighting::pack({0, 0, 2}, test.lights).value();
-        rd::opaque_item items[] = {{surfaces_[round_ == 15 ? 2 : 0], library(), "triangle"}};
-        UNLIT_CHECK(rd::opaque_request::begin_lit(device, items, format, lights, library(), "unlit")
-                        .failed());
-        opaque_ =
-            rd::opaque_request::begin_lit(device, items, format, lights, library(), "lit").value();
+        if (round_ >= 16) {
+          if (!prepare_mesh(device))
+            return false;
+        } else {
+          auto test = illumination(round_);
+          auto lights = rd::forward_lighting::pack({0, 0, 2}, test.lights).value();
+          rd::opaque_item items[] = {{surfaces_[round_ == 15 ? 2 : 0], library(), "triangle"}};
+          UNLIT_CHECK(
+              rd::opaque_request::begin_lit(device, items, format, lights, library(), "unlit")
+                  .failed());
+          opaque_ = rd::opaque_request::begin_lit(device, items, format, lights, library(), "lit")
+                        .value();
+        }
       }
       auto done = opaque_->try_take(device);
       if (!done)
