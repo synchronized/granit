@@ -23,9 +23,20 @@ struct download_state {
   caors::errc code{caors::errc::backend_failure};
   void copy(const void*) noexcept;
 };
+// 宿主线程独占代次管理。录制和提交沿用同一个执行载荷，工作线程不改动计数。
+struct frame_slot {
+  std::uint64_t incarnation{};
+  unsigned submitted{};
+  bool open{};
+};
 struct execution {
+  std::shared_ptr<frame_slot> frame;
+  bool submitted{};
   std::shared_ptr<download_state> output;
-  virtual ~execution() = default;
+  virtual ~execution() {
+    if (frame && submitted)
+      --frame->submitted;
+  }
   virtual submission_evidence start(native_task&) noexcept = 0;
   virtual evidence inspect() noexcept = 0;
   // 安全证明先到时只归还执行载荷，仍保留通知上下文。
@@ -49,7 +60,9 @@ struct timeline {
     evidence current{};
     std::optional<submission> result;
   };
-  std::array<slot, 32> entries{};
+  static constexpr std::uint32_t maximum_capacity = 32;
+  std::array<slot, maximum_capacity> entries{};
+  std::uint32_t capacity{maximum_capacity};
   std::uint64_t domain{};
   std::uint64_t issued{};
   std::uint64_t prefix{};

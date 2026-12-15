@@ -321,6 +321,125 @@ device open_ready(instance& root) {
   root.poll();
   return std::move(*opening.try_take()).value();
 }
+static_assert(!std::is_copy_constructible_v<frame_context>);
+static_assert(!std::is_copy_constructible_v<frame_lease>);
+
+TEST_CASE("两个视图共用一帧，直到最后一份执行安全结束才复用", "[lifecycle]") {
+  auto root = create_instance().value();
+  auto d = open_ready(root);
+  CHECK(d.create_frame_context({0}).failed());
+  auto frames = d.create_frame_context({1}).value();
+  auto other = d.create_frame_context({1}).value();
+  auto pending = d.request_buffer({16, buffer_usage::copy_dst});
+  root.poll();
+  auto target = std::move(*pending.try_take()).value();
+  auto frame = frames.try_begin().value();
+  auto left = frame.create_command_encoder().value();
+  auto* slow = impl::latest_commands;
+  auto right = frame.create_command_encoder().value();
+  auto* fast = impl::latest_commands;
+  frame.end();
+  frame.end();
+  CHECK(frame.create_command_encoder().failed());
+  CHECK(frames.try_begin().error().issue == frame_issue::busy);
+  CHECK(other.try_begin().ok());
+  auto record = [&](command_encoder& encoder) {
+    REQUIRE(encoder.clear_buffer(target.ref(), 0, 16).ok());
+    return std::move(encoder).finish().value();
+  };
+  auto first = record(left);
+  auto second = record(right);
+  root.poll();
+  CHECK(frames.try_begin().error().issue == frame_issue::busy);
+  auto q = d.default_queue();
+  REQUIRE(q.submit(first).status == submit_status::accepted);
+  root.poll();
+  CHECK(frames.try_begin().error().issue == frame_issue::busy);
+  auto result = q.submit(second);
+  REQUIRE(result.observer);
+  fast->safe = true;
+  root.poll();
+  CHECK(result.observer->status().has_value());
+  CHECK(frames.try_begin().error().issue == frame_issue::busy);
+  slow->mapping = true;
+  root.poll();
+  CHECK(frames.try_begin().error().issue == frame_issue::busy);
+  slow->mapping = false;
+  slow->safe = true;
+  root.poll();
+  auto next = frames.try_begin().value();
+  frame.end();
+  CHECK(frames.try_begin().error().issue == frame_issue::busy);
+  auto moved = std::move(next);
+  CHECK(next.create_command_encoder().failed());
+  frames.request_close();
+  CHECK(moved.create_command_encoder().failed());
+  CHECK(frames.try_begin().error().issue == frame_issue::closed);
+  root.poll();
+  CHECK(frames.close_status().blocked_on() == close_blocker::frame_lease);
+  moved.end();
+  root.poll();
+  CHECK(frames.close_status().drained());
+  CHECK(other.try_begin().ok());
+  root.request_close();
+  for (int i = 0; i < 6; ++i)
+    root.poll();
+  CHECK(root.close_status().drained());
+}
+
+TEST_CASE("帧槽和提交容量独立，拒绝重试或放弃未提交命令都保持正确借用", "[lifecycle]") {
+  auto root = create_instance().value();
+  CHECK(root.request_device({.submission_capacity = 0}).try_take()->failed());
+  CHECK(root.request_adapter({.submission_capacity = 33}).try_take()->failed());
+  auto opening = root.request_device({.submission_capacity = 1});
+  latest->ready = latest->quiet = true;
+  root.poll();
+  auto d = std::move(*opening.try_take()).value();
+  auto pending = d.request_buffer({16, buffer_usage::copy_dst});
+  root.poll();
+  auto target = std::move(*pending.try_take()).value();
+  auto frames = d.create_frame_context({2}).value();
+  auto record = [&] {
+    auto lease = frames.try_begin().value();
+    auto encoder = lease.create_command_encoder().value();
+    REQUIRE(encoder.clear_buffer(target.ref(), 0, 16).ok());
+    return std::move(encoder).finish().value();
+  };
+  auto a = record();
+  impl::latest_commands->safe = true;
+  auto b = record();
+  auto* work = impl::latest_commands;
+  auto q = d.default_queue();
+  REQUIRE(q.submit(a).status == submit_status::accepted);
+  CHECK(q.submit(b).issue == submit_issue::capacity);
+  CHECK_FALSE(b.empty());
+  CHECK(frames.try_begin().error().issue == frame_issue::busy);
+  root.poll();
+  auto held = record();
+  frames.request_close();
+  work->decision = impl::submission_evidence::rejected_reusable;
+  CHECK(q.submit(b).status == submit_status::rejected_reusable);
+  work->decision = impl::submission_evidence::accepted;
+  CHECK(q.submit(b).status == submit_status::accepted);
+  held.reset();
+  root.poll();
+  CHECK_FALSE(frames.close_status().drained());
+  work->safe = true;
+  for (int i = 0; i < 3; ++i)
+    root.poll();
+  CHECK(frames.close_status().drained());
+  auto live_frames = d.create_frame_context({1}).value();
+  auto lease = live_frames.try_begin().value();
+  d.request_close();
+  root.poll();
+  CHECK_FALSE(d.close_status().drained());
+  CHECK(lease.create_command_encoder().failed());
+  lease.end();
+  root.request_close();
+  for (int i = 0; i < 6; ++i)
+    root.poll();
+  CHECK(root.close_status().drained());
+}
 TEST_CASE("交换链重配失败不恢复旧配置，取消和关闭解除窗口占用", "[lifecycle]") {
   surface_kind kinds[] = {surface_kind::canvas};
   auto root = create_instance({kinds}).value();
@@ -356,6 +475,48 @@ TEST_CASE("交换链重配失败不恢复旧配置，取消和关闭解除窗口
     root.poll();
   CHECK(root.close_status().drained());
 }
+TEST_CASE("双窗口共用帧槽，快速窗口呈现后仍需等待慢提交", "[lifecycle]") {
+  surface_kind kinds[] = {surface_kind::canvas};
+  auto root = create_instance({kinds}).value();
+  auto d = open_ready(root);
+  auto a = root.create_surface(from_canvas("#left")).value();
+  auto b = root.create_surface(from_canvas("#right")).value();
+  auto desc = d.query_surface(a.ref()).value().recommend({64, 32}).value();
+  auto left = d.request_swapchain(a.ref(), desc);
+  auto right = d.request_swapchain(b.ref(), desc);
+  root.poll();
+  auto first = std::move(*left.try_take()).value();
+  auto second = std::move(*right.try_take()).value();
+  auto frames = d.create_frame_context({1}).value();
+  auto lease = frames.try_begin().value();
+  auto submit_view = [&](swapchain& chain, bool ready) {
+    auto image = chain.try_acquire().value();
+    auto encoder = lease.create_command_encoder().value();
+    REQUIRE(encoder.begin_render_pass(image.view()).ok());
+    REQUIRE(encoder.end_pass().ok());
+    auto* commands = impl::latest_commands;
+    commands->safe = ready;
+    auto cmd = std::move(encoder).finish().value();
+    auto result = d.default_queue().submit(cmd);
+    REQUIRE(result.observer);
+    REQUIRE(chain.present(image, result.observer->point()).disposition ==
+            present_disposition::queued);
+    return commands;
+  };
+  auto* slow = submit_view(first, false);
+  submit_view(second, true);
+  lease.end();
+  root.poll();
+  CHECK(frames.try_begin().error().issue == frame_issue::busy);
+  slow->safe = true;
+  root.poll();
+  CHECK(frames.try_begin().ok());
+  root.request_close();
+  for (unsigned i = 0; i < 8; ++i)
+    root.poll();
+  CHECK(root.close_status().drained());
+}
+
 TEST_CASE("取得资格绑定目标和一次提交，未释放录制阻止退休", "[lifecycle]") {
   surface_kind kinds[] = {surface_kind::canvas};
   auto root = create_instance({kinds}).value();
@@ -529,6 +690,8 @@ TEST_CASE("接纳不明只关闭本设备，迟到丢失不能替代使用结束
   signal known, unknown;
   auto root = create_instance().value();
   auto owner = open_ready(root);
+  auto frames = owner.create_frame_context({1}).value();
+  auto held = frames.try_begin().value();
   auto peer = open_ready(root);
   auto target = owner.default_queue();
   auto first = record(known);
@@ -554,6 +717,8 @@ TEST_CASE("接纳不明只关闭本设备，迟到丢失不能替代使用结束
   unknown.update.lost = true;
   root.poll();
   CHECK(owner.close_status().device_lost());
+  CHECK(frames.try_begin().error().issue == frame_issue::device_lost);
+  held.end();
   CHECK(root.close_status().device_lost());
   CHECK(owner.close_status().first_fault() == close_fault::admission_unknown);
   CHECK(accepted->status()->ok());

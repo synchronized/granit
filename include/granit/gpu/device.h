@@ -27,6 +27,8 @@ struct device_desc {
   device_limits required_limits{};
   /** 发起时复制引用，选择的同一队列必须支持全部目标。 */
   std::span<const surface_ref> required_surfaces{};
+  /** 默认队列在途记录上限，取值 1–32，独立于帧槽和交换链。 */
+  std::uint32_t submission_capacity{32};
 };
 struct instance_desc {
   /** 仅声明宿主平台，空列表保留离屏路径。 */
@@ -314,7 +316,8 @@ enum class close_blocker : std::uint8_t {
   execution,
   cleanup,
   safety,
-  recording
+  recording,
+  frame_lease
 };
 
 class instance;
@@ -389,7 +392,20 @@ struct present_receipt {
   caors::error error{};
 };
 class acquired_image;
+struct frame_context_desc {
+  /** 同时存活的帧代次上限，必须非零。 */
+  std::uint32_t slots{};
+};
+enum class frame_issue : std::uint8_t { busy, closed, device_lost, failed };
+struct frame_error {
+  frame_issue issue{};
+  caors::error reason{};
+};
 namespace detail {
+struct frame_key {
+  std::uint32_t index{};
+  std::uint64_t incarnation{};
+};
 struct state;
 struct recording;
 GRANIT_GPU_API void abandon(recording*) noexcept;
@@ -445,6 +461,10 @@ public:
   caors::result<surface_caps> query(const link&) const noexcept;
   [[nodiscard]] bool valid() const noexcept { return ptr_ != nullptr; }
   caors::errc begin_recording(recording*&) const noexcept;
+  link create_frames(frame_context_desc) const noexcept;
+  frame_error begin_frame(frame_key&) const noexcept;
+  caors::errc frame_recording(frame_key, recording*&) const noexcept;
+  void end_frame(frame_key) noexcept;
   bool owns(const recording*) const noexcept;
   link allocate(request_stage, const resource_params&) const noexcept;
   resource_id identity() const noexcept;
@@ -754,6 +774,7 @@ public:
 
 private:
   friend class device;
+  friend class frame_lease;
   explicit command_encoder(detail::recording* ptr) noexcept : work_(ptr) {}
   command_buffer work_;
   static caors::result<void> checked(caors::errc code) noexcept {
@@ -876,9 +897,82 @@ using texture_request = request<texture>;
 using texture_view_request = request<texture_view>;
 using buffer_request = request<buffer>;
 
+/** 一帧的独占租约。宿主线程使用，结束后已借出的录制器仍可独立工作。 */
+class frame_lease {
+public:
+  frame_lease(frame_lease&&) noexcept = default;
+  frame_lease& operator=(frame_lease&& other) noexcept {
+    if (this != &other) {
+      end();
+      link_ = std::move(other.link_);
+      key_ = other.key_;
+    }
+    return *this;
+  }
+  ~frame_lease() { end(); }
+  /** 每次创建独立录制器。租约结束或上下文关闭后拒绝新增工作。 */
+  [[nodiscard]] caors::result<command_encoder> create_command_encoder() const noexcept {
+    detail::recording* out{};
+    auto code = link_.frame_recording(key_, out);
+    if (code != caors::errc::success)
+      return caors::unexpected{caors::error{code}};
+    return command_encoder(out);
+  }
+  /** 幂等归还。未提交命令和仍在执行的工作继续保留帧槽。 */
+  void end() noexcept {
+    link_.end_frame(key_);
+    link_ = {};
+  }
+
+private:
+  friend class frame_context;
+  frame_lease(detail::link owner, detail::frame_key key) noexcept
+      : link_(std::move(owner)), key_(key) {}
+  detail::link link_;
+  detail::frame_key key_;
+};
+
+/** 可选的帧槽池。宿主串行使用，无需关联窗口。 */
+class frame_context {
+public:
+  frame_context(frame_context&&) noexcept = default;
+  frame_context& operator=(frame_context&& other) noexcept {
+    if (this != &other) {
+      request_close();
+      link_ = std::move(other.link_);
+    }
+    return *this;
+  }
+  ~frame_context() { request_close(); }
+  /** 非阻塞开始一帧。槽满返回 busy，继续推进实例后重试。 */
+  [[nodiscard]] caors::result<frame_lease, frame_error> try_begin() const noexcept {
+    detail::frame_key key{};
+    auto error = link_.begin_frame(key);
+    if (error.reason.failed())
+      return caors::unexpected{error};
+    return frame_lease(link_, key);
+  }
+  /** 停止新增租约和录制器，不撤销已交付的工作。 */
+  void request_close() noexcept { link_.stop(); }
+  [[nodiscard]] close_progress close_status() const noexcept { return link_.status(); }
+
+private:
+  friend class device;
+  explicit frame_context(detail::link owner) noexcept : link_(std::move(owner)) {}
+  detail::link link_;
+};
+
 /** 唯一设备所有者。由创建实例的宿主线程使用。销毁请求局部关闭，不等待。 */
 class device {
 public:
+  /** 创建独立帧上下文。槽按需分配，设备关闭时一并停止接纳。 */
+  [[nodiscard]] caors::result<frame_context>
+  create_frame_context(frame_context_desc desc) const noexcept {
+    auto frames = link_.create_frames(desc);
+    if (!frames.valid())
+      return caors::unexpected{caors::error{frames.error()}};
+    return frame_context(std::move(frames));
+  }
   /** 请求同实例目标的独占配置。目标关闭或请求取消后仍须推进实例。 */
   [[nodiscard]] swapchain_request request_swapchain(const surface_ref& target,
                                                     swapchain_desc desc) const noexcept {

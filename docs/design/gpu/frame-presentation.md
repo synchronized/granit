@@ -57,7 +57,11 @@
 ## 生命周期与 API 草案
 
 `swapchain.try_acquire()` 返回 move-only `acquired_image`，携带 generation/acquisition identity。view 仅在合法 acquisition 中使用。`present(image, completion_point)` 必须验证实际提交与 acquisition 的关联。首版一次最终呈现提交。取消及析构移交合法清理，不自动 present 或 wait idle。`request_reconfigure(desc)` 仅表示接纳，旧代停止新 acquire，按 GPU 与 presentation 两种边界退休。后端不支持共存时显式推进排空。
-`frame_context.try_begin()` 返回 frame_lease，管理 transient buffer 和 encoder。slot 复用要求 lease 结束、未提交命令处理、GPU 完成、mapping/借用结束。单 queue 可用最后有效完成点。slot incarnation 防止旧引用复活。三个容量独立：frame slots、swapchain images、submission capacity。
+
+[帧租约](presentation-api.md#058059-帧上下文与租约)已接入录制器和提交。
+每个槽独立递增代次。结束租约只关闭借出入口，最后一个录制或执行引用释放后才能复用。
+工作线程归还录制器时只发布归还标志，由宿主推进清理。帧级临时缓冲区借用仍待设计。
+
 ## 验收与未决
 
 多窗口最小化不阻塞其他窗口、离屏无 swapchain、旧 acquisition 提交拒绝、resize 失败/旧代退休、cancel 前后、Web 非阻塞推进。具体 API 与各绑定对失败的报告方式仍待核验。

@@ -208,7 +208,7 @@ start_compute(std::move(device));
 但回调仍可能访问记录，`callback` 表示继续等待该回调。没有证据时不能按超时释放。
 状态查询不驱动进度。设备局部关闭时宿主仍调用同一个 `instance.poll()`，
 只对该设备检查 `device.close_status()`。其他设备的进度不得替代它的排空证据。
-尚未归还的映射、录制和呈现资格由调用方按契约结束。关闭中允许必要的归还操作。关闭单个窗口不触发设备关闭。
+尚未归还的映射、录制、[帧租约](presentation-api.md#058059-帧上下文与租约)和呈现资格由调用方按契约结束。关闭中允许必要的归还操作。关闭单个窗口不触发设备关闭。
 
 本地关闭与已经进入的调用必须判定先后。排空需覆盖[提交与退休](submission-retirement.md)
 的全部安全条件。残留 Owner 或 Ref 不能再建立依赖，迟到析构不得访问已销毁的原生父对象。
@@ -239,7 +239,7 @@ start_compute(std::move(device));
 [独立消费者](../../../tests/packaging/gpu/lifecycle.cpp)展示可编译的两条路径。
 `queue.check(device, operation)` 校验设备归属、设备是否仍开放及通用队列支持的操作。
 它不提交工作。首版选择限制只包含 `max_buffer_size`。`blocked_on()` 当前能报告初始化、
-回调、在途执行、[录制归还](command-recording.md#039040-从录制到提交)、安全证明或清理等待。完整关闭仍按[验收矩阵](../diagnostics-testing.md)验证。
+回调、在途执行、帧租约（`frame_lease`）、[录制归还](command-recording.md#039040-从录制到提交)、安全证明或清理等待。完整关闭仍按[验收矩阵](../diagnostics-testing.md)验证。
 
 每轮按轮转顺序最多处理 32 个子请求。录制归还另行检查。原生实例一次最多有一个创建线程，
 选择与创建之间允许取消。已经进入驱动的调用完成后再回收。浏览器使用单线程回调，

@@ -6,7 +6,7 @@
 [设计索引](../README.md) · [窗口归属](../integration/window-platform.md) ·
 [帧与呈现](frame-presentation.md) · [使用侧复审](../public-api.md#m2-使用侧复审)
 
-**050–057 已接入，058–063 仍有待验证项。** 现在可以配置目标、取得图像、提交并呈现。
+**050–059 已接入。** 现在可以配置目标、取得图像、提交并呈现。
 基础交换链和增强路径的验收分开记录，见[实施清单](../../implementation.md#m3-帧与呈现--gfpgwp)。
 现有离屏应用不提供窗口来源，不创建交换链，也不需要帧槽。
 
@@ -205,27 +205,48 @@ Web 从取得到提交和结束资格须在同一次同步调用中完成，不�
 不能用同队列其他提交的完成点替代。宿主无需同步等 GPU 完成。
 仅交付一个布尔值会丢失错误时的归还责任。组合提交与呈现可后续提供，仍须保留两份结果。
 
-## 058–063 帧资源与退出（候选）
+## 058–059 帧上下文与租约
+
+帧上下文可选。两个视图想共享帧容量时，在设备就绪后创建一次上下文，宿主保留到退出。
+下例的 `keep_frames`、`report`、`skip_frame` 和 `record_views` 由应用提供。后者接管两个独立录制器，
+在原生端可分别交给工作线程，结束录制后由宿主提交。
 
 ```cpp
-struct frame_context_desc { std::uint32_t slots; };
-// device
-caors::result<frame_context> create_frame_context(frame_context_desc desc) const;
-// frame_context
-enum class frame_issue { busy, closed, device_lost, failed };
-struct frame_error { frame_issue issue; caors::error reason; };
-caors::result<frame_lease, frame_error> try_begin();
-void request_close() noexcept;
-close_progress close_status() const noexcept;
-// frame_lease
-caors::result<command_encoder> create_command_encoder() const;
-void end() noexcept;
+auto created = device.create_frame_context({.slots = 2});
+if (created.failed()) return report(created.error());
+keep_frames(std::move(created).value());
 ```
 
-帧上下文可选。无可用槽时 `try_begin` 返回 `busy`，关闭后返回 `closed`，调用方可以跳过本轮。
-多个视图可从同一租约取得独立录制器。结束租约只停止新增工作，未提交命令、CPU 借用及
-所有相关执行仍阻止旧槽复用。槽数、图像数和提交容量独立。首批仅暴露录制器借用，
-临时缓冲区的公开借用签名须结合内存服务复审。
+每轮宿主事件先推进实例，再用保存的 `gpu::frame_context& frames` 开始一帧。
+
+```cpp
+auto started = frames.try_begin();
+if (started.failed()) {
+  if (started.error().issue == gpu::frame_issue::busy) return skip_frame();
+  return report(started.error().reason);
+}
+auto frame = std::move(started).value();
+auto left = frame.create_command_encoder();
+if (left.failed()) return report(left.error());
+auto right = frame.create_command_encoder();
+if (right.failed()) return report(right.error());
+frame.end();
+record_views(std::move(left).value(), std::move(right).value());
+```
+
+- `slots` 必须非零。每次成功开始分配一个新的使用代次。槽满时返回 `busy` 和
+  Caors `pending`，宿主下一轮再试。其他上下文和普通设备录制器仍可用。
+- `end()` 和析构只停止新增录制。租约本身、已借出的录制器、未提交命令、等待重试的
+  命令和所有相关执行都占用本代。归还后继续 `instance.poll()`，不要求继续绘制。
+  呈现结果、提交观察者的存活和图像数量都不决定帧槽复用。
+- `frame_context::request_close()` 拒绝新租约及新录制器，等待已借出的对象归还。
+  已录制工作在设备开放时仍可提交。设备关闭会同时关闭上下文并停止提交。
+  结束所有租约、归还未提交命令，推进到 `close_status().drained()`。
+- 设备描述的 `submission_capacity` 单独限制队列在途提交，默认 32，范围 1–32。
+  同一帧可以多次提交。队列暂满按[提交回执](resource-api.md#调用方如何决定重试)处理。
+  首版只通过录制器借用帧级工作，临时缓冲区的公开借用签名留给内存服务设计。
+
+## 对象与退出
 
 | 对象 | 操作线程与有效期 | 关闭责任 |
 |---|---|---|

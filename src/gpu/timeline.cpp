@@ -83,7 +83,7 @@ receipt timeline::admit(native_task& task, batch& command) noexcept {
     return {{admission::rejected, false}, {}, submit_issue::closed};
   if (!domain || issued == UINT64_MAX)
     return {{admission::rejected, false}, {}, submit_issue::sequence_exhausted};
-  for (auto& entry : entries) {
+  for (auto& entry : std::span(entries).first(capacity)) {
     if (entry.work || entry.result)
       continue;
     auto* record = new (std::nothrow) observation{domain, issued + 1};
@@ -94,6 +94,10 @@ receipt timeline::admit(native_task& task, batch& command) noexcept {
     entry.retired = false;
     auto decision = submit_once(submission_check::ready, command, entry.work,
                                 [&task](const auto& work) noexcept { return work->start(task); });
+    if (entry.work && (*entry.work)->frame) {
+      (*entry.work)->submitted = true;
+      ++(*entry.work)->frame->submitted;
+    }
     if (decision.status == admission::accepted) {
       ++issued;
       entry.result = reserved;

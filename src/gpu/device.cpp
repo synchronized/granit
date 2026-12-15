@@ -14,7 +14,28 @@
 
 namespace granit::gpu::detail {
 
+struct frame_pool {
+  std::uint32_t limit{};
+  std::vector<std::shared_ptr<frame_slot>> slots;
+
+  bool live(frame_key key) const noexcept {
+    return key.index < slots.size() && slots[key.index]->open &&
+           slots[key.index]->incarnation == key.incarnation;
+  }
+
+  close_blocker blocker() const noexcept {
+    auto result = close_blocker::none;
+    for (const auto& slot : slots) {
+      if (slot->open)
+        return close_blocker::frame_lease;
+      if (slot.use_count() > 1)
+        result = slot->submitted ? close_blocker::execution : close_blocker::recording;
+    }
+    return result;
+  }
+};
 struct state {
+  std::unique_ptr<frame_pool> frames;
   std::shared_ptr<resources> table;
   layout_cache layouts;
   std::vector<std::unique_ptr<recording>> recordings;
@@ -222,6 +243,24 @@ void pump_resources(state& device) noexcept {
     if (!device.head)
       device.tail = nullptr;
     op->next = nullptr;
+    if (op->frames) {
+      if (device.lost)
+        op->report(close_fault::device_lost);
+      if (device.closing)
+        op->stop();
+      if (op->closing)
+        op->blocker = op->frames->blocker();
+      if (op->closing && op->blocker == close_blocker::none) {
+        op->drained = true;
+        op->parent_device = nullptr;
+        op->frames.reset();
+        drop(op);
+      } else
+        device.append(op);
+      if (end)
+        break;
+      continue;
+    }
     if (op->window) {
       if (pump_chain(device, *op))
         drop(op);
@@ -339,6 +378,8 @@ bool step(state& item) noexcept {
   }
   if (item.head || item.table) {
     item.blocker = item.head ? close_blocker::callback : close_blocker::cleanup;
+    if (item.head && item.head->frames)
+      item.blocker = item.head->blocker;
     if (!item.head)
       item.table.reset();
     return false;
@@ -593,6 +634,8 @@ link link::start(device_desc desc, bool adapter_only) const noexcept {
   if (!root || root->closing)
     return out;
   out.issue_ = request_issue::none;
+  if (!desc.submission_capacity || desc.submission_capacity > timeline::maximum_capacity)
+    return out;
   out.immediate_ = caors::errc::out_of_memory;
   auto* item = new (std::nothrow) state;
   if (!item)
@@ -932,31 +975,109 @@ std::uint64_t next_domain() noexcept {
   return 0;
 }
 }
-caors::errc link::begin_recording(recording*& out) const noexcept {
+namespace {
+caors::errc start_recording(state* owner, recording*& out) noexcept {
   using caors::errc;
-  if (!ptr_ || ptr_->closing)
+  if (!owner || owner->closing)
     return errc::cancelled;
 #if defined(__cpp_exceptions)
   try {
 #endif
-    if (!ptr_->table)
-      ptr_->table = std::make_shared<resources>();
-    ptr_->recordings.push_back(std::make_unique<recording>());
+    if (!owner->table)
+      owner->table = std::make_shared<resources>();
+    owner->recordings.push_back(std::make_unique<recording>());
 #if defined(__cpp_exceptions)
   } catch (...) {
     return errc::out_of_memory;
   }
 #endif
-  auto& op = *ptr_->recordings.back();
-  op.table = ptr_->table.get();
-  auto impl = begin_commands(*ptr_->task);
+  auto& op = *owner->recordings.back();
+  op.table = owner->table.get();
+  auto impl = begin_commands(*owner->task);
   if (!impl) {
-    ptr_->recordings.pop_back();
+    owner->recordings.pop_back();
     return errc::backend_failure;
   }
   op.work.emplace(std::move(impl));
   out = &op;
   return errc::success;
+}
+}
+
+caors::errc link::begin_recording(recording*& out) const noexcept {
+  return start_recording(ptr_, out);
+}
+
+link link::create_frames(frame_context_desc desc) const noexcept {
+  link out;
+  if (!ptr_ || ptr_->closing) {
+    out.immediate_ = caors::errc::cancelled;
+    return out;
+  }
+  if (!desc.slots)
+    return out;
+  out.immediate_ = caors::errc::out_of_memory;
+  auto item = std::unique_ptr<state>(new (std::nothrow) state);
+  if (!item)
+    return out;
+  item->frames.reset(new (std::nothrow) frame_pool);
+  if (!item->frames)
+    return out;
+  item->frames->limit = desc.slots;
+  item->parent_device = ptr_;
+  item->taken = true;
+  item->blocker = close_blocker::cleanup;
+  ptr_->append(item.get());
+  ++item->references;
+  return link(item.release());
+}
+
+frame_error link::begin_frame(frame_key& key) const noexcept {
+  using caors::errc;
+  if (ptr_ && (ptr_->lost || (ptr_->parent_device && ptr_->parent_device->lost)))
+    return {frame_issue::device_lost, errc::backend_failure};
+  if (!ptr_ || ptr_->closing || !ptr_->frames)
+    return {frame_issue::closed, errc::cancelled};
+  auto& pool = *ptr_->frames;
+  // 引用只在宿主线程增减。录制器归还由 poll 收集，工作线程只发布归还标志。
+  std::uint32_t index{};
+  for (const auto& slot : pool.slots) {
+    if (!slot->open && slot.use_count() == 1)
+      break;
+    ++index;
+  }
+  if (index == pool.limit)
+    return {frame_issue::busy, errc::pending};
+  if (index == pool.slots.size()) {
+#if defined(__cpp_exceptions)
+    try {
+#endif
+      pool.slots.push_back(std::make_shared<frame_slot>());
+#if defined(__cpp_exceptions)
+    } catch (...) {
+      return {frame_issue::failed, errc::out_of_memory};
+    }
+#endif
+  }
+  auto& slot = *pool.slots[index];
+  if (slot.incarnation == UINT64_MAX)
+    return {frame_issue::failed, errc::backend_failure};
+  slot.open = true;
+  key = {index, ++slot.incarnation};
+  return {};
+}
+
+caors::errc link::frame_recording(frame_key key, recording*& out) const noexcept {
+  if (!ptr_ || ptr_->closing || !ptr_->frames || !ptr_->frames->live(key))
+    return caors::errc::cancelled;
+  auto code = start_recording(ptr_->parent_device, out);
+  if (code == caors::errc::success)
+    out->commands().frame = ptr_->frames->slots[key.index];
+  return code;
+}
+void link::end_frame(frame_key key) noexcept {
+  if (ptr_ && ptr_->frames && ptr_->frames->live(key))
+    ptr_->frames->slots[key.index]->open = false;
 }
 bool link::owns(const recording* op) const noexcept {
   return op && ptr_ && ptr_->table.get() == op->table;
@@ -972,6 +1093,7 @@ receipt timeline::submit(const queue& target, batch& command) noexcept {
     if (!node->line)
       return {{admission::rejected, false}, {}, submit_issue::allocation_failed};
     node->line->domain = next_domain();
+    node->line->capacity = node->desc.submission_capacity;
   }
   auto receipt = node->line->admit(*node->task, command);
   if (receipt.decision.status == admission::indeterminate) {

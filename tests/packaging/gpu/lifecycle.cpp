@@ -484,6 +484,7 @@ struct pipeline_case {
   }
 };
 struct recording_case {
+  std::optional<gpu::frame_context> frames;
   gpu::buffer_request a, b;
   gpu::buffer src, dst;
   gpu::command_buffer held;
@@ -500,8 +501,13 @@ struct recording_case {
     auto wrong = peer.create_command_encoder().value();
     CHECK_STEP(wrong.clear_buffer(from, 0, 4).failed());
     CHECK_STEP(std::move(wrong).finish().failed());
-    auto left = d.create_command_encoder().value();
-    auto right = d.create_command_encoder().value();
+    frames.emplace(d.create_frame_context({1}).value());
+    auto lease = frames->try_begin().value();
+    auto left = lease.create_command_encoder().value();
+    auto right = lease.create_command_encoder().value();
+    lease.end();
+    CHECK_STEP(lease.create_command_encoder().failed());
+    CHECK_STEP(frames->try_begin().error().issue == gpu::frame_issue::busy);
     gpu::command_buffer first, second;
     auto record = [from, to](gpu::command_encoder encoder, gpu::command_buffer& output) {
       CHECK_STEP(encoder.copy_buffer(from, 0, to, 0, 0).failed());
@@ -531,6 +537,7 @@ struct recording_case {
     dst.reset();
     CHECK_STEP(pending.clear_buffer(from, 0, 4).failed());
     held = std::move(pending).finish().value();
+    CHECK_STEP(frames->try_begin().error().issue == gpu::frame_issue::busy);
     auto rejected = peer.default_queue().submit(second);
     CHECK_STEP(rejected.status == gpu::submit_status::rejected_reusable && !second.empty());
     CHECK_STEP(rejected.issue == gpu::submit_issue::wrong_queue && rejected.reason.failed());
@@ -1172,6 +1179,11 @@ struct session {
       break;
     }
     case phase::display: {
+      auto frame = recordings.frames->try_begin();
+      if (frame.failed()) {
+        CHECK_STEP(frame.error().issue == gpu::frame_issue::busy);
+        return false;
+      }
       if (windows.chain) {
         auto& chain = *windows.chain;
         if (chain.state() == gpu::target_state::outdated) {
@@ -1184,7 +1196,8 @@ struct session {
           return false;
         }
         auto image = std::move(acquired).value();
-        auto encoder = first->create_command_encoder().value();
+        auto encoder = frame.value().create_command_encoder().value();
+        frame.value().end();
         auto color = chain.configuration().value().color.format;
         auto pipeline =
             color == pipelines.format ? pipelines.graphics.ref() : pipelines.mismatch.ref();
@@ -1247,6 +1260,7 @@ struct session {
       }
       if (!first->close_status().drained())
         return false;
+      CHECK_STEP(recordings.frames->close_status().drained());
       CHECK_STEP(pipelines.saved.view().size() == 16 && pipelines.saved.view()[0] == std::byte{21});
       CHECK_STEP(second->default_queue().check(*second, gpu::queue_operation::transfer).ok());
       CHECK_STEP(!second->close_status().drained());
