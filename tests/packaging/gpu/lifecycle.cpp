@@ -33,8 +33,8 @@ namespace gpu = granit::gpu;
     }                                                                                              \
   } while (false)
 
-// 独立消费者只依赖安装头。M2 的公开命令生产者就绪后再串联运行。
-[[maybe_unused]] bool observe(gpu::queue target, gpu::submission submitted) {
+// 单项完成与队列连续前缀分别观察。
+bool observe(gpu::queue target, gpu::submission submitted) {
   auto ui = submitted;
   auto done = ui.status();
   auto prefix = target.reached(submitted.point());
@@ -243,7 +243,64 @@ struct pipeline_case {
     return true;
   }
 };
+struct recording_case {
+  gpu::buffer_request a, b;
+  gpu::buffer src, dst;
+  gpu::command_buffer held;
+  std::optional<gpu::submission> completed;
+  void start(gpu::device& d) {
+    gpu::buffer_desc desc{256, gpu::buffer_usage::copy_src | gpu::buffer_usage::copy_dst};
+    a = d.request_buffer(desc);
+    b = d.request_buffer(desc);
+  }
+  bool run(gpu::device& d, gpu::device& peer) {
+    if (!collect(a, src) || !collect(b, dst))
+      return false;
+    auto from = src.ref(), to = dst.ref();
+    auto wrong = peer.create_command_encoder().value();
+    CHECK_STEP(wrong.clear_buffer(from, 0, 4).failed());
+    CHECK_STEP(std::move(wrong).finish().failed());
+    auto left = d.create_command_encoder().value();
+    auto right = d.create_command_encoder().value();
+    gpu::command_buffer first, second;
+    auto record = [from, to](gpu::command_encoder encoder, gpu::command_buffer& output) {
+      CHECK_STEP(encoder.copy_buffer(from, 0, to, 0, 16).failed());
+      CHECK_STEP(encoder.clear_buffer(from, 2, 16).failed());
+      CHECK_STEP(encoder.clear_buffer(from, 252, 8).failed());
+      CHECK_STEP(encoder.clear_buffer(from, 0, 64).ok());
+      CHECK_STEP(encoder.copy_buffer(from, 0, from, 0, 16).failed());
+      CHECK_STEP(encoder.copy_buffer(from, 4, to, 0, 64).failed());
+      CHECK_STEP(encoder.copy_buffer(from, 0, to, 0, 64).ok());
+      output = std::move(encoder).finish().value();
+      CHECK_STEP(std::move(encoder).finish().failed());
+    };
+#ifndef __EMSCRIPTEN__
+    std::thread worker([&] { record(std::move(left), first); });
+    record(std::move(right), second);
+    worker.join();
+#else
+    record(std::move(left), first);
+    record(std::move(right), second);
+#endif
+    auto pending = d.create_command_encoder().value();
+    CHECK_STEP(pending.clear_buffer(from, 0, 4).ok());
+    src.reset();
+    dst.reset();
+    CHECK_STEP(pending.clear_buffer(from, 0, 4).failed());
+    held = std::move(pending).finish().value();
+    auto rejected = peer.default_queue().submit(second);
+    CHECK_STEP(rejected.status == gpu::submit_status::rejected_reusable && !second.empty());
+    auto q = d.default_queue();
+    CHECK_STEP(q.submit(second).status == gpu::submit_status::accepted && second.empty());
+    CHECK_STEP(q.submit(second).status == gpu::submit_status::rejected_consumed);
+    auto receipt = q.submit(first);
+    CHECK_STEP(receipt.status == gpu::submit_status::accepted && receipt.observer && first.empty());
+    completed = receipt.observer;
+    return true;
+  }
+};
 struct session {
+  recording_case recordings;
   pipeline_case pipelines;
   binding_case bindings;
   gpu::shader_module_request valid_module;
@@ -280,6 +337,9 @@ struct session {
     prepare,
     create,
     pipelines,
+    recording,
+    completion,
+    returning,
     local_close,
     loss,
     closing
@@ -604,15 +664,41 @@ struct session {
     case phase::pipelines: {
       if (!pipelines.done(*first, *second))
         return false;
+      recordings.start(*first);
+      step = phase::recording;
+      break;
+    }
+    case phase::recording:
+      if (!recordings.run(*first, *second))
+        return false;
+      step = phase::completion;
+      break;
+    case phase::completion: {
+      if (!recordings.completed->status())
+        return false;
+      CHECK_STEP(observe(borrowed, *recordings.completed));
       auto pending = first->request_buffer(desc);
       first->request_close();
+      CHECK_STEP(first->create_command_encoder().failed());
+      CHECK_STEP(borrowed.submit(recordings.held).status == gpu::submit_status::rejected_reusable);
       CHECK_STEP(pending.try_take()->failed());
       CHECK_STEP(first->request_buffer(desc).try_take()->error().issue ==
                  gpu::request_issue::closed);
       CHECK_STEP(borrowed.check(*first, gpu::queue_operation::graphics).failed());
-      step = phase::local_close;
+      step = phase::returning;
       break;
     }
+    case phase::returning:
+      CHECK_STEP(!first->close_status().drained());
+      if (first->close_status().blocked_on() != gpu::close_blocker::recording)
+        return false;
+#ifndef __EMSCRIPTEN__
+      std::thread([work = std::move(recordings.held)]() mutable { work.reset(); }).join();
+#else
+      recordings.held.reset();
+#endif
+      step = phase::local_close;
+      break;
     case phase::local_close:
       if (!checked_duplicate) {
         auto result = duplicate.try_take();

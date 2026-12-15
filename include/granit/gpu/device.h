@@ -110,6 +110,7 @@ struct resource_id {
 /** 借用不延长资源寿命。移动所有者不改变借用，重置后不能建立新依赖。 */
 template <request_stage Kind> class resource_ref {
   friend struct binding;
+  friend class command_encoder;
   friend struct detail::binding_access;
   friend class device;
   template <class> friend class resource;
@@ -223,7 +224,8 @@ enum class close_blocker : std::uint8_t {
   callback,
   execution,
   cleanup,
-  safety
+  safety,
+  recording
 };
 
 class instance;
@@ -266,6 +268,11 @@ private:
 
 namespace detail {
 struct state;
+struct recording;
+GRANIT_GPU_API void abandon(recording*) noexcept;
+GRANIT_GPU_API caors::errc transfer(recording*, const resource_id*, std::uint64_t, resource_id,
+                                    std::uint64_t, std::uint64_t) noexcept;
+GRANIT_GPU_API caors::errc end_recording(recording*) noexcept;
 struct timeline;
 struct observation;
 // 导出边界只传递不透明状态和固定宽度值。结果容器在调用方构造。
@@ -297,6 +304,8 @@ public:
   ~link();
   static link create() noexcept;
   [[nodiscard]] bool valid() const noexcept { return ptr_ != nullptr; }
+  caors::errc begin_recording(recording*&) const noexcept;
+  bool owns(const recording*) const noexcept;
   link allocate(request_stage, const resource_params&) const noexcept;
   resource_id identity() const noexcept;
   bool contains(resource_id, request_stage) const noexcept;
@@ -390,10 +399,79 @@ private:
   detail::observation* record_;
 };
 
+/** 已结束的独占命令。重置或析构归还未提交的工作。 */
+class command_buffer {
+public:
+  command_buffer() noexcept = default;
+  command_buffer(command_buffer&& other) noexcept : ptr_(std::exchange(other.ptr_, nullptr)) {}
+  command_buffer& operator=(command_buffer&& other) noexcept {
+    if (this != &other) {
+      reset();
+      ptr_ = std::exchange(other.ptr_, nullptr);
+    }
+    return *this;
+  }
+  ~command_buffer() { reset(); }
+  void reset() noexcept { detail::abandon(std::exchange(ptr_, nullptr)); }
+  [[nodiscard]] bool empty() const noexcept { return !ptr_; }
+
+private:
+  friend class command_encoder;
+  friend class queue;
+  explicit command_buffer(detail::recording* ptr) noexcept : ptr_(ptr) {}
+  detail::recording* ptr_{};
+};
+/** 可独占移交的录制器。原生端不同录制器可并行使用，同一录制器由调用方串行访问。 */
+class command_encoder {
+public:
+  command_encoder(command_encoder&&) noexcept = default;
+  command_encoder& operator=(command_encoder&&) noexcept = default;
+  /** 将目标范围清零。偏移和非零大小均以字节计且为四的倍数。 */
+  [[nodiscard]] caors::result<void> clear_buffer(buffer_ref dst, std::uint64_t offset,
+                                                 std::uint64_t size) noexcept {
+    return checked(detail::transfer(work_.ptr_, nullptr, 0, dst.id_, offset, size));
+  }
+  /** 两个不同缓冲区间复制。范围对齐同清零，源须已在本次录制中初始化。 */
+  [[nodiscard]] caors::result<void> copy_buffer(buffer_ref src, std::uint64_t start, buffer_ref dst,
+                                                std::uint64_t offset, std::uint64_t size) noexcept {
+    return checked(detail::transfer(work_.ptr_, &src.id_, start, dst.id_, offset, size));
+  }
+  /** 无论成功与否均消耗录制器。成功结果只能被队列消费一次。 */
+  [[nodiscard]] caors::result<command_buffer> finish() && noexcept {
+    auto work = std::move(work_);
+    auto code = detail::end_recording(work.ptr_);
+    if (code != caors::errc::success)
+      return caors::unexpected{caors::error{code}};
+    return std::move(work);
+  }
+
+private:
+  friend class device;
+  explicit command_encoder(detail::recording* ptr) noexcept : work_(ptr) {}
+  command_buffer work_;
+  static caors::result<void> checked(caors::errc code) noexcept {
+    if (code != caors::errc::success)
+      return caors::unexpected{caors::error{code}};
+    return {};
+  }
+};
+enum class submit_status : std::uint8_t {
+  rejected_reusable,
+  rejected_consumed,
+  accepted,
+  indeterminate
+};
+/** 仅已接纳时提供完成观察者。接纳不明时禁止重放。 */
+struct submit_receipt {
+  submit_status status{};
+  std::optional<submission> observer;
+};
 /** 借用通用队列。设备移动后仍有效，关闭后不能再接纳工作。 */
 class queue {
 public:
   queue() noexcept = default;
+  /** 宿主线程提交。仅本地拒绝保留有效的原命令。 */
+  [[nodiscard]] GRANIT_GPU_API submit_receipt submit(command_buffer& commands) const noexcept;
   /** 仅连续成功才返回真。失效、跨队列或前缀已无法完成时返回错误。 */
   [[nodiscard]] caors::result<bool> reached(completion_point point) const noexcept {
     bool done{};
@@ -470,6 +548,14 @@ public:
     return *this;
   }
   ~device() { request_close(); }
+  /** 在宿主线程创建。关闭时须归还录制器和未提交命令。 */
+  [[nodiscard]] caors::result<command_encoder> create_command_encoder() const noexcept {
+    detail::recording* out{};
+    auto code = link_.begin_recording(out);
+    if (code != caors::errc::success)
+      return caors::unexpected{caors::error{code}};
+    return command_encoder(out);
+  }
   /** 非阻塞创建。保留请求并通过所属实例推进，校验成功后才交付。 */
   [[nodiscard]] buffer_request request_buffer(buffer_desc desc) const noexcept {
     return buffer_request(link_.allocate(request_stage::buffer, {.buffer = desc}));

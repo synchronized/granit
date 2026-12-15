@@ -48,51 +48,48 @@
 - GCR33：Batch Submit 明确处理部分接纳
 - GCR34：多线程及精细同步优化按实际验收推进
 
-## 039–041 调用侧草案
+## 039–040 从录制到提交
 
-以下是待验证的调用方式，尚未提供这些入口。示例假定 `device`、`queue`、源和目标
-缓冲区已取得，源范围已初始化。两个缓冲区分别有复制源和复制目标用途。
+宿主线程创建录制器并提交命令。原生应用可把不同录制器独占移交给不同工作线程，
+工作线程用事先取得的借用录制，结束后把命令移回宿主。设备、公开资源 Owner 和完成
+观察者仍遵守各自的线程约束。Web 首版在同一宿主线程交错使用独立录制器，见
+[平台基线](../build-platform.md)。
+
+下例两个缓冲区至少 256 字节，源具有复制源和复制目标用途，目标具有复制目标用途。
 
 ```cpp
 auto opened = device.create_command_encoder();
 if (opened.failed()) return report(opened.error());
 auto encoder = std::move(opened).value();
-
+auto cleared = encoder.clear_buffer(src.ref(), 0, 256);
+if (cleared.failed()) return report(cleared.error());
 auto copied = encoder.copy_buffer(src.ref(), 0, dst.ref(), 0, 256);
 if (copied.failed()) return report(copied.error());
 auto finished = std::move(encoder).finish();
 if (finished.failed()) return report(finished.error());
 auto commands = std::move(finished).value();
-
-auto receipt = queue.submit(commands);
+auto receipt = device.default_queue().submit(commands);
 ```
 
-- 创建、复制和结束使用 `caors::result`。创建和提交在宿主线程执行。原生应用可将
-  独占的 Encoder 移交工作线程，完成后把命令移回宿主。借用在移交前取得。
-  设备控制、公开资源 Owner 和完成观察者仍遵守各自的线程约束。
-  Web 首版在同一宿主线程交错推进多个独立 Encoder，见[平台基线](../build-platform.md)。
-- 复制时检查设备、代数、用途、偏移、非零范围和对齐，取得两端保活后才记录。
-  任何一端失败都不能留下半条命令。已记录的依赖不因原 Owner 重置而丢失。
-  新操作重新校验借用。关闭后停止新增依赖，允许放弃录制和归还未提交工作。
-- `finish()` 消耗 Encoder。提交使用可修改的命令对象，调用后按
-  [接纳证据](submission-retirement.md)检查命令是否仍可用、执行是否可观察。
-  本地拒绝保留原命令。后端已消费的命令置空，接纳不明时由设备隔离执行保活。
-  不能只按错误码决定重试。
-- 验收需覆盖两个 Encoder 并行录制、逆序提交、录制中重置 Owner、关闭与最后一次归还
-  竞争、跨设备与旧代借用、提前放弃和本地拒绝后重试。关闭状态应能指出未归还的录制，
-  工作线程放弃录制不得导致宿主专属的清理在错误线程发生。
+- 创建、清零、复制和结束使用 `caors::result`。两个缓冲区必须不同，字节偏移和非零长度
+  必须四字节对齐。当前只接受本次录制内被单次写入完整覆盖的源范围。
+  两端借用在同一临界区校验并取得保活。失败时不记录该操作，已录制依赖在 Owner
+  重置后继续有效。空录制不能结束为有效命令。`finish()` 无论成功失败都消耗录制器。
+- 对有效命令，`submit_status::rejected_reusable` 保留原命令，修正队列等条件后可重试。
+  `rejected_consumed` 没有可重试的命令，重复提交空对象也归入此类。
+  `indeterminate` 由设备隔离保活，禁止重放。仅 `accepted` 提供 `receipt.observer`。
+  用 `instance.poll()` 推进，分别检查单项 `status()` 和队列 `reached(point)`。
+  接纳不能证明异步校验成功，见[提交与退休](submission-retirement.md)。
+- 关闭后停止新增依赖，仍允许析构或重置未提交对象。`close_blocker::recording`
+  提示宿主归还录制器和未提交命令。工作线程发布归还信号，宿主在推进中回收。
+  [消费者](../../../tests/packaging/gpu/lifecycle.cpp)演示双录制器反序提交与关闭归还。
 
-### 原生执行位置待定
+### 已确认的直接录制方案
 
-两条路径均在实际接纳顺序确定后衔接首次访问，保持 Encoder 局部状态独立。
-
-| 方案 | 录制时 | 提交前 | 需要验证 |
-| --- | --- | --- | --- |
-| 各后端直接编码 | 原生工作线程独占命令池的使用权，Web 在宿主编码 | 衔接跨命令状态，保留已录制的主体 | 原生命令池移交、前置同步、失败归还与线程亲和销毁 |
-| 先保存逻辑命令 | 各 Encoder 记录参数、依赖和访问摘要 | 宿主按实际顺序生成原生命令 | 额外存储、宿主串行耗时、延后报告后端错误的影响 |
-
-比较相同命令量下的录制时间、宿主提交时间、峰值存储和关闭排空。
-不能以单线程 Web 的结果推断原生多线程收益。
+每个 Vulkan 录制器独占命令池和原生命令缓冲，直接编码清零、复制和保守的传输同步；
+Web 在宿主线程直接使用 WebGPU 编码器。两端都不要求提交时重放逻辑命令。
+提交前准备执行保活，按真实队列接纳结果移交。原生命令池复用与精细同步属于后续优化。
+跨提交的内容有效性、附件和着色器读写仍需按 041–043 验证。
 
 ## 实现方向
 

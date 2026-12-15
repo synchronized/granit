@@ -36,6 +36,14 @@ public:
     return record ? *record : nullptr;
   }
 
+  // 同一操作的两项借用一起校验。回调只复制通过校验的强引用，不调用后端。
+  template <class F> bool retain_pair(ref a, ref b, F accept) const noexcept {
+    std::lock_guard lock(mutex_);
+    auto* first = slots_.get(a);
+    auto* second = slots_.get(b);
+    return first && second && accept(*first, *second);
+  }
+
   bool release(ref id) noexcept {
     std::shared_ptr<Record> retired;
     {

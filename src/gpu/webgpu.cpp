@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Granit contributors
 
-#include "bindings.h"
-#include "timeline.h"
+#include "recording.h"
 #include <granit/gpu/backend.h>
 
 #include <memory>
@@ -207,42 +206,88 @@ progress advance(native_task& task, bool closing, bool&) noexcept {
 }
 
 namespace {
-struct probe final : execution {
-  ~probe() override { retire(); }
+struct command_execution final : recorded_work {
+  ~command_execution() override { retire(); }
 
   WGPUCommandBuffer commands{};
+  WGPUCommandEncoder encoder{};
+  WGPUDevice device{};
+  unsigned callbacks{};
+  bool failed{};
+  bool quiet() const noexcept override { return callbacks == 0; }
+  template <class F> void checked(F action) noexcept {
+    wgpuDevicePushErrorScope(device, WGPUErrorFilter_Validation);
+    action();
+    auto cb = WGPU_POP_ERROR_SCOPE_CALLBACK_INFO_INIT;
+    cb.mode = WGPUCallbackMode_AllowProcessEvents;
+    cb.userdata1 = this;
+    cb.callback = [](WGPUPopErrorScopeStatus status, WGPUErrorType type, WGPUStringView, void* data,
+                     void*) {
+      auto& self = *static_cast<command_execution*>(data);
+      self.failed |= status != WGPUPopErrorScopeStatus_Success || type != WGPUErrorType_NoError;
+      --self.callbacks;
+    };
+    ++callbacks;
+    if (!wgpuDevicePopErrorScope(device, cb).id) {
+      --callbacks;
+      failed = true;
+    }
+  }
+  void encode(const transfer_use&, std::uint64_t) noexcept override;
+  bool finish() noexcept override {
+    if (!encoder || failed)
+      return false;
+    checked([&] { commands = wgpuCommandEncoderFinish(encoder, nullptr); });
+    wgpuCommandEncoderRelease(std::exchange(encoder, nullptr));
+    return commands && !failed;
+  }
   evidence result{};
   submission_evidence start(native_task& task) noexcept override {
-    auto encoder = wgpuDeviceCreateCommandEncoder(task.device, nullptr);
-    if (!encoder)
-      return submission_evidence::rejected_consumed;
-    commands = wgpuCommandEncoderFinish(encoder, nullptr);
-    wgpuCommandEncoderRelease(encoder);
-    if (!commands)
-      return submission_evidence::rejected_consumed;
+    if (!commands) {
+      device = task.device;
+      encoder = wgpuDeviceCreateCommandEncoder(device, nullptr);
+      if (!encoder)
+        return submission_evidence::rejected_consumed;
+      commands = wgpuCommandEncoderFinish(encoder, nullptr);
+      wgpuCommandEncoderRelease(std::exchange(encoder, nullptr));
+      if (!commands)
+        return submission_evidence::rejected_consumed;
+    }
     auto callback = WGPU_QUEUE_WORK_DONE_CALLBACK_INFO_INIT;
     callback.mode = WGPUCallbackMode_AllowProcessEvents;
     callback.userdata1 = this;
     callback.callback = [](WGPUQueueWorkDoneStatus status, WGPUStringView, void* data, void*) {
-      auto& self = *static_cast<probe*>(data);
+      auto& self = *static_cast<command_execution*>(data);
       if (status == WGPUQueueWorkDoneStatus_Success)
         self.result = {caors::errc::success, true};
       else
         self.result = {caors::errc::backend_failure, false};
     };
-    wgpuQueueSubmit(task.queue, 1, &commands);
+    checked([&] { wgpuQueueSubmit(task.queue, 1, &commands); });
     if (!wgpuQueueOnSubmittedWorkDone(task.queue, callback).id)
       return submission_evidence::indeterminate;
     return submission_evidence::accepted;
   }
-  evidence inspect() noexcept override { return result; }
+  evidence inspect() noexcept override {
+    if (!quiet())
+      return {{}, result.safe, false, false};
+    auto current = result;
+    if (failed)
+      current.outcome = caors::errc::backend_failure;
+    return current;
+  }
   void retire() noexcept override {
+    if (encoder)
+      wgpuCommandEncoderRelease(std::exchange(encoder, nullptr));
+    uses.clear();
     if (commands)
       wgpuCommandBufferRelease(std::exchange(commands, nullptr));
   }
 };
 }
-batch make_probe() noexcept { return std::unique_ptr<execution>(new (std::nothrow) probe); }
+batch make_probe() noexcept {
+  return std::unique_ptr<execution>(new (std::nothrow) command_execution);
+}
 
 namespace {
 struct allocation final : native_resource {
@@ -573,6 +618,26 @@ native_resource* create_pipeline(native_task& task, const resource_record& recor
   return start_pipeline<object>(callback, [&](auto cb) {
     return wgpuDeviceCreateRenderPipelineAsync(task.device, &info, cb);
   });
+}
+void command_execution::encode(const transfer_use& use, std::uint64_t start) noexcept {
+  auto handle = [](const retained& r) { return static_cast<allocation&>(*r->native).handle; };
+  checked([&] {
+    if (use.source)
+      wgpuCommandEncoderCopyBufferToBuffer(encoder, handle(use.source), start, handle(use.target),
+                                           use.offset, use.size);
+    else
+      wgpuCommandEncoderClearBuffer(encoder, handle(use.target), use.offset, use.size);
+  });
+}
+std::unique_ptr<recorded_work> begin_commands(native_task& task) noexcept {
+  std::unique_ptr<command_execution> work(new (std::nothrow) command_execution);
+  if (!work)
+    return {};
+  work->device = task.device;
+  work->encoder = wgpuDeviceCreateCommandEncoder(task.device, nullptr);
+  if (!work->encoder)
+    return {};
+  return work;
 }
 void dispose(native_task* task) noexcept { delete task; }
 } // namespace detail

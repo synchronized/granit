@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Granit contributors
 
-#include "bindings.h"
+#include "recording.h"
 #include "timeline.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -22,6 +22,20 @@ native_task* latest{};
 unsigned live{};
 }
 native_resource* last_buffer{};
+struct simulated_commands final : recorded_work {
+  submission_evidence decision{submission_evidence::accepted};
+  bool safe{};
+  void encode(const transfer_use&, std::uint64_t) noexcept override {}
+  bool finish() noexcept override { return true; }
+  submission_evidence start(native_task&) noexcept override { return decision; }
+  evidence inspect() noexcept override { return {{}, safe}; }
+  void retire() noexcept override { uses.clear(); }
+};
+simulated_commands* latest_commands{};
+std::unique_ptr<recorded_work> begin_commands(native_task&) noexcept {
+  latest_commands = new (std::nothrow) simulated_commands;
+  return std::unique_ptr<recorded_work>(latest_commands);
+}
 native_resource* create_buffer(native_task&, buffer_desc) noexcept {
   last_buffer = new (std::nothrow) native_resource;
   return last_buffer;
@@ -658,5 +672,48 @@ TEST_CASE("绑定范围、用途和类型在取得保活时校验，绑定组独
   root.poll();
   root.poll();
   CHECK(root.close_status().drained());
+}
+}
+
+namespace {
+static_assert(!std::is_copy_constructible_v<command_encoder>);
+static_assert(!std::is_copy_constructible_v<command_buffer>);
+TEST_CASE("公开提交区分可重试拒绝、已消费拒绝和接纳不明", "[lifecycle]") {
+  auto root = create_instance().value();
+  auto gpu = open_ready(root);
+  auto q = gpu.default_queue();
+  auto pending = gpu.request_buffer({256, buffer_usage::copy_dst});
+  root.poll();
+  auto target = std::move(*pending.try_take()).value();
+  auto open = [&] {
+    auto encoder = gpu.create_command_encoder().value();
+    REQUIRE(encoder.clear_buffer(target.ref(), 0, 256).ok());
+    return std::move(encoder).finish().value();
+  };
+  auto work = open();
+  impl::latest_commands->decision = impl::submission_evidence::rejected_reusable;
+  CHECK(q.submit(work).status == submit_status::rejected_reusable);
+  REQUIRE_FALSE(work.empty());
+  impl::latest_commands->decision = impl::submission_evidence::rejected_consumed;
+  CHECK(q.submit(work).status == submit_status::rejected_consumed);
+  REQUIRE(work.empty());
+  work = open();
+  target.reset();
+  auto* record = impl::latest_commands;
+  record->decision = impl::submission_evidence::indeterminate;
+  auto receipt = q.submit(work);
+  CHECK(receipt.status == submit_status::indeterminate);
+  CHECK_FALSE(receipt.observer);
+  CHECK(work.empty());
+  root.request_close();
+  root.poll();
+  CHECK(gpu.close_status().blocked_on() == close_blocker::safety);
+  REQUIRE(record->uses.size() == 1);
+  CHECK(record->uses.front().target.use_count() == 1);
+  record->safe = true;
+  for (unsigned i = 0; i < 5; ++i)
+    root.poll();
+  CHECK(root.close_status().drained());
+  CHECK(gpu.close_status().first_fault() == close_fault::admission_unknown);
 }
 }

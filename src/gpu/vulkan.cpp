@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Granit contributors
 
-#include "bindings.h"
-#include "timeline.h"
+#include "recording.h"
 #include <granit/gpu/backend.h>
 
 #define VOLK_NAMESPACE
@@ -220,13 +219,18 @@ progress advance(native_task& task, bool closing, bool& initializing) noexcept {
 }
 
 namespace {
-struct probe final : execution {
-  ~probe() override { retire(); }
+struct command_execution final : recorded_work {
+  ~command_execution() override { retire(); }
 
   native_task* owner{};
   VkFence fence{};
   VkCommandPool pool{};
-  submission_evidence start(native_task& task) noexcept override {
+  VkCommandBuffer commands{};
+  void encode(const transfer_use&, std::uint64_t) noexcept override;
+  bool finish() noexcept override {
+    return owner->functions.vkEndCommandBuffer(commands) == VK_SUCCESS;
+  }
+  bool begin(native_task& task) noexcept {
     owner = &task;
     auto& api = task.functions;
     VkFenceCreateInfo sync{};
@@ -236,19 +240,24 @@ struct probe final : execution {
     desc.queueFamilyIndex = task.selected->family;
     if (api.vkCreateFence(task.device, &sync, nullptr, &fence) != VK_SUCCESS ||
         api.vkCreateCommandPool(task.device, &desc, nullptr, &pool) != VK_SUCCESS)
-      return submission_evidence::rejected_consumed;
+      return false;
     VkCommandBufferAllocateInfo allocate{};
     allocate.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
     allocate.commandPool = pool;
     allocate.commandBufferCount = 1;
-    VkCommandBuffer commands{};
+
     VkCommandBufferBeginInfo begin{};
     begin.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
     begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
     if (api.vkAllocateCommandBuffers(task.device, &allocate, &commands) != VK_SUCCESS ||
-        api.vkBeginCommandBuffer(commands, &begin) != VK_SUCCESS ||
-        api.vkEndCommandBuffer(commands) != VK_SUCCESS)
+        api.vkBeginCommandBuffer(commands, &begin) != VK_SUCCESS)
+      return false;
+    return true;
+  }
+  submission_evidence start(native_task& task) noexcept override {
+    if (!owner && (!begin(task) || !finish()))
       return submission_evidence::rejected_consumed;
+    auto& api = task.functions;
     VkSubmitInfo info{};
     info.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
     info.commandBufferCount = 1;
@@ -275,12 +284,15 @@ struct probe final : execution {
     if (pool)
       owner->functions.vkDestroyCommandPool(owner->device, std::exchange(pool, VkCommandPool{}),
                                             nullptr);
+    uses.clear();
     if (fence)
       owner->functions.vkDestroyFence(owner->device, std::exchange(fence, VkFence{}), nullptr);
   }
 };
 }
-batch make_probe() noexcept { return std::unique_ptr<execution>(new (std::nothrow) probe); }
+batch make_probe() noexcept {
+  return std::unique_ptr<execution>(new (std::nothrow) command_execution);
+}
 
 namespace {
 VkResult allocate_memory(native_task& task, VkMemoryRequirements req,
@@ -894,6 +906,28 @@ native_resource* create_pipeline(native_task& task, const resource_record& recor
   return finish(out.release(), result);
 }
 
+void command_execution::encode(const transfer_use& use, std::uint64_t start) noexcept {
+  auto& api = owner->functions;
+  // 复制和清零先保守同步整个传输阶段，含上一批命令的写入。
+  VkMemoryBarrier barrier{};
+  barrier.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+  barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+  barrier.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
+  api.vkCmdPipelineBarrier(commands, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                           0, 1, &barrier, 0, nullptr, 0, nullptr);
+  auto handle = [](const retained& r) { return static_cast<allocation&>(*r->native).handle; };
+  if (use.source) {
+    VkBufferCopy region{start, use.offset, use.size};
+    api.vkCmdCopyBuffer(commands, handle(use.source), handle(use.target), 1, &region);
+  } else
+    api.vkCmdFillBuffer(commands, handle(use.target), use.offset, use.size, 0);
+}
+std::unique_ptr<recorded_work> begin_commands(native_task& task) noexcept {
+  std::unique_ptr<command_execution> work(new (std::nothrow) command_execution);
+  if (!work || !work->begin(task))
+    return {};
+  return work;
+}
 void dispose(native_task* task) noexcept { delete task; }
 } // namespace detail
 } // namespace granit::gpu
