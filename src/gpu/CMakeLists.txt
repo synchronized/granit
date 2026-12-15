@@ -87,6 +87,7 @@ install(EXPORT GranitGPU NAMESPACE granit:: FILE GranitGPUTargets.cmake DESTINAT
 if(PROJECT_IS_TOP_LEVEL)
   include(CTest)
   if(BUILD_TESTING)
+    add_subdirectory("${root}/tests/gpu" contract-tests)
     if(DEFINED GRANIT_CAORS_SOURCE_DIR)
       set(caors "${GRANIT_CAORS_SOURCE_DIR}")
       set(source_mode ON)

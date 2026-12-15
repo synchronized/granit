@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Granit contributors
+
+# 用户关闭 BUILD_TESTING 时不会加载或下载任何测试依赖。
+if(NOT DEFINED GRANIT_DEPENDENCY_POLICY)
+  set(GRANIT_DEPENDENCY_POLICY auto)
+endif()
+if(NOT DEFINED GRANIT_DEPENDENCY_SOURCE_CACHE_DIR)
+  set(GRANIT_DEPENDENCY_SOURCE_CACHE_DIR "${root}/vendor/cache")
+endif()
+# 复用仓库的 Catch2 解析逻辑，不触发旧工程的 Unity 初始化。
+option(GRANIT_DEPENDENCY_OFFLINE "只使用已缓存的测试依赖" OFF)
+set(GRANIT_BUILD_TESTING OFF)
+include("${root}/cmake/granit_test_dependencies.cmake")
+granit_prepare_catch2_test_dependency()
+
+add_executable(granit_gpu_contract submission_test.cpp)
+target_include_directories(granit_gpu_contract PRIVATE "${root}/src/gpu")
+target_link_libraries(granit_gpu_contract PRIVATE granit_test_catch2_with_main)
+target_compile_features(granit_gpu_contract PRIVATE cxx_std_20)
+caors_target_warnings(granit_gpu_contract LEVEL STRICT WARNINGS_AS_ERRORS ON)
+add_test(NAME granit.gpu.submission COMMAND granit_gpu_contract)
