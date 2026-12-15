@@ -5,8 +5,25 @@
 
 [使用与验收](../public-api.md) · [设备入口](device-api.md) · [资源契约](resource-ownership.md)
 
-以下为待评审的 C++ 片段，尚未编译。`gpu` 代表 `granit::gpu`。宿主持有可用的 `device` 和
+以下为使用侧评审后的候选 C++ 片段，尚未编译。`gpu` 代表 `granit::gpu`。宿主持有可用的 `device` 和
 借用的 `queue`，提供 `report`、`verify` 和完成结果处理函数。描述字段、方法和返回形态均为候选。
+
+## 普通路径先看一次借用
+
+建议 `device.create_buffer(desc)` 返回 `caors::result<gpu::buffer>`，
+`device.create_texture(desc)` 和 `image.create_view(desc)` 同样返回包含对应 Owner 的结果。
+无成功载荷的同步录制操作用 `caors::result<void>`。不额外提供一套输出参数形式。
+以下函数只录制复制，调用方已准备好同设备、用途相符且大小足够的资源。
+
+```cpp
+caors::result<void> record_copy(gpu::command_encoder& encoder,
+                                gpu::buffer_ref src, gpu::buffer_ref dst) {
+  return encoder.copy_buffer(src, 0, dst, 0, 256);
+}
+```
+
+一般调用传入 `source.ref()` 和 `destination.ref()` 即可。不要求预查 `contains`、
+移动 Owner 或手动 `reset`。下面特意提前释放，用于评审生命周期边界。
 
 ## 把临时缓冲区交给录制函数
 
@@ -29,7 +46,7 @@ verify(source.empty());
 
 auto uploaded = upload_known_bytes(queue, borrowed);
 if (!uploaded.ok()) return report(uploaded.error());
-auto copied = encoder.copy_buffer(borrowed, 0, destination, 0, 256);
+auto copied = record_copy(encoder, borrowed, destination);
 if (!copied.ok()) return report(copied.error());
 owned.reset();
 verify(!device.contains(borrowed));
@@ -42,28 +59,42 @@ verify(!device.contains(borrowed));
 
 ## 调用方如何决定重试
 
-继续使用上面的 `encoder`。建议提交接收可变命令对象，显式返回接纳情况与消费结果。
-这里的 `keep_observing`、`handle_rejection`、`handle_uncertain` 是宿主分支，须保存需要后续处理的值。
+继续使用上面的 `encoder`。建议 `queue.submit(commands)` 接收可变命令对象，
+返回 `caors::result<gpu::submission, gpu::submit_error>`。错误含 `caors::error` 和一个互斥的
+命令处置值。拒绝原因与命令有效性必须分开。例如不支持的操作若在本地拒绝，
+命令可以保持有效，但原样重试仍会失败。
 
 ```cpp
 auto finished = encoder.finish();
 if (!finished.ok()) return report(finished.error());
 auto commands = std::move(finished).value();
 auto result = queue.submit(commands);
-if (result.accepted()) {
-  keep_observing(std::move(result).submission());
-} else if (result.indeterminate()) {
-  handle_uncertain(result.error());
-} else {
-  handle_rejection(result.error(), result.command_consumed(), std::move(commands));
+if (result.ok()) {
+  return keep_observing(std::move(result).value());
+}
+
+auto failure = std::move(result).error();
+switch (failure.disposition) {
+case gpu::submit_disposition::rejected_reusable:
+  return reconsider(failure.reason, std::move(commands));
+case gpu::submit_disposition::rejected_consumed:
+  return prepare_again(failure.reason);
+case gpu::submit_disposition::indeterminate:
+  return stop_and_drain(failure.reason);
 }
 ```
 
-- 接纳后不重复提交，跟踪 `submission` 的终态。回读交付后按字节比较，不能只检查提交返回值。
-- 只有确定未入队、命令未消费、依赖仍合法时才能修正原因后重试。已消费时需要重录，
-  上例源 Owner 已释放，必须重新准备源数据。错误路径不能假定旧借用仍有效。
-- 接纳不明时不重试。设备继续保管在途记录，调用方停止相关工作并推进故障清理。
-  具体回收条件见[提交与退休](submission-retirement.md)。是否用独立结果类型表达这些分支仍待评审。
+- `keep_observing` 接管提交并跟踪终态。接纳后原命令为空。迟到错误通过提交或设备报告，
+  不能恢复命令。回读交付后按字节比较，不能只检查提交返回值。
+- `reconsider` 仅在明确未入队且命令仍有效时取得原命令。修正原因、核对依赖后才能重试。
+- `prepare_again` 处理明确未入队但命令已消费的情况。上例源 Owner 已释放，
+  要重建源数据并重新录制，不能使用旧借用。
+- `stop_and_drain` 在接纳不明时停止相关工作，保留设备继续清理。命令不可再用，
+  设备持有追踪记录。不能依据错误码推断工作未执行。见[提交与退休](submission-retirement.md)。
+
+以上处理函数由宿主提供。单个 `result` 适用于一次可独立判定的提交。
+多次调用部分接纳时必须逐项保留结果，不能用最后一次拒绝覆盖之前的接纳。
+与只返回错误码相比，专用错误增加了一个分支类型，但避免调用方猜测能否安全重提。
 
 ## 从纹理创建视图
 

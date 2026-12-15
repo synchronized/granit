@@ -6,6 +6,36 @@
 [目标设计](README.md) · 上游交付由 Caors 验收，Granit 负责核对实际消费结果。
 两者使用独立消费者，避免循环等待。
 
+## 公开 C++ 接口的已确认边界
+
+重建线的公共 C++ API 直接使用 Caors 类型。通用结果和错误沿用 `caors::result<T, E>`
+与 `caors::error`，GPU 领域定义自己的错误分类、操作信息和恢复条件。具体签名见
+[使用侧评审](public-api.md)。这一决策不改变现行 SDK 的 C ABI，也不把 C++ 对象放进 C 接口。
+
+- 由公开类型决定目标依赖。公开 Base 类型时，`granit::gpu` 应公开传递 `caors::base`
+  的头文件、编译要求和必要链接项。以后若公开数学类型，再核对 `caors::math` 与 GLM 配置。
+  内部使用容器、日志或模拟后端不会自动使这些组件成为公开依赖。
+- 应用只链接 `granit::gpu` 即可消费其签名，不必手工补 Caors 路径或宏。独立使用其他
+  Caors 能力的应用自行声明对应依赖。安装包仍须解析固定版本与匹配的链接方式。
+- 公共 C++ 类型涉及工具链、标准库、运行库和异常配置。错误值持有分类身份，
+  分类提供方需活过错误对象及取出的 `std::error_code`。跨插件卸载前须核对存活对象，
+  不能用数值相等推断错误同类。跨模块分配、销毁及异常边界仍需单独验证。
+
+### 首个公开类型落地时的验收
+
+[当前目标](../../src/gpu/CMakeLists.txt)和[包配置](../../src/gpu/GranitGPUConfig.cmake.in)
+属于 002–003 查询入口基线。首个公开 Base 签名需同步调整下列检查。
+
+1. [目标检查](../../tests/packaging/gpu/CMakeLists.txt)目前只豁免静态链接的
+   `LINK_ONLY:caors::base`。改为按实际公开类型核对组件，保留对聚合目标、无关组件、
+   后端 SDK、私有警告选项的拒绝。只检查存在的 Target 名称无法证明实际消费边界。
+2. [消费程序](../../tests/packaging/gpu/main.cpp)目前拒绝 `CAORS_STATIC_DEFINE`。
+   Caors 静态目标要求该宏，共享目标不应携带它。按实际 Caors 链接方式验证，
+   保留对无关 GLM 配置的检查。
+3. 从父工程和迁移安装包分别编译单独包含公共头的程序。调用真实接口，移动成功值，
+   读取失败值并比较分类和值，验证对象在库与应用之间正确销毁。覆盖 Windows 共享与静态、
+   Linux 和 Emscripten，分列缺测。仅通过 Caors 类型试验不能关闭此项。
+
 ## 上游交接基线
 
 [Caors v0.13.0 验收记录](https://github.com/synchronized/caors-core/blob/06f7622a217ae150ea28468edef4379ab725cf74/docs/versions/v0.13.0-acceptance.md)

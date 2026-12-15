@@ -23,7 +23,7 @@ GPU Core 提供设备、队列、资源和命令。上传、回读、帧资源�
 - GAF05：首版不强制 C Binding
 - GAF06：原生 C++ 不依赖全局 Renderer Registry 分派
 - GAF07：保留必要 Device-local Handle Table
-- GAF08：直接复用 Caors
+- GAF08：直接复用 Caors。公共 C++ API 使用 Caors 类型，见[公开类型与消费要求](caors-integration.md)。
 - GAF09：不建立大规模兼容层
 - GAF10：Granit 定义 GPU 领域错误
 - GAF11：GPU Core 不强制 Async/Jobs

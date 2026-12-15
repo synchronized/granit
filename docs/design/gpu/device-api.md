@@ -5,8 +5,16 @@
 
 [使用与验收](../public-api.md) · [GAF15–29](../architecture.md) · [宿主推进](../integration/window-platform.md)
 
-以下为待评审的 C++ 调用草案。`gpu` 是 `granit::gpu` 的别名。`app`、`report`、
+以下为使用侧评审后的 C++ 候选调用。`gpu` 是 `granit::gpu` 的别名。`app`、`report`、
 `start_work` 和宿主事件调度属于应用。示例尚未进入公共头。
+
+## 返回值约定
+
+公共接口直接使用 Caors 类型，见[已确认的消费边界](../caors-integration.md)。
+以下签名仍是建议。普通同步创建返回 `caors::result<T>`。需要报告能力差异的请求可用
+`caors::result<T, gpu::request_error>`，错误至少含 `caors::error` 和失败阶段。
+后端确知缺失项时附所需值和可用值。无法区分无设备与能力不符时报告未匹配，
+不得编造差异。`report` 在结果离开作用域前复制或移动所需信息。
 
 ## 默认路径 · 无窗口启动
 
@@ -25,29 +33,26 @@ struct app {
       return;
     }
     auto device = std::move(*ready).value();
-    auto queue = device.default_queue();
-    start_work(std::move(device), queue);
+    start_work(std::move(device));
   }
 };
 ```
 
-拟让 `poll()` 返回 `std::optional<caors::result<T>>`。外层空仅表示等待，内层失败保存领域错误。
+设备与适配器请求的 `poll()` 建议返回 `std::optional<caors::result<T, gpu::request_error>>`。
+外层空仅表示等待，内层失败保存领域错误。
 启动阶段可立即失败，统一由第一次轮询交付。即使立即成功也不返回半初始化 Device。
 请求只移动，首次取得终态后停止轮询，重复提取应得到明确的已取走错误。请求必须拥有或复制
 异步使用的输入。放弃请求撤销用户观察，后端保留迟到回调和已取得对象所需的清理责任。
 
-### 结果类型和安装边界
-
-`caors::result<T>` 只表示候选语义。[现有 Core](../caors-integration.md)私有链接
-`caors::base`，[安装测试](../../../tests/packaging/gpu/CMakeLists.txt)限制传递依赖。
-直接公开 Caors 类型能复用错误处理，但会改变公开头、包依赖和二进制边界。
-另一种选择是保留 Granit 自有的操作结果，在内部转换 Caors 错误，代价是需要维护转换和测试。
-建议先保持现有包边界，评审返回类型时比较两种消费代码。若调整边界须先确认，再验证
-共享、静态和迁移安装消费者。不能要求应用自行添加私有包含路径。
+默认路径建议同时支持 `request_device(desc)`。仅提出限制的调用者无需拆开 Instance 和 Adapter。
+`start_work` 在接管 Device 后按需调用 `device.default_queue()`，避免在初始化阶段就保存借用。
+轮询只在宿主指定的线程执行，不允许多个观察者争抢结果。等待时不反复创建请求。
+与先查询 `ready()` 再取值相比，一次轮询少一次状态查询，但调用方必须先分辨等待，再判断成败。
+应验证等待、首轮即失败、延迟成功和重复提取，尤其不能把外层有值当成设备创建成功。
 
 ## 高级路径 · 按能力选择
 
-离屏计算工具要求设备至少能创建 `bytes_needed` 字节的缓冲区。宿主只发起一次选择请求，
+工具需要先向用户展示候选设备能力，再创建逻辑设备。要求至少能创建 `bytes_needed` 字节的缓冲区。宿主只发起一次选择请求，
 后续事件按当前阶段推进。`pending_adapter`、`pending_device`、`desc` 和 `instance` 是应用的持久成员。
 `desc` 是默认初始化的 `gpu::device_desc`，选择和启用共用一份要求。
 `open_instance` 是宿主自定义的启动步骤。每一步失败都终止当前路径并释放已取得的对象。
@@ -68,6 +73,7 @@ auto selected = pending_adapter.poll();
 if (!selected) return;
 if (!selected->ok()) return report(selected->error());
 auto adapter = std::move(*selected).value();
+show_capabilities(adapter.limits());
 pending_device = adapter.request_device(desc);
 ```
 
@@ -84,7 +90,7 @@ if (device.limits().max_buffer_size < bytes_needed) {
 start_compute(std::move(device));
 ```
 
-三段分别位于不同宿主函数，`bytes_needed`、`report_and_close` 和 `start_compute` 由宿主提供。
+三段分别位于不同宿主函数，`bytes_needed`、`show_capabilities`、`report_and_close` 和 `start_compute` 由宿主提供。
 `report_and_close` 报告实际限制不符，接管设备并走下文的关闭流程。
 候选 `create_instance` 只建立本地入口，可能等待的探测交给请求。若实现需要等待才能建立实例，
 应把该步骤也纳入请求，不能在浏览器主线程忙等。适配器选择与设备启用分别验证硬性要求，
@@ -105,20 +111,36 @@ start_compute(std::move(device));
 ## 停止工作后
 
 建议宿主在同一推进线程操作请求、设备和队列，示例不承诺并发调用。
-关闭时执行一次 `closing = device.request_close()`，持有设备及必要宿主设施。
-随后停止普通提交，在后续宿主事件调用以下逻辑。`handle_close_error` 负责保留尚未完成的
-清理和宿主推进，`release_host` 只在确认排空后执行。
+建议明确区分业务错误与排空证据。宿主停止普通工作，执行一次
+`closing = device.request_close()`，保留 Device 和宿主设施。后续即使不绘制也推进关闭。
+原草案在收到一次性失败后无法继续轮询同一请求。建议关闭使用可持续推进的操作，
+`poll()` 返回含 `drained()` 和 `error()` 的进度快照，错误用 `caors::error` 表达。
 
 ```cpp
-auto drained = closing.poll();
-if (!drained) return;
-if (!drained->ok()) return handle_close_error(drained->error());
-release_host();
+auto progress = closing.poll();
+if (progress.error().failed()) report_once(progress.error());
+if (!progress.drained()) return;
+finish_close();  // 宿主停止推进并按顺序释放对象
 ```
 
-轮询每次只做有限工作，等待时让出宿主线程。浏览器需返回事件循环，停止绘制后也要安排推进。
-超时、设备丢失和取消观察均不证明资源已安全释放。关闭失败后的继续清理入口、请求放弃时的
-最后推进者和线程约束须在 021 前明确，不能仅靠析构隐式等待。见[提交与退休](submission-retirement.md)。
+`report_once` 由宿主去重。已报告丢失仍可等待，排空后错误仍保留。`finish_close` 先销毁
+关闭操作、设备及其余依赖，再释放宿主设施。若无法证明安全，保持未排空并报告阻塞，
+不得因超时、取消观察或设备丢失直接释放。浏览器每次有限推进后返回事件循环。
+
+## 启动中退出
+
+默认路径没有显式 Instance。建议宿主在退出事件中对未取走的请求调用一次 `opening.cancel()`，
+保留请求并在后续事件继续 `poll()`。取消不保证底层创建立即终止。
+
+| 取消与完成的顺序 | 宿主的下一步 |
+|---|---|
+| 仍在等待 | 每次事件有限推进，不能销毁回调依赖的设施 |
+| 已交付成功或成功先于取消生效 | 接管设备并走关闭流程，不启动普通工作 |
+| 取消生效或初始化失败 | 报告一次结果。只有请求承诺外部借用已解除或可靠移交，宿主才可退出 |
+
+直接丢弃请求只能撤销观察。013–015 必须明确默认路径的最后推进者，并验证无显式 Instance
+时的迟到回调。若后端必须依赖宿主继续驱动，应公开可保留的推进对象并重新评审默认路径。
+021 需验证停止绘制、先报错后排空、重复观察与长期无法排空。见[提交与退休](submission-retirement.md)。
 
 ## 分段验收
 
