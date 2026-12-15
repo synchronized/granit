@@ -151,16 +151,46 @@ bool compatible_group(const retained& pipeline, const retained& group) noexcept 
   }
   return true;
 }
+bool render_group(const resource_record& target, const retained& group) {
+  if (group->kind != request_stage::bind_group)
+    return false;
+  auto& fields = group->parent->bindings->fields;
+  auto& deps = group->bindings->dependencies;
+  for (std::size_t i = 0; i < fields.size(); ++i) {
+    if (fields[i].dynamic || fields[i].kind == binding_kind::storage_buffer)
+      return false;
+    if (fields[i].kind != binding_kind::texture_2d)
+      continue;
+    auto& sample = *deps[i];
+    if (sample.view.mip_count != 1 || sample.view.layer_count != 1)
+      return false;
+    auto same = [&](const resource_record& other) {
+      return sample.parent == other.parent && sample.view.base_mip == other.view.base_mip &&
+             sample.view.base_layer == other.view.base_layer;
+    };
+    if (same(target))
+      return false;
+    for (std::size_t j = 0; j < i; ++j)
+      if (fields[j].kind == binding_kind::texture_2d && same(*deps[j]))
+        return false;
+  }
+  return true;
+}
 bool capture(recording& op, command_use& use, pass_action action, resource_id first,
              resource_id second) noexcept {
   auto a = std::bit_cast<resources::ref>(first);
-  auto b = action == dispatch ? std::bit_cast<resources::ref>(second) : a;
+  bool inputs = (action == clear || action == load) && second != resource_id{};
+  auto b = action == dispatch || inputs ? std::bit_cast<resources::ref>(second) : a;
   return op.table->retain_pair(a, b, [&](const retained& object, const retained& group) {
     if (op.stopped.load())
       return false;
     if (action == draw) {
-      if (object->kind != request_stage::graphics_pipeline ||
-          !object->bindings->dependencies.front()->bindings->dependencies.empty())
+      if (object->kind != request_stage::graphics_pipeline)
+        return false;
+      auto* declared = op.commands().render_inputs;
+      auto& layouts = object->bindings->dependencies.front()->bindings->dependencies;
+      if (declared ? (layouts.size() != 1 || layouts.front() != declared->parent)
+                   : !layouts.empty())
         return false;
       use.kind = access_kind::draw;
     } else if (action == dispatch) {
@@ -174,6 +204,11 @@ bool capture(recording& op, command_use& use, pass_action action, resource_id fi
           object->view.layer_count != 1 ||
           (object->image.usage | texture_usage::render_attachment) != object->image.usage)
         return false;
+      if (inputs) {
+        if (!render_group(*object, group))
+          return false;
+        use.source = group;
+      }
       use.kind = action == load ? access_kind::load_attachment : access_kind::clear_attachment;
     }
     use.target = object;
@@ -238,10 +273,14 @@ caors::errc record_pass(recording* op, pass_action action, resource_id first, re
       return errc::invalid_argument;
     }
   }
+  if (action == clear || action == load)
+    work.render_inputs = use->source.get();
   if (!work.pass(action, use, x, y, z)) {
     work.active = pass_kind::failed;
     return errc::backend_failure;
   }
+  if (action == end)
+    work.render_inputs = nullptr;
   work.active = next;
   return errc::success;
 }
@@ -255,6 +294,20 @@ class access_candidate {
     const auto& valid = it == changed.end() ? r->scheduled : it->second;
     return std::ranges::any_of(
         valid, [&](auto span) { return span.begin <= start && start + size <= span.end; });
+  }
+  bool inputs_ready(const binding_data& group) const {
+    for (std::size_t i = 0; i < group.entries.size(); ++i) {
+      auto& obj = group.dependencies[i];
+      if (obj->kind == request_stage::texture_view) {
+        auto index =
+            std::uint64_t(obj->view.base_layer) * obj->image.mip_levels + obj->view.base_mip;
+        if (!readable(obj->parent, index, 1))
+          return false;
+      } else if (obj->kind == request_stage::buffer &&
+                 !readable(obj, group.entries[i].offset, group.entries[i].size))
+        return false;
+    }
+    return true;
   }
   void write(const retained& r, std::uint64_t start, std::uint64_t size) {
     auto& valid = changed.try_emplace(r.get(), r->scheduled).first->second;
@@ -288,6 +341,8 @@ public:
       case access_kind::read_texture:
       case access_kind::clear_attachment:
       case access_kind::load_attachment: {
+        if (use.source && !inputs_ready(*use.source->bindings))
+          return false;
         auto& view = *use.target;
         auto index =
             std::uint64_t(view.view.base_layer) * view.image.mip_levels + view.view.base_mip;
@@ -299,10 +354,8 @@ public:
       }
       case access_kind::dispatch: {
         // 可写 Storage 也可能先读，只靠分派不能证明完整覆盖。
-        auto& group = *use.source->bindings;
-        for (std::size_t i = 0; i < group.entries.size(); ++i)
-          if (!readable(group.dependencies[i], group.entries[i].offset, group.entries[i].size))
-            return false;
+        if (!inputs_ready(*use.source->bindings))
+          return false;
         break;
       }
       case access_kind::draw:

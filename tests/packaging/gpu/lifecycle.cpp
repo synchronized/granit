@@ -64,6 +64,8 @@ template <class T> bool collect(gpu::request<T>& pending, T& owner) {
   return true;
 }
 struct binding_case {
+  gpu::sampler_request compare_request;
+  gpu::sampler comparison;
   gpu::texture_view_request view_request;
   gpu::texture_view view;
   gpu::sampler_request sampler_request;
@@ -95,18 +97,26 @@ struct binding_case {
         {0, gpu::binding_kind::storage_buffer, gpu::shader_stage::compute, 16}};
     second_request = device.request_bind_group_layout(storage);
     sampler_request = device.request_sampler();
+    compare_request = device.request_sampler({.compare = gpu::compare_mode::less_equal});
+    CHECK_STEP(device.request_sampler({.compare = static_cast<gpu::compare_mode>(255)})
+                   .try_take()
+                   ->failed());
     buffer_request = device.request_buffer(
         {512 + uniform_offset, gpu::buffer_usage::uniform | gpu::buffer_usage::storage});
   }
   bool bind(gpu::device& device, gpu::device& peer) {
-    if (!collect(first_request, first) || !collect(second_request, second) ||
-        !collect(sampler_request, sampler) || !collect(buffer_request, buffer) ||
-        !collect(view_request, view))
+    if (!collect(compare_request, comparison) || !collect(first_request, first) ||
+        !collect(second_request, second) || !collect(sampler_request, sampler) ||
+        !collect(buffer_request, buffer) || !collect(view_request, view))
       return false;
     gpu::binding entries[] = {
         {1, sampler.ref()}, {3, view.ref()}, {0, buffer.ref(), uniform_offset, 64}};
     CHECK_STEP(peer.request_bind_group(first.ref(), entries).try_take()->failed());
     CHECK_STEP(device.request_bind_group(first.ref(), {}).try_take()->failed());
+    entries[0] = {1, comparison.ref()};
+    CHECK_STEP(device.request_bind_group(first.ref(), entries).try_take()->failed());
+    comparison.reset();
+    entries[0] = {1, sampler.ref()};
     graphics_request = device.request_bind_group(first.ref(), entries);
     if (uniform_offset > 1) {
       entries[2] = {0, buffer.ref(), uniform_offset - 1, 64};
@@ -146,12 +156,21 @@ struct binding_case {
   }
 };
 struct pipeline_case {
-  std::optional<gpu::readback> pixels, values;
+  std::optional<gpu::readback> pixels, values, sampled;
+  gpu::buffer_request tint_request;
+  gpu::buffer tint;
+  gpu::sampler_request filter_request;
+  gpu::sampler filter;
+  gpu::bind_group_layout_request inputs_request;
+  gpu::bind_group_layout inputs;
+  gpu::bind_group_request sampling_requests[2];
+  gpu::bind_group sampling[2];
   caors::shared_byte_buffer saved;
   bool verified() {
     auto image = pixels->status();
     auto result = values->status();
-    if (!image || !result)
+    auto second = sampled->status();
+    if (!image || !result || !second)
       return false;
     CHECK_STEP(image->ok() && result->ok());
     auto& data = image->value();
@@ -163,6 +182,11 @@ struct pipeline_case {
     };
     std::array<std::byte, 4> red{std::byte{255}, {}, {}, std::byte{255}}, black{};
     CHECK_STEP(pixel(8, 12) == red && pixel(8, 3) == black && pixel(31, 15) == black);
+    CHECK_STEP(second->ok() && second->value().bytes.view().size() == 32 * 16 * 4);
+    auto green = second->value().bytes.view().subspan(4 * (12 * 32 + 8), 4);
+    CHECK_STEP(green[0] == std::byte{} && green[1] == std::byte{255} && green[2] == std::byte{} &&
+               green[3] == std::byte{255});
+    sampled.reset();
     saved = result->value().bytes;
     CHECK_STEP(saved.view().size() == 16);
     std::uint32_t words[4]{};
@@ -198,7 +222,14 @@ struct pipeline_case {
         return vec4f(p*0.8-vec2f(0.8),0,1);
       })"));
     fs = d.request_shader_module(gpu::shader_code::wgsl(
-        "@fragment fn main()->@location(0) vec4f { return vec4f(1,0,0,1); }"));
+        R"(
+        @group(0) @binding(0) var<uniform> tint:vec4f;
+        @group(0) @binding(1) var image:texture_2d<f32>;
+        @group(0) @binding(2) var filtering:sampler;
+        @fragment fn main()->@location(0) vec4f {
+          let pixel=textureSample(image,filtering,vec2f(0.25,0.75));
+          return mix(tint,vec4f(0,1,0,1),pixel.r);
+        })"));
     cs = d.request_shader_module(gpu::shader_code::wgsl(R"(
       @group(0) @binding(0) var<storage,read_write> dest:array<u32,4>;
       @compute @workgroup_size(8) fn main(@builtin(local_invocation_index) i:u32){
@@ -209,6 +240,13 @@ struct pipeline_case {
     fs = d.request_shader_module(gpu::shader_code::validated_spirv(frag_words));
     cs = d.request_shader_module(gpu::shader_code::validated_spirv(comp_words));
 #endif
+    tint_request = d.request_buffer({16, gpu::buffer_usage::uniform | gpu::buffer_usage::copy_dst});
+    filter_request = d.request_sampler();
+    gpu::binding_layout fields[] = {
+        {0, gpu::binding_kind::uniform_buffer, gpu::shader_stage::fragment, 16},
+        {1, gpu::binding_kind::texture_2d, gpu::shader_stage::fragment},
+        {2, gpu::binding_kind::sampler, gpu::shader_stage::fragment}};
+    inputs_request = d.request_bind_group_layout(fields);
     allocating = d.request_buffer({64, gpu::buffer_usage::storage | gpu::buffer_usage::copy_dst |
                                            gpu::buffer_usage::copy_src});
     for (unsigned i = 0; i < 2; ++i) {
@@ -221,6 +259,10 @@ struct pipeline_case {
     for (unsigned i = 0; i < 2; ++i)
       if (!collect(group_requests[i], groups[i]))
         return false;
+    if (!collect(inputs_request, inputs) || !collect(tint_request, tint) ||
+        !collect(filter_request, filter) || !collect(colors[0], targets[0]) ||
+        !collect(colors[1], targets[1]))
+      return false;
     if (!collect(allocating, storage))
       return false;
     gpu::binding entries[] = {{0, storage.ref(), 0, 16}};
@@ -230,7 +272,15 @@ struct pipeline_case {
       layouts[i] = d.request_pipeline_layout(refs);
       groups[i].reset();
     }
-    layouts[2] = d.request_pipeline_layout({});
+    for (unsigned i = 0; i < 2; ++i) {
+      gpu::binding declared[] = {
+          {0, tint.ref(), 0, 16}, {1, targets[1 - i].ref()}, {2, filter.ref()}};
+      sampling_requests[i] = d.request_bind_group(inputs.ref(), declared);
+    }
+    filter.reset();
+    gpu::bind_group_layout_ref refs[] = {inputs.ref()};
+    layouts[2] = d.request_pipeline_layout(refs);
+    inputs.reset();
     return true;
   }
   bool create(gpu::device& d, gpu::device& peer) {
@@ -274,8 +324,8 @@ struct pipeline_case {
       CHECK_STEP(value->failed() && value->error().stage == gpu::request_stage::compute_pipeline);
       ++checked;
     }
-    if (!collect(colors[0], targets[0]) || !collect(colors[1], targets[1]) ||
-        !collect(binding_request, binding))
+    if (!collect(sampling_requests[0], sampling[0]) ||
+        !collect(sampling_requests[1], sampling[1]) || !collect(binding_request, binding))
       return false;
     if (!collect(valid, kernel) || !collect(draw, graphics))
       return false;
@@ -291,7 +341,9 @@ struct pipeline_case {
     auto render = [&](gpu::texture_view_ref view, gpu::attachment_load load) {
       auto encoder = d.create_command_encoder().value();
       CHECK_STEP(encoder.draw(graphics.ref(), 3).failed());
-      CHECK_STEP(encoder.begin_render_pass(view, load).ok());
+      auto i = view == target ? 0 : 1;
+      CHECK_STEP(encoder.begin_render_pass(view, load, sampling[1 - i].ref()).failed());
+      CHECK_STEP(encoder.begin_render_pass(view, load, sampling[i].ref()).ok());
       CHECK_STEP(encoder.begin_compute_pass().failed());
       CHECK_STEP(encoder.clear_buffer(storage.ref(), 0, 16).failed());
       CHECK_STEP(encoder.dispatch(kernel.ref(), binding.ref(), 1).failed());
@@ -304,15 +356,28 @@ struct pipeline_case {
       return std::move(encoder).finish().value();
     };
     auto read = render(target, gpu::attachment_load::load);
-    auto unrelated = render(targets[1].ref(), gpu::attachment_load::clear);
+    auto init = d.create_command_encoder().value();
+    const float red[]{1, 0, 0, 1};
+    CHECK_STEP(init.upload_buffer(tint.ref(), 0, std::as_bytes(std::span(red))).ok());
+    tint.reset();
+    CHECK_STEP(init.begin_render_pass(targets[1].ref()).ok());
+    CHECK_STEP(init.draw(graphics.ref(), 3).failed());
+    CHECK_STEP(init.end_pass().ok());
+    auto unrelated = std::move(init).finish().value();
+    auto sample = render(targets[1].ref(), gpu::attachment_load::clear);
     auto write = render(target, gpu::attachment_load::clear);
+    sampling[0].reset();
+    sampling[1].reset();
     targets[0].reset();
     targets[1].reset();
     graphics.reset();
+    CHECK_STEP(q.submit(write).uninitialized_read);
     CHECK_STEP(q.submit(unrelated).status == gpu::submit_status::accepted);
     CHECK_STEP(q.submit(read).uninitialized_read && !read.empty());
     CHECK_STEP(q.submit(write).status == gpu::submit_status::accepted);
     pixels = q.submit(read).download;
+    sampled = q.submit(sample).download;
+    CHECK_STEP(sampled);
     CHECK_STEP(pixels && !pixels->status());
     auto encoder = d.create_command_encoder().value();
     CHECK_STEP(encoder.begin_compute_pass().ok());

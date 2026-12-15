@@ -75,6 +75,8 @@ C++20 调用方包含 `<granit/gpu/backend.h>`，通过 `granit::gpu::compiled_b
 包含 `<granit/gpu/device.h>`，仅链接 `granit::gpu` 即可使用公开的 Caors 结果类型。
 [调用流程](../design/gpu/device-api.md)说明事件推进和退出责任。
 [消费者源码](../../tests/packaging/gpu/lifecycle.cpp)同时用于父工程和迁移安装检查。
+正常的真实设备路径需要动态渲染（Vulkan）和计算支持，覆盖[离屏绘制与计算](../implementation.md#048-无窗口验收)。
+启动退出和丢失注入路径单独检查清理，不执行完整的内容比较。
 
 - 普通 `granit.gpu.packaging` 执行不依赖 GPU 的取消与关闭。Node 只验证这部分生命周期。
 - 原生使用已有 Vulkan 1.3 基线和支持图形、计算的通用队列。配置 GPU Core 时加

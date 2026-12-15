@@ -58,10 +58,22 @@ struct texture_view_desc {
 enum class attachment_load : std::uint8_t { clear, load };
 enum class filter_mode : std::uint8_t { nearest, linear };
 enum class address_mode : std::uint8_t { clamp_to_edge, repeat, mirror_repeat };
-/** 默认最近点过滤并钳制到边缘。仅使用普通颜色采样。 */
+enum class compare_mode : std::uint8_t {
+  disabled,
+  never,
+  less,
+  equal,
+  less_equal,
+  greater,
+  not_equal,
+  greater_equal,
+  always
+};
+/** 默认最近点过滤并钳制到边缘。启用比较的采样器不能用于普通颜色绑定。 */
 struct sampler_desc {
   filter_mode min_filter{}, mag_filter{}, mip_filter{};
   address_mode address_u{}, address_v{}, address_w{};
+  compare_mode compare{};
 };
 enum class shader_format : std::uint8_t { spirv, wgsl };
 /** 仅借用输入到 request_shader_module 返回。模块不选择入口或阶段。 */
@@ -467,17 +479,18 @@ public:
                                                 std::uint64_t offset, std::uint64_t size) noexcept {
     return checked(detail::transfer(work_.ptr_, &src.id_, start, dst.id_, offset, size));
   }
-  /** 开始单颜色附件渲染，结束时保存。视图只含一个 mip 和一层。 */
-  [[nodiscard]] caors::result<void>
-  begin_render_pass(texture_view_ref view, attachment_load load = attachment_load::clear) noexcept {
+  /** 开始单颜色附件渲染，结束时保存。单层单 mip，输入组仅支持静态只读资源。 */
+  [[nodiscard]] caors::result<void> begin_render_pass(texture_view_ref view,
+                                                      attachment_load load = attachment_load::clear,
+                                                      bind_group_ref inputs = {}) noexcept {
     if (load > attachment_load::load)
       return checked(caors::errc::invalid_argument);
     return checked(detail::record_pass(work_.ptr_,
                                        load == attachment_load::clear ? detail::pass_action::clear
                                                                       : detail::pass_action::load,
-                                       view.id_));
+                                       view.id_, inputs.id_));
   }
-  /** 当前支持空绑定布局的三角列表，顶点编号从零开始。 */
+  /** 使用通道声明的第零组绘制三角列表，顶点编号从零开始。 */
   [[nodiscard]] caors::result<void> draw(graphics_pipeline_ref pipeline,
                                          std::uint32_t vertices) noexcept {
     return checked(

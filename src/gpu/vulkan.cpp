@@ -232,6 +232,7 @@ struct command_execution final : recorded_work {
   bool pass(pass_action, const command_use*, std::uint32_t, std::uint32_t,
             std::uint32_t) noexcept override;
   void transfer_barrier() noexcept;
+  void render_barrier(bool entering) noexcept;
   void encode(const command_use&, std::uint64_t) noexcept override;
   bool finish() noexcept override {
     return owner->functions.vkEndCommandBuffer(commands) == VK_SUCCESS;
@@ -519,6 +520,14 @@ native_resource* create_sampler(native_task& task, sampler_desc d) noexcept {
   info.addressModeU = addresses[static_cast<unsigned>(d.address_u)];
   info.addressModeV = addresses[static_cast<unsigned>(d.address_v)];
   info.addressModeW = addresses[static_cast<unsigned>(d.address_w)];
+  constexpr VkCompareOp comparisons[] = {
+      VK_COMPARE_OP_NEVER,         VK_COMPARE_OP_NEVER,
+      VK_COMPARE_OP_LESS,          VK_COMPARE_OP_EQUAL,
+      VK_COMPARE_OP_LESS_OR_EQUAL, VK_COMPARE_OP_GREATER,
+      VK_COMPARE_OP_NOT_EQUAL,     VK_COMPARE_OP_GREATER_OR_EQUAL,
+      VK_COMPARE_OP_ALWAYS};
+  info.compareEnable = d.compare != compare_mode::disabled;
+  info.compareOp = comparisons[static_cast<unsigned>(d.compare)];
   info.minFilter = d.min_filter == filter_mode::linear ? VK_FILTER_LINEAR : VK_FILTER_NEAREST;
   info.magFilter = d.mag_filter == filter_mode::linear ? VK_FILTER_LINEAR : VK_FILTER_NEAREST;
   info.mipmapMode = d.mip_filter == filter_mode::linear ? VK_SAMPLER_MIPMAP_MODE_LINEAR
@@ -1002,12 +1011,54 @@ bool command_execution::stage(command_use& use, const std::byte* input) noexcept
   }
   return true;
 }
+void command_execution::render_barrier(bool entering) noexcept {
+  if (!render_inputs)
+    return;
+  auto& api = owner->functions;
+  constexpr VkPipelineStageFlags shaders =
+      VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
+  if (entering) {
+    VkMemoryBarrier memory{};
+    memory.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+    memory.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_SHADER_WRITE_BIT;
+    memory.dstAccessMask = VK_ACCESS_UNIFORM_READ_BIT | VK_ACCESS_SHADER_READ_BIT;
+    api.vkCmdPipelineBarrier(commands,
+                             VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                             shaders, 0, 1, &memory, 0, nullptr, 0, nullptr);
+  }
+  // 在动态渲染外完成采样转换，结束后恢复队列约定的颜色附件布局。
+  for (auto& resource : render_inputs->bindings->dependencies) {
+    if (resource->kind != request_stage::texture_view)
+      continue;
+    auto& view = resource->view;
+    VkImageMemoryBarrier image{};
+    image.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+    image.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+    image.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+    image.oldLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    image.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    image.srcQueueFamilyIndex = image.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    image.image = static_cast<image_allocation&>(*resource->parent->native).handle;
+    image.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, view.base_mip, 1, view.base_layer, 1};
+    VkPipelineStageFlags src = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, dst = shaders;
+    if (!entering) {
+      std::swap(image.oldLayout, image.newLayout);
+      std::swap(src, dst);
+      image.srcAccessMask = VK_ACCESS_SHADER_READ_BIT;
+      image.dstAccessMask =
+          VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_COLOR_ATTACHMENT_READ_BIT;
+    }
+    api.vkCmdPipelineBarrier(commands, src, dst, 0, 0, nullptr, 0, nullptr, 1, &image);
+  }
+}
 bool command_execution::pass(pass_action action, const command_use* use, std::uint32_t x,
                              std::uint32_t y, std::uint32_t z) noexcept {
   auto& api = owner->functions;
   if (action == pass_action::end) {
-    if (active == pass_kind::render)
+    if (active == pass_kind::render) {
       api.vkCmdEndRendering(commands);
+      render_barrier(false);
+    }
     return true;
   }
   if (action == pass_action::compute)
@@ -1016,6 +1067,13 @@ bool command_execution::pass(pass_action action, const command_use* use, std::ui
     auto pipeline = static_cast<pipeline_allocation&>(*use->target->native).handle;
     if (action == pass_action::draw) {
       api.vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
+      if (render_inputs) {
+        auto& layout = *use->target->bindings->dependencies.front();
+        auto handle = static_cast<binding_allocation&>(*layout.native).pipeline;
+        auto set = static_cast<binding_allocation&>(*render_inputs->native).set;
+        api.vkCmdBindDescriptorSets(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, handle, 0, 1, &set,
+                                    0, nullptr);
+      }
       api.vkCmdDraw(commands, x, 1, 0, 0);
     } else {
       VkMemoryBarrier barrier{};
@@ -1023,7 +1081,9 @@ bool command_execution::pass(pass_action action, const command_use* use, std::ui
       barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_SHADER_WRITE_BIT;
       barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
       api.vkCmdPipelineBarrier(
-          commands, VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+          commands,
+          VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT |
+              VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
           VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 1, &barrier, 0, nullptr, 0, nullptr);
       auto& layout = *use->target->bindings->dependencies.front();
       auto handle = static_cast<binding_allocation&>(*layout.native).pipeline;
@@ -1035,6 +1095,7 @@ bool command_execution::pass(pass_action action, const command_use* use, std::ui
     }
     return true;
   }
+  render_barrier(true);
   auto& target = *use->target;
   auto& view = target.view;
   bool load = action == pass_action::load;
@@ -1083,7 +1144,9 @@ void command_execution::transfer_barrier() noexcept {
   barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_SHADER_WRITE_BIT;
   barrier.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
   api.vkCmdPipelineBarrier(commands,
-                           VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                           VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT |
+                               VK_PIPELINE_STAGE_VERTEX_SHADER_BIT |
+                               VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
                            VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1, &barrier, 0, nullptr, 0, nullptr);
 }
 void command_execution::encode(const command_use& use, std::uint64_t start) noexcept {

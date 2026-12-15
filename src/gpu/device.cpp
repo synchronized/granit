@@ -366,7 +366,7 @@ link link::allocate(request_stage kind, const resource_params& params) const noe
         sampling.mip_filter > filter_mode::linear ||
         sampling.address_u > address_mode::mirror_repeat ||
         sampling.address_v > address_mode::mirror_repeat ||
-        sampling.address_w > address_mode::mirror_repeat)
+        sampling.address_w > address_mode::mirror_repeat || sampling.compare > compare_mode::always)
       code = caors::errc::invalid_argument;
   } else if (kind == request_stage::texture) {
     const auto bits = static_cast<std::uint32_t>(image.usage);

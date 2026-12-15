@@ -5,7 +5,7 @@
 
 [使用与验收](../public-api.md) · [设备入口](device-api.md) · [资源契约](resource-ownership.md)
 
-Buffer、Texture 与 Texture View 创建和借用已实现，录制和提交示例仍为候选。`gpu` 代表 `granit::gpu`。宿主持有可用的 `device` 和
+Buffer、Texture 与 Texture View 创建和借用已实现，录制与提交见[命令录制](command-recording.md)。`gpu` 代表 `granit::gpu`。宿主持有可用的 `device` 和
 借用的 `queue`，提供 `report`、`verify` 和完成结果处理函数。
 
 ## Buffer 请求与交付
@@ -31,7 +31,6 @@ Chrome 158.0.8127.108、Emscripten 5.0.6 和 emdawnwebgpu v20251002.162335 下�
 
 ## 普通路径先看一次借用
 
-以下录制和提交接口为候选。
 无成功载荷的同步录制操作用 `caors::result<void>`。不额外提供一套输出参数形式。
 以下函数只录制复制，调用方已准备好同设备、用途相符且大小足够的资源。
 
@@ -85,28 +84,24 @@ verify(!device.contains(borrowed));
 
 ## 调用方如何决定重试
 
-继续使用上面的 `encoder`。建议 `queue.submit(commands)` 接收可变命令对象，
-返回 `caors::result<gpu::submission, gpu::submit_error>`。错误含 `caors::error` 和一个互斥的
-命令处置值。拒绝原因与命令有效性必须分开。例如不支持的操作若在本地拒绝，
-命令可以保持有效，但原样重试仍会失败。
+继续使用上面的 `encoder`。结束操作消耗录制器，提交操作接收可变命令对象。
+`submit_receipt` 将命令处置、完成观察和可选的回读分开。
+本地拒绝后仍需检查重试条件。例如 `uninitialized_read` 表示应先补齐写入。
 
 ```cpp
-auto finished = encoder.finish();
+auto finished = std::move(encoder).finish();
 if (!finished.ok()) return report(finished.error());
 auto commands = std::move(finished).value();
-auto result = queue.submit(commands);
-if (result.ok()) {
-  return keep_observing(std::move(result).value());
-}
-
-auto failure = std::move(result).error();
-switch (failure.disposition) {
-case gpu::submit_disposition::rejected_reusable:
-  return reconsider(failure.reason, std::move(commands));
-case gpu::submit_disposition::rejected_consumed:
-  return prepare_again(failure.reason);
-case gpu::submit_disposition::indeterminate:
-  return stop_and_drain(failure.reason);
+auto receipt = queue.submit(commands);
+switch (receipt.status) {
+case gpu::submit_status::accepted:
+  return keep_observing(*receipt.observer, receipt.download);
+case gpu::submit_status::rejected_reusable:
+  return reconsider(receipt.uninitialized_read, std::move(commands));
+case gpu::submit_status::rejected_consumed:
+  return prepare_again();
+case gpu::submit_status::indeterminate:
+  return stop_and_drain();
 }
 ```
 
@@ -118,15 +113,17 @@ case gpu::submit_disposition::indeterminate:
 - `stop_and_drain` 在接纳不明时停止相关工作，保留设备继续清理。命令不可再用，
   设备持有追踪记录。不能依据错误码推断工作未执行。见[提交与退休](submission-retirement.md)。
 
-以上处理函数由宿主提供。单个 `result` 适用于一次可独立判定的提交。
+以上处理函数由宿主提供。单份回执适用于一次可独立判定的提交。
 多次调用部分接纳时必须逐项保留结果，不能用最后一次拒绝覆盖之前的接纳。
-与只返回错误码相比，专用错误增加了一个分支类型，但避免调用方猜测能否安全重提。
+除缺少初始化外，当前回执不细分其他本地拒绝原因。
 
 ## 采样器请求
 
 离屏工具可分别设置放大、缩小和 mip 过滤，以及三个方向的寻址模式。默认最近点过滤、
 边缘钳制。超出最近点与线性、边缘钳制与两种重复模式的枚举值在本地拒绝。
 通过 `instance.poll()` 推进后再取值，保持 Owner 至绑定建立。
+`sampler_desc::compare` 默认关闭。比较采样器可以创建，普通颜色采样器槽会拒绝它。
+当前颜色纹理用例不覆盖深度比较。
 
 ```cpp
 gpu::sampler_desc filtering{};

@@ -449,6 +449,11 @@ native_resource* create_sampler(native_task& task, sampler_desc d) noexcept {
   info.addressModeU = addresses[static_cast<unsigned>(d.address_u)];
   info.addressModeV = addresses[static_cast<unsigned>(d.address_v)];
   info.addressModeW = addresses[static_cast<unsigned>(d.address_w)];
+  constexpr WGPUCompareFunction comparisons[] = {
+      WGPUCompareFunction_Undefined, WGPUCompareFunction_Never,        WGPUCompareFunction_Less,
+      WGPUCompareFunction_Equal,     WGPUCompareFunction_LessEqual,    WGPUCompareFunction_Greater,
+      WGPUCompareFunction_NotEqual,  WGPUCompareFunction_GreaterEqual, WGPUCompareFunction_Always};
+  info.compare = comparisons[static_cast<unsigned>(d.compare)];
   info.minFilter =
       d.min_filter == filter_mode::linear ? WGPUFilterMode_Linear : WGPUFilterMode_Nearest;
   info.magFilter =
@@ -731,6 +736,9 @@ bool command_execution::pass(pass_action action, const command_use* use, std::ui
     case pass_action::draw: {
       using pipeline = binding_allocation<WGPURenderPipeline, wgpuRenderPipelineRelease>;
       wgpuRenderPassEncoderSetPipeline(render, static_cast<pipeline&>(*use->target->native).handle);
+      if (render_inputs)
+        wgpuRenderPassEncoderSetBindGroup(
+            render, 0, static_cast<group_object&>(*render_inputs->native).handle, 0, nullptr);
       wgpuRenderPassEncoderDraw(render, x, 1, 0, 0);
       break;
     }
