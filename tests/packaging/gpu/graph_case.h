@@ -6,9 +6,10 @@
 #include <array>
 #include <cstdio>
 #include <cstdlib>
-#include <granit/render_graph/graph.h>
+#include <granit/rendering/pipeline.h>
 
 namespace graph_test {
+namespace rd = granit::rendering;
 namespace rg = granit::render_graph;
 namespace gpu = granit::gpu;
 
@@ -64,24 +65,67 @@ class scenario {
                 plan.order().back() == "download");
     run.emplace(std::move(plan));
   }
-  void texture() {
-    rg::builder graph;
-    auto usage = gpu::texture_usage::render_attachment | gpu::texture_usage::copy_src;
-    auto color = graph.create_texture("color", {8, 4, 2, 2, {}, usage}).value();
-    auto clear = graph.add_pass("clear").value();
-    gpu::texture_view_desc range{1, 1, 1, 1};
-    auto ready =
-        graph.write(clear, color, rg::write_mode::discard, range, rg::coverage::full).value();
-    GRAPH_CHECK(
-        graph.record(clear, ready, [](const auto& v, rg::recorder& r) { r.clear_texture(v, 1, 1); })
-            .ok());
-    auto read = graph.add_pass("download").value();
-    GRAPH_CHECK(graph.read(read, ready, range).ok());
-    GRAPH_CHECK(graph.side_effect(read).ok());
-    GRAPH_CHECK(
-        graph.record(read, ready, [](const auto& v, rg::recorder& r) { r.read_texture(v, 1, 1); })
-            .ok());
-    run.emplace(std::move(graph).finish().value().compile().value());
+
+  struct clear_feature {
+    rd::key<rg::version> output;
+    rd::readiness prepare(const rd::feature_input&) { return rd::readiness::ready; }
+    bool build(const rd::feature_input&, rd::blackboard& board, rg::builder& graph) {
+      GRAPH_CHECK(!board.get(output));
+      auto usage = gpu::texture_usage::render_attachment | gpu::texture_usage::copy_src;
+      auto color = graph.create_texture("color", {8, 4, 2, 2, {}, usage}).value();
+      auto clear = graph.add_pass("clear").value();
+      gpu::texture_view_desc range{1, 1, 1, 1};
+      auto ready =
+          graph.write(clear, color, rg::write_mode::discard, range, rg::coverage::full).value();
+      GRAPH_CHECK(graph
+                      .record(clear, ready,
+                              [](const auto& v, rg::recorder& r) { r.clear_texture(v, 1, 1); })
+                      .ok());
+
+      return board.put(output, ready);
+    }
+  };
+  struct download_feature {
+    rd::key<rg::version> input;
+    rd::readiness prepare(const rd::feature_input& ctx) {
+      return ctx.inputs.get(input) ? rd::readiness::ready : rd::readiness::missing_input;
+    }
+    bool build(const rd::feature_input& ctx, rd::blackboard&, rg::builder& graph) {
+      auto ready = *ctx.inputs.get(input);
+      gpu::texture_view_desc range{1, 1, 1, 1};
+      auto read = graph.add_pass("download").value();
+      GRAPH_CHECK(graph.read(read, ready, range).ok());
+      GRAPH_CHECK(graph.side_effect(read).ok());
+      GRAPH_CHECK(
+          graph.record(read, ready, [](const auto& v, rg::recorder& r) { r.read_texture(v, 1, 1); })
+              .ok());
+
+      return true;
+    }
+  };
+  void texture(gpu::device& d, gpu::device& peer) {
+    rd::pipeline_definition recipe;
+    rd::key<rg::version> color, other;
+    recipe.add(rd::requirement::optional,
+               [other](const gpu::device&) { return download_feature{other}; });
+    recipe.add(rd::requirement::required,
+               [color](const gpu::device&) { return clear_feature{color}; });
+    recipe.add(rd::requirement::required,
+               [color](const gpu::device&) { return download_feature{color}; });
+    auto main = recipe.instantiate(d).value();
+    recipe.add(rd::requirement::required,
+               [other](const gpu::device&) { return download_feature{other}; });
+    auto missing = recipe.instantiate(d).value();
+    rd::frame frame{1, 1, 1, 8, 4};
+    GRAPH_CHECK(main.build(peer, frame).failed());
+    auto error = missing.build(d, frame).error();
+    GRAPH_CHECK(error.index == 3 && error.reason == rd::readiness::missing_input);
+    auto built = main.build(d, frame).value();
+    GRAPH_CHECK(built.skipped.size() == 1 && built.skipped.front().index == 0);
+    GRAPH_CHECK(main.build(d, frame).failed());
+    ++frame.serial;
+    GRAPH_CHECK(main.build(d, frame).ok());
+    run.emplace(std::move(built.plan));
   }
   static bool take(gpu::buffer_request& pending, gpu::buffer& owner) {
     if (!owner.empty())
@@ -130,7 +174,7 @@ public:
         src.reset();
         GRAPH_CHECK(run->submit(d).error() == rg::issue::expired_resource);
         dst.reset();
-        texture();
+        texture(d, peer);
         ++round;
         GRAPH_CHECK(run->begin(d, {}, 319).error() == rg::issue::budget_exceeded);
         GRAPH_CHECK(run->begin(d, {}, 320).ok());

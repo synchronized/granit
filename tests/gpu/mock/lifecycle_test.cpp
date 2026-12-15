@@ -11,6 +11,7 @@
 #include <granit/render_graph/graph.h>
 #include <granit/rendering/geometry.h>
 #include <granit/rendering/material.h>
+#include <granit/rendering/pipeline.h>
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -375,6 +376,88 @@ device open_ready(instance& root) {
   latest->ready = latest->quiet = true;
   root.poll();
   return std::move(*opening.try_take()).value();
+}
+TEST_CASE("管线实例独立准备，历史只发布已完成的同代输出", "[lifecycle]") {
+  namespace rd = granit::rendering;
+  namespace rg = granit::render_graph;
+  struct feature {
+    bool* found;
+    unsigned attempts{};
+    rd::readiness prepare(const rd::feature_input& ctx) {
+      *found = ctx.history.has_value();
+      return attempts++ ? rd::readiness::ready : rd::readiness::pending;
+    }
+    bool build(const rd::feature_input&, rd::blackboard& board, rg::builder& graph) {
+      rd::key<int> k;
+      CHECK(board.put(k, 1));
+      CHECK_FALSE(board.put(k, 2));
+      CHECK(*board.get(k) == 1);
+      auto pass = graph.add_pass("output").value();
+      auto buf = graph.create_buffer("buf", 16, buffer_usage::copy_dst).value();
+      auto dst = graph.write(pass, buf, rg::write_mode::discard, {}, rg::coverage::full).value();
+      return graph.output(dst).ok() &&
+             graph
+                 .record(pass, dst,
+                         [](const auto& v, rg::recorder& r) { r.clear_buffer(v, {0, 16}); })
+                 .ok();
+    }
+  };
+  auto root = create_instance().value();
+  auto d = open_ready(root);
+  auto peer = open_ready(root);
+  bool found = false;
+  rd::pipeline_definition def;
+  def.add(rd::requirement::required, [&found](const device&) { return feature{&found}; });
+  auto a = def.instantiate(d).value();
+  auto b = def.instantiate(d).value();
+  rd::frame f{1, 4, 8, 3, 2, texture_format::rgba8_unorm};
+  CHECK(a.build(d, f).error().reason == rd::readiness::pending);
+  auto first = a.build(d, f).value();
+  CHECK(b.build(d, f).error().reason == rd::readiness::pending);
+  auto other = b.build(d, f).value();
+  auto req =
+      d.request_texture({3, 2, 1, 1, f.format, texture_usage::copy_dst | texture_usage::sampled});
+  root.poll();
+  auto image = std::move(*req.try_take()).value();
+  auto ref = image.ref();
+  auto encoder = d.create_upload_batch().value();
+  std::array<std::byte, 32> bytes{};
+  REQUIRE(encoder.upload_texture(ref, {0, 0, 0, 0, 3, 2}, {4, 16}, bytes).ok());
+  auto cmd = std::move(encoder).finish().value();
+  auto submit = d.default_queue().submit(cmd);
+  REQUIRE(submit.observer);
+  auto& done = *submit.observer;
+  CHECK_FALSE(a.publish_history(d, first, done, std::move(image)));
+  impl::latest_commands->safe = true;
+  root.poll();
+  REQUIRE(done.status()->ok());
+  CHECK_FALSE(a.publish_history(d, other, done, std::move(image)));
+  CHECK_FALSE(a.publish_history(peer, first, done, std::move(image)));
+  REQUIRE(a.publish_history(d, first, done, std::move(image)));
+  ++f.serial;
+  REQUIRE(b.build(d, f).ok());
+  CHECK_FALSE(found);
+  bool continuous = false;
+  SECTION("正常连续帧") { continuous = true; }
+  SECTION("跳帧") { ++f.serial; }
+  SECTION("切镜") { f.cut = true; }
+  SECTION("投影") { ++f.projection; }
+  SECTION("相机") { ++f.camera; }
+  SECTION("尺寸") { ++f.width; }
+  {
+    auto next = a.build(d, f).value();
+    CHECK(found == continuous);
+    CHECK(d.contains(ref) == continuous);
+    ++f.serial;
+    CHECK(a.build(d, f).ok());
+    CHECK_FALSE(found);
+    CHECK(d.contains(ref) == continuous);
+  }
+  CHECK_FALSE(d.contains(ref));
+  root.request_close();
+  for (int i = 0; i < 8; ++i)
+    root.poll();
+  CHECK(root.close_status().drained());
 }
 TEST_CASE("材质失败和迟到候选不撤回有效快照，设备预算按实际绑定寿命归还", "[lifecycle]") {
   namespace rd = granit::rendering;
