@@ -12,6 +12,9 @@ Buffer、Texture 与 Texture View 创建和借用已实现，录制与提交见[
 取得描述副本。跨设备、失效引用和关闭后的查询失败。副本不会延长资源寿命，
 内存意图仍表示创建请求。实际映射能力由 `query_access` 查询。
 
+`buffer_usage::vertex` 和 `buffer_usage::index` 可组合使用，上传时另外指定
+`copy_dst`。缓冲区移交与多范围共享见[几何与网格](../rendering/render-scene.md#120122-几何与网格)。
+
 ## Buffer 请求与交付
 
 030 的[内部校验](../../../src/gpu/memory/buffer_validation.h)先覆盖复制源和目标。用设备启用上限

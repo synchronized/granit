@@ -58,7 +58,14 @@ struct instance_desc {
   std::span<const surface_kind> presentation_sources{};
 };
 /** 传输许可，可按位组合。 */
-enum class buffer_usage : std::uint32_t { copy_src = 1, copy_dst = 2, uniform = 4, storage = 8 };
+enum class buffer_usage : std::uint32_t {
+  copy_src = 1,
+  copy_dst = 2,
+  uniform = 4,
+  storage = 8,
+  vertex = 16,
+  index = 32
+};
 constexpr buffer_usage operator|(buffer_usage a, buffer_usage b) noexcept {
   return static_cast<buffer_usage>(static_cast<std::uint32_t>(a) | static_cast<std::uint32_t>(b));
 }

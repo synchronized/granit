@@ -54,7 +54,7 @@ foreach(prop IN ITEMS INTERFACE_COMPILE_OPTIONS INTERFACE_LINK_LIBRARIES
 endforeach()
 
 add_executable(lifecycle lifecycle.cpp)
-target_link_libraries(lifecycle PRIVATE granit::render_graph)
+target_link_libraries(lifecycle PRIVATE granit::render_graph granit::rendering)
 if(GPU_TEST_SDL3)
   find_package(SDL3 3.4 CONFIG REQUIRED)
   target_link_libraries(lifecycle PRIVATE SDL3::SDL3)

@@ -8,6 +8,7 @@
 #include <granit/gpu/shader_library.h>
 #include <granit/gpu/surface_source.h>
 #include <granit/render_graph/graph.h>
+#include <granit/rendering/geometry.h>
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -372,6 +373,74 @@ device open_ready(instance& root) {
   latest->ready = latest->quiet = true;
   root.poll();
   return std::move(*opening.try_take()).value();
+}
+TEST_CASE("几何共享范围并核对布局、索引及材质槽", "[lifecycle]") {
+  namespace rd = granit::rendering;
+  auto root = create_instance().value();
+  auto d = open_ready(root);
+  auto peer = open_ready(root);
+  auto request = d.request_buffer({64, buffer_usage::index | buffer_usage::vertex});
+  auto wrong = d.request_buffer({64, buffer_usage::storage});
+  root.poll();
+  auto rejected = std::move(*wrong.try_take()).value();
+  CHECK(rd::geometry_buffer::adopt(d, std::move(rejected)).failed());
+  CHECK(!rejected.empty());
+  auto owner = std::move(*request.try_take()).value();
+  auto id = owner.ref();
+  rd::mesh model;
+  {
+    auto data = rd::geometry_buffer::adopt(d, std::move(owner)).value();
+    rd::vertex_stream streams[] = {{data, 0, 16}};
+    rd::vertex_attribute attrs[] = {{0, 0, 0, rd::vertex_format::float3},
+                                    {1, 0, 12, rd::vertex_format::unorm8x4}};
+    auto make = [&] { return rd::geometry::create(d, 3, streams, attrs); };
+    auto triangles = make().value();
+    attrs[1].location = 0;
+    CHECK(make().failed());
+    attrs[1].location = 1;
+    attrs[1].stream = 1;
+    CHECK(make().failed());
+    attrs[1].stream = 0;
+    attrs[1].offset = 16;
+    CHECK(make().failed());
+    attrs[1].offset = 12;
+    streams[0].offset = UINT64_MAX - 3;
+    CHECK(make().failed());
+    streams[0].offset = 0;
+    streams[0].stride = 0;
+    CHECK(make().failed());
+    streams[0].stride = 16;
+    CHECK(rd::geometry::create(peer, 3, streams, attrs).failed());
+    CHECK(rd::geometry::create(d, UINT32_MAX, streams, attrs).failed());
+    rd::index_stream index{data, 48, 4, rd::index_format::uint32};
+    auto indexed = rd::geometry::create(d, 3, streams, attrs, index).value();
+    index.count = 5;
+    CHECK(rd::geometry::create(d, 3, streams, attrs, index).failed());
+    index.count = 3;
+    index.offset = 49;
+    CHECK(rd::geometry::create(d, 3, streams, attrs, index).failed());
+    rd::primitive parts[] = {{triangles, 0, 3, 0}, {indexed, 1, 3, 1}};
+    model = rd::mesh::create(d, parts, 2).value();
+    parts[0].first = 1;
+    CHECK(rd::mesh::create(d, parts, 2).failed());
+    parts[0].first = 0;
+    parts[1].count = UINT32_MAX;
+    CHECK(rd::mesh::create(d, parts, 2).failed());
+    CHECK(rd::mesh::create(d, {}, 2).failed());
+  }
+  CHECK(d.contains(id));
+  CHECK(model.primitives()[0].source.attributes()[1].offset == 12);
+  CHECK(model.primitives()[1].source.indices()->count == 4);
+  auto copy = model;
+  model = {};
+  CHECK(d.contains(id));
+  copy = {};
+  CHECK(!d.contains(id));
+  rejected.reset();
+  root.request_close();
+  for (int i = 0; i < 8; ++i)
+    root.poll();
+  CHECK(root.close_status().drained());
 }
 TEST_CASE("图执行在设备预算不足时回滚，在途资源不回池，完成后复用", "[graph]") {
   namespace rg = granit::render_graph;

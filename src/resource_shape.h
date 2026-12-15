@@ -8,9 +8,9 @@
 namespace granit::gpu::detail {
 // 建图和创建设备资源共用与设备上限、内存意图无关的描述约束。
 constexpr bool valid_buffer_shape(std::uint64_t bytes, buffer_usage usage) noexcept {
-  constexpr auto known =
-      static_cast<std::uint32_t>(buffer_usage::copy_src | buffer_usage::copy_dst |
-                                 buffer_usage::uniform | buffer_usage::storage);
+  constexpr auto known = static_cast<std::uint32_t>(
+      buffer_usage::copy_src | buffer_usage::copy_dst | buffer_usage::uniform |
+      buffer_usage::storage | buffer_usage::vertex | buffer_usage::index);
   auto bits = static_cast<std::uint32_t>(usage);
   return bytes && bits && !(bits & ~known);
 }

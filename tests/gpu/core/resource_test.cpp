@@ -166,7 +166,7 @@ TEST_CASE("缓冲区创建限制与复制区间分别校验", "[resource]") {
   constexpr granit::gpu::device_limits limits{257};
   CHECK(core::validate_buffer({0, copy_src}, limits) == invalid_argument);
   CHECK(core::validate_buffer({1, {}}, limits) == invalid_argument);
-  CHECK(core::validate_buffer({1, static_cast<core::buffer_usage>(17)}, limits) ==
+  CHECK(core::validate_buffer({1, static_cast<core::buffer_usage>(65)}, limits) ==
         invalid_argument);
   CHECK(core::validate_buffer({258, copy_dst}, limits) == unsupported);
   constexpr core::buffer_desc both{257, copy_src | copy_dst};

@@ -23,6 +23,7 @@ namespace sdl = granit::integration::sdl3;
 #include <cstdlib>
 #include <cstring>
 #include <granit/render_graph/graph.h>
+#include <granit/rendering/geometry.h>
 #include <limits>
 #include <optional>
 #include <string>
@@ -39,6 +40,7 @@ namespace sdl = granit::integration::sdl3;
 namespace {
 namespace gpu = granit::gpu;
 namespace rg = granit::render_graph;
+namespace rd = granit::rendering;
 
 #define CHECK_STEP(expr)                                                                           \
   do {                                                                                             \
@@ -1185,6 +1187,8 @@ struct window_pair {
 };
 struct session {
   graph_test::scenario graph_case;
+  gpu::buffer_request geometry_request;
+  std::optional<gpu::readback> geometry_bytes;
   window_pair windows;
   recording_case recordings;
   transfer_case transfers;
@@ -1227,6 +1231,7 @@ struct session {
     recording,
     completion,
     graph_execution,
+    geometry,
     display,
     returning,
     local_close,
@@ -1687,6 +1692,58 @@ struct session {
     case phase::graph_execution: {
       if (!graph_case.step(*first, *second))
         return false;
+      auto usage = gpu::buffer_usage::copy_src | gpu::buffer_usage::copy_dst |
+                   gpu::buffer_usage::vertex | gpu::buffer_usage::index;
+      geometry_request = first->request_buffer({60, usage});
+      step = phase::geometry;
+      break;
+    }
+    case phase::geometry: {
+      constexpr std::uint16_t indices[] = {0, 1, 2, 2, 3, 0};
+      if (!geometry_bytes) {
+        auto result = geometry_request.try_take();
+        if (!result)
+          return false;
+        CHECK_STEP(result->ok());
+        auto owner = std::move(*result).value();
+        auto id = owner.ref();
+        CHECK_STEP(rd::geometry_buffer::adopt(*second, std::move(owner)).failed());
+        CHECK_STEP(!owner.empty());
+        auto model = [&]() {
+          auto data = rd::geometry_buffer::adopt(*first, std::move(owner)).value();
+          rd::vertex_stream streams[] = {{data, 0, 12}};
+          rd::vertex_attribute attrs[] = {{0, 0, 0, rd::vertex_format::float3}};
+          rd::index_stream elements{data, 48, 6, rd::index_format::uint16};
+          auto quad = rd::geometry::create(*first, 4, streams, attrs, elements).value();
+          rd::primitive parts[] = {{quad, 0, 3, 0}, {quad, 3, 3, 1}};
+          CHECK_STEP(rd::mesh::create(*second, parts, 2).failed());
+          CHECK_STEP(rd::mesh::create(*first, parts, 1).failed());
+          return rd::mesh::create(*first, parts, 2).value();
+        }();
+        CHECK_STEP(owner.empty() && first->contains(id));
+        CHECK_STEP(model.primitives().size() == 2 && model.material_slots() == 2);
+        auto& index = *model.primitives().back().source.indices();
+        auto encoder = first->create_command_encoder().value();
+        CHECK_STEP(
+            encoder
+                .upload_buffer(index.buffer.ref(), index.offset, std::as_bytes(std::span(indices)))
+                .ok());
+        CHECK_STEP(encoder.read_buffer(index.buffer.ref(), index.offset, sizeof indices).ok());
+        auto command = std::move(encoder).finish().value();
+        model = {};
+        CHECK_STEP(!first->contains(id));
+        auto submitted = borrowed.submit(command);
+        CHECK_STEP(submitted.status == gpu::submit_status::accepted && submitted.download);
+        geometry_bytes = submitted.download;
+        return false;
+      }
+      auto ready = geometry_bytes->status();
+      if (!ready)
+        return false;
+      CHECK_STEP(ready->ok() && std::ranges::equal(ready->value().bytes.view(),
+                                                   std::as_bytes(std::span(indices))));
+      geometry_bytes.reset();
+      std::puts("geometry-retained-ok");
       step = phase::display;
       break;
     }

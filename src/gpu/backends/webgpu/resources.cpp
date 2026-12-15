@@ -28,6 +28,10 @@ native_resource* create_buffer(native_task& task, buffer_desc desc,
     info.usage |= WGPUBufferUsage_Uniform;
   if ((desc.usage | buffer_usage::storage) == desc.usage)
     info.usage |= WGPUBufferUsage_Storage;
+  if ((desc.usage | buffer_usage::vertex) == desc.usage)
+    info.usage |= WGPUBufferUsage_Vertex;
+  if ((desc.usage | buffer_usage::index) == desc.usage)
+    info.usage |= WGPUBufferUsage_Index;
   return checked_create(task, out, [&] { return wgpuDeviceCreateBuffer(task.device, &info); });
 }
 native_resource* create_texture(native_task& task, texture_desc d,

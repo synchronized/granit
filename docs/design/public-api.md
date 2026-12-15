@@ -48,6 +48,9 @@ M2 的[着色器模块请求](rendering/shader.md#033-从目标代码请求模�
 [渲染图定义](rendering/render-graph.md#100102-从导入资源开始)通过同一个包提供的
 `granit::render_graph` 使用，支持无设备声明逻辑版本和设备线程预检导入。
 
+[几何与网格](rendering/render-scene.md#120122-几何与网格)使用 `granit::rendering`，
+通过类型化描述共享顶点和索引缓冲区。
+
 ## 先走通一个离屏工具
 
 一名工具开发者要把一张离屏三角形读回 CPU，检查像素后退出。默认路径不需要

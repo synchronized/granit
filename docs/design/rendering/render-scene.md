@@ -5,6 +5,32 @@
 
 [目标设计](../README.md) · GSC。以下为重建契约，具体签名和实现以各任务验收为准。
 
+## 120–122 几何与网格
+
+从 `GranitGPU` 包链接静态目标 `granit::rendering`，包含
+`<granit/rendering/geometry.h>`。下例把宿主已经上传的顶点与 16 位索引放在同一个
+缓冲区中，创建时指定 `vertex | index | copy_dst`。示例省略创建错误处理。
+
+```cpp
+namespace rd = granit::rendering;
+auto data = rd::geometry_buffer::adopt(device, std::move(buffer)).value();
+rd::vertex_stream streams[] = {{data, 0, 12}};
+rd::vertex_attribute attrs[] = {{0, 0, 0, rd::vertex_format::float3}};
+rd::index_stream indices{data, 48, 6, rd::index_format::uint16};
+auto quad = rd::geometry::create(device, 4, streams, attrs, indices).value();
+rd::primitive parts[] = {{quad, 0, 3, 0}, {quad, 3, 3, 1}};
+auto mesh = rd::mesh::create(device, parts, 2).value();
+```
+
+- `adopt` 在设备线程核对归属和用途，成功才移交唯一 GPU Owner。多个几何可共享
+  一份存储的不同范围。复制几何或网格只共享不可变描述和资源所有者，不复制 GPU 数据。
+  最后一个持有者释放时撤销公开引用，已录制命令按 GPU 契约继续保活。
+- 顶点属性指定位置、流编号、流内字节偏移和格式。流起点与步长按四字节对齐。
+  范围按最后一个顶点的实际属性末端检查。索引按 16 或 32 位元素对齐。
+- Primitive 的起点和数量以索引元素计，无索引时以顶点计。材质槽为网格内从零
+  开始的编号。构建检查元素范围和槽位，实际索引值由上传方保证在顶点范围内。
+  网格不读取 GPU 内容，不冻结缓冲区字节。材质版本和绘制兼容性由后续绑定阶段检查。
+
 ## 场景与几何
 
 - GSC01：Granit 不实现第二套通用游戏 ECS

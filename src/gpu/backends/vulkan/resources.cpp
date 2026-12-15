@@ -131,6 +131,10 @@ VkResult allocation::init(buffer_desc desc, memory_account& account, VkMemoryPro
     info.usage |= VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT;
   if ((desc.usage | buffer_usage::storage) == desc.usage)
     info.usage |= VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
+  if ((desc.usage | buffer_usage::vertex) == desc.usage)
+    info.usage |= VK_BUFFER_USAGE_VERTEX_BUFFER_BIT;
+  if ((desc.usage | buffer_usage::index) == desc.usage)
+    info.usage |= VK_BUFFER_USAGE_INDEX_BUFFER_BIT;
   VkBuffer tmp{};
   auto result = f.vkCreateBuffer(task.device, &info, nullptr, &tmp);
   if (result != VK_SUCCESS)

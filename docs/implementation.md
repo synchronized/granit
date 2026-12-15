@@ -426,6 +426,11 @@ Vulkan 另测映射写入、GPU 复制、冲突拒绝与映射读取。WebGPU �
 
 ## M6 材质、几何与保留场景 · GSC/GMS/GRP
 
+120–122 已接入[几何与网格](design/rendering/render-scene.md#120122-几何与网格)。
+[可控测试](../tests/gpu/mock/lifecycle_test.cpp)核对属性、流、索引范围和共享资源寿命。
+[独立消费者](../tests/packaging/gpu/lifecycle.cpp)释放网格后提交录制好的命令并回读索引。
+此处只验证数据与保活。顶点输入、索引绘制和实际材质匹配仍须结合绘制路径验证。
+
 | 任务 | 范围 | 验收条件 | 技术输入 | 验收前置 |
 |---|---|---|---|---|
 | GRANIT-120 | Geometry | GSC/GMS/GRP/GSI：几何布局及范围验证。 | 030 | — |
