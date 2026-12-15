@@ -31,18 +31,56 @@ struct buffer_desc {
   buffer_usage usage{};
 };
 
-namespace detail {
-class link;
+enum class texture_format : std::uint8_t { rgba8_unorm };
+enum class texture_usage : std::uint32_t {
+  render_attachment = 1,
+  copy_src = 2,
+  copy_dst = 4,
+  sampled = 8
+};
+constexpr texture_usage operator|(texture_usage a, texture_usage b) noexcept {
+  return static_cast<texture_usage>(static_cast<std::uint32_t>(a) | static_cast<std::uint32_t>(b));
 }
-/** 非拥有身份，移动所有者不影响借用。实际使用仍须验证。 */
-class buffer_ref {
-  friend class detail::link;
-  std::uint64_t id_[2]{};
+/** 二维单采样颜色纹理，允许多层和多级 mip。 */
+struct texture_desc {
+  std::uint32_t width{}, height{}, layers{1}, mip_levels{1};
+  texture_format format{};
+  texture_usage usage{};
+};
+/** 沿用纹理格式。计数为零表示从起点到末尾。 */
+struct texture_view_desc {
+  std::uint32_t base_mip{}, mip_count{}, base_layer{}, layer_count{};
+};
+enum class request_stage : std::uint8_t {
+  instance,
+  adapter,
+  device,
+  queue,
+  delivery,
+  buffer,
+  texture,
+  texture_view
+};
+namespace detail {
+struct resource_id {
+  std::uint64_t data[2]{};
+  friend bool operator==(resource_id, resource_id) noexcept = default;
+};
+}
+/** 借用不延长资源寿命。移动所有者不改变借用，重置后不能建立新依赖。 */
+template <request_stage Kind> class resource_ref {
+  friend class device;
+  template <class> friend class resource;
+  detail::resource_id id_{};
+  explicit resource_ref(detail::resource_id id) noexcept : id_(id) {}
 
 public:
-  friend bool operator==(buffer_ref, buffer_ref) noexcept = default;
+  resource_ref() noexcept = default;
+  friend bool operator==(resource_ref, resource_ref) noexcept = default;
 };
-enum class request_stage : std::uint8_t { instance, adapter, device, queue, delivery, buffer };
+using buffer_ref = resource_ref<request_stage::buffer>;
+using texture_ref = resource_ref<request_stage::texture>;
+using texture_view_ref = resource_ref<request_stage::texture_view>;
 /** 补充通用错误码，区分需要重新选择、重新创建实例和修正调用顺序的情况。 */
 enum class request_issue : std::uint8_t { none, closed, empty, already_taken, adapter_consumed };
 struct request_error {
@@ -115,10 +153,11 @@ public:
   ~link();
   static link create() noexcept;
   [[nodiscard]] bool valid() const noexcept { return ptr_ != nullptr; }
-  link allocate(buffer_desc) const noexcept;
-  buffer_ref identity() const noexcept;
-  bool contains(buffer_ref) const noexcept;
-  void release_buffer() noexcept;
+  link allocate(request_stage, buffer_desc = {}, texture_desc = {}, resource_id = {},
+                texture_view_desc = {}) const noexcept;
+  resource_id identity() const noexcept;
+  bool contains(resource_id, request_stage) const noexcept;
+  void release_resource() noexcept;
   link start(device_desc, bool) const noexcept;
   void poll() noexcept;
   void stop() noexcept;
@@ -229,31 +268,36 @@ private:
   detail::link link_;
 };
 
-/** 只移动的缓冲区所有者。在设备的宿主线程操作，重置立即撤销借用。 */
-class buffer {
+/** 只移动的资源所有者。在设备的宿主线程操作，重置立即撤销借用。 */
+template <class Ref> class resource {
 public:
-  buffer() noexcept = default;
-  buffer(buffer&&) noexcept = default;
-  buffer& operator=(buffer&& other) noexcept {
+  resource() noexcept = default;
+  resource(resource&&) noexcept = default;
+  resource& operator=(resource&& other) noexcept {
     if (this != &other) {
       reset();
       link_ = std::move(other.link_);
     }
     return *this;
   }
-  ~buffer() { reset(); }
+  ~resource() { reset(); }
   void reset() noexcept {
-    link_.release_buffer();
+    link_.release_resource();
     link_ = {};
   }
-  [[nodiscard]] buffer_ref ref() const noexcept { return link_.identity(); }
+  [[nodiscard]] Ref ref() const noexcept { return Ref(link_.identity()); }
   [[nodiscard]] bool empty() const noexcept { return !link_.valid(); }
 
 private:
-  friend class request<buffer>;
-  explicit buffer(detail::link value) noexcept : link_(std::move(value)) {}
+  friend class request<resource>;
+  explicit resource(detail::link value) noexcept : link_(std::move(value)) {}
   detail::link link_;
 };
+using buffer = resource<buffer_ref>;
+using texture = resource<texture_ref>;
+using texture_view = resource<texture_view_ref>;
+using texture_request = request<texture>;
+using texture_view_request = request<texture_view>;
 using buffer_request = request<buffer>;
 
 /** 唯一设备所有者。由创建实例的宿主线程使用。销毁请求局部关闭，不等待。 */
@@ -270,10 +314,22 @@ public:
   ~device() { request_close(); }
   /** 非阻塞创建。保留请求并通过所属实例推进，校验成功后才交付。 */
   [[nodiscard]] buffer_request request_buffer(buffer_desc desc) const noexcept {
-    return buffer_request(link_.allocate(desc));
+    return buffer_request(link_.allocate(request_stage::buffer, desc));
+  }
+  /** 请求创建纹理。与缓冲区共用宿主线程和实例推进约定。 */
+  [[nodiscard]] texture_request request_texture(texture_desc desc) const noexcept {
+    return texture_request(link_.allocate(request_stage::texture, {}, desc));
+  }
+  /** 请求时取得纹理保活。成功后视图可独立于原所有者使用。 */
+  [[nodiscard]] texture_view_request
+  request_texture_view(texture_ref image, texture_view_desc desc = {}) const noexcept {
+    return texture_view_request(
+        link_.allocate(request_stage::texture_view, {}, {}, image.id_, desc));
   }
   /** 仅检查当前设备的有效借用，不延长寿命。 */
-  [[nodiscard]] bool contains(buffer_ref ref) const noexcept { return link_.contains(ref); }
+  template <request_stage Kind> [[nodiscard]] bool contains(resource_ref<Kind> ref) const noexcept {
+    return link_.contains(ref.id_, Kind);
+  }
   [[nodiscard]] device_limits limits() const noexcept { return link_.limits(); }
   [[nodiscard]] queue default_queue() const noexcept { return queue(link_); }
   [[nodiscard]] caors::error error() const noexcept { return link_.error(); }

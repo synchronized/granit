@@ -5,7 +5,7 @@
 
 [使用与验收](../public-api.md) · [设备入口](device-api.md) · [资源契约](resource-ownership.md)
 
-Buffer 创建与借用已实现，录制和提交示例仍为候选。`gpu` 代表 `granit::gpu`。宿主持有可用的 `device` 和
+Buffer、Texture 与 Texture View 创建和借用已实现，录制和提交示例仍为候选。`gpu` 代表 `granit::gpu`。宿主持有可用的 `device` 和
 借用的 `queue`，提供 `report`、`verify` 和完成结果处理函数。
 
 ## Buffer 请求与交付
@@ -124,26 +124,36 @@ case gpu::submit_disposition::indeterminate:
 
 ## 从纹理创建视图
 
-离屏工具需要把单层颜色纹理作为附件。下例约定 `texture_desc` 为二维、单层、单 mip、
-单采样的默认描述，`create_view({})` 选择完整颜色子资源。`use_color_attachment` 为宿主录制函数。
+首版为二维、单采样 `rgba8_unorm` 纹理，层数与 mip 级数默认均为 1。
+视图沿用原格式。用途至少包含 `sampled` 或 `render_attachment` 才能创建视图。
+`base_mip` 和 `base_layer` 从零开始，两项计数为零时分别选到末尾。
+一层对应二维视图，多层对应二维数组视图。跨设备、失效引用与越界范围都会被拒绝。
+
+以下各段按宿主事件分步执行，应用保留请求，在每次事件开始时调用 `instance.poll()`。
+`report` 为宿主错误处理函数。
 
 ```cpp
 gpu::texture_desc desc{};
 desc.width = 64;
 desc.height = 64;
-desc.format = gpu::texture_format::rgba8_unorm;
 desc.usage = gpu::texture_usage::render_attachment | gpu::texture_usage::copy_src;
-auto created = device.create_texture(desc);
-if (!created.ok()) return report(created.error());
-gpu::texture image = std::move(created).value();
-gpu::texture_ref borrowed = image.ref();
-auto made = image.create_view({});
-if (!made.ok()) return report(made.error());
-gpu::texture_view view = std::move(made).value();
-image.reset();
-verify(!device.contains(borrowed));
-auto recorded = use_color_attachment(encoder, view);
-if (!recorded.ok()) return report(recorded.error());
+auto pending_image = device.request_texture(desc);
+```
+
+```cpp
+auto created = pending_image.try_take();
+if (!created) return;
+if (created->failed()) return report(created->error().reason);
+auto image = std::move(*created).value();
+auto pending_view = device.request_texture_view(image.ref());
+image.reset();  // 已受理的请求保留底层纹理
+```
+
+```cpp
+auto made = pending_view.try_take();
+if (!made) return;
+if (made->failed()) return report(made->error().reason);
+gpu::texture_view view = std::move(*made).value();
 ```
 
 已有 View 保留底层纹理。若后续回读还要用原 Texture Ref，必须在重置前录制该操作，

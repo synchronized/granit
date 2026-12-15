@@ -48,6 +48,9 @@ struct session {
   gpu::buffer_request invalid_native;
   gpu::buffer_request allocating;
   gpu::buffer survivor;
+  gpu::texture_request image_request;
+  gpu::texture_view_request view_request;
+  gpu::texture_view_request full_request;
   static constexpr gpu::buffer_desc desc{256,
                                          gpu::buffer_usage::copy_src | gpu::buffer_usage::copy_dst};
   enum class phase {
@@ -55,6 +58,8 @@ struct session {
     selecting,
     creating,
     buffers,
+    image,
+    views,
     local_close,
     loss,
     closing
@@ -231,6 +236,53 @@ struct session {
       CHECK_STEP(buffer.empty() && first->contains(id) && !second->contains(id));
       survivor.reset();
       CHECK_STEP(!first->contains(id));
+      gpu::texture_desc td{};
+      td.usage = gpu::texture_usage::render_attachment | gpu::texture_usage::copy_src;
+      CHECK_STEP(first->request_texture(td).try_take()->failed());
+      td.width = 64;
+      td.height = 32;
+      td.layers = 3;
+      td.mip_levels = 8;
+      CHECK_STEP(first->request_texture(td).try_take()->failed());
+      td.mip_levels = 7;
+      image_request = first->request_texture(td);
+      step = phase::image;
+      break;
+    }
+    case phase::image: {
+      auto ready = image_request.try_take();
+      if (!ready)
+        return false;
+      CHECK_STEP(ready->ok());
+      auto image = std::move(*ready).value();
+      auto id = image.ref();
+      CHECK_STEP(first->contains(id) && !second->contains(id));
+      CHECK_STEP(second->request_texture_view(id).try_take()->failed());
+      auto rejected = first->request_texture_view(id, {6, 2}).try_take();
+      CHECK_STEP(rejected && rejected->failed() &&
+                 rejected->error().stage == gpu::request_stage::texture_view);
+      CHECK_STEP(first->request_texture_view(id, {0, 1, 2, UINT32_MAX}).try_take()->failed());
+      full_request = first->request_texture_view(id);
+      view_request = first->request_texture_view(id, {6, 1, 2, 1});
+      image.reset();
+      CHECK_STEP(!first->contains(id));
+      CHECK_STEP(first->request_texture_view(id).try_take()->failed());
+      step = phase::views;
+      break;
+    }
+    case phase::views: {
+      if (!full.empty() || take_full()) {
+        auto ready = view_request.try_take();
+        if (!ready)
+          return false;
+        CHECK_STEP(ready->ok());
+        auto view = std::move(*ready).value();
+        auto id = view.ref();
+        CHECK_STEP(first->contains(id) && !second->contains(id));
+        view.reset();
+        CHECK_STEP(!first->contains(id) && first->contains(full.ref()));
+      } else
+        return false;
       auto pending = first->request_buffer(desc);
       first->request_close();
       CHECK_STEP(pending.try_take()->failed());
@@ -261,6 +313,8 @@ struct session {
         return false;
       CHECK_STEP(second->default_queue().check(*second, gpu::queue_operation::transfer).ok());
       CHECK_STEP(!second->close_status().drained());
+      CHECK_STEP(!first->contains(full.ref()));
+      full.reset();
       // 请求进入后端后即撤销观察，实例仍必须能排空。
       {
         auto abandoned = root.request_device();
@@ -296,6 +350,15 @@ struct session {
       return true;
     }
     return false;
+  }
+  gpu::texture_view full;
+  bool take_full() {
+    auto ready = full_request.try_take();
+    if (!ready)
+      return false;
+    CHECK_STEP(ready->ok());
+    full = std::move(*ready).value();
+    return true;
   }
   gpu::device_request duplicate;
   bool checked_duplicate = false;

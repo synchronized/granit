@@ -270,7 +270,96 @@ struct probe final : execution {
 batch make_probe() noexcept { return std::unique_ptr<execution>(new (std::nothrow) probe); }
 
 namespace {
-struct allocation final : native_buffer {
+VkResult allocate_memory(native_task& task, VkMemoryRequirements req,
+                         VkDeviceMemory& memory) noexcept {
+  auto& f = task.functions;
+  VkResult result{};
+  VkPhysicalDeviceMemoryProperties props{};
+  task.selected->functions.vkGetPhysicalDeviceMemoryProperties(task.selected->physical, &props);
+  VkMemoryAllocateInfo alloc{};
+  alloc.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
+  alloc.allocationSize = req.size;
+  for (std::uint32_t i = 0; i < props.memoryTypeCount; ++i) {
+    if (!(req.memoryTypeBits & (1u << i)) ||
+        (props.memoryTypes[i].propertyFlags &
+         (VK_MEMORY_PROPERTY_PROTECTED_BIT | VK_MEMORY_PROPERTY_LAZILY_ALLOCATED_BIT)))
+      continue;
+    alloc.memoryTypeIndex = i;
+    VkDeviceMemory block{};
+    result = f.vkAllocateMemory(task.device, &alloc, nullptr, &block);
+    if (result == VK_ERROR_OUT_OF_DEVICE_MEMORY)
+      continue;
+    if (result != VK_SUCCESS)
+      return result;
+    memory = block;
+    return VK_SUCCESS;
+  }
+  return VK_ERROR_OUT_OF_DEVICE_MEMORY;
+}
+
+struct image_allocation final : native_resource {
+  native_task& task;
+  VkImage handle{};
+  VkDeviceMemory memory{};
+  explicit image_allocation(native_task& owner) : task(owner) {}
+  ~image_allocation() override {
+    auto& f = task.functions;
+    if (handle)
+      f.vkDestroyImage(task.device, handle, nullptr);
+    if (memory)
+      f.vkFreeMemory(task.device, memory, nullptr);
+  }
+  VkResult init(texture_desc d) noexcept {
+    auto& f = task.functions;
+    VkImageCreateInfo info{};
+    info.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
+    info.imageType = VK_IMAGE_TYPE_2D;
+    info.format = VK_FORMAT_R8G8B8A8_UNORM;
+    info.extent = {d.width, d.height, 1};
+    info.mipLevels = d.mip_levels;
+    info.arrayLayers = d.layers;
+    info.samples = VK_SAMPLE_COUNT_1_BIT;
+    auto used = [&](texture_usage u) { return (d.usage | u) == d.usage; };
+    if (used(texture_usage::render_attachment))
+      info.usage |= VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+    if (used(texture_usage::sampled))
+      info.usage |= VK_IMAGE_USAGE_SAMPLED_BIT;
+    if (used(texture_usage::copy_src))
+      info.usage |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+    if (used(texture_usage::copy_dst))
+      info.usage |= VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+    auto& gpu = *task.selected;
+    VkImageFormatProperties limits{};
+    auto result = gpu.functions.vkGetPhysicalDeviceImageFormatProperties(
+        gpu.physical, info.format, info.imageType, info.tiling, info.usage, 0, &limits);
+    if (result != VK_SUCCESS)
+      return result;
+    if (d.width > limits.maxExtent.width || d.height > limits.maxExtent.height ||
+        d.layers > limits.maxArrayLayers || d.mip_levels > limits.maxMipLevels)
+      return VK_ERROR_FORMAT_NOT_SUPPORTED;
+    VkImage tmp{};
+    result = f.vkCreateImage(task.device, &info, nullptr, &tmp);
+    if (result != VK_SUCCESS)
+      return result;
+    handle = tmp;
+    VkMemoryRequirements req{};
+    f.vkGetImageMemoryRequirements(task.device, handle, &req);
+    result = allocate_memory(task, req, memory);
+    if (result != VK_SUCCESS)
+      return result;
+    return f.vkBindImageMemory(task.device, handle, memory, 0);
+  }
+};
+struct view_allocation final : native_resource {
+  native_task& task;
+  VkImageView handle{};
+  explicit view_allocation(native_task& owner) : task(owner) {}
+  ~view_allocation() override {
+    if (handle)
+      task.functions.vkDestroyImageView(task.device, handle, nullptr);
+  }
+};
+struct allocation final : native_resource {
   native_task& task;
   VkBuffer handle{};
   VkDeviceMemory memory{};
@@ -298,36 +387,18 @@ struct allocation final : native_buffer {
     handle = tmp;
     VkMemoryRequirements req{};
     f.vkGetBufferMemoryRequirements(task.device, handle, &req);
-    VkPhysicalDeviceMemoryProperties props{};
-    task.selected->functions.vkGetPhysicalDeviceMemoryProperties(task.selected->physical, &props);
-    VkMemoryAllocateInfo alloc{};
-    alloc.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
-    alloc.allocationSize = req.size;
-    for (std::uint32_t i = 0; i < props.memoryTypeCount; ++i) {
-      if (!(req.memoryTypeBits & (1u << i)) ||
-          (props.memoryTypes[i].propertyFlags &
-           (VK_MEMORY_PROPERTY_PROTECTED_BIT | VK_MEMORY_PROPERTY_LAZILY_ALLOCATED_BIT)))
-        continue;
-      alloc.memoryTypeIndex = i;
-      VkDeviceMemory block{};
-      result = f.vkAllocateMemory(task.device, &alloc, nullptr, &block);
-      if (result == VK_ERROR_OUT_OF_DEVICE_MEMORY)
-        continue;
-      if (result != VK_SUCCESS)
-        return result;
-      memory = block;
-      return f.vkBindBufferMemory(task.device, handle, memory, 0);
-    }
-    return VK_ERROR_OUT_OF_DEVICE_MEMORY;
+    result = allocate_memory(task, req, memory);
+    if (result != VK_SUCCESS)
+      return result;
+    return f.vkBindBufferMemory(task.device, handle, memory, 0);
   }
 };
 }
-native_buffer* create_buffer(native_task& task, buffer_desc desc) noexcept {
-  auto* out = new (std::nothrow) allocation(task);
-  if (!out)
-    return nullptr;
-  auto result = out->init(desc);
-  if (result != VK_SUCCESS) {
+namespace {
+native_resource* finish(native_resource* out, VkResult result) noexcept {
+  if (result == VK_ERROR_FORMAT_NOT_SUPPORTED)
+    out->code = caors::errc::unsupported;
+  else if (result != VK_SUCCESS) {
     out->lost = result == VK_ERROR_DEVICE_LOST;
     out->code = (result == VK_ERROR_OUT_OF_DEVICE_MEMORY || result == VK_ERROR_OUT_OF_HOST_MEMORY)
                     ? caors::errc::out_of_memory
@@ -336,6 +407,36 @@ native_buffer* create_buffer(native_task& task, buffer_desc desc) noexcept {
   return out;
 }
 
+}
+native_resource* create_buffer(native_task& task, buffer_desc desc) noexcept {
+  auto* out = new (std::nothrow) allocation(task);
+  if (!out)
+    return nullptr;
+  auto result = out->init(desc);
+  return finish(out, result);
+}
+native_resource* create_texture(native_task& task, texture_desc d) noexcept {
+  auto* out = new (std::nothrow) image_allocation(task);
+  return out ? finish(out, out->init(d)) : nullptr;
+}
+native_resource* create_view(native_task& task, native_resource& image,
+                             texture_view_desc d) noexcept {
+  auto* out = new (std::nothrow) view_allocation(task);
+  if (!out)
+    return nullptr;
+  VkImageViewCreateInfo info{};
+  info.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
+  info.image = static_cast<image_allocation&>(image).handle;
+  info.viewType = d.layer_count == 1 ? VK_IMAGE_VIEW_TYPE_2D : VK_IMAGE_VIEW_TYPE_2D_ARRAY;
+  info.format = VK_FORMAT_R8G8B8A8_UNORM;
+  info.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, d.base_mip, d.mip_count, d.base_layer,
+                           d.layer_count};
+  VkImageView tmp{};
+  auto result = task.functions.vkCreateImageView(task.device, &info, nullptr, &tmp);
+  if (result == VK_SUCCESS)
+    out->handle = tmp;
+  return finish(out, result);
+}
 void dispose(native_task* task) noexcept { delete task; }
 } // namespace detail
 } // namespace granit::gpu

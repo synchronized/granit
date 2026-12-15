@@ -12,15 +12,20 @@
 
 namespace granit::gpu::detail {
 
-struct buffer_record {
-  buffer_desc desc;
-  std::unique_ptr<native_buffer> native;
+struct resource_record {
+  request_stage kind{};
+  buffer_desc desc{};
+  texture_desc image{};
+  texture_view_desc view{};
+  // 逆序析构，先释放原生视图，再撤销父纹理保活。
+  std::shared_ptr<resource_record> parent;
+  std::unique_ptr<native_resource> native;
 };
-using buffers = resource_table<buffer_record>;
+using resources = resource_table<resource_record>;
 struct state {
-  std::shared_ptr<buffers> table;
-  std::shared_ptr<buffer_record> creating;
-  resource_owner<buffer_record> owned;
+  std::shared_ptr<resources> table;
+  std::shared_ptr<resource_record> creating;
+  resource_owner<resource_record> owned;
   // root 为空且 is_root 为假时，该记录已脱离实例，仅保留结果和身份。
   state* root{};
   state* next{};
@@ -101,7 +106,7 @@ void drop(state* value) noexcept {
 }
 
 // 设备保留未交付请求，已交付的 Owner 只弱引用设备资源表。
-void pump_buffers(state& device) noexcept {
+void pump_resources(state& device) noexcept {
   auto* last = device.tail;
   for (unsigned i = 0; i < 32 && device.head; ++i) {
     auto* op = device.head;
@@ -120,7 +125,7 @@ void pump_buffers(state& device) noexcept {
 #if defined(__cpp_exceptions)
         try {
 #endif
-          op->owned = resource_owner<buffer_record>::create(device.table, op->creating);
+          op->owned = resource_owner<resource_record>::create(device.table, op->creating);
           op->ready = !op->owned.empty();
           if (!op->ready)
             native.code = caors::errc::out_of_memory;
@@ -132,7 +137,7 @@ void pump_buffers(state& device) noexcept {
       }
       if (!op->ready && op->failure.reason.ok()) {
         op->failure = {native.code == caors::errc::success ? caors::errc::cancelled : native.code,
-                       request_stage::buffer};
+                       op->creating->kind};
         op->stop();
       }
       op->creating.reset();
@@ -163,7 +168,7 @@ bool step(state& item) noexcept {
     item.stop();
   }
   if (item.head)
-    pump_buffers(item);
+    pump_resources(item);
   if (item.line) {
     // 接纳不明只隔离后续工作。已接纳的独立提交仍按自身证据结算。
     bool pending = item.line->poll(item.lost);
@@ -260,7 +265,8 @@ link link::start(device_desc desc, bool adapter_only) const noexcept {
   return link(item);
 }
 
-link link::allocate(buffer_desc desc) const noexcept {
+link link::allocate(request_stage kind, buffer_desc desc, texture_desc image, resource_id id,
+                    texture_view_desc view) const noexcept {
   link out;
   if (!ptr_ || ptr_->closing) {
     out.issue_ = request_issue::closed;
@@ -271,38 +277,87 @@ link link::allocate(buffer_desc desc) const noexcept {
   std::unique_ptr<state> op(new (std::nothrow) state);
   if (!op)
     return out;
-  auto code = validate_buffer(desc, ptr_->enabled);
+  std::shared_ptr<resource_record> parent;
+  auto code = caors::errc::success;
+  if (kind == request_stage::buffer)
+    code = validate_buffer(desc, ptr_->enabled);
+  else if (kind == request_stage::texture) {
+    const auto bits = static_cast<std::uint32_t>(image.usage);
+    if (!image.width || !image.height || !image.layers || !image.mip_levels ||
+        image.mip_levels > static_cast<unsigned>(std::bit_width(image.width | image.height)) ||
+        image.format != texture_format::rgba8_unorm || !bits || (bits & ~15u))
+      code = caors::errc::invalid_argument;
+  } else if (kind == request_stage::texture_view) {
+    if (ptr_->table)
+      parent = ptr_->table->retain(std::bit_cast<resources::ref>(id));
+    if (!parent || parent->kind != request_stage::texture)
+      code = caors::errc::invalid_argument;
+    else {
+      image = parent->image;
+      const auto usage = static_cast<std::uint32_t>(image.usage);
+      auto range = [](std::uint32_t base, std::uint32_t& count, std::uint32_t limit) {
+        if (base >= limit)
+          return false;
+        if (!count)
+          count = limit - base;
+        return count <= limit - base;
+      };
+      if (!(usage & static_cast<std::uint32_t>(texture_usage::sampled |
+                                               texture_usage::render_attachment)) ||
+          !range(view.base_mip, view.mip_count, image.mip_levels) ||
+          !range(view.base_layer, view.layer_count, image.layers))
+        code = caors::errc::invalid_argument;
+    }
+  } else
+    code = caors::errc::invalid_argument;
   if (code != caors::errc::success) {
-    op->failure = {code, request_stage::buffer, desc.size, ptr_->enabled.max_buffer_size};
+    op->failure = {code, kind};
+    if (kind == request_stage::buffer) {
+      op->failure.required = desc.size;
+      op->failure.available = ptr_->enabled.max_buffer_size;
+    }
     return link(op.release());
   }
 #if defined(__cpp_exceptions)
   try {
 #endif
     if (!ptr_->table)
-      ptr_->table = std::make_shared<buffers>();
-    op->creating = std::make_shared<buffer_record>();
+      ptr_->table = std::make_shared<resources>();
+    op->creating = std::make_shared<resource_record>();
 #if defined(__cpp_exceptions)
   } catch (...) {
     return out;
   }
 #endif
   op->creating->desc = desc;
-  op->creating->native.reset(create_buffer(*ptr_->task, desc));
+  auto& record = *op->creating;
+  record.kind = kind;
+  record.image = image;
+  record.view = view;
+  record.parent = std::move(parent);
+  if (kind == request_stage::buffer)
+    record.native.reset(create_buffer(*ptr_->task, desc));
+  else if (kind == request_stage::texture)
+    record.native.reset(create_texture(*ptr_->task, image));
+  else
+    record.native.reset(create_view(*ptr_->task, *record.parent->native, view));
   if (!op->creating->native)
     return out;
   ++op->references;
   ptr_->append(op.get());
   return link(op.release());
 }
-buffer_ref link::identity() const noexcept {
-  return ptr_ && !ptr_->owned.empty() ? std::bit_cast<buffer_ref>(ptr_->owned.ref()) : buffer_ref{};
+resource_id link::identity() const noexcept {
+  return ptr_ && !ptr_->owned.empty() ? std::bit_cast<resource_id>(ptr_->owned.ref())
+                                      : resource_id{};
 }
-bool link::contains(buffer_ref ref) const noexcept {
-  return ptr_ && !ptr_->closing && ptr_->table &&
-         ptr_->table->retain(std::bit_cast<buffers::ref>(ref));
+bool link::contains(resource_id ref, request_stage kind) const noexcept {
+  if (!ptr_ || ptr_->closing || !ptr_->table)
+    return false;
+  auto retained = ptr_->table->retain(std::bit_cast<resources::ref>(ref));
+  return retained && retained->kind == kind;
 }
-void link::release_buffer() noexcept {
+void link::release_resource() noexcept {
   if (ptr_)
     ptr_->owned.reset();
 }

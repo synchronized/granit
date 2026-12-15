@@ -232,7 +232,7 @@ struct probe final : execution {
 batch make_probe() noexcept { return std::unique_ptr<execution>(new (std::nothrow) probe); }
 
 namespace {
-struct allocation final : native_buffer {
+struct allocation final : native_resource {
   WGPUBuffer handle{};
   ~allocation() override {
     if (handle)
@@ -240,21 +240,28 @@ struct allocation final : native_buffer {
   }
 };
 }
-native_buffer* create_buffer(native_task& task, buffer_desc desc) noexcept {
-  auto* out = new (std::nothrow) allocation;
-  if (!out)
-    return nullptr;
-  auto info = WGPU_BUFFER_DESCRIPTOR_INIT;
-  info.size = desc.size;
-  if ((desc.usage | buffer_usage::copy_src) == desc.usage)
-    info.usage |= WGPUBufferUsage_CopySrc;
-  if ((desc.usage | buffer_usage::copy_dst) == desc.usage)
-    info.usage |= WGPUBufferUsage_CopyDst;
+namespace {
+struct image_allocation final : native_resource {
+  WGPUTexture handle{};
+  ~image_allocation() override {
+    if (handle)
+      wgpuTextureRelease(handle);
+  }
+};
+struct view_allocation final : native_resource {
+  WGPUTextureView handle{};
+  ~view_allocation() override {
+    if (handle)
+      wgpuTextureViewRelease(handle);
+  }
+};
+template <class T, class Create>
+native_resource* checked_create(native_task& task, T* out, Create create) noexcept {
   // 独立作用域包围一次创建。全部回调返回前不能发布或释放记录。
   wgpuDevicePushErrorScope(task.device, WGPUErrorFilter_Validation);
   wgpuDevicePushErrorScope(task.device, WGPUErrorFilter_OutOfMemory);
   wgpuDevicePushErrorScope(task.device, WGPUErrorFilter_Internal);
-  out->handle = wgpuDeviceCreateBuffer(task.device, &info);
+  out->handle = create();
   if (!out->handle)
     out->code = caors::errc::backend_failure;
   auto cb = WGPU_POP_ERROR_SCOPE_CALLBACK_INFO_INIT;
@@ -262,7 +269,7 @@ native_buffer* create_buffer(native_task& task, buffer_desc desc) noexcept {
   cb.userdata1 = out;
   cb.callback = [](WGPUPopErrorScopeStatus status, WGPUErrorType type, WGPUStringView, void* data,
                    void*) {
-    auto& value = *static_cast<allocation*>(data);
+    auto& value = *static_cast<T*>(data);
     if (status != WGPUPopErrorScopeStatus_Success || type != WGPUErrorType_NoError)
       value.code = type == WGPUErrorType_OutOfMemory ? caors::errc::out_of_memory
                                                      : caors::errc::backend_failure;
@@ -275,6 +282,56 @@ native_buffer* create_buffer(native_task& task, buffer_desc desc) noexcept {
       out->code = caors::errc::backend_failure;
     }
   return out;
+}
+
+}
+native_resource* create_buffer(native_task& task, buffer_desc desc) noexcept {
+  auto* out = new (std::nothrow) allocation;
+  if (!out)
+    return nullptr;
+  auto info = WGPU_BUFFER_DESCRIPTOR_INIT;
+  info.size = desc.size;
+  if ((desc.usage | buffer_usage::copy_src) == desc.usage)
+    info.usage |= WGPUBufferUsage_CopySrc;
+  if ((desc.usage | buffer_usage::copy_dst) == desc.usage)
+    info.usage |= WGPUBufferUsage_CopyDst;
+  return checked_create(task, out, [&] { return wgpuDeviceCreateBuffer(task.device, &info); });
+}
+native_resource* create_texture(native_task& task, texture_desc d) noexcept {
+  auto* out = new (std::nothrow) image_allocation;
+  if (!out)
+    return nullptr;
+  auto info = WGPU_TEXTURE_DESCRIPTOR_INIT;
+  info.size = {d.width, d.height, d.layers};
+  info.format = WGPUTextureFormat_RGBA8Unorm;
+  info.mipLevelCount = d.mip_levels;
+  info.dimension = WGPUTextureDimension_2D;
+  auto used = [&](texture_usage u) { return (d.usage | u) == d.usage; };
+  if (used(texture_usage::render_attachment))
+    info.usage |= WGPUTextureUsage_RenderAttachment;
+  if (used(texture_usage::sampled))
+    info.usage |= WGPUTextureUsage_TextureBinding;
+  if (used(texture_usage::copy_src))
+    info.usage |= WGPUTextureUsage_CopySrc;
+  if (used(texture_usage::copy_dst))
+    info.usage |= WGPUTextureUsage_CopyDst;
+  return checked_create(task, out, [&] { return wgpuDeviceCreateTexture(task.device, &info); });
+}
+native_resource* create_view(native_task& task, native_resource& image,
+                             texture_view_desc d) noexcept {
+  auto* out = new (std::nothrow) view_allocation;
+  if (!out)
+    return nullptr;
+  auto info = WGPU_TEXTURE_VIEW_DESCRIPTOR_INIT;
+  info.dimension =
+      d.layer_count == 1 ? WGPUTextureViewDimension_2D : WGPUTextureViewDimension_2DArray;
+  info.baseMipLevel = d.base_mip;
+  info.mipLevelCount = d.mip_count;
+  info.baseArrayLayer = d.base_layer;
+  info.arrayLayerCount = d.layer_count;
+  return checked_create(task, out, [&] {
+    return wgpuTextureCreateView(static_cast<image_allocation&>(image).handle, &info);
+  });
 }
 
 void dispose(native_task* task) noexcept { delete task; }

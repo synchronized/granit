@@ -20,10 +20,21 @@ namespace {
 native_task* latest{};
 unsigned live{};
 }
-native_buffer* last_buffer{};
-native_buffer* create_buffer(native_task&, buffer_desc) noexcept {
-  last_buffer = new (std::nothrow) native_buffer;
+native_resource* last_buffer{};
+native_resource* create_buffer(native_task&, buffer_desc) noexcept {
+  last_buffer = new (std::nothrow) native_resource;
   return last_buffer;
+}
+unsigned textures{};
+struct image final : native_resource {
+  image() { ++textures; }
+  ~image() override { --textures; }
+};
+native_resource* create_texture(native_task&, texture_desc) noexcept {
+  return new (std::nothrow) image;
+}
+native_resource* create_view(native_task&, native_resource&, texture_view_desc) noexcept {
+  return new (std::nothrow) native_resource;
 }
 native_task* prepare(device_desc, bool, native_task*) noexcept {
   latest = new (std::nothrow) native_task{};
@@ -428,5 +439,49 @@ TEST_CASE("缓冲区校验失败、取消和设备排空不会交付旧资源", 
   CHECK(root.close_status().drained());
   owner.reset();
   CHECK(cancelled.try_take()->failed());
+}
+}
+
+namespace {
+TEST_CASE("视图在请求时保活纹理，最后一份视图释放才回收", "[lifecycle]") {
+  auto root = create_instance().value();
+  auto gpu = open_ready(root);
+  texture_desc d{};
+  d.width = 32;
+  d.height = 8;
+  d.layers = 2;
+  d.mip_levels = 6;
+  d.usage = texture_usage::sampled;
+  auto pending = gpu.request_texture(d);
+  root.poll();
+  auto image = std::move(*pending.try_take()).value();
+  auto id = image.ref();
+  REQUIRE(impl::textures == 1);
+  CHECK(gpu.request_texture_view(id, {6}).try_take()->failed());
+  CHECK(gpu.request_texture_view(id, {0, 0, 2}).try_take()->failed());
+  CHECK(gpu.request_texture_view(id, {1, UINT32_MAX}).try_take()->failed());
+  auto a = gpu.request_texture_view(id, {5, 0, 1});
+  auto b = gpu.request_texture_view(id);
+  image.reset();
+  CHECK_FALSE(gpu.contains(id));
+  CHECK(impl::textures == 1);
+  root.poll();
+  auto first = std::move(*a.try_take()).value();
+  auto second = std::move(*b.try_take()).value();
+  CHECK(gpu.contains(first.ref()));
+  first.reset();
+  CHECK(impl::textures == 1);
+  second.reset();
+  CHECK(impl::textures == 0);
+  d.usage = texture_usage::copy_src;
+  auto copy = gpu.request_texture(d);
+  root.poll();
+  auto only = std::move(*copy.try_take()).value();
+  CHECK(gpu.request_texture_view(only.ref()).try_take()->failed());
+  root.request_close();
+  root.poll();
+  root.poll();
+  CHECK(root.close_status().drained());
+  CHECK(impl::textures == 0);
 }
 }
