@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Granit contributors
 
+#include "../../packaging/gpu/pipeline_words.h"
 #include "command/recording.h"
 #include "command/timeline.h"
-#include "pipeline/layout_cache.h"
+#include "pipeline/pipeline_cache.h"
 #include <granit/gpu/surface_source.h>
 
 #include <catch2/catch_test_macros.hpp>
@@ -104,8 +105,12 @@ native_resource* create_shader(native_task&, shader_code) noexcept {
 unsigned binding_creations{};
 native_resource* last_binding{};
 binding_limits query_binding_limits(native_task&) noexcept { return {}; }
+unsigned pipeline_creations{};
+native_resource* last_pipeline{};
 native_resource* create_pipeline(native_task&, const resource_record&, const resource_params&) {
-  return new native_resource;
+  ++pipeline_creations;
+  last_pipeline = new native_resource;
+  return last_pipeline;
 }
 native_resource* create_bindings(native_task&, const resource_record&) {
   ++binding_creations;
@@ -1268,7 +1273,7 @@ TEST_CASE("模块目标不符和损坏指令在调用后端前拒绝", "[lifecyc
 
 namespace {
 TEST_CASE("强制布局哈希碰撞仍逐字段、逐组判断等价性", "[lifecycle]") {
-  impl::layout_cache cache;
+  impl::pipeline_cache cache;
   constexpr std::uint64_t collision = 42;
   using K = binding_kind;
   using S = shader_stage;
@@ -1330,6 +1335,132 @@ TEST_CASE("强制布局哈希碰撞仍逐字段、逐组判断等价性", "[life
   auto again = pipeline({first, second});
   REQUIRE(cache.reuse_or_track(collision, again));
   CHECK(again == pair);
+}
+
+TEST_CASE("管线索引碰撞仍需比较模块原文与固定状态", "[lifecycle]") {
+  impl::pipeline_cache cache;
+  auto layout = std::make_shared<impl::resource_record>();
+  auto make = [&](std::string_view text) {
+    auto module = std::make_shared<impl::resource_record>();
+    module->source = std::make_unique<impl::module_source>(shader_code::wgsl(text));
+    module->source->hash = 7;
+    auto p = std::make_shared<impl::resource_record>();
+    p->kind = request_stage::compute_pipeline;
+    p->native = std::make_unique<impl::native_resource>();
+    p->bindings = std::make_unique<impl::binding_data>();
+    p->bindings->pipeline = std::make_unique<impl::pipeline_state>();
+    p->bindings->pipeline->entry = "main";
+    p->bindings->dependencies = {layout, module};
+    return p;
+  };
+  auto a = make("A");
+  auto b = make("B");
+  auto changed = make("A");
+  changed->bindings->pipeline->entry = "other";
+  auto same = make("A");
+  CHECK_FALSE(cache.reuse_or_track(42, a));
+  CHECK_FALSE(cache.reuse_or_track(42, b));
+  CHECK_FALSE(cache.reuse_or_track(42, changed));
+  CHECK(cache.reuse_or_track(42, same));
+  CHECK(a == same);
+}
+
+TEST_CASE("管线按代码与入口合并，观察者独立取消、交付和重试", "[lifecycle]") {
+  auto root = create_instance().value();
+  auto gpu = open_ready(root);
+  auto peer = open_ready(root);
+  auto layout_request = gpu.request_pipeline_layout({});
+  auto other_layout = peer.request_pipeline_layout({});
+  auto code = shader_code::validated_spirv(comp_words);
+  auto module_request = gpu.request_shader_module(code);
+  auto copy_request = gpu.request_shader_module(code);
+  auto other_module = peer.request_shader_module(code);
+  auto vertex_request = gpu.request_shader_module(shader_code::validated_spirv(vert_words));
+  auto fragment_request = gpu.request_shader_module(shader_code::validated_spirv(frag_words));
+  root.poll();
+  auto take = [](auto& request) { return std::move(*request.try_take()).value(); };
+  auto layout = take(layout_request);
+  auto module = take(module_request);
+  auto copy = take(copy_request);
+  auto vertex = take(vertex_request);
+  auto fragment = take(fragment_request);
+  auto count = impl::pipeline_creations;
+  auto request = [&](std::string_view name) {
+    return gpu.request_compute_pipeline(layout.ref(), {module.ref(), name});
+  };
+  std::string name = "main";
+  auto cancel = request(name);
+  name[0] = 'X';
+  auto* pending = impl::last_pipeline;
+  pending->pending = 1;
+  cancel.cancel();
+  root.poll();
+  auto first = request("main");
+  auto second = gpu.request_compute_pipeline(layout.ref(), {copy.ref(), "main"});
+  CHECK_FALSE(first.try_take());
+  REQUIRE(impl::pipeline_creations == count + 1);
+  auto foreign_layout = take(other_layout);
+  auto foreign_module = take(other_module);
+  auto foreign =
+      peer.request_compute_pipeline(foreign_layout.ref(), {foreign_module.ref(), "main"});
+  REQUIRE(impl::pipeline_creations == count + 2);
+  pending->pending = 0;
+  root.poll();
+  auto a = take(first);
+  auto b = take(second);
+  CHECK(a.ref() != b.ref());
+  a.reset();
+  CHECK(gpu.contains(b.ref()));
+  auto hit = request("main");
+  REQUIRE(impl::pipeline_creations == count + 2);
+  auto fail = request("missing");
+  auto again = request("missing");
+  REQUIRE(impl::pipeline_creations == count + 3);
+  impl::last_pipeline->code = caors::errc::backend_failure;
+  auto retry = request("missing");
+  REQUIRE(impl::pipeline_creations == count + 4);
+  root.poll();
+  CHECK(hit.try_take()->ok());
+  CHECK(foreign.try_take()->ok());
+  CHECK(fail.try_take()->failed());
+  CHECK(again.try_take()->failed());
+  CHECK(retry.try_take()->ok());
+  b.reset();
+  auto recreated = request("main");
+  REQUIRE(impl::pipeline_creations == count + 5);
+
+  graphics_pipeline_desc desc{layout.ref(), {vertex.ref(), "main"}, {fragment.ref(), "main"}};
+  auto draw = gpu.request_graphics_pipeline(desc);
+  auto shared = gpu.request_graphics_pipeline(desc);
+  REQUIRE(impl::pipeline_creations == count + 6);
+  desc.fragment.name = "alternate";
+  auto different = gpu.request_graphics_pipeline(desc);
+  desc.fragment.module = vertex.ref();
+  auto changed = gpu.request_graphics_pipeline(desc);
+  desc.color = texture_format::bgra8_unorm;
+  auto closing = gpu.request_graphics_pipeline(desc);
+  auto waiting = gpu.request_graphics_pipeline(desc);
+  REQUIRE(impl::pipeline_creations == count + 9);
+  auto* callback = impl::last_pipeline;
+  callback->pending = 1;
+  layout.reset();
+  vertex.reset();
+  fragment.reset();
+  root.poll();
+  CHECK(recreated.try_take()->ok());
+  CHECK(draw.try_take()->ok());
+  CHECK(shared.try_take()->ok());
+  CHECK(different.try_take()->ok());
+  CHECK(changed.try_take()->ok());
+  root.request_close();
+  root.poll();
+  CHECK_FALSE(root.close_status().drained());
+  CHECK(closing.try_take()->failed());
+  CHECK(waiting.try_take()->failed());
+  callback->pending = 0;
+  for (int i = 0; i < 6; ++i)
+    root.poll();
+  CHECK(root.close_status().drained());
 }
 
 TEST_CASE("布局共享在途创建，取消只影响当前请求，失败或释放后可重新创建", "[lifecycle]") {

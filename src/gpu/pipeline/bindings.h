@@ -6,6 +6,7 @@
 #include "core/resource_table.h"
 #include <array>
 #include <atomic>
+#include <string>
 #include <vector>
 
 namespace granit::gpu::detail {
@@ -26,7 +27,23 @@ struct dynamic_slot {
   std::size_t index;
   std::uint64_t alignment, maximum;
 };
+struct module_source {
+  explicit module_source(shader_code);
+  shader_code view() const noexcept {
+    return words.empty() ? shader_code::wgsl(text) : shader_code::validated_spirv(words);
+  }
+  std::vector<std::uint32_t> words;
+  std::string text;
+  std::size_t hash{};
+  bool operator==(const module_source&) const = default;
+};
+struct pipeline_state {
+  std::string entry, fragment;
+  std::uint32_t samples{};
+  bool operator==(const pipeline_state&) const = default;
+};
 struct binding_data {
+  std::unique_ptr<pipeline_state> pipeline;
   std::vector<dynamic_slot> dynamic;
   std::vector<binding_layout> fields;
   std::vector<binding> entries;
@@ -50,15 +67,17 @@ struct resource_record {
   // 逆序析构，先释放原生视图，再撤销父纹理保活。
   std::shared_ptr<resource_record> parent;
   std::unique_ptr<binding_data> bindings;
+  // 代码必须比后端反射对象活得更久。
+  std::unique_ptr<module_source> source;
   std::unique_ptr<native_resource> native;
 };
 using resources = resource_table<resource_record>;
 
-class layout_cache;
+class pipeline_cache;
 binding_limits query_binding_limits(native_task&) noexcept;
 bool compatible(const binding_data&, const shader_binding&);
 native_resource* create_pipeline(native_task&, const resource_record&, const resource_params&);
 native_resource* create_bindings(native_task&, const resource_record&);
-caors::errc prepare_bindings(native_task&, resources&, std::unique_ptr<layout_cache>&,
+caors::errc prepare_bindings(native_task&, resources&, std::unique_ptr<pipeline_cache>&,
                              const resource_params&, retained&);
 } // namespace granit::gpu::detail

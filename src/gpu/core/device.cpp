@@ -5,7 +5,7 @@
 #include "command/timeline.h"
 #include "core/resource_owner.h"
 #include "memory/buffer_validation.h"
-#include "pipeline/layout_cache.h"
+#include "pipeline/pipeline_cache.h"
 #include <algorithm>
 #include <atomic>
 #include <bit>
@@ -81,7 +81,7 @@ struct state {
   std::unique_ptr<memory_pool> memory;
   std::unique_ptr<frame_pool> frames;
   std::shared_ptr<resources> table;
-  std::unique_ptr<layout_cache> layouts;
+  std::unique_ptr<pipeline_cache> pipelines;
   std::vector<std::unique_ptr<recording>> recordings;
   std::shared_ptr<resource_record> creating;
   resource_owner<resource_record> owned;
@@ -348,7 +348,7 @@ void pump_resources(state& device) noexcept {
         device.report(close_fault::device_lost);
         device.stop();
       }
-      // 布局可由多个请求共享，发布单个身份失败不能修改底层创建结果。
+      // 布局与管线可由多个请求共享，发布单个身份失败不能修改底层创建结果。
       auto delivery = native.code;
       if (!op->closing && !device.closing && delivery == caors::errc::success) {
 #if defined(__cpp_exceptions)
@@ -455,7 +455,7 @@ bool step(state& item) noexcept {
     if (item.head && (item.head->frames || item.head->mapping))
       item.blocker = item.head->blocker;
     if (!item.head) {
-      item.layouts.reset();
+      item.pipelines.reset();
       item.table.reset();
       item.memory.reset();
     }
@@ -896,6 +896,11 @@ link link::allocate(request_stage kind, const resource_params& params) const noe
     if (!ptr_->table)
       ptr_->table = std::make_shared<resources>();
     op->creating = std::make_shared<resource_record>();
+    if (kind == request_stage::shader_module) {
+      auto& source = op->creating->source;
+      source = std::make_unique<module_source>(shader);
+      shader = source->view();
+    }
 #if defined(__cpp_exceptions)
   } catch (...) {
     return out;
@@ -914,7 +919,7 @@ link link::allocate(request_stage kind, const resource_params& params) const noe
 #if defined(__cpp_exceptions)
     try {
 #endif
-      code = prepare_bindings(*ptr_->task, *ptr_->table, ptr_->layouts, params, op->creating);
+      code = prepare_bindings(*ptr_->task, *ptr_->table, ptr_->pipelines, params, op->creating);
 #if defined(__cpp_exceptions)
     } catch (...) {
       return out;

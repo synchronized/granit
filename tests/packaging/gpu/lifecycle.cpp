@@ -225,12 +225,12 @@ struct pipeline_case {
   gpu::bind_group_layout groups[2];
   gpu::pipeline_layout_request layouts[3];
   gpu::pipeline_layout owners[3];
-  gpu::compute_pipeline_request valid, rejected[5];
+  gpu::compute_pipeline_request valid, duplicate, rejected[5];
   gpu::texture_format format{};
-  gpu::graphics_pipeline_request draw, wrong_draw;
+  gpu::graphics_pipeline_request draw, duplicate_draw, wrong_draw;
   gpu::graphics_pipeline mismatch;
-  gpu::graphics_pipeline graphics;
-  gpu::compute_pipeline kernel, empty_kernel;
+  gpu::graphics_pipeline graphics, extra_graphics;
+  gpu::compute_pipeline kernel, extra_kernel, empty_kernel;
   gpu::shader_module_request simple;
   gpu::shader_module simple_shader;
   std::uint32_t tint_offset[1]{}, storage_offset{};
@@ -380,6 +380,7 @@ struct pipeline_case {
     cancelled.cancel();
     CHECK_STEP(cancelled.try_take()->failed());
     valid = d.request_compute_pipeline(layout, entry);
+    duplicate = d.request_compute_pipeline(layout, entry);
     gpu::graphics_pipeline_desc desc{owners[2].ref(), {vertex.ref(), name}, {fragment.ref(), name}};
     auto writable = desc;
     writable.layout = layout;
@@ -392,6 +393,7 @@ struct pipeline_case {
     wrong_draw = d.request_graphics_pipeline(desc);
     desc.color = format;
     draw = d.request_graphics_pipeline(desc);
+    duplicate_draw = d.request_graphics_pipeline(desc);
     desc.samples = 4;
     CHECK_STEP(d.request_graphics_pipeline(desc).try_take()->failed());
     name[0] = 'X';
@@ -414,8 +416,15 @@ struct pipeline_case {
         !collect(sampling_requests[1], sampling[1]) || !collect(binding_request, binding))
       return false;
     if (!collect(unbound, empty_kernel) || !collect(valid, kernel) || !collect(draw, graphics) ||
-        !collect(wrong_draw, mismatch))
+        !collect(wrong_draw, mismatch) || !collect(duplicate, extra_kernel) ||
+        !collect(duplicate_draw, extra_graphics))
       return false;
+    auto stale_kernel = extra_kernel.ref();
+    auto stale_graphics = extra_graphics.ref();
+    CHECK_STEP(stale_kernel != kernel.ref() && stale_graphics != graphics.ref());
+    extra_kernel.reset();
+    extra_graphics.reset();
+    CHECK_STEP(!d.contains(stale_kernel) && !d.contains(stale_graphics));
     CHECK_STEP(d.contains(kernel.ref()) && !peer.contains(kernel.ref()));
     CHECK_STEP(d.contains(graphics.ref()) && !peer.contains(graphics.ref()));
     auto q = d.default_queue();

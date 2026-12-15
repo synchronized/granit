@@ -30,7 +30,8 @@ native_resource* create_shader(native_task& task, shader_code code) noexcept {
   info.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
   info.codeSize = static_cast<std::size_t>(code.count()) * sizeof(std::uint32_t);
   info.pCode = static_cast<const std::uint32_t*>(code.data());
-  auto reflection = spvReflectCreateShaderModule(info.codeSize, info.pCode, &out->reflection);
+  auto reflection = spvReflectCreateShaderModule2(SPV_REFLECT_MODULE_FLAG_NO_COPY, info.codeSize,
+                                                  info.pCode, &out->reflection);
   if (reflection != SPV_REFLECT_RESULT_SUCCESS) {
     out->code = reflection == SPV_REFLECT_RESULT_ERROR_ALLOC_FAILED ? caors::errc::out_of_memory
                                                                     : caors::errc::unsupported;

@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Granit contributors
 
 #pragma once
+#include <cstdint>
 // 由对应 pipeline.* 使用 glslc --target-env=vulkan1.3 -O 生成，按小端字序读取。
 constexpr std::uint32_t vert_words[] = {
     0x07230203u, 0x00010600u, 0x000d000bu, 0x0000002cu, 0x00000000u, 0x00020011u, 0x00000001u,

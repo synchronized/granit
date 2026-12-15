@@ -1248,13 +1248,15 @@ public:
                                                         .requirements = requirements.data(),
                                                         .requirement_count = requirements.size()}));
   }
-  /** 校验计算入口与显式布局。接纳后可释放模块和布局，失败不发布管线。 */
+  /** 校验计算入口与显式布局。返回后可释放模块、布局及入口字符串。
+   * 同设备等价请求共享在途创建或存活管线。取消和取值相互独立，失败不发布管线。
+   */
   [[nodiscard]] compute_pipeline_request
   request_compute_pipeline(pipeline_layout_ref layout, shader_entry compute) const noexcept {
     return compute_pipeline_request(
         link_.allocate(request_stage::compute_pipeline, {.layout = layout, .entry = compute}));
   }
-  /** 校验两个图形入口、布局及附件声明。输入寿命同计算管线。 */
+  /** 校验两个图形入口、布局及附件声明。输入寿命、复用和取消同计算管线。 */
   [[nodiscard]] graphics_pipeline_request
   request_graphics_pipeline(graphics_pipeline_desc desc) const noexcept {
     return graphics_pipeline_request(
