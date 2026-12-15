@@ -38,7 +38,7 @@ TEST_CASE("逻辑写只从末版派生，旧读不依赖声明顺序", "[graph]"
   CHECK(b.read(update, foreign).failed());
   CHECK(b.read(update, {}).failed());
   CHECK(b.read({}, v).failed());
-  auto next = b.write(produce, v, write_mode::discard).value();
+  auto next = b.write(produce, v, write_mode::discard, {}, coverage::full).value();
   CHECK(b.read(produce, next).error() == issue::conflicting_access);
   CHECK(b.write(update, v, write_mode::preserve).error() == issue::stale_version);
   CHECK(b.write(update, next, static_cast<write_mode>(42)).failed());

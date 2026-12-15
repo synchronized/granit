@@ -2,13 +2,18 @@
 // Copyright (c) 2026 Granit contributors
 
 #pragma once
+#include <caors/core/unique_function.h>
 #include <granit/gpu/device.h>
 #include <memory>
 #include <variant>
+#include <vector>
 
 namespace granit::render_graph {
 namespace detail {
 struct definition;
+struct recording;
+struct command;
+struct plan;
 }
 /** 定义或本次导入校验的失败原因。 */
 enum class issue {
@@ -21,15 +26,30 @@ enum class issue {
   duplicate_binding,
   expired_resource,
   incompatible_resource,
-  alias
+  alias,
+  invalid_range,
+  uninitialized,
+  invalid_output,
+  cycle,
+  undeclared_access,
+  recording_failed,
+  allocation_failed,
+  invalid_execution
 };
 /** 保留写依赖旧内容，丢弃写不保证完整初始化。 */
 enum class write_mode { preserve, discard };
 
+/** full 承诺完整写入声明范围，录制时复核。 */
+enum class coverage { partial, full };
+struct buffer_range {
+  std::uint64_t offset{}, size{};
+};
+using access_range = std::variant<std::monostate, buffer_range, gpu::texture_view_desc>;
 /** 图内逻辑版本，不保活图或 GPU 对象。 */
 class version {
   friend class builder;
   friend class graph;
+  friend class recorder;
   std::weak_ptr<const detail::definition> owner_;
   std::size_t index_{}, revision_{};
   version(const std::shared_ptr<detail::definition>& owner, std::size_t index)
@@ -75,6 +95,56 @@ public:
   binding(texture_slot s, gpu::texture_ref ref) : input_(s.initial()), ref_(ref) {}
 };
 
+/** 仅在回调内可用。错误会使整批录制失败，后续操作无效。 */
+class recorder {
+  friend class compiled_plan;
+  detail::recording& state_;
+  bool check(const version&, access_range, bool write);
+  explicit recorder(detail::recording& state) : state_(state) {}
+
+public:
+  recorder(const recorder&) = delete;
+  /** 清零本 Pass 产出的缓冲区版本。 */
+  void clear_buffer(version dst, buffer_range range);
+  /** 复制已声明的输入范围到输出版本。 */
+  void copy_buffer(version src, buffer_range range, version dst, std::uint64_t offset);
+  /** 由统一提交回执取得数据，每次执行最多一次。 */
+  void read_buffer(version src, buffer_range range);
+  /** 清除单层单级颜色附件。 */
+  void clear_texture(version dst, std::uint32_t mip = 0, std::uint32_t layer = 0);
+  /** 回读单层单级颜色附件。 */
+  void read_texture(version src, std::uint32_t mip = 0, std::uint32_t layer = 0);
+  /** 主动放弃本次录制。 */
+  void fail() noexcept;
+};
+
+/** 编译结果的检查视图，名称随计划失效。序号从零开始。 */
+struct lifetime {
+  std::string_view name;
+  std::size_t first, last;
+};
+struct dependency {
+  std::string_view before, after;
+  bool data;
+};
+class execution;
+/** 不可变计划，资源和 Pass 的检查结果仅借用至计划释放。 */
+class compiled_plan {
+  friend class graph;
+  friend class execution;
+  std::shared_ptr<const detail::plan> data_;
+  caors::result<void, issue> record(std::vector<detail::command>&) const;
+  explicit compiled_plan(std::shared_ptr<const detail::plan> p) : data_(std::move(p)) {}
+
+public:
+  [[nodiscard]] std::span<const std::string_view> order() const noexcept;
+  [[nodiscard]] std::span<const std::string_view> culled() const noexcept;
+  [[nodiscard]] std::span<const lifetime> lifetimes() const noexcept;
+  [[nodiscard]] std::span<const dependency> dependencies() const noexcept;
+  /** 独立检查实际回调声明，执行时仍会重新录制。 */
+  [[nodiscard]] caors::result<void, issue> validate_recording() const;
+};
+
 /** 冻结的图定义，可共享，不存放执行资源。 */
 class graph {
   friend class builder;
@@ -82,6 +152,8 @@ class graph {
   explicit graph(std::shared_ptr<const detail::definition> data) : data_(std::move(data)) {}
 
 public:
+  /** 按资源版本建立依赖、检查循环并从输出和副作用裁剪。 */
+  [[nodiscard]] caors::result<compiled_plan, issue> compile() const;
   /** 设备线程检查完整绑定表，拒绝失效、描述不兼容及槽间别名。只借用至返回。 */
   [[nodiscard]] caors::result<void, issue>
   validate_imports(const gpu::device& device, std::span<const binding> inputs) const noexcept;
@@ -90,7 +162,9 @@ public:
 /** 单线程定义图，复制名称。失败不修改已有定义。 */
 class builder {
   std::shared_ptr<detail::definition> data_;
-  caors::result<version, issue> access(pass, version, std::optional<write_mode>);
+  caors::result<version, issue> access(pass, version, std::optional<write_mode>, access_range,
+                                       coverage);
+  caors::result<void, issue> attach(pass, caors::unique_function<void(recorder&)>);
 
 public:
   builder();
@@ -102,12 +176,38 @@ public:
   /** 声明精确纹理形状和格式，用途允许超集。 */
   [[nodiscard]] caors::result<texture_slot, issue> import_texture(std::string_view name,
                                                                   gpu::texture_desc desc);
+  /** 声明执行时分配的临时缓冲区，初始内容无效。 */
+  [[nodiscard]] caors::result<version, issue>
+  create_buffer(std::string_view name, std::uint64_t bytes, gpu::buffer_usage usage);
+  /** 声明执行时分配的临时纹理，各层各级初始无效。 */
+  [[nodiscard]] caors::result<version, issue> create_texture(std::string_view name,
+                                                             gpu::texture_desc desc);
   /** 声明具有唯一名称的 Pass，尚未指定执行顺序。 */
   [[nodiscard]] caors::result<pass, issue> add_pass(std::string_view name);
   /** 可读任意已有版本，同一 Pass 对同一槽仅声明一次。 */
-  [[nodiscard]] caors::result<void, issue> read(pass reader, version input);
+  [[nodiscard]] caors::result<void, issue> read(pass reader, version input,
+                                                access_range range = {});
   /** 从当前末版派生唯一后继，读改写使用 preserve。 */
-  [[nodiscard]] caors::result<version, issue> write(pass writer, version input, write_mode mode);
+  [[nodiscard]] caors::result<version, issue> write(pass writer, version input, write_mode mode,
+                                                    access_range range = {},
+                                                    coverage extent = coverage::partial);
+  /** 登记一次类型化录制。数据与函数按值拥有，回调串行调用且不得重入。 */
+  template <class T, class F>
+    requires std::invocable<const F&, const T&, recorder&>
+  [[nodiscard]] caors::result<void, issue> record(pass p, T data, F fn) {
+    if constexpr (std::is_pointer_v<F>)
+      if (!fn)
+        return caors::unexpected{issue::invalid_pass};
+    return attach(
+        p, caors::unique_function<void(recorder&)>([data = std::move(data), fn = std::move(fn)](
+                                                       recorder& r) { std::invoke(fn, data, r); }));
+  }
+  /** 将末版设为保留根。 */
+  [[nodiscard]] caors::result<void, issue> output(version);
+  /** 保留具有外部副作用的 Pass。 */
+  [[nodiscard]] caors::result<void, issue> side_effect(pass);
+  /** 只约束先后关系，不使前驱免于裁剪。 */
+  [[nodiscard]] caors::result<void, issue> after(pass current, pass predecessor);
   /** 拒绝空图或没有声明访问的 Pass。成功后构建器失效。 */
   [[nodiscard]] caors::result<graph, issue> finish() &&;
 };

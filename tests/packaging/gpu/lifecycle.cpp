@@ -816,7 +816,20 @@ struct recording_case {
     CHECK_STEP(builder.read(copy, input.initial()).ok());
     auto written = builder.write(copy, output.initial(), rg::write_mode::discard);
     CHECK_STEP(written.ok());
+    struct copy_data {
+      rg::version source, target;
+    };
+    CHECK_STEP(builder
+                   .record(copy, copy_data{input.initial(), written.value()},
+                           [](const copy_data& data, rg::recorder& r) {
+                             r.copy_buffer(data.source, {0, 128}, data.target, 0);
+                           })
+                   .ok());
+    CHECK_STEP(builder.output(written.value()).ok());
     auto graph = std::move(builder).finish().value();
+    auto plan = graph.compile().value();
+    CHECK_STEP(plan.order().size() == 1 && plan.order().front() == "copy");
+    CHECK_STEP(plan.validate_recording().ok());
     rg::binding imports[] = {{output, to}, {input, from}};
     CHECK_STEP(graph.validate_imports(d, imports).ok());
     CHECK_STEP(graph.validate_imports(peer, imports).error() == rg::issue::expired_resource);

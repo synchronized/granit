@@ -1,0 +1,143 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Granit contributors
+
+#include "definition.h"
+#include <algorithm>
+
+namespace granit::render_graph {
+namespace detail {
+struct recording {
+  const definition& graph;
+  const node& pass;
+  std::vector<command>& commands;
+  std::vector<region> missing;
+  std::optional<issue> error;
+  bool& download;
+};
+}
+void recorder::fail() noexcept {
+  if (!state_.error)
+    state_.error = issue::recording_failed;
+}
+bool recorder::check(const version& v, access_range range, bool write) {
+  if (state_.error)
+    return false;
+  auto& s = state_;
+  s.error = issue::undeclared_access;
+  if (v.owner_.lock().get() != &s.graph)
+    return false;
+  auto& r = s.graph.resources[v.index_];
+  auto actual = detail::normalize(r, range);
+  if (actual.empty())
+    return false;
+  if (auto* bytes = std::get_if<buffer_range>(&range)) {
+    if ((bytes->offset | bytes->size) & 3u)
+      return false;
+    auto usage = std::get<gpu::buffer_desc>(r.desc).usage;
+    auto need = write ? gpu::buffer_usage::copy_dst : gpu::buffer_usage::copy_src;
+    if ((usage | need) != usage)
+      return false;
+  } else {
+    auto usage = std::get<gpu::texture_desc>(r.desc).usage;
+    auto need = write ? gpu::texture_usage::render_attachment : gpu::texture_usage::copy_src;
+    if ((usage | need) != usage)
+      return false;
+  }
+  for (std::size_t i = 0; i < s.pass.accesses.size(); ++i) {
+    auto& a = s.pass.accesses[i];
+    if (a.resource_index != v.index_)
+      continue;
+    if (write ? (!a.mode || v.revision_ != a.input + 1)
+              : (a.mode == write_mode::discard || v.revision_ != a.input))
+      return false;
+    auto outside = actual;
+    detail::subtract(outside, a.ranges);
+    if (!outside.empty())
+      return false;
+    if (write)
+      detail::subtract(s.missing[i], actual);
+    s.error.reset();
+    return true;
+  }
+  return false;
+}
+void recorder::clear_buffer(version dst, buffer_range range) {
+  if (check(dst, range, true))
+    state_.commands.push_back({detail::action::clear, dst.index_, range});
+}
+void recorder::copy_buffer(version src, buffer_range range, version dst, std::uint64_t offset) {
+  if (src.index_ == dst.index_) {
+    fail();
+    return;
+  }
+  if (check(src, range, false) && check(dst, buffer_range{offset, range.size}, true))
+    state_.commands.push_back({detail::action::copy, src.index_, range, dst.index_, offset});
+}
+void recorder::read_buffer(version src, buffer_range range) {
+  if (state_.download) {
+    fail();
+    return;
+  }
+  if (check(src, range, false)) {
+    state_.download = true;
+    state_.commands.push_back({detail::action::read, src.index_, range});
+  }
+}
+void recorder::clear_texture(version dst, std::uint32_t mip, std::uint32_t layer) {
+  gpu::texture_view_desc view{mip, 1, layer, 1};
+  if (check(dst, view, true))
+    state_.commands.push_back({detail::action::clear_texture, dst.index_, {}, 0, 0, view});
+}
+void recorder::read_texture(version src, std::uint32_t mip, std::uint32_t layer) {
+  if (state_.download) {
+    fail();
+    return;
+  }
+  gpu::texture_view_desc view{mip, 1, layer, 1};
+  if (check(src, view, false)) {
+    state_.download = true;
+    state_.commands.push_back({detail::action::read_texture, src.index_, {}, 0, 0, view});
+  }
+}
+caors::result<void, issue> compiled_plan::record(std::vector<detail::command>& commands) const {
+  if (!data_)
+    return caors::unexpected{issue::invalid_definition};
+  // 同一定义编译出的多份计划共享回调，连同递归调用一起拒绝。
+  auto& busy = data_->source->recording;
+  if (busy.test_and_set())
+    return caors::unexpected{issue::recording_failed};
+  struct guard {
+    std::atomic_flag& flag;
+    ~guard() { flag.clear(); }
+  } reset{busy};
+  bool download = false;
+  for (auto i : data_->schedule) {
+    auto& p = data_->source->passes[i];
+    if (!p.record)
+      return caors::unexpected{issue::invalid_pass};
+    detail::recording state{*data_->source, p, commands, {}, {}, download};
+    for (auto& a : p.accesses)
+      state.missing.push_back(a.mode && a.extent == coverage::full ? a.ranges : detail::region{});
+    recorder r(state);
+#if defined(__cpp_exceptions)
+    try {
+#endif
+      p.record(r);
+#if defined(__cpp_exceptions)
+    } catch (...) {
+      return caors::unexpected{issue::recording_failed};
+    }
+#endif
+    if (state.error)
+      return caors::unexpected{*state.error};
+    for (auto& missing : state.missing)
+      if (!missing.empty())
+        return caors::unexpected{issue::uninitialized};
+  }
+  return {};
+}
+caors::result<void, issue> compiled_plan::validate_recording() const {
+  std::vector<detail::command> commands;
+  return record(commands);
+}
+} // namespace granit::render_graph

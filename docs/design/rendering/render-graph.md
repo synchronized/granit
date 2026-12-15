@@ -40,7 +40,47 @@ if (definition.validate_imports(device, inputs).failed()) return;
   检查仅在调用期借用，不能代替录制时重新解析和提交时的初始化校验。
   宿主按设备线程约定保活资源，直至命令取得实际引用。预检不录制或提交工作。
 - 定义和导入校验错误通过 `caors::result<T, rg::issue>` 返回，失败不发布新版本。
-  构建阶段的标准容器分配沿用宿主异常配置。此阶段不提供编译计划与执行器。
+  构建阶段的标准容器分配沿用宿主异常配置。下节介绍编译计划与录制校验。
+
+## 103–110 临时资源与计划
+
+在导入目标缓冲区 `dst` 后，可先清零临时缓冲区，再复制到外部。为展示错误边界，
+下例只在声明成功后冻结图，省略创建失败的处理。
+
+```cpp
+auto both = gpu::buffer_usage::copy_src | gpu::buffer_usage::copy_dst;
+auto scratch = b.create_buffer("scratch", 256, both).value();
+auto clear = b.add_pass("clear").value();
+auto ready = b.write(clear, scratch, rg::write_mode::discard,
+                     rg::buffer_range{0, 256}, rg::coverage::full).value();
+if (b.record(clear, ready, [](const auto& v, rg::recorder& r) {
+      r.clear_buffer(v, {0, 256});
+    }).failed()) return;
+
+struct copy_data { rg::version src, dst; };
+auto copy = b.add_pass("copy").value();
+if (b.read(copy, ready).failed()) return;
+auto out = b.write(copy, dst.initial(), rg::write_mode::discard,
+                   rg::buffer_range{0, 256}, rg::coverage::full).value();
+if (b.record(copy, copy_data{ready, out}, [](const auto& d, rg::recorder& r) {
+      r.copy_buffer(d.src, {0, 256}, d.dst, 0);
+    }).failed()) return;
+if (b.output(out).failed()) return;
+auto plan = std::move(b).finish().value().compile().value();
+```
+
+- 临时资源初始无有效内容。缓冲区范围以字节计，纹理范围沿用 GPU 的 mip 和层约定。
+  省略范围表示全部。只有显式声明完整覆盖才建立有效区间，丢弃写使原范围失效，
+  范围外保留。保留写与读取要求输入覆盖整个声明范围。导入内容仍由实际提交校验。
+- 每个 Pass 可登记一次录制函数，图拥有移动后的数据和函数，计划共享其寿命。
+  数据按常量引用传入，外部借用及回调所在模块须保活。设备线程逐次串行录制，
+  回调不得重入、保存录制器或自行提交。声明范围之外的访问导致整次录制失败。
+- `output` 标记需要的末版，`side_effect` 保留有外部作用的 Pass。`after` 仅约束顺序。
+  编译检查循环，按数据依赖保留生产者，独立节点按声明序稳定排序。
+  计划中检查顺序、裁剪、依赖和首次至末次使用，不持有设备或实际分配。
+- `validate_recording()` 会实际调用保留的回调，验证清零、复制、回读或单层单级
+  附件清除是否越界，检查完整写入承诺后丢弃指令。重复校验会重复调用回调。
+  同一图的计划共享函数，重入或并发录制会失败。
 
 ## 定义与资源
 

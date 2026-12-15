@@ -2,32 +2,13 @@
 // Copyright (c) 2026 Granit contributors
 
 #include "../resource_shape.h"
+#include "definition.h"
 #include <algorithm>
-#include <granit/render_graph/graph.h>
 #include <string>
 #include <type_traits>
 #include <vector>
 
 namespace granit::render_graph {
-namespace detail {
-struct resource {
-  std::string name;
-  std::variant<gpu::buffer_desc, gpu::texture_desc> desc;
-  std::size_t latest{};
-};
-struct access {
-  std::size_t resource_index, input;
-  std::optional<write_mode> mode;
-};
-struct node {
-  std::string name;
-  std::vector<access> accesses;
-};
-struct definition {
-  std::vector<resource> resources;
-  std::vector<node> passes;
-};
-}
 namespace {
 bool available(const auto& items, std::string_view name) {
   return !name.empty() && name.find(char{}) == name.npos &&
@@ -61,36 +42,103 @@ caors::result<texture_slot, issue> builder::import_texture(std::string_view name
 caors::result<pass, issue> builder::add_pass(std::string_view name) {
   if (!data_ || !available(data_->passes, name))
     return caors::unexpected{issue::invalid_pass};
-  data_->passes.push_back({std::string(name), {}});
+  data_->passes.emplace_back(std::string(name));
   return pass(data_, data_->passes.size() - 1);
 }
-caors::result<version, issue> builder::access(pass p, version v, std::optional<write_mode> mode) {
+caors::result<version, issue> builder::create_buffer(std::string_view name, std::uint64_t bytes,
+                                                     gpu::buffer_usage usage) {
+  auto s = import_buffer(name, bytes, usage);
+  if (s.failed())
+    return caors::unexpected{s.error()};
+  data_->resources.back().transient = true;
+  return s.value().initial();
+}
+caors::result<version, issue> builder::create_texture(std::string_view name,
+                                                      gpu::texture_desc desc) {
+  auto s = import_texture(name, desc);
+  if (s.failed())
+    return caors::unexpected{s.error()};
+  data_->resources.back().transient = true;
+  return s.value().initial();
+}
+caors::result<version, issue> builder::access(pass p, version v, std::optional<write_mode> mode,
+                                              access_range range, coverage extent) {
   if (!data_ || p.owner_.lock() != data_)
     return caors::unexpected{issue::invalid_pass};
   if (v.owner_.lock() != data_)
     return caors::unexpected{issue::invalid_resource};
-  auto& latest = data_->resources[v.index_].latest;
-  if (mode && v.revision_ != latest)
+  auto& r = data_->resources[v.index_];
+  if (mode && (r.output || v.revision_ != r.writers.size()))
     return caors::unexpected{issue::stale_version};
   auto& accesses = data_->passes[p.index_].accesses;
   if (std::ranges::any_of(accesses, [&](auto& a) { return a.resource_index == v.index_; }))
     return caors::unexpected{issue::conflicting_access};
-  // 声明成功后才递增。写的输出为输入版本加一，旧读仍指向原来的生产者。
-  accesses.push_back({v.index_, v.revision_, mode});
+  auto ranges = detail::normalize(r, range);
+  if (ranges.empty())
+    return caors::unexpected{issue::invalid_range};
+  // 沿指定版本反向寻找最后一次完整覆盖。导入资源未命中的部分留给提交时检查。
+  if (mode != write_mode::discard) {
+    auto missing = ranges;
+    for (auto i = v.revision_; i && !missing.empty(); --i) {
+      auto w = r.writers[i - 1];
+      auto& a = data_->passes[w.pass_index].accesses[w.access_index];
+      if (a.extent == coverage::full)
+        detail::subtract(missing, a.ranges);
+      else if (a.mode == write_mode::discard && detail::intersects(missing, a.ranges))
+        return caors::unexpected{issue::uninitialized};
+    }
+    if (r.transient && !missing.empty())
+      return caors::unexpected{issue::uninitialized};
+  }
   if (mode)
-    v.revision_ = ++latest;
+    r.writers.reserve(r.writers.size() + 1);
+  accesses.push_back({v.index_, v.revision_, mode, std::move(ranges), extent});
+  if (mode) {
+    r.writers.push_back({p.index_, accesses.size() - 1});
+    ++v.revision_;
+  }
   return v;
 }
-caors::result<void, issue> builder::read(pass p, version v) {
-  auto result = access(p, v, std::nullopt);
+caors::result<void, issue> builder::read(pass p, version v, access_range range) {
+  auto result = access(p, v, std::nullopt, range, coverage::partial);
   if (result.failed())
     return caors::unexpected{result.error()};
   return {};
 }
-caors::result<version, issue> builder::write(pass p, version v, write_mode mode) {
-  if (mode > write_mode::discard || mode < write_mode::preserve)
+caors::result<version, issue> builder::write(pass p, version v, write_mode mode, access_range range,
+                                             coverage extent) {
+  if ((mode != write_mode::preserve && mode != write_mode::discard) ||
+      (extent != coverage::partial && extent != coverage::full))
     return caors::unexpected{issue::conflicting_access};
-  return access(p, v, mode);
+  return access(p, v, mode, range, extent);
+}
+caors::result<void, issue> builder::attach(pass p, caors::unique_function<void(recorder&)> fn) {
+  if (!data_ || p.owner_.lock() != data_ || data_->passes[p.index_].record || !fn)
+    return caors::unexpected{issue::invalid_pass};
+  data_->passes[p.index_].record = std::move(fn);
+  return {};
+}
+caors::result<void, issue> builder::output(version v) {
+  if (!data_ || v.owner_.lock() != data_)
+    return caors::unexpected{issue::invalid_resource};
+  auto& r = data_->resources[v.index_];
+  if (!v.revision_ || v.revision_ != r.writers.size())
+    return caors::unexpected{issue::invalid_output};
+  r.output = true;
+  return {};
+}
+caors::result<void, issue> builder::side_effect(pass p) {
+  if (!data_ || p.owner_.lock() != data_)
+    return caors::unexpected{issue::invalid_pass};
+  data_->passes[p.index_].side_effect = true;
+  return {};
+}
+caors::result<void, issue> builder::after(pass p, pass before) {
+  if (!data_ || p.owner_.lock() != data_ || before.owner_.lock() != data_ ||
+      p.index_ == before.index_)
+    return caors::unexpected{issue::invalid_pass};
+  data_->passes[p.index_].after.push_back(before.index_);
+  return {};
 }
 caors::result<graph, issue> builder::finish() && {
   if (!data_ || data_->passes.empty() ||
@@ -104,7 +152,7 @@ caors::result<void, issue> graph::validate_imports(const gpu::device& device,
     return caors::unexpected{issue::invalid_definition};
   for (std::size_t i = 0; i < inputs.size(); ++i) {
     auto& b = inputs[i];
-    if (b.input_.owner_.lock() != data_)
+    if (b.input_.owner_.lock() != data_ || data_->resources[b.input_.index_].transient)
       return caors::unexpected{issue::invalid_resource};
     for (auto& prior : inputs.first(i)) {
       if (prior.input_.index_ == b.input_.index_)
@@ -128,7 +176,8 @@ caors::result<void, issue> graph::validate_imports(const gpu::device& device,
     if (checked.failed())
       return checked;
   }
-  if (inputs.size() != data_->resources.size())
+  if (inputs.size() != static_cast<std::size_t>(std::ranges::count(data_->resources, false,
+                                                                   &detail::resource::transient)))
     return caors::unexpected{issue::missing_binding};
   return {};
 }
