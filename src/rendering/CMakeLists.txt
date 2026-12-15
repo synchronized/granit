@@ -13,7 +13,9 @@ target_sources(granit_rendering PUBLIC FILE_SET HEADERS BASE_DIRS "${root}/inclu
     "${root}/include/granit/rendering/scene.h"
     "${root}/include/granit/rendering/draw.h"
     "${root}/include/granit/rendering/pipeline.h"
-    "${root}/include/granit/rendering/unlit.h")
+    "${root}/include/granit/rendering/unlit.h"
+    "${root}/include/granit/rendering/hlsl/surface.hlsli"
+    "${root}/include/granit/rendering/hlsl/unlit.hlsl")
 install(TARGETS granit_rendering EXPORT GranitRendering
   ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}"
   FILE_SET HEADERS DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")

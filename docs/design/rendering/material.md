@@ -157,8 +157,19 @@ Definition → CPU Instance → Prepared Material → immutable Binding。参数
 逻辑接口及双目标布局，运行时按目标反射复核。约定只在标准渲染层生效。
 通用 GPU 与自定义 Feature 保留显式布局。首个配置为无光照、无纹理的颜色输出。
 
-`standard_surface` 约定片元第 0 组第 0 项为 48 字节 Uniform。HLSL 使用
-`[[vk::binding(0, 0)]] ConstantBuffer<Surface> surface;`，结构按下表声明。
+`standard_surface` 约定片元第 0 组第 0 项为 48 字节 Uniform。使用安装包的
+[共享声明](../../../include/granit/rendering/hlsl/surface.hlsli)，将宿主编译器的 include
+解析器指向安装的 include 目录。直接编译[默认入口](../../../include/granit/rendering/hlsl/unlit.hlsl)
+或按[自定义样例](../../../tests/shader_tools/custom.hlsl)编写片元函数。
+
+```hlsl
+#include "granit/rendering/hlsl/surface.hlsli"
+
+float4 main() : SV_Target0 {
+  return granit_surface.base_color;
+}
+```
+
 输出为线性 RGBA，入口返回 `float4 : SV_Target0`。顶点入口暂以 SV_VertexID 生成位置。
 
 | 成员名 | 字节偏移 | float4 分量 | 默认值 |

@@ -493,7 +493,7 @@ Vulkan 另测映射写入、GPU 复制、冲突拒绝与映射读取。WebGPU �
 
 150–151 已接入[标准颜色材质](design/rendering/material.md#150-标准材质与自定义-hlsl)
 和[独立无光照特性](design/rendering/render-pipeline.md#151-独立无光照输出)。
-[宿主](../tests/shader_tools/host.cpp)校验[默认](../tests/shader_tools/unlit.hlsl)
+[宿主](../tests/shader_tools/host.cpp)校验[默认](../include/granit/rendering/hlsl/unlit.hlsl)
 与[自定义](../tests/shader_tools/custom.hlsl)入口的双目标布局。
 [独立消费者](../tests/packaging/gpu/unlit_case.h)复用同一组参数，组合绘制与回读并核对像素。
 目前使用程序化三角形和只读常量，尚未接入场景顶点流、深度和光照。

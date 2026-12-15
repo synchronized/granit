@@ -123,9 +123,12 @@ int main(int argc, char** argv) try {
   auto missing = compile_hlsl({"triangle.hlsl", source, stage::vertex});
   check(missing.failed() && missing.error().message.find("color.hlsli") != std::string::npos,
         "未报告缺失依赖");
+  auto headers = root.parent_path().parent_path() / "include";
   int calls = 0;
   auto resolve = [&](std::string_view name) -> std::optional<std::string> {
     ++calls;
+    if (name == "granit/rendering/hlsl/surface.hlsli")
+      return read(headers / name);
     if (name != "color.hlsli")
       return {};
     return read(root / name);
@@ -139,12 +142,14 @@ int main(int argc, char** argv) try {
                               {"unsupported", stage::compute},
                               {"dynamic", stage::compute}}) {
     auto file = std::string(name) + ".hlsl";
-    auto text = read(root / file);
+    auto text = read(file == "unlit.hlsl" ? headers / "granit/rendering/hlsl" / file : root / file);
     auto result = compile_hlsl({file, text, target}, resolve);
     if (result.failed())
       throw std::runtime_error(result.error().message);
     auto& output = result.value();
-    check(output.includes.size() == (target == stage::vertex ? 1u : 0u), "依赖数量错误");
+    check(output.includes.size() ==
+              (target == stage::vertex || file == "unlit.hlsl" || file == "custom.hlsl" ? 1u : 0u),
+          "依赖数量错误");
     if (argc == 3) {
       std::ofstream f(fs::path(argv[2]) / (std::string(name) + ".spv"), std::ios::binary);
       f.write(reinterpret_cast<const char*>(output.spirv.data()),
@@ -153,7 +158,7 @@ int main(int argc, char** argv) try {
       check(f.good(), "写入失败");
     }
   }
-  check(calls == 1, "重复查询或访问未启用的依赖");
+  check(calls == 3, "重复查询或访问未启用的依赖");
   return 0;
 } catch (const std::exception& e) {
   std::cerr << e.what() << '\n';
