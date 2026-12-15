@@ -114,3 +114,35 @@ CI 修复继续复用同一 Pull Request，不创建重复 PR。合并前手动�
 
 纯 `docs/**`、README、CHANGELOG 或文档规范修改在合并前只需手动运行轻量 Documentation；涉及
 源码、CMake、测试或工作流配置时手动运行 Windows/Linux，必要时同时运行 Documentation。
+
+## 维护 Agent 规范
+
+根 [AGENTS.md](../../AGENTS.md) 和 `.agents/skills/` 由共享规范工具生成，请勿直接编辑。
+项目架构约束维护在 `.agent-spec/project-profile.md`，工程流程维护在
+`.agent-spec/project-workflow.md`。技能适配放在 `.agent-spec/adapters/`，并在
+`.agent-spec/manifest.json` 声明。共享内容的 MIT 许可见 `.agent-spec/LICENSE`。
+
+使用 [engineering-agent-spec](https://github.com/synchronized/engineering-agent-spec)
+提供的 Python 工具。以下 PowerShell 示例从 Granit 根目录运行，假设两个仓库同级，
+共享仓库的 `dist/` 已有锁定版本的发行包。
+
+```powershell
+$spec = "../engineering-agent-spec"
+$cli = "$spec/tools/agent_spec.py"
+$pin = (Get-Content -Raw .agent-spec/lock.json | ConvertFrom-Json).agent_spec
+$bundle = "$spec/dist/engineering-agent-spec-v$($pin.release).zip"
+$params = @("--project", ".", "--bundle", $bundle, "--sha256", $pin.bundle_sha256)
+python $cli diff @params
+```
+
+核对预览并确认写入在授权范围内后，在同一会话执行以下命令。任一步失败均先排查原因。
+
+```powershell
+python $cli update @params --apply
+python $cli check --project .
+python $cli verify --project .
+python $cli diff @params
+```
+
+最后一次预览应无变化。将项目输入、生成文件和锁文件一起提交。
+升级共享版本时，预览前改用目标发行包及从可信来源核对过的 SHA-256。
