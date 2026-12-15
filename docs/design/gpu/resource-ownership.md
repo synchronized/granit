@@ -46,6 +46,16 @@
 - GRO31：Frame Transient Resource 可以采用独立 Arena 模型
 - GRO32：Gneiss 不重复实现 Granit 的物理 GPU 资源退休机制
 
+## 内部资源表
+
+[资源表](../../../src/gpu/resource_table.h)按设备代和记录类型分别使用 `caors::slot_map`。
+引用只携带表域、槽位和代次，限于同一 Caors Runtime。表锁覆盖校验和取得强引用的全过程。
+删除时先移出强引用并撤销槽位，再在锁外解除保活。底层记录在表项搬移时保持地址稳定。
+
+[内部 Owner](../../../src/gpu/resource_owner.h)弱引用表。移动赋值先撤销目标旧身份，
+设备先销毁时，残留 Owner 仍能安全重置。同一 Owner 的操作由调用方串行化。
+这里验证的是记录寿命。真实后端还需在合法的销毁域执行清理，见下文 GRO28。
+
 ## 语义与候选 API
 
 `buffer` 为唯一公开 Owner，`buffer_ref` 为非拥有身份，内部 record 保活 native resource。`empty()` 只表示本地空值。`device.contains(ref)` 为瞬时查询。实际操作原子验证并保活。候选 `device.create_buffer(desc) -> caors::result<buffer>`，`buffer.reset() noexcept`，`buffer.ref()`。不冻结编码位数。逻辑销毁拒绝旧 ref 新依赖，已有 view/bind group/recorded commands 继续有效。提交成功转移在途保活。失败所有权及实际 GPU 接纳边界遵守已确认 GSR10–14、17：仅原生提交前的本地校验失败保证保留命令，后端已消费则不得重提。后端拒绝仅在满足重试条件时允许重试。已接纳工作必须跟踪，接纳不明确进入安全故障处理。保活不冻结内容，不替代 barrier。内部引用可去重，具体实现待 benchmark。独立 lifetime control 仅研究，关闭与 release 竞争必须同步，不以 alive flag 代替。
