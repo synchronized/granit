@@ -87,7 +87,8 @@ T0 CPU、T1 Mock、T2 实际 backend、T3 图像回归（容差）、T4 性能/�
 
 ## 生命周期验收矩阵
 
-004 的[提交契约测试](../../tests/gpu/submission_test.cpp)已覆盖命令消费与保活计数。下列场景仍需端到端验证。数字沿用 GRANIT 任务后缀。按[录制与状态](gpu/command-recording.md)、[提交与退休](gpu/submission-retirement.md)、[取得与呈现](gpu/frame-presentation.md)与[宿主推进](integration/window-platform.md)检查，不另建任务或公共追踪接口。
+004 的[提交契约测试](../../tests/gpu/submission_test.cpp)已覆盖命令消费与保活计数。[模拟队列](../../tests/gpu/mock_backend_test.cpp)和[故障注入](../../tests/gpu/fault_test.cpp)
+覆盖部分 T1 场景，范围见[实施清单](../implementation.md)。下列场景仍需端到端验证。数字沿用 GRANIT 任务后缀。按[录制与状态](gpu/command-recording.md)、[提交与退休](gpu/submission-retirement.md)、[取得与呈现](gpu/frame-presentation.md)与[宿主推进](integration/window-platform.md)检查，不另建任务或公共追踪接口。
 
 | 任务 | 复现场景 | 判定与最低证据 |
 |---|---|---|

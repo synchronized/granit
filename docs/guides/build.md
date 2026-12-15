@@ -37,7 +37,12 @@ cmake --install build/gpu --prefix build/gpu-sdk
 ```
 
 独立构建默认启用测试。提交契约测试复用仓库的 Catch2 3，预置 `vendor/cache` 后可加
-`-DGRANIT_DEPENDENCY_OFFLINE=ON`。单独运行 `ctest --test-dir build/gpu -R granit.gpu.submission`。
+`-DGRANIT_DEPENDENCY_OFFLINE=ON`。用以下命令运行 CPU 提交契约、模拟队列与故障注入测试。
+
+```sh
+ctest --test-dir build/gpu -R "^granit\.gpu\.(submission|mock|fault)$" --output-on-failure
+```
+
 仅构建库时加 `-DBUILD_TESTING=OFF` 即可跳过测试依赖。作为子项目接入时不加载这些测试。
 
 CaorsBuild 可通过 `GRANIT_CAORS_SOURCE_DIR` 指向固定源码，或通过 `CaorsBuild_DIR`

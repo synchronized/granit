@@ -19,7 +19,27 @@ struct resource {
 };
 using command = std::optional<std::shared_ptr<resource>>;
 
-enum class outcome { pending, success, lost };
+enum class fault {
+  none,
+  create,
+  reserve,
+  reject_reusable,
+  reject_consumed,
+  unknown,
+  registration,
+  delivery
+};
+
+inline command create_command(int& releases, fault inject = fault::none) {
+  auto owner = std::make_shared<resource>(releases);
+  // 模拟取得底层资源后、发布命令前失败。
+  if (inject == fault::create) {
+    return std::nullopt;
+  }
+  return owner;
+}
+
+enum class outcome { pending, success, lost, unknown, callback_failed };
 
 struct observation {
   command retained;
@@ -41,25 +61,53 @@ struct mock_queue {
   std::size_t completed = 0;
   bool stopped = false;
 
-  submission_result submit(command& cmd) noexcept {
+  int calls = 0;
+
+  submission_result submit(command& cmd, fault inject = fault::none) noexcept {
     if (stopped || submitted == history.size() || !cmd || !*cmd) {
       return {admission::rejected, false};
     }
     auto& entry = history[submitted];
-    auto result = submit_once(submission_check::ready, cmd, entry.retained,
-                              [](const auto&) noexcept { return submission_evidence::accepted; });
-    if (result.update() == queue_update::schedule) {
+    const auto check =
+        inject == fault::reserve ? submission_check::invalid : submission_check::ready;
+    auto result = submit_once(check, cmd, entry.retained, [&](const auto&) noexcept {
+      ++calls;
+      if (inject == fault::reject_reusable) {
+        return submission_evidence::rejected_reusable;
+      }
+      if (inject == fault::reject_consumed) {
+        return submission_evidence::rejected_consumed;
+      }
+      if (inject == fault::unknown) {
+        return submission_evidence::indeterminate;
+      }
+      return submission_evidence::accepted;
+    });
+    if (result.update() == queue_update::quarantine) {
+      // 未发布序号的记录仍占据预留槽，直到故障清理取得安全证据。
+      stopped = true;
+      entry.settle(outcome::unknown);
+    } else if (result.update() == queue_update::schedule) {
       ++submitted;
+      if (inject == fault::registration) {
+        entry.settle(outcome::callback_failed);
+        stopped = true;
+      }
     }
     return result;
   }
 
-  void complete(std::size_t serial) noexcept {
+  void complete(std::size_t serial, fault inject = fault::none) noexcept {
     if (!serial || serial > submitted) {
       return;
     }
     auto& entry = history[serial - 1];
     if (entry.result != outcome::pending) {
+      return;
+    }
+    if (inject == fault::delivery) {
+      entry.settle(outcome::callback_failed);
+      stopped = true;
       return;
     }
     entry.settle(outcome::success);
