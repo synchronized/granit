@@ -94,6 +94,41 @@ TEST_CASE("共享快照按版本计费，发布背压不回滚已应用序号", 
   CHECK(next.applied().sequence == 2);
   CHECK(next.revision() == 3);
 }
+TEST_CASE("快视图先关闭后慢视图仍能跨基线和场景寿命读取旧版本", "[lifecycle]") {
+  view slow;
+  object_id original;
+  {
+    scene world(2);
+    object items[] = {placeholder(0)};
+    original = world.replace({1, 0}, items).value().front();
+    REQUIRE(slow.consume(world.publish().value(), box(), {0, 0, 0}).ok());
+    {
+      view fast;
+      REQUIRE(fast.consume(*slow.source(), box(), {12, 0, 0}).ok());
+      CHECK(slow.source()->holders() == 2);
+      REQUIRE(world.replace({2, 0}, items).ok());
+      CHECK_FALSE(world.contains(original));
+      REQUIRE(fast.consume(world.publish().value(), box(), {12, 0, 0}).ok());
+      CHECK(slow.source()->holders() == 1);
+      REQUIRE(world.apply({2, 1}, {}).ok());
+      CHECK(world.publish().error() == scene_issue::capacity);
+    }
+    CHECK(world.stats().live == 1);
+    auto next = world.publish().value();
+    CHECK(next.revision() == 3);
+    CHECK(next.applied() == sync_point{2, 1});
+  }
+  REQUIRE(slow.source() != nullptr);
+  CHECK(slow.source()->applied() == sync_point{1, 0});
+  REQUIRE(slow.source()->objects().size() == 1);
+  CHECK(slow.source()->objects().front().id == original);
+  view peer;
+  REQUIRE(peer.consume(*slow.source(), box(), {12, 0, 0}).ok());
+  slow = {};
+  REQUIRE(peer.demands().size() == 1);
+  CHECK(peer.demands().front().id == original);
+  CHECK(peer.source()->holders() == 1);
+}
 TEST_CASE("空绘制批次及实例布局拒绝越界", "[lifecycle]") {
   draw_list list;
   CHECK(list.sort({}).ok());

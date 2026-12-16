@@ -850,6 +850,61 @@ TEST_CASE("固定导入由图保活，动态槽不能重绑或别名", "[graph]"
     root.poll();
   CHECK(root.close_status().drained());
 }
+TEST_CASE("后续图提交接纳不明不覆盖已接纳点，两批临时资源均保活至安全", "[graph]") {
+  namespace rg = granit::render_graph;
+  auto root = create_instance().value();
+  auto d = open_ready(root);
+  rg::builder b;
+  auto pass = b.add_pass("clear").value();
+  auto buffer = b.create_buffer("temporary", 64, buffer_usage::copy_dst).value();
+  auto out = b.write(pass, buffer, rg::write_mode::discard, {}, rg::coverage::full).value();
+  rg::pass_observer tracked;
+  REQUIRE(b.observe(pass, tracked).ok());
+  REQUIRE(b.side_effect(pass).ok());
+  REQUIRE(b.record(pass, out, [](const rg::version& dst, rg::recorder& r) {
+             r.clear_buffer(dst, {0, 64});
+           }).ok());
+  rg::execution exec(std::move(b).finish().value().compile().value());
+  auto prepare = [&] {
+    REQUIRE(exec.begin(d).ok());
+    root.poll();
+    REQUIRE(exec.poll(d).value());
+    REQUIRE(impl::latest_commands->uses.size() == 1);
+    return impl::latest_commands;
+  };
+  auto* first = prepare();
+  std::weak_ptr<impl::resource_record> first_use = first->uses.front().target;
+  auto accepted = exec.submit(d).value();
+  REQUIRE(accepted.observer);
+  auto* second = prepare();
+  std::weak_ptr<impl::resource_record> second_use = second->uses.front().target;
+  CHECK(exec.reused() == 0);
+  second->decision = impl::submission_evidence::indeterminate;
+  auto result = exec.submit(d).value();
+  CHECK(result.status == submit_status::indeterminate);
+  CHECK(result.issue == submit_issue::admission_unknown);
+  CHECK_FALSE(result.observer);
+  CHECK(exec.submit(d).failed());
+  REQUIRE(tracked.latest());
+  CHECK(tracked.latest()->point() == accepted.observer->point());
+  root.request_close();
+  root.poll();
+  CHECK_FALSE(root.close_status().drained());
+  CHECK_FALSE(first_use.expired());
+  CHECK_FALSE(second_use.expired());
+  first->safe = true;
+  root.poll();
+  CHECK(first_use.expired());
+  CHECK_FALSE(second_use.expired());
+  CHECK_FALSE(d.close_status().drained());
+  second->safe = true;
+  for (unsigned i = 0; i < 8; ++i)
+    root.poll();
+  CHECK(second_use.expired());
+  CHECK(root.close_status().drained());
+  CHECK(d.close_status().first_fault() == close_fault::admission_unknown);
+}
+
 TEST_CASE("图执行在设备预算不足时回滚，在途资源不回池，完成后复用", "[graph]") {
   namespace rg = granit::render_graph;
   auto root = create_instance().value();
