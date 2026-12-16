@@ -41,3 +41,10 @@ function(granit_declare_imgui)
     URL "https://codeload.github.com/ocornut/imgui/tar.gz/01380c579715e62fb9a8d6ec0502c4ea83bfde6e"
     SHA256 c7bc489afefa2461c40a84812118e6dff86e7eadfc4b7e2f851a8c94ade8910d)
 endfunction()
+
+# 只为查看器的静态网格读取引入，沿用仓库已审查的 MIT 版本。
+function(granit_declare_cgltf)
+  caors_declare_dependency(cgltf ${granit_defaults} VERSION 1.15
+    URL "https://codeload.github.com/jkuhlmann/cgltf/tar.gz/360db1a95480fe102ae9c69b27c5d101167ff5ba"
+    SHA256 445d135cf793232ae6a585ca1404e4ff28d4f4dbca070689034fe780370ac84a)
+endfunction()

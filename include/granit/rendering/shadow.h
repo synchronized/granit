@@ -16,6 +16,7 @@ struct shadow_camera {
 struct shadow_settings {
   std::uint32_t resolution{2048}, cascade_count{4};
   float distance{150};
+  float depth_bias{0.0005f}; ///< 接收端归一化投影深度偏移，范围 [0, 1)。
 };
 struct shadow_layer {
   caors::math::mat4_t<float> view_projection;
@@ -28,7 +29,8 @@ class shadow_plan {
   float4 axis_{}, source_{}, direction_{}, cone_{};
   std::vector<shadow_layer> layers_;
   std::uint32_t resolution_;
-  explicit shadow_plan(std::uint32_t resolution) : resolution_(resolution) {}
+  float depth_bias_;
+  explicit shadow_plan(shadow_settings s) : resolution_(s.resolution), depth_bias_(s.depth_bias) {}
   scene_result<void> append(const snapshot&, caors::math::vec3_t<float>, caors::math::mat4_t<float>,
                             float, float);
 

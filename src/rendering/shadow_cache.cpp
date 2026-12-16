@@ -122,7 +122,7 @@ material_result<bool> shadow_cache::begin(const gpu::device& d, const shadow_pla
     auto i = next->lists.size();
     next->lists.push_back(std::move(list).value());
     image.rows[17][i] = layer.far_distance;
-    image.rows[18][i] = 0.0005f;
+    image.rows[18][i] = plan.depth_bias_;
     for (int c = 0; c < 4; ++c) {
       auto v = layer.view_projection[c];
       image.rows[4 * i + std::size_t(c)] = {v.x, v.y, v.z, v.w};

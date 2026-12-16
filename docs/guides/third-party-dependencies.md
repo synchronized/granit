@@ -22,6 +22,7 @@
 | `SPIRV-Headers`、`SPIRV-Reflect` | 1.4.350.0 | Vulkan 和 Shader Tools 共用反射对象 |
 | `SDL3` | 3.4.10 | 可选窗口宿主，源码回退使用 `caors_add_dependency` |
 | `imgui` | 1.92.9 | 可选 UI 依赖，仅提供库目标，不创建 Context |
+| `cgltf` | 1.15 | 仅供新模型查看器读取 glTF，MIT 许可，私有编译 |
 
 `3rd/` 副本保留给旧工程。新工程默认不查找或获取 SDL3 和 ImGui。
 WebGPU 使用 Emscripten Port。预编译宿主工具包保留独立验证流程。

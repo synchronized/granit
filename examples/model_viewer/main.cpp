@@ -1,0 +1,344 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Granit contributors
+
+#include "../common/shaders.h"
+#include "model.h"
+#include <SDL3/SDL.h>
+#include <algorithm>
+#include <caors/math/projection.h>
+#include <cmath>
+#include <cstdio>
+#include <granit/integrations/imgui/renderer.h>
+#include <granit/rendering/forward.h>
+#include <source_location>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+
+namespace {
+namespace rd = granit::rendering;
+namespace gpu = granit::gpu;
+namespace rg = granit::render_graph;
+namespace ui = granit::integration::imgui;
+constexpr auto hdr = gpu::texture_format::rgba16_float;
+constexpr auto rgba = gpu::texture_format::rgba8_unorm;
+constexpr unsigned width = 768, height = 512;
+void check(bool ok, std::source_location where = std::source_location::current()) {
+  if (!ok)
+    throw std::runtime_error("查看器操作失败，行号 " + std::to_string(where.line()));
+}
+template <class R>
+auto get(R result, std::source_location where = std::source_location::current()) {
+  check(result.ok(), where);
+  return std::move(result).value();
+}
+struct download {
+  rd::key<rg::version> input;
+  rd::readiness prepare(const rd::feature_input& ctx) const {
+    return ctx.inputs.get(input) ? rd::readiness::ready : rd::readiness::missing_input;
+  }
+  bool build(const rd::feature_input& ctx, rd::blackboard&, rg::builder& graph) const {
+    auto src = *ctx.inputs.get(input);
+    auto read = graph.add_pass("readback").value();
+    return graph.read(read, src).ok() && graph.side_effect(read).ok() &&
+           graph.record(read, src, [](const auto& v, rg::recorder& r) { r.read_texture(v); }).ok();
+  }
+};
+
+struct stopped {};
+struct host {
+  gpu::instance root = get(gpu::create_instance());
+  float angle{.27f}, zoom = 1, exposure{.45f}, light = 4;
+  bool dragging{};
+  void pump() {
+    SDL_Event e;
+    auto& io = ImGui::GetIO();
+    while (SDL_PollEvent(&e)) {
+      if (e.type == SDL_EVENT_QUIT || (e.type == SDL_EVENT_KEY_DOWN && e.key.key == SDLK_ESCAPE))
+        throw stopped{};
+      if (e.type == SDL_EVENT_MOUSE_MOTION) {
+        io.AddMousePosEvent(e.motion.x, e.motion.y);
+        if (dragging)
+          angle += e.motion.xrel * .01f;
+      }
+      if ((e.type == SDL_EVENT_MOUSE_BUTTON_DOWN || e.type == SDL_EVENT_MOUSE_BUTTON_UP) &&
+          e.button.button == SDL_BUTTON_LEFT) {
+        io.AddMouseButtonEvent(0, e.button.down);
+        dragging = e.button.down && !io.WantCaptureMouse;
+      }
+      if (e.type == SDL_EVENT_MOUSE_WHEEL) {
+        if (io.WantCaptureMouse)
+          io.AddMouseWheelEvent(e.wheel.x, e.wheel.y);
+        else
+          zoom = std::clamp(zoom + e.wheel.y * .1f, .4f, 2.f);
+      }
+    }
+    root.poll();
+  }
+  // 桌面宿主在请求等待期间仍处理退出和输入，录制回调不推进设备。
+  template <class F> auto wait(F poll) {
+    for (;;) {
+      pump();
+      auto value = poll();
+      if (value)
+        return get(std::move(*value));
+      SDL_Delay(1);
+    }
+  }
+  template <class F> void finish(F poll) {
+    for (;;) {
+      pump();
+      if (get(poll()))
+        return;
+      SDL_Delay(1);
+    }
+  }
+  ~host() {
+    root.request_close();
+    while (!root.close_status().drained()) {
+      root.poll();
+      SDL_Delay(1);
+    }
+  }
+};
+rd::object upload(host& h, gpu::device& d, const gpu::shader_library& lib,
+                  const viewer::part& part) {
+  auto vertices = std::as_bytes(std::span(part.vertices));
+  auto indices = std::as_bytes(std::span(part.indices));
+  auto req = d.request_buffer({vertices.size() + indices.size(), gpu::buffer_usage::vertex |
+                                                                     gpu::buffer_usage::index |
+                                                                     gpu::buffer_usage::copy_dst});
+  auto buffer = get(rd::geometry_buffer::adopt(d, h.wait([&] { return req.try_take(); })));
+  auto batch = get(d.create_upload_batch());
+  check(batch.upload_buffer(buffer.ref(), 0, vertices).ok());
+  check(batch.upload_buffer(buffer.ref(), vertices.size(), indices).ok());
+  auto cmd = get(std::move(batch).finish());
+  auto sent = d.default_queue().submit(cmd);
+  check(sent.status == gpu::submit_status::accepted);
+  h.wait([&] { return sent.observer->status(); });
+  rd::vertex_stream streams[] = {{buffer, 0, sizeof(viewer::vertex)}};
+  rd::vertex_attribute attrs[] = {{0, 0, 0, rd::vertex_format::float3},
+                                  {1, 0, 12, rd::vertex_format::float3}};
+  auto count = static_cast<std::uint32_t>(part.indices.size());
+  auto geo = get(rd::geometry::create(
+      d, static_cast<std::uint32_t>(part.vertices.size()), streams, attrs,
+      rd::index_stream{buffer, vertices.size(), count, rd::index_format::uint32}));
+  rd::primitive parts[] = {{geo, 0, count, 0}};
+  rd::object obj;
+  obj.levels = {{0, get(rd::mesh::create(d, parts, 1))}};
+  for (unsigned i = 0; i < 16; i++)
+    obj.world[i / 4][i % 4] = part.world[i];
+  obj.bounds = caors::math::sphere{{0, 0, 0}, 1.4f};
+  using schema = rd::standard_surface;
+  rd::material_instance mat(get(schema::create(lib, "unlit")));
+  check(mat.set(schema::base_color, part.color).ok());
+  check(mat.set(schema::emission_metallic, rd::float4{0, 0, 0, part.metallic}).ok());
+  check(mat.set(schema::surface_factors, rd::float4{part.roughness, 1, 1, .5f}).ok());
+  auto pending = get(mat.prepare(d));
+  h.finish([&] { return pending.poll(d); });
+  check(mat.publish(d, std::move(pending)).ok());
+  obj.materials.push_back(get(mat.current(d)));
+  return obj;
+}
+struct overlay {
+  ui::renderer renderer;
+  explicit overlay(gpu::shader_library lib) : renderer(lib, rgba) {}
+  ~overlay() {
+    renderer.cancel();
+    auto done = renderer.detach(&ImGui::GetPlatformIO().Textures);
+    if (done.failed())
+      std::fputs("ImGui texture conflict\n", stderr);
+  }
+};
+void run(host& h, SDL_Window* window, const std::vector<viewer::part>& parts, bool smoke,
+         bool cancel) {
+  auto opening = h.root.request_device();
+  if (cancel) {
+    SDL_Event quit{};
+    quit.type = SDL_EVENT_QUIT;
+    check(SDL_PushEvent(&quit));
+  }
+  auto d = h.wait([&] { return opening.try_take(); });
+  auto lib = granit_examples::library();
+  std::vector<rd::object> objects;
+  size_t triangles = 0;
+  bool textures = false;
+  for (auto& part : parts) {
+    objects.push_back(upload(h, d, lib, part));
+    triangles += part.indices.size() / 3;
+    textures |= part.textures;
+  }
+  rd::scene scene(1);
+  check(scene.replace({1, 0}, objects).ok());
+  auto source = get(scene.publish());
+  auto filter = [&](rd::post_effect effect) {
+    auto request = get(rd::post_request::begin(d, lib, effect, rgba));
+    return h.wait([&] { return request.try_take(d); });
+  };
+  auto tone = filter(rd::post_effect::tone_map);
+  auto encode = filter(rd::post_effect::encode_srgb);
+  std::vector<rd::float3> pixels(96, {.24f, .32f, .46f});
+  std::fill_n(pixels.begin() + 32, 16, rd::float3{1, .94f, .8f});
+  rd::environment_request env(d, get(rd::environment_asset::bake(4, pixels, 64)));
+  rd::environment_light lighting{h.wait([&] { return env.try_take(d); }), .7f};
+  rd::shadow_cache shadows;
+  overlay panel(lib);
+  auto& io = ImGui::GetIO();
+  io.DisplaySize = {width, height};
+  io.IniFilename = nullptr;
+  io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures | ImGuiBackendFlags_RendererHasVtxOffset;
+  Uint64 last = SDL_GetTicks();
+  std::vector<std::byte> previous;
+  for (unsigned frame = 1;; frame++) {
+    h.pump();
+    auto now = SDL_GetTicks();
+    io.DeltaTime = std::max(.001f, float(now - last) / 1000);
+    last = now;
+    ImGui::NewFrame();
+    ImGui::SetNextWindowPos({12, 12}, ImGuiCond_Once);
+    ImGui::SetNextWindowSize({222, 218}, ImGuiCond_Once);
+    if (ImGui::Begin("Granit / Forward PBR")) {
+      ImGui::Text("%zu triangles", triangles);
+      ImGui::TextUnformatted(textures ? "PBR factors / maps omitted" : "PBR factors");
+      ImGui::SliderFloat("Sun", &h.light, 0, 10);
+      ImGui::SliderFloat("EV", &h.exposure, -3, 3);
+      ImGui::SliderFloat("Orbit", &h.angle, -3.14f, 3.14f);
+      ImGui::SliderFloat("Zoom", &h.zoom, .4f, 2);
+      ImGui::TextUnformatted("Drag to orbit / wheel to zoom");
+    }
+    ImGui::End();
+    ImGui::Render();
+    auto& renderer = panel.renderer;
+    check(renderer
+              .capture(*ImGui::GetDrawData(), {},
+                       ImGui::GetPlatformIO().DrawCallback_ResetRenderState)
+              .ok());
+    const float c = std::cos(h.angle), s = std::sin(h.angle), z = h.zoom;
+    rd::shadow_camera camera;
+    camera.eye = {3 * s, 0, 3 * c};
+    camera.forward = {-s, 0, -c};
+    camera.aspect = float(width) / height;
+    camera.near_distance = 1.5f;
+    camera.far_distance = 4.5f;
+    camera.vertical_fov = 2.f * std::atan(1.f / (3 * z));
+    namespace m = caors::math;
+    auto projection = m::perspective_rh_zo(camera.vertical_fov, camera.aspect, camera.near_distance,
+                                           camera.far_distance);
+    // 非对称视锥给面板留空，阴影视锥保守覆盖移轴后的左右边界。
+    projection[2][0] = -.23f;
+    camera.aspect *= 1.23f;
+    auto vp = projection * m::look_at_rh(camera.eye, {}, camera.up);
+    m::mat4_t<float> inv{};
+    check(m::try_inverse(vp, inv));
+    rd::view view;
+    auto bounds = m::extract_frustum<m::clip_depth::zero_to_one>(vp);
+    check(view.consume(source, bounds, camera.eye).ok());
+    auto list = get(rd::draw_list::collect(d, view));
+    rd::directional_light sun{{.5f, -.8f, -1}, h.light};
+    rd::light lights[] = {sun};
+    auto direct = get(rd::forward_lighting::pack(camera.eye, lights));
+    auto plan = get(rd::shadow_plan::directional(
+        source, camera, sun, {.resolution = 1024, .cascade_count = 1, .depth_bias = .004f}));
+    get(shadows.begin(d, plan, lib));
+    auto maps = h.wait([&] { return shadows.poll(d); });
+    auto opaque = get(rd::opaque_request::begin_environment_scene(d, list, hdr, direct, vp, lib,
+                                                                  lighting, &maps));
+    auto sky = get(rd::opaque_request::begin_sky(d, hdr, inv, lib, lighting));
+    auto background = h.wait([&] { return sky.try_take(d); });
+    auto scene_pass = get(h.wait([&] { return opaque.try_take(d); }).with_sky(d, background));
+    auto recipe = get(rd::forward_recipe::compose(scene_pass, tone, {0, h.exposure}));
+    h.finish([&] { return renderer.advance(d); });
+    check(renderer.publish(ImGui::GetDrawData()->Textures).ok());
+    auto layer = get(renderer.take()).over(recipe.color);
+    auto output = get(encode.apply(layer.color()));
+    auto add = [&](auto feature) {
+      recipe.definition.add(rd::requirement::required, [feature](const auto&) { return feature; });
+    };
+    add(layer);
+    add(output);
+    add(download{output.color()});
+    auto runtime = get(recipe.definition.instantiate(d));
+    auto built = get(runtime.build(d, {frame, 1, 1, width, height, hdr}));
+    rg::execution exec(std::move(built.plan));
+    check(exec.begin(d).ok());
+    h.finish([&] { return exec.poll(d); });
+    auto receipt = get(exec.submit(d));
+    check(receipt.status == gpu::submit_status::accepted && receipt.download);
+    auto image = h.wait([&] { return receipt.download->status(); });
+    auto bytes = image.bytes.view();
+    check(bytes.size() == width * height * 4);
+    auto* surface = SDL_GetWindowSurface(window);
+    check(surface && surface->w == width && surface->h == height);
+    check(SDL_ConvertPixels(width, height, SDL_PIXELFORMAT_RGBA32, bytes.data(), width * 4,
+                            surface->format, surface->pixels, surface->pitch));
+    check(SDL_UpdateWindowSurface(window));
+    if (smoke) {
+      if (frame == 1) {
+        check(SDL_SavePNG(surface, "viewer.png"));
+        previous.assign(bytes.begin(), bytes.end());
+        SDL_Event drag{};
+        drag.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
+        drag.button.button = SDL_BUTTON_LEFT;
+        drag.button.down = true;
+        check(SDL_PushEvent(&drag));
+        drag = {};
+        drag.type = SDL_EVENT_MOUSE_MOTION;
+        drag.motion.x = 480;
+        drag.motion.y = 250;
+        drag.motion.xrel = 48;
+        check(SDL_PushEvent(&drag));
+      } else {
+        size_t changed = 0;
+        for (unsigned y = 80; y < height - 80; y++)
+          for (unsigned x = 260; x < width - 120; x++) {
+            auto i = 4 * (y * width + x);
+            if (bytes[i] != previous[i])
+              ++changed;
+          }
+        check(h.angle > .7f && changed > 1000);
+        std::printf("viewer-pixels-ok %zu\n", changed);
+        return;
+      }
+    }
+  }
+}
+} // namespace
+int main(int argc, char** argv) {
+  try {
+    std::string_view mode = argc > 1 ? argv[1] : "";
+    bool cancel = mode == "--cancel";
+    bool smoke = mode == "--smoke" || cancel;
+    auto parts = viewer::load(argc == 1 || smoke || mode == "--check" ? VIEWER_SAMPLE : argv[1]);
+    if (mode == "--check") {
+      check(parts.size() == 1 && parts.front().indices.size() == 11808 && parts.front().textures);
+      return 0;
+    }
+    check(SDL_Init(SDL_INIT_VIDEO));
+    std::unique_ptr<SDL_Window, decltype(&SDL_DestroyWindow)> window(
+        SDL_CreateWindow("Granit", width, height, smoke ? SDL_WINDOW_HIDDEN : 0),
+        SDL_DestroyWindow);
+    check(window != nullptr);
+    ImGui::CreateContext();
+    try {
+      host h;
+      run(h, window.get(), parts, smoke, cancel);
+      check(!cancel);
+    } catch (const stopped&) {
+      if (smoke && !cancel) {
+        ImGui::DestroyContext();
+        throw std::runtime_error("冒烟测试未完成");
+      }
+    } catch (...) {
+      ImGui::DestroyContext();
+      throw;
+    }
+    ImGui::DestroyContext();
+    window.reset();
+    SDL_Quit();
+    return 0;
+  } catch (const std::exception& error) {
+    std::fprintf(stderr, "%s\n", error.what());
+    SDL_Quit();
+    return 1;
+  }
+}

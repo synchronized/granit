@@ -14,7 +14,8 @@ using vec = m::vec3_t<float>;
 using matrix = m::mat4_t<float>;
 constexpr auto invalid = caors::unexpected{scene_issue::invalid_view};
 bool quality(shadow_settings s) {
-  return s.resolution >= 8 && s.resolution <= 16384 && s.distance > 0 && std::isfinite(s.distance);
+  return s.resolution >= 8 && s.resolution <= 16384 && s.distance > 0 &&
+         std::isfinite(s.distance) && s.depth_bias >= 0 && s.depth_bias < 1;
 }
 std::optional<vec> direction(vec eye, light source) {
   auto data = forward_lighting::pack(eye, {&source, 1});
@@ -76,7 +77,7 @@ scene_result<shadow_plan> shadow_plan::directional(const snapshot& source,
   auto axis = camera.forward / std::sqrt(length);
   auto basis = orientation(*dir);
   float start = caster_start(source, *dir);
-  shadow_plan result(s.resolution);
+  shadow_plan result(s);
   result.axis_ = {axis.x, axis.y, axis.z, -m::dot(camera.eye, axis)};
   result.direction_ = {dir->x, dir->y, dir->z, 0};
   float a = first;
@@ -123,7 +124,7 @@ scene_result<shadow_plan> shadow_plan::spot(const snapshot& source, vec eye, spo
   auto p = lamp.source.position;
   basis[3] = basis * m::vec4{-p.x, -p.y, -p.z, 1};
   auto projection = m::perspective_rh_zo(2 * lamp.outer, 1, near_z, far_z);
-  shadow_plan result(s.resolution);
+  shadow_plan result(s);
   result.axis_ = {dir->x, dir->y, dir->z, -m::dot(p, *dir)};
   result.source_ = {p.x, p.y, p.z, 2};
   result.direction_ = {dir->x, dir->y, dir->z, lamp.source.range.value_or(0)};

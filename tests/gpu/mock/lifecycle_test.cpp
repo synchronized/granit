@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Granit contributors
 
 #include "../../packaging/gpu/pipeline_words.h"
-#include "../../packaging/gpu/portable.h"
+#include "../../../examples/common/portable.h"
 #include "command/recording.h"
 #include "command/timeline.h"
 #include "pipeline/pipeline_cache.h"

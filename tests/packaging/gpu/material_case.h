@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Granit contributors
 
 #pragma once
-#include "portable.h"
+#include "../../../examples/common/portable.h"
 #include <algorithm>
 #include <array>
 #include <cstdio>

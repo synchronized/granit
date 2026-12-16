@@ -29,7 +29,7 @@ def main():
     host, tint, validator = sys.argv[1:4]
     translate = runpy.run_path(sys.argv[4])["translate"]
     source = Path(__file__).resolve().parent
-    fixture = source.parent / "packaging/gpu/portable.h"
+    fixture = source.parents[1] / "examples/common/portable.h"
     parts = ["// SPDX-License-Identifier: MIT\n// Copyright (c) 2026 Granit contributors",
              "#pragma once\n#include <cstdint>",
              "// 由 tests/shader_tools/portable.py 生成。只在宿主机更新。\n"

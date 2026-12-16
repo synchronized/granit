@@ -1,0 +1,96 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Granit contributors
+
+#include "model.h"
+#define CGLTF_IMPLEMENTATION
+#include <algorithm>
+#include <cgltf.h>
+#include <cmath>
+#include <memory>
+#include <stdexcept>
+
+namespace viewer {
+namespace {
+void require(bool ok) {
+  if (!ok)
+    throw std::runtime_error("无效或不支持的静态 glTF 网格");
+}
+}
+std::vector<part> load(const char* path) {
+  cgltf_options options{};
+  cgltf_data* raw = nullptr;
+  require(cgltf_parse_file(&options, path, &raw) == cgltf_result_success);
+  std::unique_ptr<cgltf_data, decltype(&cgltf_free)> doc(raw, cgltf_free);
+  require(cgltf_load_buffers(&options, raw, path) == cgltf_result_success);
+  require(cgltf_validate(raw) == cgltf_result_success && !raw->extensions_required_count);
+  std::vector<part> parts;
+  float low[3]{INFINITY, INFINITY, INFINITY}, high[3]{-INFINITY, -INFINITY, -INFINITY};
+  auto* scene = raw->scene ? raw->scene : raw->scenes;
+  require(raw->scenes_count > 0 && scene->nodes_count > 0);
+  for (size_t n = 0; n < raw->nodes_count; ++n) {
+    auto* node = &raw->nodes[n];
+    if (!node->mesh)
+      continue;
+    auto* root = node;
+    while (root->parent)
+      root = root->parent;
+    if (std::find(scene->nodes, scene->nodes + scene->nodes_count, root) ==
+        scene->nodes + scene->nodes_count)
+      continue;
+    require(!node->skin);
+    for (size_t k = 0; k < node->mesh->primitives_count; k++) {
+      auto& prim = node->mesh->primitives[k];
+      require(prim.type == cgltf_primitive_type_triangles && !prim.targets_count);
+      auto* pos = cgltf_find_accessor(&prim, cgltf_attribute_type_position, 0);
+      auto* normal = cgltf_find_accessor(&prim, cgltf_attribute_type_normal, 0);
+      require(pos && normal && pos->type == cgltf_type_vec3 && normal->type == cgltf_type_vec3 &&
+              pos->count == normal->count && pos->count && pos->count <= UINT32_MAX);
+      auto& out = parts.emplace_back();
+      auto& m = out.world;
+      cgltf_node_transform_world(node, m.data());
+      if (auto* mat = prim.material) {
+        require(mat->alpha_mode == cgltf_alpha_mode_opaque);
+        auto& p = mat->pbr_metallic_roughness;
+        std::copy_n(p.base_color_factor, 4, out.color.begin());
+        out.metallic = p.metallic_factor;
+        out.roughness = p.roughness_factor;
+        out.textures = p.base_color_texture.texture || p.metallic_roughness_texture.texture;
+      }
+      out.vertices.resize(pos->count);
+      for (size_t i = 0; i < pos->count; i++) {
+        auto& v = out.vertices[i];
+        require(cgltf_accessor_read_float(pos, i, v.position, 3) &&
+                cgltf_accessor_read_float(normal, i, v.normal, 3));
+        for (unsigned j = 0; j < 3; ++j) {
+          float x = m[j] * v.position[0] + m[j + 4] * v.position[1] + m[j + 8] * v.position[2] +
+                    m[j + 12];
+          require(std::isfinite(x) && std::isfinite(v.normal[j]));
+          low[j] = std::min(low[j], x);
+          high[j] = std::max(high[j], x);
+        }
+      }
+      auto count = prim.indices ? prim.indices->count : pos->count;
+      require(count && count % 3 == 0 && count <= UINT32_MAX &&
+              (!prim.indices || !prim.indices->is_sparse));
+      for (size_t i = 0; i < count; ++i) {
+        auto index = prim.indices ? cgltf_accessor_read_index(prim.indices, i) : i;
+        require(index < pos->count);
+        out.indices.push_back(static_cast<std::uint32_t>(index));
+      }
+    }
+  }
+  // 对整个场景做统一平移和缩放，保留节点相对位置和法线变换。
+  float extent = 0;
+  for (unsigned j = 0; j < 3; ++j)
+    extent = std::max(extent, high[j] - low[j]);
+  require(extent > 0 && std::isfinite(extent));
+  for (auto& p : parts) {
+    for (unsigned j = 0; j < 3; ++j) {
+      p.world[12 + j] -= (high[j] + low[j]) * .5f;
+      for (unsigned c = 0; c < 4; c++)
+        p.world[4 * c + j] *= 1.6f / extent;
+    }
+  }
+  return parts;
+}
+} // namespace viewer

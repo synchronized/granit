@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Granit contributors
 
-#include "../packaging/gpu/portable.h"
+#include "../../examples/common/portable.h"
 #include <catch2/catch_test_macros.hpp>
 #include <cmath>
 #include <cstring>

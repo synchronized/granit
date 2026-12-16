@@ -3,6 +3,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 #include <granit/rendering/shadow.h>
+#include <limits>
 #include <numbers>
 
 namespace granit::rendering {
@@ -43,6 +44,9 @@ TEST_CASE("方向光分级稳定并独立收集相机背后的遮挡物", "[life
   CHECK(ortho.layers()[0].far_distance == 6);
   CHECK(ortho.layers()[1].far_distance == 11);
   CHECK(shadow_plan::directional(source, camera, {}, {512, 5}).failed());
+  for (float bias : {-0.1f, 1.f, std::numeric_limits<float>::quiet_NaN()})
+    CHECK(shadow_plan::directional(source, camera, {}, {.depth_bias = bias}).failed());
+  CHECK(shadow_plan::directional(source, camera, {}, {.depth_bias = 0}).ok());
   CHECK(shadow_plan::directional(source, camera, {{0, 0, 0}}).failed());
   camera.up = camera.forward;
   CHECK(shadow_plan::directional(source, camera, {}).failed());

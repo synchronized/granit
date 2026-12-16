@@ -3,6 +3,34 @@
 
 # 运行跨后端模型查看器
 
+## 新架构桌面示例
+
+[独立示例](../../examples/model_viewer/main.cpp)使用已安装的 GranitGPU rendering 组件与
+匹配的 Caors SDK。依赖和离线策略见[第三方依赖](third-party-dependencies.md#新架构)。
+在仓库根目录执行，以下为 Ninja 单配置示例。
+
+```sh
+cmake -S examples/model_viewer -B build/viewer -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="/path/to/granit;/path/to/caors" -DGRANIT_GPU_TEST_LIVE=ON
+cmake --build build/viewer
+ctest --test-dir build/viewer --output-on-failure
+./build/viewer/granit_model_viewer
+```
+
+默认加载 [Suzanne](../../legacy/examples/assets/tutorials/02_pbr_assets/README.md)。
+也可以把可信本地 glTF 或 GLB 路径作为唯一参数。使用活动场景的静态不透明三角网格，
+需要位置和法线。读取节点世界变换、基色、金属度和粗糙度因子，并统一取景。
+当前网格着色器未采样材质贴图，面板会提示省略纹理。暂不支持动画、蒙皮和变形。
+加载器、示例模型和调试面板不进入 SDK。
+
+在面板外按住鼠标左键拖动环视，滚轮缩放。面板调整方向光照度、曝光补偿和相机。
+按 Esc 或关闭窗口退出。宿主在等待设备时继续处理事件，退出时放弃待处理帧并排空设备。
+示例使用 Forward PBR、方向光阴影、合成环境光与天空，在显示编码前合成 ImGui。
+固定 768×512 的 Vulkan 离屏结果经回读送到 SDL3 窗口，每帧需要 CPU 传输和同步，
+不用于交换链、性能或浏览器验收。`--check` 检查默认资产，`--smoke` 使用隐藏窗口，
+在工作目录写入 `viewer.png`，再注入拖动事件并比较模型区域的像素。
+
+## legacy 跨后端查看器
+
 本指南说明如何使用同一套 CPU Scene、GPU Scene 和 Render Pipeline，在桌面 Vulkan 与浏览器
 Emscripten WebGPU 上显示 glTF 2.0 模型。两个目标叠加同一套 ImGui 调试面板；该示例及其 glTF 加载器
 不属于 Granit 安装 SDK。本指南只负责模型资产、桌面运行、性能和固定画面验收；Emscripten
