@@ -8,8 +8,8 @@
 [CaorsBuild v0.1.0](https://github.com/synchronized/caors-build/tree/v0.1.0)
 为 MIT 许可的 CMake 工具，独立于 Caors 运行库版本，不增加链接依赖。
 使用方式见[构建指南](build.md#选择源码入口)。
-[Caors 0.15.0](https://github.com/synchronized/caors-core/releases/tag/v0.15.0)
-使用 MIT 许可的 `caors-0.15.0.tar.gz` 发布附件，摘要来自同一发布的 `SHA256SUMS`。
+[Caors 0.16.0](https://github.com/synchronized/caors-core/releases/tag/v0.16.0)
+使用 MIT 许可的 `caors-0.16.0.tar.gz` 发布附件，摘要来自同一发布的 `SHA256SUMS`。
 最外层通过 `caors_configure_dependencies` 统一设置缓存、离线策略和锁超时，
 通过 `caors_declare_dependency` 锁定源码，子工程用 `DEFAULTS` 提供默认值。
 `caors_add_dependency` 只构建运行库，测试、示例和基准均关闭。
