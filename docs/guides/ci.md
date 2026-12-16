@@ -20,7 +20,16 @@ cmake -DGRANIT_SOURCE_DIR=. -P tests/cmake/check_documentation.cmake
 ```
 
 [Quick Check](../../.github/workflows/quick-check.yml)在 PR 和手动运行时按改动范围选择检查。
-[核心构建脚本](../../scripts/check_core.cmake)用于按预设复验。运行远端检查前核对已有结果和授权。
+[Granit Core](../../.github/workflows/core.yml)可手动选择单个 Release 预设，也由快速检查和
+平台工作流复用。它通过 Git 稀疏检出排除 `legacy/`，在独立作业中运行
+[核心构建脚本](../../scripts/check_core.cmake)。旧版作业单独读取 `build/legacy/<preset>/`。
+本地在不含旧目录的副本中可用以下命令复验。完整工作树省略 `-Disolated=ON`。
+
+```sh
+cmake -Dpreset=windows-clang-release -Disolated=ON -P scripts/check_core.cmake
+```
+
+运行远端检查前核对已有结果和授权。
 安装消费成功不代表驱动可用。Node、模拟后端及桌面离屏回读不能代替浏览器或真实窗口测试。
 交付矩阵见[验收记录](../records/acceptance.md)。
 

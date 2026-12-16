@@ -644,6 +644,22 @@ Windows 共享的导入表中宿主、插件和 Granit 引用同名 Caors DLL，
 打包工作流仍引用旧版。退役前需分别安排旧版检查与发行维护，处理资源获取脚本、
 发行脚本和历史文档链接，并完成 174 与退役授权核对。本轮保留旧版原件。
 
+#### 独立构建与归档快照
+
+本地 `archive/legacy` 固定到 `5416b6d2`。其旧版目录与 `c704f34a` 的 Git 树对象
+均为 `064a43cad13b97bb776876c9060fc3769614b3fa`，含 1571 个受控文件。可用
+`git worktree add --detach ../granit-legacy 5416b6d2` 查阅。该分支尚未推送。
+
+按[独立检查](../guides/ci.md)的检出规则在仓库内新建副本，排除整个旧版目录。
+以 `5416b6d2` 源码、离线缓存和 Windows Clang 共享 Release 构建，10 项测试通过，
+包括安装和父工程消费。仅保留 System32 搜索路径，部署目录的宿主插件检查通过，
+`lifecycle --live` 返回 `image-regression-ok`、`forward-pixels-ok` 和 `gpu-live-ok`。
+在完整工作树启用隔离检查会在配置前被拒绝。
+
+新版由独立作业检出和验证。旧版仍使用完整工作树，安装、诊断、浏览器产物和发行打包
+按旧预设定位到 `build/legacy/<preset>/`。改动涉及的六个工作流通过 actionlint，
+未运行远端作业或发行打包。063 与 174 尚未完整验收，旧版维护入口和文档仍保留。
+
 ### 215 独立示例
 
 Windows Clang Debug 根工程的模型、相机测试通过。另按[查看器指南](../guides/model-viewer.md)

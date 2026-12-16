@@ -89,6 +89,13 @@ jobs:
   native:
     if: needs.classify.outputs.suite != 'documentation' && needs.classify.outputs.suite != 'webgpu'
     needs: classify
+    uses: ./.github/workflows/core.yml
+    with:
+      preset: linux-clang-release
+
+  legacy-native:
+    if: needs.classify.outputs.suite != 'documentation' && needs.classify.outputs.suite != 'webgpu'
+    needs: classify
     runs-on: ubuntu-24.04
     container:
       image: >-
@@ -105,8 +112,6 @@ jobs:
           key: quick-linux-ccache-v1-${{ github.sha }}
           restore-keys: |
             quick-linux-ccache-v1-
-      - name: 验证根项目及安装和父工程消费
-        run: cmake -Dpreset=linux-clang-release -P scripts/check_core.cmake
       - name: 配置并构建快速测试
         shell: bash
         run: |
@@ -121,6 +126,13 @@ jobs:
         run: cmake -E chdir legacy ctest --preset linux-clang-release -L '^(unit|smoke)$'
 
   webgpu-compile:
+    if: needs.classify.outputs.suite == 'webgpu'
+    needs: classify
+    uses: ./.github/workflows/core.yml
+    with:
+      preset: emscripten-release
+
+  legacy-webgpu-compile:
     if: needs.classify.outputs.suite == 'webgpu'
     needs: classify
     runs-on: ubuntu-24.04
@@ -148,6 +160,5 @@ jobs:
         shell: bash
         run: |
           source "$EMSDK_DIR/emsdk_env.sh"
-          cmake -Dpreset=emscripten-release -P scripts/check_core.cmake
           cmake -E chdir legacy cmake --preset emscripten-release
           cmake -E chdir legacy cmake --build --preset emscripten-release --target granit_web_platform_smoke

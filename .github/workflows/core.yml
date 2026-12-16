@@ -1,0 +1,99 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Granit contributors
+
+name: Granit Core
+
+on:
+  workflow_dispatch:
+    inputs:
+      preset:
+        description: 独立验证新版构建与安装消费
+        required: true
+        type: choice
+        options:
+          - linux-clang-release
+          - linux-clang-static-release
+          - linux-gcc-release
+          - linux-gcc-static-release
+          - windows-msvc-release
+          - windows-msvc-static-release
+          - emscripten-release
+  workflow_call:
+    inputs:
+      preset:
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+env:
+  PRESET: ${{ inputs.preset }}
+
+jobs:
+  linux:
+    permissions:
+      contents: read
+      packages: read
+    if: startsWith(inputs.preset, 'linux-')
+    runs-on: ubuntu-24.04
+    container:
+      image: >-
+        ghcr.io/synchronized/granit-ci@sha256:6a2d0aba3b2464838958a4259d3a343106205eb35df9f4ad24d060bf98739015
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/legacy/
+      - run: cmake "-Dpreset=$PRESET" -Disolated=ON -P scripts/check_core.cmake
+
+  windows:
+    if: startsWith(inputs.preset, 'windows-')
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/legacy/
+      - uses: ./.github/actions/setup-msvc
+      - run: cmake "-Dpreset=$env:PRESET" -Disolated=ON -P scripts/check_core.cmake
+
+  web:
+    if: startsWith(inputs.preset, 'emscripten-')
+    runs-on: ubuntu-24.04
+    env:
+      EMSCRIPTEN_VERSION: "5.0.6"
+      EMSDK_DIR: ${{ github.workspace }}/build/emsdk-5.0.6
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/legacy/
+      - name: 恢复 Emscripten 工具链与 Port 缓存
+        uses: actions/cache@v5
+        with:
+          path: ${{ env.EMSDK_DIR }}
+          key: emsdk-${{ runner.os }}-${{ env.EMSCRIPTEN_VERSION }}-v2
+      - name: 安装锁定 Emscripten 工具链
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ ! -x "$EMSDK_DIR/upstream/emscripten/emcc" ]]; then
+            rm -rf "$EMSDK_DIR"
+            git clone --depth 1 https://github.com/emscripten-core/emsdk.git "$EMSDK_DIR"
+            "$EMSDK_DIR/emsdk" install "$EMSCRIPTEN_VERSION"
+          fi
+          "$EMSDK_DIR/emsdk" activate "$EMSCRIPTEN_VERSION"
+      - shell: bash
+        run: |
+          source "$EMSDK_DIR/emsdk_env.sh"
+          cmake "-Dpreset=$PRESET" -Disolated=ON -P scripts/check_core.cmake

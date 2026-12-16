@@ -87,10 +87,10 @@ jobs:
         shell: pwsh
         run: |
           $stage = "$PWD/stage/${{ steps.package.outputs.name }}"
-          cmake --install "build/${{ steps.package.outputs.preset }}" --prefix $stage
+          cmake --install "build/legacy/${{ steps.package.outputs.preset }}" --prefix $stage
           cmake `
             -DGRANIT_SOURCE_DIR="$PWD" `
-            -DGRANIT_BUILD_DIR="$PWD/build/${{ steps.package.outputs.preset }}" `
+            -DGRANIT_BUILD_DIR="$PWD/build/legacy/${{ steps.package.outputs.preset }}" `
             -DGRANIT_INSTALL_PREFIX="$stage" `
             -P legacy/tests/cmake/check_install_exports.cmake
           cmake `
@@ -167,7 +167,7 @@ jobs:
           test_status=$?
           if (( test_status != 0 )) && command -v gdb >/dev/null 2>&1; then
             for tutorial in 02_pbr_assets 12_resource_table_scene 14_pbr_attributes; do
-              executable="build/${{ steps.package.outputs.preset }}/bin/granit_tutorial_${tutorial}"
+              executable="build/legacy/${{ steps.package.outputs.preset }}/bin/granit_tutorial_${tutorial}"
               if [[ -x "$executable" ]]; then
                 echo "运行失败教程的 CPU backtrace: $executable"
                 xvfb-run -a gdb -batch \
@@ -180,10 +180,10 @@ jobs:
         shell: bash
         run: |
           stage="$PWD/stage/${{ steps.package.outputs.name }}"
-          cmake --install "build/${{ steps.package.outputs.preset }}" --prefix "$stage"
+          cmake --install "build/legacy/${{ steps.package.outputs.preset }}" --prefix "$stage"
           cmake \
             -DGRANIT_SOURCE_DIR="$PWD" \
-            -DGRANIT_BUILD_DIR="$PWD/build/${{ steps.package.outputs.preset }}" \
+            -DGRANIT_BUILD_DIR="$PWD/build/legacy/${{ steps.package.outputs.preset }}" \
             -DGRANIT_INSTALL_PREFIX="$stage" \
             -P legacy/tests/cmake/check_install_exports.cmake
           cmake \

@@ -28,6 +28,20 @@ env:
   CCACHE_MAXSIZE: 500M
 
 jobs:
+  core:
+    if: inputs.validation != 'compatibility'
+    strategy:
+      fail-fast: false
+      matrix:
+        preset:
+          - linux-clang-release
+          - linux-clang-static-release
+          - linux-gcc-release
+          - linux-gcc-static-release
+    uses: ./.github/workflows/core.yml
+    with:
+      preset: ${{ matrix.preset }}
+
   compatibility:
     if: github.event_name == 'workflow_dispatch' && inputs.validation == 'compatibility'
     uses: ./.github/workflows/compatibility.yml
@@ -101,8 +115,6 @@ jobs:
           suffix=""
           if [[ "${{ matrix.linkage }}" == "static" ]]; then suffix="-static"; fi
           echo "name=linux-${{ matrix.compiler }}${suffix}-release" >> "$GITHUB_OUTPUT"
-      - name: 验证根项目及安装和父工程消费
-        run: cmake "-Dpreset=${{ steps.preset.outputs.name }}" -P scripts/check_core.cmake
       - name: 配置、构建与测试
         shell: bash
         run: |
@@ -133,7 +145,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          build="build/${{ steps.preset.outputs.name }}"
+          build="build/legacy/${{ steps.preset.outputs.name }}"
           mkdir -p "$build/diagnostics"
           trace="$PWD/$build/diagnostics/frame-trace.jsonl"
           log="$PWD/$build/diagnostics/resource-test.log"
@@ -158,17 +170,17 @@ jobs:
         with:
           name: s93-diagnostics-linux-${{ matrix.compiler }}-${{ matrix.linkage }}
           path: |
-            build/${{ steps.preset.outputs.name }}/test-artifacts
-            build/${{ steps.preset.outputs.name }}/diagnostics
+            build/legacy/${{ steps.preset.outputs.name }}/test-artifacts
+            build/legacy/${{ steps.preset.outputs.name }}/diagnostics
           if-no-files-found: ignore
       - name: 安装并验证独立 C 和 C++ Consumer
         shell: bash
         run: |
           prefix="$PWD/build/install/${{ steps.preset.outputs.name }}"
-          cmake --install "build/${{ steps.preset.outputs.name }}" --prefix "$prefix"
+          cmake --install "build/legacy/${{ steps.preset.outputs.name }}" --prefix "$prefix"
           cmake \
             -DGRANIT_SOURCE_DIR="$PWD" \
-            -DGRANIT_BUILD_DIR="$PWD/build/${{ steps.preset.outputs.name }}" \
+            -DGRANIT_BUILD_DIR="$PWD/build/legacy/${{ steps.preset.outputs.name }}" \
             -DGRANIT_INSTALL_PREFIX="$prefix" \
             -P legacy/tests/cmake/check_install_exports.cmake
           cmake \
@@ -261,7 +273,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          build="build/linux-clang-release"
+          build="build/legacy/linux-clang-release"
           export GRANIT_VULKAN_VALIDATION=on
           xvfb-run -a "$build/bin/granit_tutorial_12_resource_table_scene" --stress-test-32
           xvfb-run -a "$build/bin/granit_tutorial_12_resource_table_scene" --bind-group-stress-test-32
@@ -321,23 +333,23 @@ jobs:
         shell: bash
         run: |
           GRANIT_VULKAN_VALIDATION=on \
-            "build/${{ steps.preset.outputs.name }}/bin/granit_vulkan_backend_test" \
+            "build/legacy/${{ steps.preset.outputs.name }}/bin/granit_vulkan_backend_test" \
             "[bindless]" --reporter compact
       - name: 运行 ImGui 转换与视觉测试
         shell: bash
         run: |
-          ctest --test-dir "build/${{ steps.preset.outputs.name }}" \
+          ctest --test-dir "build/legacy/${{ steps.preset.outputs.name }}" \
             --output-on-failure -R '^granit\.integration\.imgui(\.visual)?$'
       - name: 运行 X11 SDL3 Surface 与 ImGui 集成测试
         shell: bash
         run: |
           xvfb-run -a env SDL_VIDEODRIVER=x11 \
-            "build/${{ steps.preset.outputs.name }}/bin/granit_integration_sdl3_surface_test" \
+            "build/legacy/${{ steps.preset.outputs.name }}/bin/granit_integration_sdl3_surface_test" \
             --smoke-test
           xvfb-run -a env SDL_VIDEODRIVER=x11 \
-            "build/${{ steps.preset.outputs.name }}/bin/granit_tutorial_08_sdl_imgui" --smoke-test
+            "build/legacy/${{ steps.preset.outputs.name }}/bin/granit_tutorial_08_sdl_imgui" --smoke-test
           xvfb-run -a env SDL_VIDEODRIVER=x11 \
-            "build/${{ steps.preset.outputs.name }}/bin/granit_sample_model_viewer" \
+            "build/legacy/${{ steps.preset.outputs.name }}/bin/granit_sample_model_viewer" \
             --asset "$PWD/legacy/tests/web/assets/model_viewer_fixture.gltf" \
             --backend=vulkan --validation --smoke-test --present-mode=fifo
       - name: 运行 Wayland SDL3 Surface 与 ImGui 集成测试
@@ -359,12 +371,12 @@ jobs:
             exit 1
           }
           SDL_VIDEODRIVER=wayland \
-            "build/${{ steps.preset.outputs.name }}/bin/granit_integration_sdl3_surface_test" \
+            "build/legacy/${{ steps.preset.outputs.name }}/bin/granit_integration_sdl3_surface_test" \
             --smoke-test
           SDL_VIDEODRIVER=wayland \
-            "build/${{ steps.preset.outputs.name }}/bin/granit_tutorial_08_sdl_imgui" --smoke-test
+            "build/legacy/${{ steps.preset.outputs.name }}/bin/granit_tutorial_08_sdl_imgui" --smoke-test
           SDL_VIDEODRIVER=wayland \
-            "build/${{ steps.preset.outputs.name }}/bin/granit_sample_model_viewer" \
+            "build/legacy/${{ steps.preset.outputs.name }}/bin/granit_sample_model_viewer" \
             --asset "$PWD/legacy/tests/web/assets/model_viewer_fixture.gltf" \
             --backend=vulkan --validation --smoke-test --present-mode=fifo
       - name: 输出编译缓存统计

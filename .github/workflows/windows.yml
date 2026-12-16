@@ -10,6 +10,15 @@ env:
   SCCACHE_GHA_ENABLED: "true"
 
 jobs:
+  core:
+    strategy:
+      fail-fast: false
+      matrix:
+        preset: [windows-msvc-release, windows-msvc-static-release]
+    uses: ./.github/workflows/core.yml
+    with:
+      preset: ${{ matrix.preset }}
+
   restore-shader-toolchain:
     runs-on: windows-2022
     steps:
@@ -56,8 +65,6 @@ jobs:
         run: |
           $suffix = if ('${{ matrix.linkage }}' -eq 'static') { '-static' } else { '' }
           "name=windows-msvc${suffix}-release" >> $env:GITHUB_OUTPUT
-      - name: 验证根项目及安装和父工程消费
-        run: cmake "-Dpreset=${{ steps.preset.outputs.name }}" -P scripts/check_core.cmake
       - name: 配置、构建与测试
         shell: pwsh
         run: |
@@ -72,7 +79,7 @@ jobs:
         if: failure()
         shell: pwsh
         run: |
-          $build = "build/${{ steps.preset.outputs.name }}"
+          $build = "build/legacy/${{ steps.preset.outputs.name }}"
           $traceDir = "$build/diagnostics"
           New-Item -ItemType Directory -Force -Path $traceDir | Out-Null
           $env:GRANIT_FRAME_TRACE = (Join-Path $PWD "$traceDir/frame-trace.jsonl")
@@ -92,18 +99,18 @@ jobs:
         with:
           name: s93-diagnostics-windows-${{ matrix.linkage }}
           path: |
-            build/${{ steps.preset.outputs.name }}/test-artifacts
-            build/${{ steps.preset.outputs.name }}/diagnostics
+            build/legacy/${{ steps.preset.outputs.name }}/test-artifacts
+            build/legacy/${{ steps.preset.outputs.name }}/diagnostics
           if-no-files-found: ignore
       - name: 安装并审计包
         shell: pwsh
         run: |
           $preset = '${{ steps.preset.outputs.name }}'
           $prefix = "$PWD/build/install/$preset"
-          cmake --install "build/$preset" --prefix $prefix
+          cmake --install "build/legacy/$preset" --prefix $prefix
           cmake `
             -DGRANIT_SOURCE_DIR="$PWD" `
-            -DGRANIT_BUILD_DIR="$PWD/build/$preset" `
+            -DGRANIT_BUILD_DIR="$PWD/build/legacy/$preset" `
             -DGRANIT_INSTALL_PREFIX="$prefix" `
             -P legacy/tests/cmake/check_install_exports.cmake
           cmake `

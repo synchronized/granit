@@ -14,6 +14,14 @@ env:
   EMSDK_DIR: ${{ github.workspace }}/build/emsdk-5.0.6
 
 jobs:
+  core:
+    permissions:
+      contents: read
+      packages: read
+    uses: ./.github/workflows/core.yml
+    with:
+      preset: emscripten-release
+
   web-platform-smoke-build:
     runs-on: ubuntu-24.04
     steps:
@@ -38,7 +46,6 @@ jobs:
         run: |
           set -euo pipefail
           source "$EMSDK_DIR/emsdk_env.sh"
-          cmake -Dpreset=emscripten-release -P scripts/check_core.cmake
           cmake -E chdir legacy cmake --preset emscripten-release
           cmake -E chdir legacy cmake --build --preset emscripten-release
           cmake -E chdir legacy ctest --preset emscripten-release
@@ -47,7 +54,7 @@ jobs:
         run: |
           set -euo pipefail
           source "$EMSDK_DIR/emsdk_env.sh"
-          cmake --install build/emscripten-release --prefix "$PWD/build/emscripten-sdk"
+          cmake --install build/legacy/emscripten-release --prefix "$PWD/build/emscripten-sdk"
           emcmake cmake -S legacy/tests/web/consumer -B build/emscripten-consumer -G Ninja \
             -Dgranit_DIR="$PWD/build/emscripten-sdk/lib/cmake/granit"
           cmake --build build/emscripten-consumer
@@ -58,45 +65,45 @@ jobs:
           set -euo pipefail
           for name in granit_web_platform_smoke granit_sample_model_viewer_web \
             granit_sample_model_viewer_web_test; do
-            output="build/emscripten-release/web/${name}"
+            output="build/legacy/emscripten-release/web/${name}"
             test -s "${output}.html"
             test -s "${output}.js"
             test -s "${output}.wasm"
           done
-          test -s build/emscripten-release/web/granit_web_platform_smoke.data
+          test -s build/legacy/emscripten-release/web/granit_web_platform_smoke.data
           for name in granit_tutorial_08_sdl_imgui granit_tutorial_01_cube \
             granit_tutorial_02_pbr_assets granit_tutorial_03_instancing \
             granit_tutorial_04_raymarch \
             granit_tutorial_05_metaballs granit_tutorial_06_marching_cubes \
             granit_tutorial_07_deferred granit_tutorial_13_vertex_streams \
             granit_tutorial_14_pbr_attributes; do
-            output="build/emscripten-release/web/${name}"
+            output="build/legacy/emscripten-release/web/${name}"
             test -s "${output}.html"
             test -s "${output}.js"
             test -s "${output}.wasm"
           done
-          test -s build/emscripten-release/web/model_viewer_fixture.gltf
-          test -s build/emscripten-release/web/model_viewer_fixture.bin
+          test -s build/legacy/emscripten-release/web/model_viewer_fixture.gltf
+          test -s build/legacy/emscripten-release/web/model_viewer_fixture.bin
       - name: 发布浏览器示例产物
         uses: actions/upload-artifact@v6
         with:
           name: granit-web-examples
           path: |
-            build/emscripten-release/web/granit_web_platform_smoke.*
-            build/emscripten-release/web/granit_sample_model_viewer_web.*
-            build/emscripten-release/web/granit_sample_model_viewer_web_test.*
-            build/emscripten-release/web/granit_tutorial_08_sdl_imgui.*
-            build/emscripten-release/web/granit_tutorial_01_cube.*
-            build/emscripten-release/web/granit_tutorial_02_pbr_assets.*
-            build/emscripten-release/web/granit_tutorial_03_instancing.*
-            build/emscripten-release/web/granit_tutorial_04_raymarch.*
-            build/emscripten-release/web/granit_tutorial_05_metaballs.*
-            build/emscripten-release/web/granit_tutorial_06_marching_cubes.*
-            build/emscripten-release/web/granit_tutorial_07_deferred.*
-            build/emscripten-release/web/granit_tutorial_13_vertex_streams.*
-            build/emscripten-release/web/granit_tutorial_14_pbr_attributes.*
-            build/emscripten-release/web/model_viewer_fixture.gltf
-            build/emscripten-release/web/model_viewer_fixture.bin
+            build/legacy/emscripten-release/web/granit_web_platform_smoke.*
+            build/legacy/emscripten-release/web/granit_sample_model_viewer_web.*
+            build/legacy/emscripten-release/web/granit_sample_model_viewer_web_test.*
+            build/legacy/emscripten-release/web/granit_tutorial_08_sdl_imgui.*
+            build/legacy/emscripten-release/web/granit_tutorial_01_cube.*
+            build/legacy/emscripten-release/web/granit_tutorial_02_pbr_assets.*
+            build/legacy/emscripten-release/web/granit_tutorial_03_instancing.*
+            build/legacy/emscripten-release/web/granit_tutorial_04_raymarch.*
+            build/legacy/emscripten-release/web/granit_tutorial_05_metaballs.*
+            build/legacy/emscripten-release/web/granit_tutorial_06_marching_cubes.*
+            build/legacy/emscripten-release/web/granit_tutorial_07_deferred.*
+            build/legacy/emscripten-release/web/granit_tutorial_13_vertex_streams.*
+            build/legacy/emscripten-release/web/granit_tutorial_14_pbr_attributes.*
+            build/legacy/emscripten-release/web/model_viewer_fixture.gltf
+            build/legacy/emscripten-release/web/model_viewer_fixture.bin
           if-no-files-found: error
 
   browser-validation:
@@ -112,66 +119,66 @@ jobs:
         include:
           - name: platform-smoke
             script: test
-            arguments: ../../../build/emscripten-release/web
+            arguments: ../../../build/legacy/emscripten-release/web
             expect_software_fallback: "0"
           - name: model-viewer
             script: test
             arguments: >-
-              ../../../build/emscripten-release/web granit_sample_model_viewer_web.html
+              ../../../build/legacy/emscripten-release/web granit_sample_model_viewer_web.html
               model_viewer_fixture.gltf
             expect_software_fallback: "0"
           - name: model-viewer-runtime
             script: test
             arguments: >-
-              ../../../build/emscripten-release/web granit_sample_model_viewer_web_test.html
+              ../../../build/legacy/emscripten-release/web granit_sample_model_viewer_web_test.html
               model_viewer_fixture.gltf
             expect_software_fallback: "0"
           - name: imgui
             script: test:imgui
-            arguments: ../../../build/emscripten-release/web
+            arguments: ../../../build/legacy/emscripten-release/web
             expect_software_fallback: "0"
           - name: tutorial-01
             script: test:tutorial-01
-            arguments: ../../../build/emscripten-release/web
+            arguments: ../../../build/legacy/emscripten-release/web
             expect_software_fallback: "0"
           - name: tutorial-02
             script: test:tutorial-02
-            arguments: ../../../build/emscripten-release/web
+            arguments: ../../../build/legacy/emscripten-release/web
             expect_software_fallback: "0"
           - name: tutorial-03
             script: test:tutorial-feature
             arguments: >-
-              ../../../build/emscripten-release/web granit_tutorial_03_instancing 03
+              ../../../build/legacy/emscripten-release/web granit_tutorial_03_instancing 03
             expect_software_fallback: "0"
           - name: tutorial-04
             script: test:tutorial-feature
             arguments: >-
-              ../../../build/emscripten-release/web granit_tutorial_04_raymarch 04
+              ../../../build/legacy/emscripten-release/web granit_tutorial_04_raymarch 04
             expect_software_fallback: "0"
           - name: tutorial-05
             script: test:tutorial-feature
             arguments: >-
-              ../../../build/emscripten-release/web granit_tutorial_05_metaballs 05
+              ../../../build/legacy/emscripten-release/web granit_tutorial_05_metaballs 05
             expect_software_fallback: "0"
           - name: tutorial-06
             script: test:tutorial-feature
             arguments: >-
-              ../../../build/emscripten-release/web granit_tutorial_06_marching_cubes 06
+              ../../../build/legacy/emscripten-release/web granit_tutorial_06_marching_cubes 06
             expect_software_fallback: "0"
           - name: tutorial-07
             script: test:tutorial-feature
             arguments: >-
-              ../../../build/emscripten-release/web granit_tutorial_07_deferred 07
+              ../../../build/legacy/emscripten-release/web granit_tutorial_07_deferred 07
             expect_software_fallback: "0"
           - name: tutorial-13
             script: test:tutorial-feature
             arguments: >-
-              ../../../build/emscripten-release/web granit_tutorial_13_vertex_streams 13
+              ../../../build/legacy/emscripten-release/web granit_tutorial_13_vertex_streams 13
             expect_software_fallback: "0"
           - name: tutorial-14
             script: test:tutorial-feature
             arguments: >-
-              ../../../build/emscripten-release/web granit_tutorial_14_pbr_attributes 14
+              ../../../build/legacy/emscripten-release/web granit_tutorial_14_pbr_attributes 14
             expect_software_fallback: "0"
     steps:
       - uses: actions/checkout@v5
@@ -179,7 +186,7 @@ jobs:
         uses: actions/download-artifact@v7
         with:
           name: granit-web-examples
-          path: build/emscripten-release/web
+          path: build/legacy/emscripten-release/web
       - name: 安装浏览器测试驱动
         working-directory: legacy/tests/web
         run: npm ci
@@ -199,5 +206,5 @@ jobs:
         uses: actions/upload-artifact@v6
         with:
           name: granit-imgui-visual
-          path: build/emscripten-release/web/validation/*.png
+          path: build/legacy/emscripten-release/web/validation/*.png
           if-no-files-found: ignore
