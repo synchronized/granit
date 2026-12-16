@@ -59,4 +59,22 @@ TEST_CASE("调试列表按批校验容量和颜色，转换后可复用", "[life
   REQUIRE(list.append_screen_to(canvas, canvas_rect{1, 1, 2, 2}).ok());
   REQUIRE(canvas.batch_count() == 1);
 }
+TEST_CASE("调试列表按空间转换并共享容量", "[lifecycle]") {
+  debug_list list{2};
+  world_primitive world[] = {world_line{{{0, 0, 0}}, {{1, 1, 1}}, 1}, world_triangle{}};
+  std::get<world_triangle>(world[1]).a.position.x = std::numeric_limits<float>::infinity();
+  CHECK(list.append(world).failed());
+  CHECK(list.size() == 0);
+  REQUIRE(list.append(std::span(world).first(1)).ok());
+  canvas_list canvas;
+  CHECK(list.append_screen_to(canvas).ok());
+  CHECK(canvas.batch_count() == 0);
+  screen_primitive line[] = {screen_line{{{0, 0}}, {{1, 0}}, 1}};
+  REQUIRE(list.append(line).ok());
+  CHECK(list.append(line).error() == debug_issue::capacity);
+  CHECK(list.append_screen_to(canvas).ok());
+  CHECK(canvas.batch_count() == 1);
+  list.clear();
+  CHECK(list.size() == 0);
+}
 }

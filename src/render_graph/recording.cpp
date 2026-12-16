@@ -160,7 +160,8 @@ void recorder::draw_opaque(version color, version depth, std::span<const opaque_
   state_.commands.push_back(std::move(op));
 }
 void recorder::draw_layer(version color, gpu::texture_format format, std::uint32_t width,
-                          std::uint32_t height, std::span<const opaque_draw> draws) {
+                          std::uint32_t height, std::span<const opaque_draw> draws,
+                          std::optional<version> depth) {
   gpu::texture_view_desc view{0, 1, 0, 1};
   if (!check(color, view, true))
     return;
@@ -174,6 +175,23 @@ void recorder::draw_layer(version color, gpu::texture_format format, std::uint32
   for (auto& access : state_.pass.accesses)
     if (access.resource_index == color.index_ && access.mode == write_mode::preserve)
       op.load = gpu::attachment_load::load;
+  if (depth) {
+    if (!check(*depth, view, true))
+      return;
+    auto& z = std::get<gpu::texture_desc>(state_.graph.resources[depth->index_].desc);
+    bool preserve = false;
+    for (auto& access : state_.pass.accesses)
+      if (access.resource_index == depth->index_ && access.mode == write_mode::preserve)
+        preserve = true;
+    if (!preserve || op.load != gpu::attachment_load::load ||
+        z.format != gpu::texture_format::depth32_float || z.width != width || z.height != height ||
+        z.layers != 1 || z.mip_levels != 1) {
+      fail();
+      return;
+    }
+    op.op = detail::action::draw_opaque;
+    op.target = depth->index_;
+  }
   for (auto& draw : draws)
     if (!draw.vertices || draw.streams.empty() || !draw.count || draw.count % 3 ||
         !draw.instances || draw.pipeline == gpu::graphics_pipeline_ref{}) {

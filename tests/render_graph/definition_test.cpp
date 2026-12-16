@@ -49,4 +49,29 @@ TEST_CASE("逻辑写只从末版派生，旧读不依赖声明顺序", "[graph]"
   CHECK(b.read(update, next).failed());
   CHECK(std::move(moved).finish().ok());
 }
+TEST_CASE("带深度的图层要求两份保留附件及相同尺寸", "[graph]") {
+  auto record = [](write_mode c, write_mode z, unsigned width, gpu::texture_format depth) {
+    builder b;
+    auto usage = gpu::texture_usage::render_attachment;
+    auto first =
+        b.import_texture("color", {8, 4, 1, 1, gpu::texture_format::rgba8_unorm, usage}).value();
+    auto second = b.import_texture("depth", {width, 4, 1, 1, depth, usage}).value();
+    auto p = b.add_pass("overlay").value();
+    auto color = b.write(p, first.initial(), c, {}, coverage::full).value();
+    auto depth_out = b.write(p, second.initial(), z, {}, coverage::full).value();
+    REQUIRE(b.record(p, std::pair{color, depth_out}, [](const auto& pair, recorder& r) {
+               r.draw_layer(pair.first, gpu::texture_format::rgba8_unorm, 8, 4, {}, pair.second);
+             }).ok());
+    REQUIRE(b.output(color).ok());
+    auto plan = std::move(b).finish().value().compile().value();
+    return plan.validate_recording().ok();
+  };
+  using enum write_mode;
+  constexpr auto d = gpu::texture_format::depth32_float;
+  CHECK(record(preserve, preserve, 8, d));
+  CHECK_FALSE(record(preserve, discard, 8, d));
+  CHECK_FALSE(record(discard, preserve, 8, d));
+  CHECK_FALSE(record(preserve, preserve, 4, d));
+  CHECK_FALSE(record(preserve, preserve, 8, gpu::texture_format::rgba8_unorm));
+}
 } // namespace granit::render_graph

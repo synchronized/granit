@@ -62,7 +62,7 @@ bool encode(gpu::command_encoder& encoder, const detail::command& c,
   case detail::action::draw_opaque: {
     auto load = c.load;
     if (c.draws.empty())
-      return encoder.begin_render_pass(view.view.ref(), load, {}, {view.depth.ref()}).ok() &&
+      return encoder.begin_render_pass(view.view.ref(), load, {}, {view.depth.ref(), load}).ok() &&
              encoder.end_pass().ok();
     for (auto& draw : c.draws) {
       gpu::depth_attachment depth{};

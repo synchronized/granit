@@ -28,20 +28,35 @@ auto inspect(const fs::path& path) {
   return reflect_portable(words);
 }
 void compare(const fs::path& root) {
-  for (auto name : {"triangle",      "mesh",
-                    "forward",       "canvas_vertex",
-                    "canvas_image",  "canvas_solid",
-                    "fullscreen",    "fxaa",
-                    "encode_srgb",   "filmic",
-                    "forward_blend", "shadowed_blend",
-                    "ibl_blend",     "shadow_ibl_blend",
-                    "cast",          "sky_vertex",
-                    "sky",           "ibl",
-                    "shadow_ibl",    "shadowed",
-                    "distant",       "sample",
-                    "unlit",         "lit",
-                    "custom",        "empty",
-                    "strides",       "unsupported",
+  for (auto name : {"triangle",
+                    "mesh",
+                    "forward",
+                    "canvas_world",
+                    "canvas_vertex",
+                    "canvas_image",
+                    "canvas_solid",
+                    "fullscreen",
+                    "fxaa",
+                    "encode_srgb",
+                    "filmic",
+                    "forward_blend",
+                    "shadowed_blend",
+                    "ibl_blend",
+                    "shadow_ibl_blend",
+                    "cast",
+                    "sky_vertex",
+                    "sky",
+                    "ibl",
+                    "shadow_ibl",
+                    "shadowed",
+                    "distant",
+                    "sample",
+                    "unlit",
+                    "lit",
+                    "custom",
+                    "empty",
+                    "strides",
+                    "unsupported",
                     "dynamic"}) {
     auto a = inspect(root / (std::string(name) + ".spv"));
     auto b = inspect(root / (std::string(name) + ".rt.spv"));
@@ -67,9 +82,9 @@ void compare(const fs::path& root) {
                                                {0, 1, resource_kind::sampler, {}}};
       check(info.target == stage::fragment && info.resources == expected, "画布采样布局不匹配");
     }
-    if (id == "canvas_vertex" || id == "canvas_solid")
+    if (id == "canvas_world" || id == "canvas_vertex" || id == "canvas_solid")
       check(info.resources.empty() &&
-                info.target == (id == "canvas_vertex" ? stage::vertex : stage::fragment),
+                info.target == (id != "canvas_solid" ? stage::vertex : stage::fragment),
             "画布接口不匹配");
     if (id == "filmic" || id == "fxaa" || id == "encode_srgb") {
       std::vector<resource_layout> expected = {{0, 0, resource_kind::texture_2d, {}},
@@ -192,6 +207,7 @@ int main(int argc, char** argv) try {
                               {"unlit", stage::fragment},
                               {"mesh", stage::vertex},
                               {"forward", stage::fragment},
+                              {"canvas_world", stage::vertex},
                               {"canvas_vertex", stage::vertex},
                               {"canvas_solid", stage::fragment},
                               {"canvas_image", stage::fragment},

@@ -68,6 +68,7 @@ inline gpu::shader_library library() {
     return gpu::shader_reflection::create(e).value();
   };
 #ifdef __EMSCRIPTEN__
+  auto canvas_world = gpu::shader_code::wgsl(portable::canvas_world_text);
   auto canvas_vertex = gpu::shader_code::wgsl(portable::canvas_vertex_text);
   auto canvas_image = gpu::shader_code::wgsl(portable::canvas_image_text);
   auto canvas_solid = gpu::shader_code::wgsl(portable::canvas_solid_text);
@@ -93,6 +94,7 @@ inline gpu::shader_library library() {
   auto base = gpu::shader_code::wgsl(portable::unlit_text);
   auto custom = gpu::shader_code::wgsl(portable::custom_text);
 #else
+  auto canvas_world = gpu::shader_code::validated_spirv(portable::canvas_world_words);
   auto canvas_vertex = gpu::shader_code::validated_spirv(portable::canvas_vertex_words);
   auto canvas_image = gpu::shader_code::validated_spirv(portable::canvas_image_words);
   auto canvas_solid = gpu::shader_code::validated_spirv(portable::canvas_solid_words);
@@ -126,6 +128,7 @@ inline gpu::shader_library library() {
                                         {0, 1, gpu::binding_kind::sampler, stage}};
   gpu::reflected_entry image_entry[] = {{"main", stage, image_fields}};
   gpu::shader_artifact artifacts[] = {
+      {"canvas_world", canvas_world, gpu::shader_reflection::create(vertex).value()},
       {"canvas_vertex", canvas_vertex, gpu::shader_reflection::create(vertex).value()},
       {"canvas_image", canvas_image, gpu::shader_reflection::create(image_entry).value()},
       {"canvas_solid", canvas_solid, gpu::shader_reflection::create(cast_entry).value()},
@@ -425,6 +428,34 @@ public:
 };
 class scenario {
   canvas_case canvas_;
+  std::optional<rd::debug_request> pending_debug_;
+  std::optional<rd::debug_layer> debug_;
+  bool prepare_debug(gpu::device& d) {
+    if (!pending_debug_) {
+      rd::debug_list list(3);
+      rd::world_point a{{-2, -.1875f, .9f}, {1, .25f, 1, 1}}, b{{2, -.1875f, .9f}, {1, .25f, 1, 1}};
+      rd::world_point l{{.25f, 0, .9f}, {0, 1, 0, 1}}, r{{.75f, 0, .9f}, {0, 1, 0, 1}},
+          t{{.5f, .25f, .9f}, {0, 1, 0, 1}};
+      rd::world_primitive primitives[] = {
+          rd::world_line{a, b, 1}, rd::world_triangle{l, r, t, rd::visibility::always},
+          rd::world_line{{{-1, -.8125f, -1}, {1, 0, 0, 1}}, {{1, -.8125f, 1}, {0, 0, 1, 1}}, 1}};
+      UNLIT_CHECK(list.append(primitives).ok());
+      caors::math::mat4_t<float> vp{1.f};
+      UNLIT_CHECK(rd::debug_request::begin(d, library(), list, vp, {32, 16}, format, 479).error() ==
+                  rd::material_issue::allocation_failed);
+      pending_debug_ =
+          rd::debug_request::begin(d, library(), list, vp, {32, 16}, format, 480).value();
+      list.clear();
+    }
+    auto ready = pending_debug_->try_take(d);
+    if (!ready)
+      return false;
+    UNLIT_CHECK(ready->ok());
+    debug_ = std::move(*ready).value();
+    UNLIT_CHECK(pending_debug_->try_take(d)->error() == rd::material_issue::stale);
+    pending_debug_.reset();
+    return true;
+  }
   unsigned round_{};
   std::optional<rd::post_request> post_request_;
   std::optional<rd::post_filter> mapper_, fxaa_, srgb_;
@@ -705,6 +736,8 @@ public:
       UNLIT_CHECK(post_request_->try_take(device)->error() == rd::material_issue::stale);
       post_request_.reset();
     }
+    if (round_ == 31 && !debug_ && !prepare_debug(device))
+      return false;
     if (round_ == 30 && !result_)
       return transfer_hdr(device);
     auto target_format = round_ >= 29 ? gpu::texture_format::rgba16_float : format;
@@ -743,6 +776,19 @@ public:
         };
         if (round_ >= 31) {
           bool brighter = round_ >= 32;
+          if (round_ <= 32) {
+            auto at = [&](unsigned x, unsigned y, unsigned c) {
+              return std::to_integer<int>(data[(32 * y + x) * 4 + c]);
+            };
+            // 相同线段位于左侧半透明材质与右侧实体后方，两档曝光下颜色相同。
+            UNLIT_CHECK(at(8, 9, 0) == 255 && std::abs(at(8, 9, 1) - 64) <= 1 &&
+                        at(8, 9, 2) == 255);
+            UNLIT_CHECK(at(24, 9, 0) == 0 && std::abs(at(24, 9, 2) - (brighter ? 96 : 52)) <= 1);
+            UNLIT_CHECK(at(24, 7, 1) == 255 && at(24, 7, 2) == 0);
+            UNLIT_CHECK(at(15, 14, 3) == 0 && at(16, 14, 3) == 255 &&
+                        std::abs(at(16, 14, 0) - 124) <= 2);
+            UNLIT_CHECK(at(16, 13, 3) == 0 && at(16, 15, 3) == 0);
+          }
           if (round_ >= 33) {
             unsigned partial = 0;
             for (std::size_t i = 3; i < data.size(); i += 4) {
@@ -769,6 +815,7 @@ public:
           result_.reset();
           if (++round_ == 35) {
             surfaces_.clear();
+            debug_.reset();
             mapper_.reset();
             fxaa_.reset();
             srgb_.reset();
@@ -876,6 +923,15 @@ public:
                     rd::readiness::missing_input);
         key = post.color();
         recipe.add(rd::requirement::required, [post](const auto&) { return post; });
+        if constexpr (requires { pass.depth(); }) {
+          if (round_ <= 32) {
+            auto debug = debug_->over(key, pass.depth());
+            UNLIT_CHECK(debug.prepare({device, missing_frame, empty, {}}) ==
+                        rd::readiness::missing_input);
+            key = debug.color();
+            recipe.add(rd::requirement::required, [debug](const auto&) { return debug; });
+          }
+        }
         for (auto* filter : {&fxaa_, &srgb_})
           if (*filter) {
             UNLIT_CHECK((*filter)->apply(key, rd::manual_exposure{}).failed());
@@ -894,9 +950,11 @@ public:
       auto count = round_ < 19 || round_ >= 25 || reuse_ ? 0u : round_ == 20 ? 1u : 2u;
       auto order = built.plan.order();
       if (round_ >= 31) {
-        UNLIT_CHECK(order.size() ==
-                        3u + unsigned(fxaa_.has_value()) + unsigned(srgb_.has_value()) &&
+        UNLIT_CHECK(order.size() == 3u + unsigned(round_ <= 32) + unsigned(fxaa_.has_value()) +
+                                        unsigned(srgb_.has_value()) &&
                     order[0] == "opaque" && order[1] == "tone_map" && order.back() == "readback");
+        if (round_ <= 32)
+          UNLIT_CHECK(order[2].starts_with("debug.world."));
         if (fxaa_)
           UNLIT_CHECK(order[2] == "fxaa");
         if (srgb_)
