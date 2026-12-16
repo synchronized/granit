@@ -6,7 +6,7 @@
 ## 新架构桌面示例
 
 在仓库根目录使用 Windows Clang Debug preset 时，首次配置显式打开示例。
-[查看器](../../examples/model_viewer/main.cpp)直接链接当前构建的 `granit::standard`，
+[查看器](../../examples/model_viewer/main.cpp)通过 `granit::imgui` 使用当前构建的 `granit::standard`，
 无需安装 SDK。首次配置可能下载 SDL3、ImGui 和 cgltf。
 
 ```powershell
@@ -30,7 +30,13 @@ ctest --test-dir build/viewer --output-on-failure
 ./build/viewer/granit_model_viewer
 ```
 
-默认加载 [Suzanne](../../legacy/examples/assets/tutorials/02_pbr_assets/README.md)。
+单独取出示例源码时，保留 `examples/model_viewer`、`examples/common` 以及
+`cmake/dependencies/` 下的 `caors_build.cmake`、`catalog.cmake` 和
+`integrations.cmake` 的相对位置。渲染库由安装包提供。
+
+构建时将 [Suzanne](../../examples/model_viewer/assets/Suzanne/README.md) 复制到
+可执行文件旁的 `assets/Suzanne/`。移动程序时连同运行库和该目录一起复制。
+默认模型从可执行文件所在目录加载，启动时的工作目录可以不同。
 也可以把可信本地 glTF 或 GLB 路径作为唯一参数。使用活动场景的静态不透明三角网格，
 需要位置和法线。读取节点世界变换、基色、金属度和粗糙度因子，并统一取景。
 当前网格着色器未采样材质贴图，面板会提示省略纹理。暂不支持动画、蒙皮和变形。

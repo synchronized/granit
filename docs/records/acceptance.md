@@ -631,3 +631,28 @@ Windows 共享的导入表中宿主、插件和 Granit 引用同名 Caors DLL，
 本轮未测 Linux，Web 与静态 Windows 未额外移走整个生产目录。SDK 许可检查只覆盖
 [列明文件](../guides/third-party-dependencies.md#sdk-许可文件)，尚未完成 216 的逐制品复核。
 211 的 202 前置仍有缺口。本次不涉及真实 Gneiss 接入。
+
+### 214 旧版隔离核对
+
+`c704f34a` 的 `legacy/` 有 1571 个受控文件。发布标签 `v0.74.1` 保留原始目录结构，
+其公共头与该快照一致，但构建路径和归档文档有差异。需要复核隔离后的旧版时，
+可用 `git worktree add --detach ../granit-legacy c704f34a`。工作树仅供查阅，
+若历史将被压缩合并，退役前应保留可持久访问的归档引用。
+
+查看器改用自身的模型副本后，根 CMake 入口、当前公共头、实现、示例与安装消费者
+均未检出 `legacy/` 路径。Quick Check、Linux、Windows、Emscripten、发行和着色器工具链
+打包工作流仍引用旧版。退役前需分别安排旧版检查与发行维护，处理资源获取脚本、
+发行脚本和历史文档链接，并完成 174 与退役授权核对。本轮保留旧版原件。
+
+### 215 独立示例
+
+Windows Clang Debug 根工程的模型、相机测试通过。另按[查看器指南](../guides/model-viewer.md)
+仅复制示例、公共示例代码和三个依赖模块，使用 211–213 的共享 Release 安装前缀，
+指定离线缓存，用 Ninja 构建。通过 `find_package` 取得 standard 组件，
+[查看器](../../examples/model_viewer/main.cpp)经公共接口请求设备、准备材质与场景、
+提交帧并排空。模型、相机、离屏像素、取消和双窗呈现测试全部通过。
+
+另将 EXE、Caors、Granit GPU 和 SDL3 三个 DLL 复制到新目录，从仓库根目录启动，
+PATH 仅含 System32。缺少资产时 `--check` 返回 1，补入 `assets/` 后返回 0，
+`--smoke` 输出 `viewer-pixels-ok`。本轮未验证其他桌面平台或真实 Gneiss 进程。
+只读核对时，Gneiss 与 Granit 的 Caors 锁定版本均为 0.16.0，源码摘要一致。

@@ -564,8 +564,15 @@ int main(int argc, char** argv) {
     bool dual = mode == "--present-smoke";
     bool cancel = mode == "--cancel";
     bool smoke = mode == "--smoke" || cancel;
-    auto parts =
-        viewer::load(argc == 1 || smoke || dual || mode == "--check" ? VIEWER_SAMPLE : argv[1]);
+    std::string path;
+    if (argc == 1 || smoke || dual || mode == "--check") {
+      const char* base = SDL_GetBasePath();
+      check(base != nullptr);
+      path = std::string(base) + "assets/Suzanne/Suzanne.gltf";
+    } else {
+      path = argv[1];
+    }
+    auto parts = viewer::load(path.c_str());
     if (mode == "--check") {
       check(parts.size() == 1 && parts.front().indices.size() == 11808 && parts.front().textures);
       return 0;

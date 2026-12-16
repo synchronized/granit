@@ -25,8 +25,16 @@ caors_cache_source(cgltf_src NAME cgltf MARKER cgltf.h)
 add_executable(granit_model_viewer main.cpp model.cpp)
 target_include_directories(granit_model_viewer SYSTEM PRIVATE "${cgltf_src}")
 target_link_libraries(granit_model_viewer PRIVATE granit::imgui ${sdl})
-set(sample "${CMAKE_CURRENT_LIST_DIR}/../../legacy/examples/assets/tutorials/02_pbr_assets")
-target_compile_definitions(granit_model_viewer PRIVATE VIEWER_SAMPLE="${sample}/Suzanne.gltf")
+# 示例自带模型和来源说明。单独更新资产时也要同步到对应配置的可执行目录。
+set(sample "${CMAKE_CURRENT_SOURCE_DIR}/assets/Suzanne")
+set(sample_dir "$<TARGET_FILE_DIR:granit_model_viewer>/assets/Suzanne")
+add_custom_target(granit_viewer_assets
+  COMMAND "${CMAKE_COMMAND}" -E make_directory "${sample_dir}"
+  COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+    "${sample}/Suzanne.gltf" "${sample}/Suzanne.bin" "${sample}/Suzanne_BaseColor.png"
+    "${sample}/Suzanne_MetallicRoughness.png" "${sample}/README.md" "${sample_dir}"
+  VERBATIM)
+add_dependencies(granit_model_viewer granit_viewer_assets)
 if(WIN32)
   get_target_property(ui granit::imgui GRANIT_IMGUI_TARGET)
   foreach(lib IN ITEMS granit::gpu caors_runtime::caors caors::caors ${sdl} SDL3::SDL3-shared ${ui})
