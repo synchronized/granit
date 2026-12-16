@@ -258,3 +258,9 @@ GPU 层以 `graphics_pipeline_desc::depth` 指定比较和写入，两者参与�
 录制检查用途、归属、范围、步长和对齐，提交检查实际访问范围的初始化。
 索引绘制保守覆盖完整顶点区间，实例流覆盖实例数量，包含记录间填充，末条记录允许省略尾部。
 无流的程序化入口沿用 `draw`。
+
+### 颜色混合
+
+图形管线的 `blend_mode` 参与缓存身份。默认 replace 覆盖，source_over 使用直通源颜色，
+premultiplied_over 使用预乘源颜色。两种 over 模式的目标均为预乘颜色，目标系数为
+1−源 Alpha，输出 Alpha 为源 Alpha 加目标 Alpha 乘该系数。混合在线性空间执行。

@@ -165,9 +165,9 @@ bool check_entry(const SpvReflectEntryPoint& entry, const binding_data& layout, 
   }
   return false;
 }
-VkResult graphics(native_task& task, vertex_layout input, depth_state depth, VkFormat format,
-                  VkPipelineLayout layout, const VkPipelineShaderStageCreateInfo* stages,
-                  VkPipeline& result) {
+VkResult graphics(native_task& task, vertex_layout input, depth_state depth, blend_mode mode,
+                  VkFormat format, VkPipelineLayout layout,
+                  const VkPipelineShaderStageCreateInfo* stages, VkPipeline& result) {
   VkPipelineVertexInputStateCreateInfo vertex{};
   vertex.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
   VkVertexInputBindingDescription streams[8]{};
@@ -200,6 +200,14 @@ VkResult graphics(native_task& task, vertex_layout input, depth_state depth, VkF
   samples.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
   VkPipelineColorBlendAttachmentState color{};
   color.colorWriteMask = 15;
+  if (mode != blend_mode::replace) {
+    color.blendEnable = VK_TRUE;
+    color.srcColorBlendFactor =
+        mode == blend_mode::source_over ? VK_BLEND_FACTOR_SRC_ALPHA : VK_BLEND_FACTOR_ONE;
+    color.dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+    color.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+    color.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+  }
   VkPipelineColorBlendStateCreateInfo blend{};
   blend.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
   blend.attachmentCount = 1;
@@ -298,8 +306,8 @@ native_resource* create_pipeline(native_task& task, const resource_record& recor
     result = task.functions.vkCreateComputePipelines(task.device, task.cache, 1, &info, nullptr,
                                                      &out->handle);
   } else
-    result = graphics(task, params.vertices, params.depth, color_format(params.color), layout,
-                      stages, out->handle);
+    result = graphics(task, params.vertices, params.depth, params.blend, color_format(params.color),
+                      layout, stages, out->handle);
   return finish(out.release(), result);
 }
 

@@ -67,6 +67,10 @@ inline gpu::shader_library library() {
   auto sky = gpu::shader_code::wgsl(portable::sky_text);
   auto ibl = gpu::shader_code::wgsl(portable::ibl_text);
   auto shadow_ibl = gpu::shader_code::wgsl(portable::shadow_ibl_text);
+  auto forward_blend = gpu::shader_code::wgsl(portable::forward_blend_text);
+  auto shadowed_blend = gpu::shader_code::wgsl(portable::shadowed_blend_text);
+  auto ibl_blend = gpu::shader_code::wgsl(portable::ibl_blend_text);
+  auto shadow_ibl_blend = gpu::shader_code::wgsl(portable::shadow_ibl_blend_text);
   auto cast = gpu::shader_code::wgsl(portable::cast_text);
   auto shadowed = gpu::shader_code::wgsl(portable::shadowed_text);
   auto distant = gpu::shader_code::wgsl(portable::distant_text);
@@ -81,6 +85,10 @@ inline gpu::shader_library library() {
   auto sky = gpu::shader_code::validated_spirv(portable::sky_words);
   auto ibl = gpu::shader_code::validated_spirv(portable::ibl_words);
   auto shadow_ibl = gpu::shader_code::validated_spirv(portable::shadow_ibl_words);
+  auto forward_blend = gpu::shader_code::validated_spirv(portable::forward_blend_words);
+  auto shadowed_blend = gpu::shader_code::validated_spirv(portable::shadowed_blend_words);
+  auto ibl_blend = gpu::shader_code::validated_spirv(portable::ibl_blend_words);
+  auto shadow_ibl_blend = gpu::shader_code::validated_spirv(portable::shadow_ibl_blend_words);
   auto cast = gpu::shader_code::validated_spirv(portable::cast_words);
   auto shadowed = gpu::shader_code::validated_spirv(portable::shadowed_words);
   auto distant = gpu::shader_code::validated_spirv(portable::distant_words);
@@ -100,6 +108,10 @@ inline gpu::shader_library library() {
       {"ibl", ibl, env_info(true, false)},
       {"shadow_ibl", shadow_ibl, env_info(true, true)},
       {"forward", forward, lit_info},
+      {"forward_blend", forward_blend, lit_info},
+      {"shadowed_blend", shadowed_blend, gpu::shader_reflection::create(shadow_entry).value()},
+      {"ibl_blend", ibl_blend, env_info(true, false)},
+      {"shadow_ibl_blend", shadow_ibl_blend, env_info(true, true)},
       {"cast", cast, gpu::shader_reflection::create(cast_entry).value()},
       {"shadowed", shadowed, gpu::shader_reflection::create(shadow_entry).value()},
       {"lit", lit, lit_info},
@@ -178,7 +190,7 @@ class scenario {
   std::optional<rd::opaque_request> sky_request_;
   std::optional<rd::forward_opaque> sky_;
   bool prepare_mesh(gpu::device& device) {
-    if (round_ >= 22 && !env_) {
+    if (round_ >= 22 && round_ < 26 && !env_) {
       if (!upload_env_) {
         std::vector<rd::float3> pixels(96, {0.5f, 0.5f, 0.5f});
         if (round_ == 24) {
@@ -296,13 +308,29 @@ class scenario {
       obj.materials.push_back(surfaces_.front());
       obj.levels = {{0, mesh}};
     }
-    if (round_ >= 19 && round_ != 25) {
+    if (round_ >= 19 && round_ < 25) {
       auto blocker = objects.front();
       blocker.world[3][2] = 2;
       if (round_ == 21)
         blocker.world[3][0] = -0.60f;
       blocker.bounds = caors::math::sphere{{blocker.world[3][0], 0, 2}, 0.5f};
       objects.push_back(blocker);
+    }
+    if (round_ >= 26) {
+      auto layer = [&](unsigned id, float x, float z) {
+        auto obj = objects[0];
+        obj.world[3][0] = x;
+        obj.world[3][2] = z;
+        obj.bounds = caors::math::sphere{{x, 0, z}, .25f};
+        obj.materials[0] = surfaces_[id];
+        return obj;
+      };
+      std::vector<rd::object> stack{layer(3, -.5f, .25f),
+                                    layer(4, -.5f, round_ == 28 ? .25f : .75f), layer(5, -.5f, .1f),
+                                    layer(3, .5f, .7f), layer(0, .5f, .5f)};
+      if (round_ == 27)
+        std::swap(stack[0], stack[1]);
+      objects = std::move(stack);
     }
     rd::scene scene(1);
     UNLIT_CHECK(scene.replace({1, 0}, objects).ok());
@@ -311,8 +339,16 @@ class scenario {
                                  {{0, -1, 0}, 1}, {{0, 0, 1}, 1},  {{0, 0, -1}, 1}};
     UNLIT_CHECK(camera.consume(scene.publish().value(), clip, {0, 0, 100}).ok());
     auto list = rd::draw_list::collect(device, camera).value();
+    if (round_ >= 26) {
+      UNLIT_CHECK(list.packets().size() == 4);
+      auto dark = rd::forward_lighting::pack({0, 0, 3}, {}).value();
+      opaque_ = rd::opaque_request::begin_scene(device, list, format, dark,
+                                                caors::math::mat4_t<float>{1.f}, library())
+                    .value();
+      return true;
+    }
     UNLIT_CHECK(list.batches(2).value().size() == 1);
-    if (round_ >= 19 && round_ != 25) {
+    if (round_ >= 19 && round_ < 25) {
       UNLIT_CHECK(list.packets().size() == 2);
       receivers_ = std::move(list);
       shaders_ = library();
@@ -347,7 +383,7 @@ class scenario {
 
 public:
   bool advance(gpu::device& device) {
-    if (round_ == 26)
+    if (round_ == 29)
       return true;
     if (result_) {
       auto bytes = result_->status();
@@ -357,7 +393,17 @@ public:
       auto data = bytes->value().bytes.view();
       UNLIT_CHECK(data.size() == 32 * 16 * 4);
       auto pixel = data.subspan((32 * 12 + 8) * 4, 4);
-      if (round_ >= 22) {
+      if (round_ >= 26) {
+        auto channel = [&](unsigned x, unsigned c) {
+          return std::to_integer<int>(data[(32 * 8 + x) * 4 + c]);
+        };
+        // 红在近端时应覆盖绿色；同深度按原序让绿色最后叠加。
+        UNLIT_CHECK(std::abs(channel(8, 0) - (round_ == 28 ? 64 : 128)) <= 1);
+        UNLIT_CHECK(std::abs(channel(8, 1) - (round_ == 28 ? 128 : 64)) <= 1);
+        UNLIT_CHECK(std::abs(channel(8, 3) - 191) <= 1);
+        UNLIT_CHECK(channel(24, 0) == 0 && channel(24, 1) == 0 && channel(24, 2) == 64 &&
+                    channel(24, 3) == 255);
+      } else if (round_ >= 22) {
         int bg = std::to_integer<int>(data[0]);
         UNLIT_CHECK(std::abs(bg - (round_ == 24 ? 162 : round_ == 23 ? 41 : 81)) <= 2);
         UNLIT_CHECK(data[3] == std::byte{255});
@@ -422,9 +468,9 @@ public:
         receivers_ = {};
       }
       ++round_;
-      if (round_ == 26)
+      if (round_ == 29)
         surfaces_.clear();
-      return round_ == 26;
+      return round_ == 29;
     }
     if (execution_) {
       auto ready = execution_->poll(device);
@@ -450,10 +496,10 @@ public:
       UNLIT_CHECK(runtime.build(device, frame).error().reason == rd::readiness::unavailable);
       frame.format = format;
       auto built = runtime.build(device, frame).value();
-      auto count = round_ < 19 || round_ == 25 || reuse_ ? 0u : round_ == 20 ? 1u : 2u;
+      auto count = round_ < 19 || round_ >= 25 || reuse_ ? 0u : round_ == 20 ? 1u : 2u;
       auto order = built.plan.order();
       UNLIT_CHECK(order.size() == 2 + count);
-      if (round_ >= 19 && round_ != 25) {
+      if (round_ >= 19 && round_ < 25) {
         UNLIT_CHECK(order[count] == "opaque");
         for (unsigned i = 0; i < count; ++i)
           UNLIT_CHECK(order[i].starts_with("shadow."));
@@ -468,7 +514,8 @@ public:
       execution_.emplace(std::move(built.plan));
       UNLIT_CHECK(execution_->begin(device).ok());
     };
-    if (round_ >= 5 && (round_ != 15 || surfaces_.size() == 3)) {
+    if (round_ >= 5 && (round_ != 15 || surfaces_.size() == 3) &&
+        (round_ < 26 || surfaces_.size() == 6)) {
       if (!opaque_) {
         if (round_ >= 16) {
           if (!prepare_mesh(device))
@@ -534,6 +581,17 @@ public:
                       .ok());
       UNLIT_CHECK(
           edited_->set(schema::surface_factors, rd::float4{1, 128.f / 255.f, 1, 0.5f}).ok());
+      if (round_ >= 26) {
+        auto id = surfaces_.size();
+        UNLIT_CHECK(
+            edited_->set_alpha_mode(id == 5 ? rd::alpha_mode::mask : rd::alpha_mode::blend).ok());
+        UNLIT_CHECK(
+            edited_->set(schema::base_color, rd::float4{0, 0, 0, id == 5 ? .2f : .5f}).ok());
+        UNLIT_CHECK(edited_
+                        ->set(schema::emission_metallic,
+                              rd::float4{id == 3 ? 1.f : 0.f, id == 4 ? 1.f : 0.f, 0, 0})
+                        .ok());
+      }
       pending_ = edited_->prepare(device).value();
     }
     auto ready = pending_->poll(device);

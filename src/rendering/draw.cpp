@@ -21,7 +21,14 @@ scene_result<draw_list> draw_list::collect(const gpu::device& device, const view
       auto& binding = row.value.materials[part.material_slot];
       if (!part.source.valid_for(device) || !device.contains(binding.group()))
         return caors::unexpected{scene_issue::invalid_object};
-      result.packets_.push_back({row.id, row.value.world, part, binding});
+      if (binding.discarded())
+        continue;
+      auto& bounds = row.value.bounds;
+      auto* s = std::get_if<caors::math::sphere>(&bounds);
+      auto center = s ? s->center
+                      : std::get<caors::math::aabb>(bounds).min * 0.5f +
+                            std::get<caors::math::aabb>(bounds).max * 0.5f;
+      result.packets_.push_back({row.id, row.value.world, part, binding, center});
     }
   }
   return result;

@@ -179,6 +179,15 @@ native_resource* create_pipeline(native_task& task, const resource_record& recor
   }
   auto target = WGPU_COLOR_TARGET_STATE_INIT;
   target.format = color_format(params.color);
+  auto blend = WGPU_BLEND_STATE_INIT;
+  if (params.blend != blend_mode::replace) {
+    blend.color.srcFactor =
+        params.blend == blend_mode::source_over ? WGPUBlendFactor_SrcAlpha : WGPUBlendFactor_One;
+    blend.alpha.srcFactor = WGPUBlendFactor_One;
+    blend.color.dstFactor = blend.alpha.dstFactor = WGPUBlendFactor_OneMinusSrcAlpha;
+    blend.color.operation = blend.alpha.operation = WGPUBlendOperation_Add;
+    target.blend = &blend;
+  }
   auto fragment = WGPU_FRAGMENT_STATE_INIT;
   fragment.module = module(2);
   fragment.entryPoint = {params.fragment.name.data(), params.fragment.name.size()};

@@ -31,6 +31,10 @@ target_sources(granit_rendering PUBLIC FILE_SET HEADERS BASE_DIRS "${root}/inclu
     "${root}/include/granit/rendering/hlsl/environment.hlsli"
     "${root}/include/granit/rendering/hlsl/shadow_filter.hlsli"
     "${root}/include/granit/rendering/hlsl/forward.hlsl"
+    "${root}/include/granit/rendering/hlsl/forward_blend.hlsl"
+    "${root}/include/granit/rendering/hlsl/shadowed_blend.hlsl"
+    "${root}/include/granit/rendering/hlsl/ibl_blend.hlsl"
+    "${root}/include/granit/rendering/hlsl/shadow_ibl_blend.hlsl"
     "${root}/include/granit/rendering/hlsl/surface.hlsli"
     "${root}/include/granit/rendering/hlsl/unlit.hlsl")
 install(TARGETS granit_rendering EXPORT GranitRendering

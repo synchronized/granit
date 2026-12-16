@@ -28,9 +28,28 @@ auto inspect(const fs::path& path) {
   return reflect_portable(words);
 }
 void compare(const fs::path& root) {
-  for (auto name : {"triangle", "mesh", "forward", "cast", "sky_vertex", "sky", "ibl", "shadow_ibl",
-                    "shadowed", "distant", "sample", "unlit", "lit", "custom", "empty", "strides",
-                    "unsupported", "dynamic"}) {
+  for (auto name : {"triangle",
+                    "mesh",
+                    "forward",
+                    "forward_blend",
+                    "shadowed_blend",
+                    "ibl_blend",
+                    "shadow_ibl_blend",
+                    "cast",
+                    "sky_vertex",
+                    "sky",
+                    "ibl",
+                    "shadow_ibl",
+                    "shadowed",
+                    "distant",
+                    "sample",
+                    "unlit",
+                    "lit",
+                    "custom",
+                    "empty",
+                    "strides",
+                    "unsupported",
+                    "dynamic"}) {
     auto a = inspect(root / (std::string(name) + ".spv"));
     auto b = inspect(root / (std::string(name) + ".rt.spv"));
     if (std::string_view(name) == "unsupported") {
@@ -45,6 +64,8 @@ void compare(const fs::path& root) {
       throw std::runtime_error(b.error().message);
     auto& info = a.value();
     std::string_view id = name;
+    if (id.ends_with("_blend"))
+      id.remove_suffix(6);
     bool ibl = id == "ibl" || id == "shadow_ibl";
     bool shadow = id == "shadowed" || id == "shadow_ibl";
     bool lit = ibl || shadow || id == "lit" || id == "forward";
@@ -164,6 +185,10 @@ int main(int argc, char** argv) try {
                               {"unlit", stage::fragment},
                               {"mesh", stage::vertex},
                               {"forward", stage::fragment},
+                              {"forward_blend", stage::fragment},
+                              {"shadowed_blend", stage::fragment},
+                              {"ibl_blend", stage::fragment},
+                              {"shadow_ibl_blend", stage::fragment},
                               {"cast", stage::fragment},
                               {"sky_vertex", stage::vertex},
                               {"sky", stage::fragment},
@@ -178,15 +203,18 @@ int main(int argc, char** argv) try {
                               {"dynamic", stage::compute}}) {
     auto file = std::string(name) + ".hlsl";
     auto text =
-        read(file == "sky_vertex.hlsl" || file == "sky.hlsl" || file == "ibl.hlsl" ||
-                     file == "shadow_ibl.hlsl" || file == "cast.hlsl" || file == "shadowed.hlsl" ||
-                     file == "mesh.hlsl" || file == "forward.hlsl" || file == "unlit.hlsl"
+        read(file.ends_with("_blend.hlsl") || file == "sky_vertex.hlsl" || file == "sky.hlsl" ||
+                     file == "ibl.hlsl" || file == "shadow_ibl.hlsl" || file == "cast.hlsl" ||
+                     file == "shadowed.hlsl" || file == "mesh.hlsl" || file == "forward.hlsl" ||
+                     file == "unlit.hlsl"
                  ? headers / "granit/rendering/hlsl" / file
                  : root / file);
     auto result = compile_hlsl({file, text, target}, resolve);
     if (result.failed())
       throw std::runtime_error(result.error().message);
     auto& output = result.value();
+    if (file.ends_with("_blend.hlsl"))
+      file.erase(file.size() - 11, 6);
     check(output.includes.size() ==
               (file == "sky_vertex.hlsl"   ? 0u
                : file == "sky.hlsl"        ? 1u
@@ -209,7 +237,7 @@ int main(int argc, char** argv) try {
       check(f.good(), "写入失败");
     }
   }
-  check(calls == 26, "重复查询或访问未启用的依赖");
+  check(calls == 44, "重复查询或访问未启用的依赖");
   return 0;
 } catch (const std::exception& e) {
   std::cerr << e.what() << '\n';

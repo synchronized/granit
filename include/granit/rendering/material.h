@@ -70,6 +70,8 @@ struct material_resources {
   std::uint32_t binding;
   std::variant<gpu::texture_view_ref, gpu::sampler_ref> resource;
 };
+/** 标准网格的覆盖方式。混合材质参与透明排序，不投射阴影。 */
+enum class alpha_mode { opaque, mask, blend };
 /** 已发布快照，持有原定义、布局和绑定，公开引用随快照或设备失效。 */
 class material {
   friend class opaque_request;
@@ -80,6 +82,9 @@ class material {
   explicit material(std::shared_ptr<const data> data) : data_(std::move(data)) {}
 
 public:
+  [[nodiscard]] alpha_mode alpha() const noexcept;
+  /** 仅常量裁剪材质可能完全不可见。 */
+  [[nodiscard]] bool discarded() const noexcept;
   [[nodiscard]] gpu::bind_group_ref group() const noexcept;
   [[nodiscard]] gpu::bind_group_layout_ref layout() const noexcept;
   [[nodiscard]] std::uint64_t revision() const noexcept;
@@ -104,6 +109,7 @@ class material_instance {
   material_template definition_;
   std::vector<std::optional<parameter_value>> overrides_;
   std::uint64_t revision_{1};
+  alpha_mode alpha_{};
   std::shared_ptr<const int> pending_;
   std::optional<material> current_;
 
@@ -112,6 +118,8 @@ public:
   material_instance(material_instance&&) noexcept = default;
   material_instance& operator=(material_instance&&) noexcept = default;
   [[nodiscard]] std::uint64_t revision() const noexcept { return revision_; }
+  /** 仅适用于标准材质。成功修改撤回未发布的准备请求。 */
+  [[nodiscard]] material_result<void> set_alpha_mode(alpha_mode);
   /** 未知、类型不符或非有限值不改变修订。 */
   [[nodiscard]] material_result<void> set(parameter_id, parameter_value);
   [[nodiscard]] material_result<parameter_value> get(parameter_id) const;
@@ -135,7 +143,7 @@ class draw_pipeline_request {
   prepare(const gpu::device&, std::optional<material>, const gpu::shader_library&,
           std::string_view vertex, std::string_view entry, gpu::texture_format, gpu::depth_state,
           gpu::bind_group_layout_ref, const gpu::shader_artifact&, const gpu::reflected_entry&,
-          gpu::vertex_layout = {});
+          gpu::vertex_layout = {}, gpu::blend_mode = {});
   struct state;
   std::unique_ptr<state> state_;
   explicit draw_pipeline_request(std::unique_ptr<state>);

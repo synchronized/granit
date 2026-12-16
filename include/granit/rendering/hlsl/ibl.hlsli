@@ -7,7 +7,7 @@ float4 main([[vk::location(0)]] float3 world : TEXCOORD0,
             [[vk::location(1)]] float3 normal : TEXCOORD1) : SV_Target0 {
   float3 direct=granit_direct_pbr(world,normal);
   float3 eye=granit_lights.rows[0].xyz-world;
-  if(dot(eye,normal)<=0) return float4(direct,1);
+  if(dot(eye,normal)<=0) return granit_output(direct);
   float3 n=normalize(normal),v=normalize(eye);
   float nv=saturate(dot(n,v));
   float3 base=saturate(granit_surface.base_color.rgb);
@@ -25,5 +25,5 @@ float4 main([[vk::location(0)]] float3 world : TEXCOORD0,
   cell.y+=2*edge+min(edge,16);
   float2 ab=granit_atlas.Load(int3(cell,0)).rg;
   float3 indirect=diffuse+filtered*(f0*ab.x+ab.y);
-  return float4(direct+indirect*saturate(granit_surface.surface_factors.y),1);
+  return granit_output(direct+indirect*saturate(granit_surface.surface_factors.y));
 }

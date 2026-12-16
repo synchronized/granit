@@ -298,7 +298,9 @@ struct geometry_input {
   std::optional<index_source> indices{};
   std::uint32_t vertex_count{}, first{}, count{}, instances = 1;
 };
-/** 三角列表，无混合。一个颜色附件，可选深度。 */
+/** 直通或预乘源颜色叠加到预乘目标。 */
+enum class blend_mode : std::uint8_t { replace, source_over, premultiplied_over };
+/** 三角列表。一个颜色附件，可选深度与混合。 */
 struct graphics_pipeline_desc {
   pipeline_layout_ref layout{};
   shader_entry vertex{}, fragment{};
@@ -306,6 +308,7 @@ struct graphics_pipeline_desc {
   std::uint32_t samples = 1;
   depth_state depth{};
   vertex_layout vertices{};
+  blend_mode blend{};
 };
 enum class shader_stage : std::uint8_t { vertex = 1, fragment = 2, compute = 4 };
 constexpr shader_stage operator|(shader_stage a, shader_stage b) noexcept {
@@ -565,6 +568,7 @@ struct resource_params {
   std::uint32_t samples{1};
   depth_state depth{};
   vertex_layout vertices{};
+  blend_mode blend{};
 };
 class GRANIT_GPU_API link {
 public:
@@ -1364,7 +1368,8 @@ public:
                                                           .color = desc.color,
                                                           .samples = desc.samples,
                                                           .depth = desc.depth,
-                                                          .vertices = desc.vertices}));
+                                                          .vertices = desc.vertices,
+                                                          .blend = desc.blend}));
   }
   /** 仅检查当前设备的有效借用，不延长寿命。 */
   template <request_stage Kind> [[nodiscard]] bool contains(resource_ref<Kind> ref) const noexcept {

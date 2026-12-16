@@ -45,6 +45,7 @@ struct pipeline_state {
   std::string entry, fragment;
   std::uint32_t samples{};
   depth_state depth{};
+  blend_mode blend{};
   std::vector<vertex_stream_layout> streams;
   std::vector<vertex_attribute> attributes;
   std::array<std::uint32_t, 8> ends{};

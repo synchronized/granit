@@ -97,6 +97,8 @@ struct opaque_request::lighting_job {
   gpu::shader_library library;
   const gpu::shader_artifact* shader;
   const gpu::reflected_entry* entry;
+  const gpu::shader_artifact* blended{};
+  const gpu::reflected_entry* blend_entry{};
   gpu::bind_group_layout_request layout_request;
   gpu::buffer_request buffer_request;
   gpu::bind_group_layout layout;
@@ -217,6 +219,14 @@ opaque_request::start(const gpu::device& d, std::span<const opaque_item> items,
       data.draws.push_back({{}, {}, 3});
     }
   }
+  if (lights && std::ranges::any_of(
+                    items, [](auto& item) { return item.surface.alpha() == alpha_mode::blend; })) {
+    auto& job = *out.lighting_;
+    job.blended = job.library.find(std::string(fragment) + "_blend", gpu::target_shader_format());
+    job.blend_entry = job.blended ? job.blended->reflection.find(entry, fragment_stage) : nullptr;
+    if (!job.blend_entry || !compatible(*job.blend_entry, bindings))
+      return caors::unexpected{material_issue::incompatible};
+  }
   for (auto& item : items) {
     out.lighting_->vertices.push_back(
         {item.library, std::string(item.vertex), std::string(item.entry)});
@@ -276,7 +286,25 @@ opaque_request::scene_impl(const gpu::device& d, const draw_list& list, gpu::tex
   auto packets = list.packets();
   if (packets.size() > budget / stride)
     return caors::unexpected{material_issue::allocation_failed};
-  auto batches = list.batches(UINT32_MAX);
+  // 保留不透明包的原顺序，只对混合部分进行稳定的从远到近排序。
+  std::optional<draw_list> ordered;
+  auto transparent = [](const draw_packet& p) { return p.binding.alpha() == alpha_mode::blend; };
+  if (lights && std::ranges::any_of(packets, transparent)) {
+    ordered = list;
+    auto& all = ordered->packets_;
+    auto first =
+        std::stable_partition(all.begin(), all.end(), [&](auto& p) { return !transparent(p); });
+    auto depth = [&](const draw_packet& p) {
+      auto v = vp * caors::math::vec4{p.center.x, p.center.y, p.center.z, 1};
+      return v.w > 0 ? double(v.z) / v.w : 0.;
+    };
+    for (auto it = first; it != all.end(); ++it)
+      if (!std::isfinite(depth(*it)))
+        return caors::unexpected{material_issue::invalid_parameter};
+    std::stable_sort(first, all.end(), [&](auto& a, auto& b) { return depth(a) > depth(b); });
+    packets = ordered->packets();
+  }
+  auto batches = (ordered ? *ordered : list).batches(UINT32_MAX);
   if (batches.failed())
     return caors::unexpected{material_issue::incompatible};
   std::vector<opaque_item> items;
@@ -445,10 +473,12 @@ material_result<bool> opaque_request::prepare_lighting(const gpu::device& d) {
         }
         job.groups.push_back(d.request_bind_group(job.layout.ref(), entries));
       }
-      auto request =
-          draw_pipeline_request::prepare(d, m, vs.library, vs.vertex, vs.entry, data_->format,
-                                         {gpu::compare_mode::less, !data_->sky}, job.layout.ref(),
-                                         *job.shader, *job.entry, {vs.streams, vs.fields});
+      bool blend = job.lights && m && m->alpha() == alpha_mode::blend;
+      auto request = draw_pipeline_request::prepare(
+          d, m, vs.library, vs.vertex, vs.entry, data_->format,
+          {gpu::compare_mode::less, !data_->sky && !blend}, job.layout.ref(),
+          blend ? *job.blended : *job.shader, blend ? *job.blend_entry : *job.entry,
+          {vs.streams, vs.fields}, blend ? gpu::blend_mode::source_over : gpu::blend_mode::replace);
       if (request.failed())
         return caors::unexpected{request.error()};
       requests_.push_back(std::move(request).value());

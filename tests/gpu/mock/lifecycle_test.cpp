@@ -1725,7 +1725,11 @@ TEST_CASE("强制布局哈希碰撞仍逐字段、逐组判断等价性", "[life
   auto read_only = graphics({compare_mode::less, false});
   auto reverse = graphics({compare_mode::greater, true});
   auto same = graphics({compare_mode::less, true});
-  for (auto* g : {&color_only, &opaque, &read_only, &reverse})
+  auto alpha = graphics({compare_mode::less, false});
+  auto premult = graphics({compare_mode::less, false});
+  alpha->bindings->pipeline->blend = blend_mode::source_over;
+  premult->bindings->pipeline->blend = blend_mode::premultiplied_over;
+  for (auto* g : {&color_only, &opaque, &read_only, &reverse, &alpha, &premult})
     CHECK_FALSE(cache.reuse_or_track(collision, *g));
   REQUIRE(cache.reuse_or_track(collision, same));
   CHECK(same == opaque);

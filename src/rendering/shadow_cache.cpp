@@ -117,6 +117,8 @@ material_result<bool> shadow_cache::begin(const gpu::device& d, const shadow_pla
     auto list = draw_list::collect(d, layer.casters);
     if (list.failed())
       return caors::unexpected{material_issue::device_mismatch};
+    std::erase_if(list.value().packets_,
+                  [](auto& p) { return p.binding.alpha() == alpha_mode::blend; });
     auto i = next->lists.size();
     next->lists.push_back(std::move(list).value());
     image.rows[17][i] = layer.far_distance;

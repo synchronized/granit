@@ -7,6 +7,14 @@
 #include "lighting.hlsli"
 
 // 线性空间直接光照。相机、光源和表面位置均以米为单位。
+float4 granit_output(float3 radiance) {
+#ifdef GRANIT_BLEND
+  return float4(radiance, saturate(granit_surface.base_color.a));
+#else
+  return float4(radiance, 1.0);
+#endif
+}
+
 float3 granit_direct_pbr(float3 position, float3 normal) {
   float3 sum = granit_surface.emission_metallic.rgb;
   float3 view = granit_lights.rows[0].xyz - position;

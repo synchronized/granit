@@ -140,6 +140,17 @@ std::span<const parameter_desc> material_template::parameters() const noexcept {
 }
 material_instance::material_instance(material_template d)
     : definition_(std::move(d)), overrides_(definition_.parameters().size()) {}
+material_result<void> material_instance::set_alpha_mode(alpha_mode mode) {
+  if (!standard_surface::matches(definition_) || mode < alpha_mode::opaque ||
+      mode > alpha_mode::blend || revision_ == UINT64_MAX)
+    return caors::unexpected{invalid_parameter};
+  if (mode != alpha_) {
+    alpha_ = mode;
+    ++revision_;
+    pending_.reset();
+  }
+  return {};
+}
 material_result<void> material_instance::set(parameter_id id, parameter_value value) {
   auto params = definition_.parameters();
   auto i = locate(params, id);
@@ -198,6 +209,8 @@ material_result<migration_report> material_instance::migrate(material_template n
   if (policy == migration_policy::preserve_all &&
       (!report.incompatible.empty() || !report.removed.empty()))
     return report;
+  if (alpha_ != alpha_mode::opaque && !standard_surface::matches(next))
+    return caors::unexpected{incompatible};
   overrides_ = std::move(updated);
   definition_ = std::move(next);
   ++revision_;
@@ -212,7 +225,11 @@ struct material::data {
   gpu::bind_group_layout layout;
   gpu::bind_group group;
   gpu::buffer parameters;
+  alpha_mode alpha;
+  bool discarded;
 };
+alpha_mode material::alpha() const noexcept { return data_->alpha; }
+bool material::discarded() const noexcept { return data_->discarded; }
 gpu::buffer_ref material::parameters() const noexcept { return data_->parameters.ref(); }
 gpu::bind_group_ref material::group() const noexcept { return data_->group.ref(); }
 gpu::bind_group_layout_ref material::layout() const noexcept { return data_->layout.ref(); }
@@ -363,8 +380,15 @@ material_result<void> material_instance::publish(const gpu::device& d,
   if (valid.failed())
     return caors::unexpected{valid.error()};
   // 绑定组已保活实际参数区间和纹理，发布后不再暴露可写缓冲区。
-  auto next = std::make_shared<material::data>(material::data{
-      definition_, revision_, std::move(s->layout), std::move(s->group), std::move(s->buffer)});
+  bool discarded = false;
+  if (alpha_ == alpha_mode::mask) {
+    auto color = std::get<float4>(get(standard_surface::base_color).value());
+    auto factors = std::get<float4>(get(standard_surface::surface_factors).value());
+    discarded = std::clamp(color[3], 0.f, 1.f) < std::clamp(factors[3], 0.f, 1.f);
+  }
+  auto next = std::make_shared<material::data>(
+      material::data{definition_, revision_, std::move(s->layout), std::move(s->group),
+                     std::move(s->buffer), alpha_, discarded});
   current_ = material(std::move(next));
   pending_.reset();
   s.reset();
@@ -377,6 +401,7 @@ struct draw_pipeline_request::state {
   std::vector<gpu::vertex_attribute> attributes;
   gpu::texture_format format;
   gpu::depth_state depth;
+  gpu::blend_mode blend{};
   gpu::pipeline_layout_request layout;
   gpu::shader_module_request vs, fs;
   gpu::pipeline_layout owner;
@@ -401,7 +426,7 @@ material_result<draw_pipeline_request> draw_pipeline_request::prepare(
     const gpu::device& d, std::optional<material> m, const gpu::shader_library& library,
     std::string_view vertex, std::string_view entry, gpu::texture_format format,
     gpu::depth_state depth, gpu::bind_group_layout_ref layout, const gpu::shader_artifact& fragment,
-    const gpu::reflected_entry& fs, gpu::vertex_layout vertices) {
+    const gpu::reflected_entry& fs, gpu::vertex_layout vertices, gpu::blend_mode blend) {
   if (m && !d.contains(m->group()))
     return caors::unexpected{device_mismatch};
   auto* shader = library.find(vertex, gpu::target_shader_format());
@@ -414,6 +439,7 @@ material_result<draw_pipeline_request> draw_pipeline_request::prepare(
   s->streams.assign(vertices.streams.begin(), vertices.streams.end());
   s->attributes.assign(vertices.attributes.begin(), vertices.attributes.end());
   s->depth = depth;
+  s->blend = blend;
   s->fragment_entry = fs.name;
   gpu::bind_group_layout_ref groups[] = {layout};
   s->layout = d.request_pipeline_layout(std::span(groups).first(fs.bindings.empty() ? 0u : 1u),
@@ -449,7 +475,8 @@ draw_pipeline_request::try_take(const gpu::device& d) {
                                               s.format,
                                               1,
                                               s.depth,
-                                              {s.streams, s.attributes}});
+                                              {s.streams, s.attributes},
+                                              s.blend});
   }
   auto result = s.pipeline->try_take();
   if (!result)
