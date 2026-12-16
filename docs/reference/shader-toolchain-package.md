@@ -113,7 +113,7 @@ cmake -DDESTINATION=<缓存目录> -P cmake/toolchain/download_shader_toolchain.
 也可以让可安装的 CMake 模块按模式完成查找或下载：
 
 ```sh
-cmake -S . -B build \
+cmake -S legacy -B build \
   -DGRANIT_SHADER_TOOLCHAIN_MODE=download \
   -DGRANIT_SHADER_TOOLCHAIN_CACHE_DIR=<缓存目录> \
   -DGRANIT_SHADER_TOOLCHAIN_POLICY=locked

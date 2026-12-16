@@ -47,16 +47,16 @@ Window 像素尺寸变化时重建 Swapchain。逻辑窗口尺寸和像素尺寸
 ## 构建与验证
 
 ```powershell
-cmake --preset windows-clang-debug
-cmake --build --preset windows-clang-debug --target granit_tutorial_08_sdl_imgui
-ctest --preset windows-clang-debug -R "^granit\.tutorial\.08_sdl_imgui$" --output-on-failure
+cmake -E chdir legacy cmake --preset windows-clang-debug
+cmake -E chdir legacy cmake --build --preset windows-clang-debug --target granit_tutorial_08_sdl_imgui
+cmake -E chdir legacy ctest --preset windows-clang-debug -R "^granit\.tutorial\.08_sdl_imgui$" --output-on-failure
 ```
 
 Emscripten 使用同一界面与资源映射，入口按浏览器协作式主循环推进：
 
 ```powershell
-cmake --preset emscripten-release
-cmake --build --preset emscripten-release --target granit_tutorial_08_sdl_imgui
+cmake -E chdir legacy cmake --preset emscripten-release
+cmake -E chdir legacy cmake --build --preset emscripten-release --target granit_tutorial_08_sdl_imgui
 python -m http.server 8000 --directory build/emscripten-release/web
 ```
 

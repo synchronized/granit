@@ -35,7 +35,7 @@ Integration。顶层源码构建启用 Examples 时会准备锁定的 SDL3 与 I
 `IntegrationSDL3`：
 
 ```powershell
-cmake -S . -B build/model-viewer -G Ninja `
+cmake -S legacy -B build/model-viewer -G Ninja `
   -DCMAKE_BUILD_TYPE=Release `
   -DGRANIT_BUILD_EXAMPLES=ON `
   -DGRANIT_ENABLE_WINDOW_SDL3=ON `
@@ -213,8 +213,8 @@ Fixture 的 glTF
 光照状态写入共享 Viewer Core：
 
 ```powershell
-cmake --preset emscripten-release
-cmake --build --preset emscripten-release
+cmake -E chdir legacy cmake --preset emscripten-release
+cmake -E chdir legacy cmake --build --preset emscripten-release
 cd legacy/tests/web
 npm ci
 $env:CHROME_PATH = "C:\Program Files\Google\Chrome\Application\chrome.exe"

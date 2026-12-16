@@ -42,8 +42,8 @@ Indirect Draw，但其内存与计算开销随三维网格分辨率增加。两�
 ## 构建与验证
 
 ```powershell
-cmake --preset windows-clang-debug
-cmake --build --preset windows-clang-debug --target granit_tutorial_06_marching_cubes
+cmake -E chdir legacy cmake --preset windows-clang-debug
+cmake -E chdir legacy cmake --build --preset windows-clang-debug --target granit_tutorial_06_marching_cubes
 ctest --test-dir build/windows-clang-debug -R "^granit\.tutorial\.06_marching_cubes$" `
   --output-on-failure
 ```

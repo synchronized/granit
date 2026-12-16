@@ -13,6 +13,7 @@ function(check_gate expected)
     WORKING_DIRECTORY "${root}"
     RESULT_VARIABLE result
     ERROR_VARIABLE error
+    ENCODING UTF-8
   )
   if(expected STREQUAL "通过")
     if(NOT result EQUAL 0)

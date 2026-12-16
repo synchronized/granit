@@ -185,7 +185,7 @@ Granit 是面向桌面 Vulkan 和浏览器 WebGPU 的 C++20 渲染库，服务�
 ## 重建任务的适用范围
 
 - 已发布产品和现有入口遵守下文的现行架构约束。源码、头文件、示例和产品测试位于
-  `legacy/`，仓库根目录仍构建现行产品。新 GPU Core 从 `src/gpu/` 独立配置。
+  `legacy/`，现行 SDK 从该目录独立配置。根目录默认构建新架构，GPU Core 也可单独配置。
 - 重建任务按 `docs/design/README.md` 和 `docs/implementation.md` 确定目标与验收，
   处置策略见 `docs/design/reconstruction.md`。
 - 新架构以原生 C++ 为主，C 绑定可选。新设备域管理资源身份和所有权，不通过全局 Renderer

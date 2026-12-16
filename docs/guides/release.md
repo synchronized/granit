@@ -32,13 +32,13 @@
 发布提交必须通过 GitHub Actions 的完整 Windows/Linux 矩阵。发布前还应在干净目录执行：
 
 ```sh
-cmake --preset <shared-release-preset>
-cmake --build --preset <shared-release-preset>
-ctest --preset <shared-release-preset>
+cmake -E chdir legacy cmake --preset <shared-release-preset>
+cmake -E chdir legacy cmake --build --preset <shared-release-preset>
+cmake -E chdir legacy ctest --preset <shared-release-preset>
 
-cmake --preset <static-release-preset>
-cmake --build --preset <static-release-preset>
-ctest --preset <static-release-preset>
+cmake -E chdir legacy cmake --preset <static-release-preset>
+cmake -E chdir legacy cmake --build --preset <static-release-preset>
+cmake -E chdir legacy ctest --preset <static-release-preset>
 ```
 
 随后安装两种链接模式，并运行 `legacy/tests/cmake/check_install_exports.cmake`、

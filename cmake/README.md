@@ -1,17 +1,20 @@
 # CMake 构建目录
 
-本目录承载 Granit 的构建配置，按职责分层。约定：只有主构建模块与安装入口放在顶层，
-独立脚本归入子目录，测试校验脚本归入 `tests/cmake/`。
+根项目编排 GPU Core、Render Graph、Rendering 和可选宿主 Shader Tools。
+`src/gpu` 也支持单独配置。CaorsBuild 负责目标平台、编译器、链接模式、警告和源码缓存。
+使用方式和独立安装前缀见[构建指南](../docs/guides/build.md#选择源码入口)。
 
-第三方依赖的查找、缓存、策略和 target 组装规则见[第三方依赖与缓存指南](../docs/guides/third-party-dependencies.md)。
+- [dependencies/catch2.cmake](dependencies/catch2.cmake) 仅在新架构测试中加载。
+  解析优先级与缓存约定见[第三方依赖与缓存](../docs/guides/third-party-dependencies.md)。
+- `granit_web.cmake` 提供 WebGPU Port 配置，`granit_version.cmake` 保存现行 SDK 版本。
+- `assets/` 和 `vulkan/` 保留独立资产脚本和运行时打包工具。
 
-## 顶层：主构建模块
+## 现行 SDK
 
-由根 `CMakeLists.txt` 通过 `include()` 加载，定义选项、平台探测、通用函数与目标。
+[旧工程](../legacy/CMakeLists.txt) 单独配置，以下专用模块已移入 `legacy/cmake/`。
 
 | 文件 | 角色 |
 | --- | --- |
-| `granit_version.cmake` | 工程版本唯一来源，并派生 major、minor、patch 与兼容版本 |
 | `granit_options.cmake` | 构建选项（`BUILD_SHARED_LIBS`、`GRANIT_BUILD_*`、IDE 目标父目录等） |
 | `granit_dependency_catalog.cmake` | 下载型第三方源码的锁定版本、URL、SHA-256 和 marker |
 | `granit_dependency_cache.cmake` | 下载型第三方源码的共享缓存、校验和解压辅助函数 |
@@ -20,7 +23,6 @@
 | `granit_utility.cmake` | 通用函数（输出目录、编译警告、枚举校验） |
 | `granit_asset_paths.cmake` | 资产路径 |
 | `granit_integration_dependencies.cmake` | SDL3 / ImGui 的集成 target 与获取策略 |
-| `granit_web.cmake` | WebGPU / Emscripten 辅助函数 |
 | `granit_shader_assets.cmake` | Shader 资产构建 |
 | `granit_build_assets.cmake` | 资产构建入口 |
 | `granit_modules.cmake` | 内部模块定义（math / material / pbr / scene / lighting） |
@@ -50,11 +52,6 @@
 | `fetch_model_viewer_environment.cmake` | 下载模型查看器环境 |
 | `embed_binary.cmake` | 二进制文件嵌入 C 数组 |
 | `collect_license_bundle.cmake` | 收集第三方许可证 |
-
-## 测试校验脚本
-
-13 个 `check_*.cmake` 位于 `tests/cmake/`，由 CTest（`tests/*/CMakeLists.txt`）与 CI
-（`.github/workflows/*.yml`）通过 `cmake -P` 调用，验证文档、安装导出、Shader 工具链等。
 
 ## 安装
 

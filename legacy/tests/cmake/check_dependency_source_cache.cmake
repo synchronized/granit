@@ -22,7 +22,7 @@ set(archive "${root}/demo.tar.gz")
 set(HASH "${hash}")
 
 set(child_template [=[
-include("@GRANIT_SOURCE_DIR@/cmake/granit_dependency_cache.cmake")
+include("@GRANIT_SOURCE_DIR@/legacy/cmake/granit_dependency_cache.cmake")
 set(GRANIT_DEPENDENCY_SOURCE_CACHE_DIR "@cache@")
 granit_prepare_source_cache(demo v1 "file://@archive@" "@HASH@" CMakeLists.txt source)
 file(WRITE "@root@/@result@" "${source}")

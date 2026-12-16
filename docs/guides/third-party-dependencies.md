@@ -3,6 +3,22 @@
 
 # 第三方依赖与缓存
 
+## 新架构
+
+运行库与 CaorsBuild 使用匹配的已安装版本，见[构建指南](build.md#选择源码入口)。
+仓库随附的 Vulkan-Headers、Volk、SPIRV-Headers、SPIRV-Reflect 直接从 `3rd/` 私有编译。
+WebGPU 使用 Emscripten Port。预编译宿主工具包保留独立验证流程。
+
+仅测试开启时加载 [Catch2 解析](../../cmake/dependencies/catch2.cmake)。
+优先使用父目标或系统包，回退到 Caors 0.14.0 同一份 Catch2 3.15.0 提交归档。
+`GRANIT_DEPENDENCY_SOURCE_CACHE_DIR` 默认为 `vendor/cache`，可显式指向 Caors 的源码缓存根。
+`GRANIT_DEPENDENCY_OFFLINE=ON` 禁止下载，`GRANIT_DEPENDENCY_POLICY` 和
+`GRANIT_DEPENDENCY_CATCH2` 支持 auto、system、download。旧 SDK 的 commit 目录不能当作
+Caors 的 SHA256 完成凭证。只共享校验后的源码，各项目独立编译。
+
+## 现行 SDK
+
+
 本文是 Granit 第三方依赖获取、目标复用和源码缓存布局的权威说明。许可证和来源信息仍以各依赖
 目录下的 `THIRD_PARTY_NOTICES.md` 为准。
 
@@ -68,8 +84,8 @@ vendor/cache/
 ```
 
 源码依赖的版本、commit、下载地址、SHA-256 和 marker 文件唯一维护在
-[`cmake/granit_dependency_catalog.cmake`](../../cmake/granit_dependency_catalog.cmake)。缓存流程由
-[`cmake/granit_dependency_cache.cmake`](../../cmake/granit_dependency_cache.cmake) 负责。
+[`legacy/cmake/granit_dependency_catalog.cmake`](../../legacy/cmake/granit_dependency_catalog.cmake)。缓存流程由
+[`legacy/cmake/granit_dependency_cache.cmake`](../../legacy/cmake/granit_dependency_cache.cmake) 负责。
 
 缓存只保存可校验、可重新生成的下载内容，不提交第三方源码，也不进入安装包。不同平台、Debug、
 Release、静态和共享 preset 复用源码，但各自保留自己的编译产物和 CMake 生成目录。
@@ -112,7 +128,7 @@ Catch2 2.x。缓存源码 fallback 使用 `granit_test_*` 私有目标，只有�
 只使用系统包并让缺失依赖立即失败：
 
 ```sh
-cmake -S . -B build/system \
+cmake -S legacy -B build/system \
   -DGRANIT_DEPENDENCY_POLICY=system \
   -DGRANIT_SHADER_TOOLCHAIN_MODE=system
 ```
@@ -120,7 +136,7 @@ cmake -S . -B build/system \
 使用仓库已填充缓存的可复现构建：
 
 ```sh
-cmake -S . -B build/offline \
+cmake -S legacy -B build/offline \
   -DGRANIT_DEPENDENCY_POLICY=download \
   -DGRANIT_DEPENDENCY_SOURCE_CACHE_DIR=/path/to/vendor/cache
 ```
@@ -131,6 +147,6 @@ cmake -S . -B build/offline \
 ## 权威来源
 
 - 构建选项和 preset：[`构建与安装`](build.md)；
-- 版本和校验信息：[`cmake/granit_dependency_catalog.cmake`](../../cmake/granit_dependency_catalog.cmake)；
+- 版本和校验信息：[`legacy/cmake/granit_dependency_catalog.cmake`](../../legacy/cmake/granit_dependency_catalog.cmake)；
 - 许可证和上游来源：各依赖目录的 `THIRD_PARTY_NOTICES.md`；
 - Shader Toolchain 锁定信息：[`GranitShaderToolchainLock.cmake`](../../cmake/toolchain/GranitShaderToolchainLock.cmake)。

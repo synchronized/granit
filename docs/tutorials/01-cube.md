@@ -55,16 +55,16 @@ Window/Input 事件先进入统一 Tutorial Runtime，再由 Runtime 转发给 I
 Windows Clang：
 
 ```powershell
-cmake --preset windows-clang-debug
-cmake --build --preset windows-clang-debug --target granit_tutorial_01_cube
+cmake -E chdir legacy cmake --preset windows-clang-debug
+cmake -E chdir legacy cmake --build --preset windows-clang-debug --target granit_tutorial_01_cube
 build/windows-clang-debug/bin/granit_tutorial_01_cube.exe
 ```
 
 Emscripten WebGPU：
 
 ```powershell
-cmake --preset emscripten-debug
-cmake --build --preset emscripten-debug --target granit_tutorial_01_cube
+cmake -E chdir legacy cmake --preset emscripten-debug
+cmake -E chdir legacy cmake --build --preset emscripten-debug --target granit_tutorial_01_cube
 python -m http.server 8000 --directory build/emscripten-debug/web
 ```
 
@@ -72,7 +72,7 @@ python -m http.server 8000 --directory build/emscripten-debug/web
 非空以及 Resize 后继续呈现：
 
 ```powershell
-ctest --preset windows-clang-debug -R "^granit\.tutorial\.01_cube$" --output-on-failure
+cmake -E chdir legacy ctest --preset windows-clang-debug -R "^granit\.tutorial\.01_cube$" --output-on-failure
 npm --prefix legacy/tests/web run test:tutorial-01 -- ../../../build/emscripten-debug/web
 ```
 

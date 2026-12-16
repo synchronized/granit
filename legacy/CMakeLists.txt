@@ -21,7 +21,7 @@ endif()
 include(GNUInstallDirs)
 include(CMakePackageConfigHelpers)
 
-list(APPEND CMAKE_MODULE_PATH "${granit_repo}/cmake" "${granit_repo}/cmake/toolchain")
+list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake" "${granit_repo}/cmake" "${granit_repo}/cmake/toolchain")
 
 include(granit_options)
 include(granit_platform)

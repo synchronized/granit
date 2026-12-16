@@ -18,7 +18,7 @@
 `Cull none debug` 会临时关闭背面剔除并重建管线，用于判断缺面是否由索引绕序造成。
 
 ```powershell
-cmake --preset windows-clang-debug
-cmake --build --preset windows-clang-debug --target granit_tutorial_10_transparency
+cmake -E chdir legacy cmake --preset windows-clang-debug
+cmake -E chdir legacy cmake --build --preset windows-clang-debug --target granit_tutorial_10_transparency
 ctest --test-dir build/windows-clang-debug -R "^granit\.tutorial\.10_transparency$" --output-on-failure
 ```

@@ -27,7 +27,7 @@ Smoke 模式固定时间与参数。
 ## 构建与验证
 
 ```powershell
-cmake --preset windows-clang-debug
+cmake -E chdir legacy cmake --preset windows-clang-debug
 cmake --build build/windows-clang-debug --target granit_tutorial_04_raymarch
 ctest --test-dir build/windows-clang-debug -R "^granit\.tutorial\.04_raymarch$" `
   --output-on-failure

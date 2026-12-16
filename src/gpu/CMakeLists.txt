@@ -111,8 +111,9 @@ install(FILES "${CMAKE_CURRENT_BINARY_DIR}/GranitGPUConfig.cmake" DESTINATION "$
 install(EXPORT GranitRendering NAMESPACE granit:: FILE GranitRenderingTargets.cmake DESTINATION "${package_dir}")
 install(EXPORT GranitGPU NAMESPACE granit:: FILE GranitGPUTargets.cmake DESTINATION "${package_dir}")
 
-if(PROJECT_IS_TOP_LEVEL)
+if(PROJECT_IS_TOP_LEVEL OR granit_root_top_level)
   include(CTest)
+  set(granit_entry "${CMAKE_SOURCE_DIR}")
   if(BUILD_TESTING)
     option(GRANIT_GPU_TEST_LIVE "运行真实 Vulkan 设备消费者" OFF)
     set(GRANIT_GPU_TEST_SDL3_DIR "" CACHE PATH "额外验证 Win32 SDL3 宿主的 SDL3Config.cmake 目录")
@@ -129,7 +130,7 @@ if(PROJECT_IS_TOP_LEVEL)
     endif()
     add_test(NAME granit.gpu.packaging COMMAND "${CMAKE_COMMAND}"
       "-Dsdl3=${GRANIT_GPU_TEST_SDL3_DIR}"
-      "-Dlive=${GRANIT_GPU_TEST_LIVE}" "-Dbinary=${CMAKE_CURRENT_BINARY_DIR}" "-Dsource=${CMAKE_CURRENT_SOURCE_DIR}"
+      "-Dlive=${GRANIT_GPU_TEST_LIVE}" "-Dbinary=${CMAKE_BINARY_DIR}" "-Dsource=${granit_entry}"
       "-Dgenerator=${CMAKE_GENERATOR}" "-Dplatform=${CMAKE_GENERATOR_PLATFORM}"
       "-Dtoolset=${CMAKE_GENERATOR_TOOLSET}" "-Dcompiler=${CMAKE_CXX_COMPILER}"
       "-Dtoolchain=${CMAKE_TOOLCHAIN_FILE}" "-Dconfig=$<CONFIG>"

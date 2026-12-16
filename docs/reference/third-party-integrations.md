@@ -20,7 +20,7 @@ Granit 提供两个默认关闭的 C++20 可选集成组件：
 默认下载或内置这些依赖。源码树开发时也可以显式启用锁定依赖：
 
 ```sh
-cmake -S . -B build/integrations \
+cmake -S legacy -B build/integrations \
   -DGRANIT_BUILD_INTEGRATION_SDL3=ON \
   -DGRANIT_BUILD_INTEGRATION_IMGUI=ON \
   -DGRANIT_DEPENDENCY_POLICY=auto

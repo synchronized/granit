@@ -23,9 +23,9 @@ Vertex Buffer 布局下都能正确渲染。源码位于
 ## 构建与验证
 
 ```powershell
-cmake --preset windows-clang-debug
-cmake --build --preset windows-clang-debug --target granit_tutorial_13_vertex_streams
-ctest --preset windows-clang-debug `
+cmake -E chdir legacy cmake --preset windows-clang-debug
+cmake -E chdir legacy cmake --build --preset windows-clang-debug --target granit_tutorial_13_vertex_streams
+cmake -E chdir legacy ctest --preset windows-clang-debug `
   -R "^granit\.tutorial\.13_vertex_streams$" --output-on-failure
 ```
 

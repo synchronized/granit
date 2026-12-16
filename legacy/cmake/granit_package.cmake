@@ -3,7 +3,7 @@
 
 # 只生成项目级包配置；各组件的目标与安装声明由对应源码目录维护。
 configure_package_config_file(
-  "${granit_repo}/cmake/granitConfig.cmake.in"
+  "${granit_repo}/legacy/cmake/granitConfig.cmake.in"
   "${CMAKE_CURRENT_BINARY_DIR}/granitConfig.cmake"
   INSTALL_DESTINATION "${GRANIT_INSTALL_CMAKEDIR}"
 )
@@ -23,7 +23,7 @@ install(
 
 install(
   FILES
-    "${granit_repo}/cmake/GranitShaderAssets.cmake"
+    "${granit_repo}/legacy/cmake/GranitShaderAssets.cmake"
     "${granit_repo}/cmake/toolchain/GranitShaderToolchain.cmake"
     "${granit_repo}/cmake/toolchain/GranitShaderToolchainLock.cmake"
     "${granit_repo}/cmake/toolchain/granit_shader_toolchain.cmake"

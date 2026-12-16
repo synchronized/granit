@@ -50,7 +50,7 @@ configure_package_config_file(GranitShaderToolsConfig.cmake.in
 install(FILES "${CMAKE_CURRENT_BINARY_DIR}/GranitShaderToolsConfig.cmake" DESTINATION "${package_dir}")
 install(EXPORT GranitShaderTools NAMESPACE granit:: FILE GranitShaderToolsTargets.cmake
   DESTINATION "${package_dir}")
-if(PROJECT_IS_TOP_LEVEL AND BUILD_TESTING)
+if((PROJECT_IS_TOP_LEVEL OR granit_root_top_level) AND BUILD_TESTING)
   set(GRANIT_TRANSLATE_SCRIPT "${CMAKE_CURRENT_SOURCE_DIR}/translate.py")
   add_subdirectory("${root}/tests/shader_tools" tests)
 endif()

@@ -172,7 +172,7 @@ jobs:
           & "$stage/bin/dxc.exe" --version
           & "$stage/bin/tint.exe" --version
           $validation = "$env:RUNNER_TEMP/shader-tools-validation"
-          cmake -S . -B $validation -G Ninja -DCMAKE_BUILD_TYPE=Release `
+          cmake -S legacy -B $validation -G Ninja -DCMAKE_BUILD_TYPE=Release `
             -DGRANIT_BUILD_EXAMPLES=OFF -DGRANIT_BUILD_TESTING=ON -DGRANIT_BUILD_TOOLS=ON `
             -DGRANIT_SHADER_TOOLCHAIN_ROOT="$stage" -DGRANIT_SHADER_TOOLCHAIN_POLICY=locked `
             -DGRANIT_TINT_REVISION="$env:TINT_REVISION"
@@ -318,7 +318,7 @@ jobs:
           [[ "$tint_help" == *"--input-format"* && "$tint_help" == *"spirv"* ]]
           export LD_LIBRARY_PATH="$stage/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
           validation="$RUNNER_TEMP/shader-tools-validation"
-          CC=clang CXX=clang++ cmake -S . -B "$validation" -G Ninja \
+          CC=clang CXX=clang++ cmake -S legacy -B "$validation" -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
             -DGRANIT_BUILD_EXAMPLES=OFF \
             -DGRANIT_BUILD_TESTING=ON \

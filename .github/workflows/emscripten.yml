@@ -38,9 +38,10 @@ jobs:
         run: |
           set -euo pipefail
           source "$EMSDK_DIR/emsdk_env.sh"
-          cmake --preset emscripten-release
-          cmake --build --preset emscripten-release
-          ctest --preset emscripten-release
+          cmake -Dpreset=emscripten-release -P scripts/check_core.cmake
+          cmake -E chdir legacy cmake --preset emscripten-release
+          cmake -E chdir legacy cmake --build --preset emscripten-release
+          cmake -E chdir legacy ctest --preset emscripten-release
       - name: 验证浏览器静态包和独立消费端
         shell: bash
         run: |

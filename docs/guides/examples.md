@@ -25,8 +25,8 @@
 ImGui Draw Data 转换、Canvas、Resize 与 Present。目标仅在启用 SDL3 和 ImGui Integration 时生成。
 
 ```powershell
-cmake --preset windows-clang-release
-cmake --build --preset windows-clang-release --target granit_tutorial_08_sdl_imgui
+cmake -E chdir legacy cmake --preset windows-clang-release
+cmake -E chdir legacy cmake --build --preset windows-clang-release --target granit_tutorial_08_sdl_imgui
 build/windows-clang-release/bin/granit_tutorial_08_sdl_imgui.exe
 ```
 
@@ -36,8 +36,8 @@ build/windows-clang-release/bin/granit_tutorial_08_sdl_imgui.exe
 
 ```powershell
 emsdk_env
-cmake --preset emscripten-release
-cmake --build --preset emscripten-release --target granit_tutorial_08_sdl_imgui
+cmake -E chdir legacy cmake --preset emscripten-release
+cmake -E chdir legacy cmake --build --preset emscripten-release --target granit_tutorial_08_sdl_imgui
 python -m http.server 8000 --directory build/emscripten-release/web
 ```
 
@@ -58,8 +58,8 @@ python -m http.server 8000 --directory build/emscripten-release/web
 启用示例、SDL3/ImGui 集成和测试后，可运行 Vulkan 离屏视觉验收：
 
 ```powershell
-cmake --build --preset windows-clang-debug --target granit_integration_imgui_visual_test
-ctest --preset windows-clang-debug -R "^granit\.integration\.imgui\.visual$" --output-on-failure
+cmake -E chdir legacy cmake --build --preset windows-clang-debug --target granit_integration_imgui_visual_test
+cmake -E chdir legacy ctest --preset windows-clang-debug -R "^granit\.integration\.imgui\.visual$" --output-on-failure
 ```
 
 该测试在 1×、2× 帧缓冲比例下渲染固定文字、四分区纹理、裁剪矩形和点击状态，复用截图比较器
@@ -84,7 +84,7 @@ node legacy/tests/web/imgui/browser_test.cjs build/emscripten-release/web
 内容。需要执行现有自动 Smoke 时使用：
 
 ```powershell
-ctest --preset windows-clang-debug -R "^granit\.smoke\."
+cmake -E chdir legacy ctest --preset windows-clang-debug -R "^granit\.smoke\."
 ```
 
 其中纹理回读测试仍可直接运行并传入 `.rgba` 输出路径，详见

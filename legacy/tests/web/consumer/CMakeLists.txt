@@ -32,8 +32,8 @@ if(NOT core_type STREQUAL "STATIC_LIBRARY")
 endif()
 
 # 源码仓库只提供测试辅助；Granit 目标必须来自安装包。
-include("${repository_dir}/cmake/granit_utility.cmake")
-include("${repository_dir}/cmake/granit_test_dependencies.cmake")
+include("${repository_dir}/legacy/cmake/granit_utility.cmake")
+include("${repository_dir}/legacy/cmake/granit_test_dependencies.cmake")
 granit_prepare_unity_test_dependency()
 add_executable(granit_web_pipeline_c_consumer pipeline_c_test.c)
 target_compile_features(granit_web_pipeline_c_consumer PRIVATE c_std_11)

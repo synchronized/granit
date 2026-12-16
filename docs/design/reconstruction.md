@@ -18,7 +18,7 @@
 | API 与身份 | [C++ 创建入口](../../legacy/include/granit/renderer/renderer.hpp)调用 `granit_renderer_create`，当前通过 C ABI 隔离 | 001、010–016 定义新设备域，保留现行接口检查直至获准切换 |
 | 构建 | [现行产品配置](../../legacy/CMakeLists.txt)加载平台、着色器、资产和安装模块，[库目标](../../legacy/src/CMakeLists.txt)为 `granit::granit` | 002 证明不依赖窗口或离线工具的独立入口。003 核对真实消费者 |
 | 依赖 | [第三方目标](../../3rd/CMakeLists.txt)使用 Vulkan-Headers 与 Volk 1.4.350、VMA 3.3.0。现有构建未接入 Caors | 002/003 记录 CaorsBuild 来源、运行库身份与直接依赖，不能以相邻目录的 HEAD 代替固定版本 |
-| 平台与测试 | [预设](../../CMakePresets.json)提供 windows-clang-debug、linux-clang-debug 和 emscripten-debug。[测试入口](../../legacy/tests/CMakeLists.txt)注册 CTest，依赖由[专用模块](../../cmake/granit_test_dependencies.cmake)处理 | 004–007 验证错误、接纳和故障清理。023/024 实测后端。211–213 验证各配置和安装消费者 |
+| 平台与测试 | [预设](../../legacy/CMakePresets.json)提供 windows-clang-debug、linux-clang-debug 和 emscripten-debug。[测试入口](../../legacy/tests/CMakeLists.txt)注册 CTest，依赖由[专用模块](../../legacy/cmake/granit_test_dependencies.cmake)处理 | 004–007 验证错误、接纳和故障清理。023/024 实测后端。211–213 验证各配置和安装消费者 |
 | 窗口 | [v0.70.0](../versions/v0.70.0.md) 已将原生窗口与 Surface 解耦，现有 Window 仍可用 | 050–063 验证宿主借用和独立关闭。214 再核对旧入口退役 |
 | 图与渲染 | [v0.71.0](../versions/v0.71.0.md) 的 S-113 已交付实验性图。[v0.74.1](../versions/v0.74.1.md) 的 S-120 修复对象拾取相关释放 | M5–M7 保留访问错误、对象拾取和资源释放作为回归场景，不能继承旧所有权或认定新任务已通过 |
 
@@ -29,7 +29,7 @@
 
 GRANIT-001 以 [48ad200a](https://github.com/synchronized/granit/tree/48ad200ad0cfe558f1ea4144dcfe27056b0b5145)
 为可恢复基线。与首轮审计相比仅文档及工程规则变化。下表给出现有消费场景和新契约的验收去向，
-不表示目标已经实现。现有产品仍从根目录构建，新 Core 独立配置，不链接现有运行库。
+不表示目标已经实现。根目录构建新 Core，现行产品从 legacy 独立配置，两者不互相链接。
 表中的退役表示目标范围。源码隔离不改变已发布产品的支持范围，删除另行授权。
 
 | 领域 | 现有场景 | 处置 | 后续验收 |
@@ -75,8 +75,8 @@ PRC14–20 要求测试围绕新契约，基准保留有价值的场景，示例
 ## 隔离与目录
 
 - 隔离前的可恢复提交为 [ae45d32f](https://github.com/synchronized/granit/tree/ae45d32f036c4c639391607e769e64c737094662)。
-  现行产品已集中到 [legacy](../../legacy/CMakeLists.txt)。根项目保留现行产品的构建入口，
-  重建工程独立配置，见[入口选择](../guides/build.md#选择源码入口)。
+  现行产品已集中到 [legacy](../../legacy/CMakeLists.txt)。根项目默认构建新架构，
+  现行产品独立配置，见[入口选择](../guides/build.md#选择源码入口)。
   第三方目录、通用构建模块、仓库脚本和文档在根目录维护。
 - 新公共头和源码按 gpu、render_graph、rendering、standard、shader_tools、asset_tools、
   integrations 组织。传输和回收归 gpu 内部，逻辑层次不决定物理库数量。

@@ -47,10 +47,10 @@ jobs:
           set -euo pipefail
           suite="${REQUESTED_SUITE:-auto}"
           if [[ "$suite" == auto ]]; then
-            web_paths='^(legacy/tests/web/|legacy/examples/common/web/|'
+            web_paths='^(src/gpu/backends/webgpu/|legacy/tests/web/|legacy/examples/common/web/|'
             web_paths+='legacy/examples/samples/model_viewer/|'
             web_paths+='legacy/examples/tutorials/08_sdl_imgui/|'
-            web_paths+='cmake/(granit_web|granit_platform)\.cmake$|legacy/src/backend/webgpu/|'
+            web_paths+='(cmake/granit_web|legacy/cmake/granit_platform)\.cmake$|legacy/src/backend/webgpu/|'
             web_paths+='\.github/workflows/emscripten\.yml$)'
             git fetch --no-tags origin main
             mapfile -t files < <(git diff --name-only "$(git merge-base HEAD origin/main)" HEAD)
@@ -105,18 +105,20 @@ jobs:
           key: quick-linux-ccache-v1-${{ github.sha }}
           restore-keys: |
             quick-linux-ccache-v1-
+      - name: 验证根项目及安装和父工程消费
+        run: cmake -Dpreset=linux-clang-release -P scripts/check_core.cmake
       - name: 配置并构建快速测试
         shell: bash
         run: |
-          cmake --preset linux-clang-release \
+          cmake -E chdir legacy cmake --preset linux-clang-release \
             -DGRANIT_BUILD_EXAMPLES=OFF \
             -DCMAKE_C_COMPILER_LAUNCHER=ccache \
             -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
             -DGRANIT_VERIFY_SHADER_ASSET_SNAPSHOTS=OFF
-          cmake --build --preset linux-clang-release
+          cmake -E chdir legacy cmake --build --preset linux-clang-release
       - name: 运行单元与 Smoke 测试
         shell: bash
-        run: ctest --preset linux-clang-release -L '^(unit|smoke)$'
+        run: cmake -E chdir legacy ctest --preset linux-clang-release -L '^(unit|smoke)$'
 
   webgpu-compile:
     if: needs.classify.outputs.suite == 'webgpu'
@@ -146,5 +148,6 @@ jobs:
         shell: bash
         run: |
           source "$EMSDK_DIR/emsdk_env.sh"
-          cmake --preset emscripten-release
-          cmake --build --preset emscripten-release --target granit_web_platform_smoke
+          cmake -Dpreset=emscripten-release -P scripts/check_core.cmake
+          cmake -E chdir legacy cmake --preset emscripten-release
+          cmake -E chdir legacy cmake --build --preset emscripten-release --target granit_web_platform_smoke

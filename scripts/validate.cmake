@@ -53,6 +53,11 @@ foreach(key IN ITEMS VK_IMPLICIT_LAYER_PATH VK_LAYER_PATH VK_ICD_FILENAMES VK_DR
   file(APPEND "${report}/logs/runtime-environment.txt" "${key}=$ENV{${key}}\n")
 endforeach()
 message(STATUS "验证报告：${report}")
+# 长测只在现行 SDK 注册。默认与快速验证始终使用根架构。
+set(preset_dir "${GRANIT_SOURCE_DIR}")
+if(GRANIT_SUITE STREQUAL "stress" AND EXISTS "${GRANIT_SOURCE_DIR}/legacy/CMakePresets.json")
+  set(preset_dir "${GRANIT_SOURCE_DIR}/legacy")
+endif()
 set(configure "${CMAKE_COMMAND}" --preset "${GRANIT_PRESET}")
 if(GRANIT_SUITE STREQUAL "stress")
   list(APPEND configure -DGRANIT_ENABLE_STRESS_TESTS=ON)
@@ -80,7 +85,7 @@ set(status passed)
 set(failed_stage "")
 foreach(stage IN ITEMS configure build test)
   file(WRITE "${report}/logs/${stage}-command.txt" "${${stage}}\n")
-  execute_process(COMMAND ${${stage}} WORKING_DIRECTORY "${GRANIT_SOURCE_DIR}"
+  execute_process(COMMAND ${${stage}} WORKING_DIRECTORY "${preset_dir}"
     RESULT_VARIABLE result OUTPUT_FILE "${report}/logs/${stage}.log"
     ERROR_FILE "${report}/logs/${stage}.log")
   if(NOT result STREQUAL "0")
@@ -91,7 +96,7 @@ foreach(stage IN ITEMS configure build test)
   if(stage STREQUAL "configure")
     # CTest 展开的测试清单包含真实构建目录，允许用户定制 preset binaryDir。
     execute_process(COMMAND "${CMAKE_CTEST_COMMAND}" --preset "${GRANIT_PRESET}"
-      --show-only=json-v1 WORKING_DIRECTORY "${GRANIT_SOURCE_DIR}"
+      --show-only=json-v1 WORKING_DIRECTORY "${preset_dir}"
       OUTPUT_VARIABLE inventory RESULT_VARIABLE inventory_result)
     file(WRITE "${report}/logs/inventory.json" "${inventory}")
     if(inventory_result EQUAL 0)

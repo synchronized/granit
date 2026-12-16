@@ -29,9 +29,9 @@ Base Color、Metallic 和 Roughness 仍可通过面板实时修改。
 资源，也不新增公共 API。
 
 ```powershell
-cmake --preset windows-clang-debug
-cmake --build --preset windows-clang-debug --target granit_tutorial_14_pbr_attributes
-ctest --preset windows-clang-debug `
+cmake -E chdir legacy cmake --preset windows-clang-debug
+cmake -E chdir legacy cmake --build --preset windows-clang-debug --target granit_tutorial_14_pbr_attributes
+cmake -E chdir legacy ctest --preset windows-clang-debug `
   -R "^granit\.tutorial\.14_pbr_attributes$" --output-on-failure
 ```
 

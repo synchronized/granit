@@ -14,15 +14,23 @@
 
 ## 选择源码入口
 
-现行 SDK 的根目录 preset 保持不变。也可以直接配置
-[legacy](../../legacy/CMakeLists.txt)，例如 `cmake -S legacy -B build/legacy`。
-两种入口都生成 `granit::granit`，各用独立构建目录。旧工程从仓库根目录读取共用的
-`cmake/`、`3rd/`、许可证和依赖缓存，需保留完整检出。安装后的头文件路径不变。
+根目录和根 preset 默认构建新 C++ 架构，提供 `granit::gpu`、`granit::render_graph` 和
+`granit::rendering`。根 preset 写入 `build/core/<preset>`。父工程引入根目录时不建立测试目标。
+[GPU Core](../../src/gpu/CMakeLists.txt) 仍可独立配置。原生平台可加
+`-DGRANIT_BUILD_SHADER_TOOLS=ON` 同时构建宿主工具，交叉编译时请单独准备宿主工具。
+
+现行 C ABI、示例和发行 SDK 使用 [legacy](../../legacy/CMakeLists.txt)。直接配置
+`cmake -S legacy -B build/legacy`，或在仓库根执行以下命令。旧 preset 写入
+`build/<preset>`。切换源码目录时请使用新的构建目录，不复用指向旧根入口的 CMakeCache。
+两套 SDK 应安装到不同前缀。
+
+```sh
+cmake -E chdir legacy cmake --preset windows-clang-debug
+cmake -E chdir legacy cmake --build --preset windows-clang-debug
+cmake -E chdir legacy ctest --preset windows-clang-debug
+```
 
 ## 单独构建重建中的 GPU Core
-
-根目录继续构建现行 Granit。新入口 [src/gpu](../../src/gpu/CMakeLists.txt) 仅用于重建开发，
-支持查询编译后端、检查运行库、无窗口创建设备和校验默认队列。它不打包进现行 SDK。
 
 下载 [Caors 源码包](https://github.com/synchronized/caors-core/releases/download/v0.14.0/caors-0.14.0.tar.gz) 到 `build/deps`。先用仓库中的
 [固定版本与摘要](../../src/gpu/caors_pin.cmake)校验，再解包和准备依赖。以下为原生共享示例。
@@ -37,7 +45,7 @@ cmake -S build/deps/caors-0.14.0 -B build/caors -G Ninja -DCMAKE_BUILD_TYPE=Rele
   -DCAORS_BUILD_TESTING=OFF -DCAORS_BUILD_EXAMPLES=OFF -DCAORS_LIBRARY_TYPE=SHARED
 cmake --build build/caors
 cmake --install build/caors --prefix build/caors-sdk
-cmake -S src/gpu -B build/gpu -G Ninja -DCMAKE_BUILD_TYPE=Release \
+cmake -S . -B build/gpu -G Ninja -DCMAKE_BUILD_TYPE=Release \
   "-DCMAKE_PREFIX_PATH=$PWD/build/caors-sdk"
 cmake --build build/gpu
 ctest --test-dir build/gpu --output-on-failure
@@ -60,7 +68,19 @@ CaorsBuild 可通过 `GRANIT_CAORS_SOURCE_DIR` 指向固定源码，或通过 `C
 指向安装包。运行库始终从安装包解析，必要时设置 `caors_DIR` 指向 `lib/cmake/caors`。
 若编译时报目标系统或编译器不一致，先核对 CMake 工具链与实际编译命令的目标设置。
 显式指定的模块源码不完整时直接失败。切换来源时使用新构建目录。
-父工程可在设置包路径后调用 `add_subdirectory(path/to/granit/src/gpu gpu)`。
+也可使用根预设。例如 Windows Clang 静态开发使用相同配置的 Caors SDK：
+
+```powershell
+cmake --preset windows-clang-static-release "-DCMAKE_PREFIX_PATH=$PWD/build/caors-static-sdk"
+cmake --build --preset windows-clang-static-release
+ctest --preset windows-clang-static-release
+```
+
+根 CI 通过 `cmake -Dpreset=windows-clang-static-release -P scripts/check_core.cmake`
+显式校验并构建对应平台的 Caors，再运行根项目构建和测试。普通配置不会下载 Caors。
+已缓存归档可放在 `build/ci-deps/<preset>/caors-0.14.0.tar.gz`。
+
+父工程可在设置包路径后调用 `add_subdirectory(path/to/granit gpu)`。
 
 - Windows、Linux 选 Vulkan，使用仓库内的 Vulkan-Headers。默认共享，显式
   `-DBUILD_SHARED_LIBS=OFF` 选择静态库。
@@ -155,6 +175,8 @@ cmake --install build/host --prefix build/host-sdk
 
 ## CMake 选项
 
+以下章节针对现行 SDK，从仓库根目录显式配置 `legacy`。
+
 | 选项 | 默认值 | 说明 |
 | --- | --- | --- |
 | `BUILD_SHARED_LIBS` | `ON` | 构建共享库；设为 `OFF` 时构建静态库 |
@@ -188,7 +210,7 @@ cmake --install build/host --prefix build/host-sdk
 如果希望 IDE 将 Granit 目标集中到一个父文件夹，可以在配置时指定：
 
 ```sh
-cmake -S . -B build -DGRANIT_CMAKE_TARGET_FOLDER=Granit
+cmake -S legacy -B build -DGRANIT_CMAKE_TARGET_FOLDER=Granit
 ```
 
 例如现有的 `Tests/Smoke` 会显示为 `Granit/Tests/Smoke`；未设置 `FOLDER` 的目标会直接显示在
@@ -230,7 +252,7 @@ Vulkan-Headers 与 Volk 始终作为 Granit 内部构建依赖。Volk 对象直�
 ## 手动配置
 
 ```sh
-cmake -S . -B build -DBUILD_SHARED_LIBS=ON
+cmake -S legacy -B build -DBUILD_SHARED_LIBS=ON
 cmake --build build
 ctest --test-dir build --output-on-failure
 ```
@@ -255,7 +277,7 @@ find_package(granit CONFIG REQUIRED COMPONENTS RenderPipeline)
 target_link_libraries(your_target PRIVATE granit::render_pipeline)
 ```
 
-使用 `find_package`、`FetchContent_MakeAvailable(granit)` 或 `add_subdirectory(granit)` 后，均可通过
+使用 `find_package`、指定 `SOURCE_SUBDIR legacy` 的 FetchContent 或 `add_subdirectory(granit/legacy)` 后，均可通过
 `${granit_RENDER_PIPELINE_ASSET_DIR}` 定位同一结构的 `shaders/`、`materials/` 和
 `environments/` 公共资产目录。
 

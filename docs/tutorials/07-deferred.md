@@ -45,8 +45,8 @@ Group、View 和 Texture，再为新尺寸完整重建；零尺寸由 Applicatio
 ## 构建与验证
 
 ```powershell
-cmake --preset windows-clang-debug
-cmake --build --preset windows-clang-debug --target granit_tutorial_07_deferred
+cmake -E chdir legacy cmake --preset windows-clang-debug
+cmake -E chdir legacy cmake --build --preset windows-clang-debug --target granit_tutorial_07_deferred
 ctest --test-dir build/windows-clang-debug -R "^granit\.tutorial\.07_deferred$" `
   --output-on-failure
 ```

@@ -63,7 +63,7 @@ if(CMAKE_HOST_WIN32)
     message(FATAL_ERROR "实际 MSVC 工具集 $ENV{VCToolsVersion} 不匹配 ${requested_toolset}")
   endif()
 endif()
-run(configure "${CMAKE_COMMAND}" -S "${GRANIT_SOURCE_DIR}" -B "${build}" -G Ninja
+run(configure "${CMAKE_COMMAND}" -S "${GRANIT_SOURCE_DIR}/legacy" -B "${build}" -G Ninja
   "-DCMAKE_C_COMPILER=${cc}" "-DCMAKE_CXX_COMPILER=${cxx}"
   "-DCMAKE_BUILD_TYPE=${config}" "-DBUILD_SHARED_LIBS=${linkage}"
   "-DGRANIT_SANITIZER=${sanitizer}" -DGRANIT_BUILD_EXAMPLES=OFF

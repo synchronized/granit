@@ -32,7 +32,7 @@ SPIR-V 与 WGSL，并以逻辑名称 `instancing.vertex`、`instancing.fragment`
 ## 构建与验证
 
 ```powershell
-cmake --preset windows-clang-debug
+cmake -E chdir legacy cmake --preset windows-clang-debug
 cmake --build build/windows-clang-debug --target granit_tutorial_03_instancing
 ctest --test-dir build/windows-clang-debug -R "^granit\.tutorial\.03_instancing$" `
   --output-on-failure

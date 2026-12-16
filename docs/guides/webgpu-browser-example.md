@@ -35,8 +35,8 @@ Emscripten preset 默认开启测试和示例。关闭 `GRANIT_BUILD_TESTING` �
 构建产物继续统一输出到 `build/emscripten-release/web/`。
 
 ```powershell
-cmake --preset emscripten-release
-cmake --build --preset emscripten-release
+cmake -E chdir legacy cmake --preset emscripten-release
+cmake -E chdir legacy cmake --build --preset emscripten-release
 python -m http.server 8000 --directory build/emscripten-release/web
 ```
 
@@ -70,7 +70,7 @@ http://127.0.0.1:8000/granit_sample_model_viewer_web.html?model=https%3A%2F%2Fex
 
 ## 自动验证
 
-`ctest --preset emscripten-release` 通过 Emscripten 配置的 Node.js 执行 C/C++ 核心测试，验证版本、
+`cmake -E chdir legacy ctest --preset emscripten-release` 通过 Emscripten 配置的 Node.js 执行 C/C++ 核心测试，验证版本、
 结果码和包装层，并检查后端边界；不要求创建 GPU 设备。
 
 仓库浏览器测试会启动无头 Chrome。正式页面验收共享 ImGui 画面并确认没有测试导出；专用测试页面

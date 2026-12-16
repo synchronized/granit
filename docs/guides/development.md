@@ -76,8 +76,8 @@ Vulkan-Headers 与 Volk 必须锁定同一 registry 版本并成对升级，升�
 
 ## CMake 配置归属
 
-- 根 `CMakeLists.txt` 转入 `legacy/CMakeLists.txt`，由后者声明构建选项并调度目录；平台探测、构建资产和包配置分别由
-  `cmake/granit_platform.cmake`、`granit_build_assets.cmake`、`granit_package.cmake` 维护。
+- 根 `CMakeLists.txt` 调度 GPU、渲染和可选宿主工具，使用 CaorsBuild 进行平台探测和源码缓存。
+- 现行 SDK 单独从 `legacy/CMakeLists.txt` 配置，专用模块与构建预设位于 `legacy/` 下。
 - `legacy/src/CMakeLists.txt` 统一创建核心目标、版本头和公共头文件集合；后端目录只追加源码和私有配置。
 - 版本查询、结果码、Render Graph 和安装导出跨平台共用；只有尚无浏览器实现的原生组件保持
   平台条件，不用 `EMSCRIPTEN` 代替具体功能的可用性判断。

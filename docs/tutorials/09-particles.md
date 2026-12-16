@@ -39,8 +39,8 @@ simulation、粒子排序、OIT、透明阴影和虚拟纹理不属于本教程�
 ## 构建与验证
 
 ```powershell
-cmake --preset windows-clang-debug
-cmake --build --preset windows-clang-debug --target granit_tutorial_09_particles
+cmake -E chdir legacy cmake --preset windows-clang-debug
+cmake -E chdir legacy cmake --build --preset windows-clang-debug --target granit_tutorial_09_particles
 ctest --test-dir build/windows-clang-debug -R "^granit\.tutorial\.09_particles$" --output-on-failure
 ```
 

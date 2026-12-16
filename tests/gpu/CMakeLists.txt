@@ -2,17 +2,8 @@
 # Copyright (c) 2026 Granit contributors
 
 # 用户关闭 BUILD_TESTING 时不会加载或下载任何测试依赖。
-if(NOT DEFINED GRANIT_DEPENDENCY_POLICY)
-  set(GRANIT_DEPENDENCY_POLICY auto)
-endif()
-if(NOT DEFINED GRANIT_DEPENDENCY_SOURCE_CACHE_DIR)
-  set(GRANIT_DEPENDENCY_SOURCE_CACHE_DIR "${root}/vendor/cache")
-endif()
-# 复用仓库的 Catch2 解析逻辑，不触发旧工程的 Unity 初始化。
-option(GRANIT_DEPENDENCY_OFFLINE "只使用已缓存的测试依赖" OFF)
-set(GRANIT_BUILD_TESTING OFF)
-include("${root}/cmake/granit_test_dependencies.cmake")
-granit_prepare_catch2_test_dependency()
+include("${root}/cmake/dependencies/catch2.cmake")
+granit_prepare_gpu_catch2()
 
 find_package(caors ${granit_caors_version} EXACT CONFIG REQUIRED COMPONENTS core containers diagnostics platform math)
 add_executable(granit_gpu_contract
@@ -51,6 +42,10 @@ add_test(NAME granit.gpu.fault COMMAND granit_gpu_contract "[fault]")
 add_test(NAME granit.gpu.diagnostics COMMAND granit_gpu_contract "[diagnostics]")
 add_test(NAME granit.gpu.resource COMMAND granit_gpu_contract "[resource]")
 add_test(NAME granit.gpu.lifecycle COMMAND granit_gpu_contract "[lifecycle]")
+
+set_tests_properties(granit.gpu.submission granit.render_graph.definition granit.gpu.mock
+  granit.gpu.fault granit.gpu.diagnostics granit.gpu.resource granit.gpu.lifecycle
+  PROPERTIES LABELS unit)
 
 # 内部生产者仅在静态验证程序中使用，不向动态库增加测试导出。
 if(linkage STREQUAL "STATIC")

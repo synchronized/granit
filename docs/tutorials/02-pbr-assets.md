@@ -39,19 +39,19 @@ ImGui 面板实时修改 Base Color、Metallic 和 Roughness，并显示模型�
 ## 构建与验证
 
 ```powershell
-cmake --preset windows-clang-debug
-cmake --build --preset windows-clang-debug --target granit_tutorial_02_pbr_assets
+cmake -E chdir legacy cmake --preset windows-clang-debug
+cmake -E chdir legacy cmake --build --preset windows-clang-debug --target granit_tutorial_02_pbr_assets
 build/windows-clang-debug/bin/granit_tutorial_02_pbr_assets.exe
 
-ctest --preset windows-clang-debug `
+cmake -E chdir legacy ctest --preset windows-clang-debug `
   -R "^granit\.tutorial\.02_pbr_assets$" --output-on-failure
 ```
 
 浏览器版本：
 
 ```powershell
-cmake --preset emscripten-debug
-cmake --build --preset emscripten-debug --target granit_tutorial_02_pbr_assets
+cmake -E chdir legacy cmake --preset emscripten-debug
+cmake -E chdir legacy cmake --build --preset emscripten-debug --target granit_tutorial_02_pbr_assets
 npm --prefix legacy/tests/web run test:tutorial-02 -- ../../../build/emscripten-debug/web
 ```
 

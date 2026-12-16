@@ -24,7 +24,7 @@ jobs:
         shell: pwsh
         run: |
           $root = '${{ steps.shader-toolchain.outputs.root }}'
-          cmake -S . -B build/shader-toolchain-test -G Ninja -DCMAKE_BUILD_TYPE=Release `
+          cmake -S legacy -B build/shader-toolchain-test -G Ninja -DCMAKE_BUILD_TYPE=Release `
             -DGRANIT_BUILD_EXAMPLES=OFF -DGRANIT_BUILD_TESTING=ON -DGRANIT_BUILD_TOOLS=ON `
             -DGRANIT_SHADER_TOOLCHAIN_ROOT="$root" -DGRANIT_SHADER_TOOLCHAIN_POLICY=locked `
             -DGRANIT_TINT_REVISION=0bc38adde72b79013536f8ce354b639ae19ae195
@@ -56,15 +56,17 @@ jobs:
         run: |
           $suffix = if ('${{ matrix.linkage }}' -eq 'static') { '-static' } else { '' }
           "name=windows-msvc${suffix}-release" >> $env:GITHUB_OUTPUT
+      - name: 验证根项目及安装和父工程消费
+        run: cmake "-Dpreset=${{ steps.preset.outputs.name }}" -P scripts/check_core.cmake
       - name: 配置、构建与测试
         shell: pwsh
         run: |
-          cmake --preset '${{ steps.preset.outputs.name }}' `
+          cmake -E chdir legacy cmake --preset '${{ steps.preset.outputs.name }}' `
             -DCMAKE_C_COMPILER_LAUNCHER=sccache `
             -DCMAKE_CXX_COMPILER_LAUNCHER=sccache
-          cmake --build --preset '${{ steps.preset.outputs.name }}'
+          cmake -E chdir legacy cmake --build --preset '${{ steps.preset.outputs.name }}'
           # 托管 Windows Runner 没有 Vulkan ICD；GPU 与平台运行测试由 Linux 矩阵覆盖。
-          ctest --preset '${{ steps.preset.outputs.name }}' `
+          cmake -E chdir legacy ctest --preset '${{ steps.preset.outputs.name }}' `
             -LE '^(gpu|platform)$' -E '^granit\.example\.'
       - name: 失败时重跑资源测试并生成 Frame Trace
         if: failure()

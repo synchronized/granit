@@ -6,7 +6,7 @@ if(NOT DEFINED GRANIT_SOURCE_DIR OR NOT DEFINED GRANIT_BINARY_DIR)
 endif()
 
 set(granit_fixture "${GRANIT_SOURCE_DIR}/legacy/tests/cmake/target_folder_fixture")
-set(granit_utility "${GRANIT_SOURCE_DIR}/cmake/granit_utility.cmake")
+set(granit_utility "${GRANIT_SOURCE_DIR}/legacy/cmake/granit_utility.cmake")
 
 function(granit_configure_folder_fixture name prefix)
   set(binary_dir "${GRANIT_BINARY_DIR}/${name}")

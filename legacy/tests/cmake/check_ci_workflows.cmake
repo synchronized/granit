@@ -20,7 +20,7 @@ foreach(required_text IN ITEMS "download_shader_toolchain.cmake" "root=$root")
 endforeach()
 
 file(READ "${GRANIT_SOURCE_DIR}/.github/ci/compatibility-matrix.json" matrix)
-file(READ "${GRANIT_SOURCE_DIR}/CMakePresets.json" presets)
+file(READ "${GRANIT_SOURCE_DIR}/legacy/CMakePresets.json" presets)
 string(JSON preset_count LENGTH "${presets}" testPresets)
 math(EXPR last_preset "${preset_count}-1")
 foreach(index RANGE 0 ${last_preset})
