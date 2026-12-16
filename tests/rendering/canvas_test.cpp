@@ -3,6 +3,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 #include <granit/rendering/canvas.h>
+#include <granit/rendering/debug_draw.h>
 #include <limits>
 
 namespace {
@@ -29,5 +30,33 @@ TEST_CASE("Canvas 保持顺序且拒绝无效输入", "[lifecycle]") {
   REQUIRE(list.batch_count() == 3);
   list.clear();
   REQUIRE(list.batch_count() == 0);
+}
+TEST_CASE("调试列表按批校验容量和颜色，转换后可复用", "[lifecycle]") {
+  debug_list list{2};
+  screen_primitive items[] = {screen_line{{{0, 0}}, {{3, 4}}, 1},
+                              screen_triangle{{{0, 0}}, {{1, 0}}, {{1, 1}}}};
+  std::get<screen_line>(items[0]).width = 0;
+  REQUIRE(list.append(items).error() == debug_issue::invalid_parameter);
+  REQUIRE(list.size() == 0);
+  std::get<screen_line>(items[0]).width = 1;
+  std::get<screen_triangle>(items[1]).a.color[0] = -1;
+  REQUIRE(list.append(items).failed());
+  REQUIRE(list.size() == 0);
+  std::get<screen_triangle>(items[1]).a.color[0] = 1;
+  REQUIRE(list.append(items).ok());
+  REQUIRE(list.append(items).error() == debug_issue::capacity);
+  REQUIRE(list.size() == 2);
+  canvas_list canvas;
+  REQUIRE(list.append_screen_to(canvas, canvas_rect{0, 0, -1, 1}).failed());
+  REQUIRE(canvas.batch_count() == 0);
+  REQUIRE(list.append_screen_to(canvas).ok());
+  REQUIRE(canvas.batch_count() == 1);
+  REQUIRE(list.size() == 2);
+  list.clear();
+  REQUIRE(list.size() == 0);
+  screen_primitive point[] = {screen_line{{{0, 0}}, {{0, 0}}, 2}};
+  REQUIRE(list.append(point).ok());
+  REQUIRE(list.append_screen_to(canvas, canvas_rect{1, 1, 2, 2}).ok());
+  REQUIRE(canvas.batch_count() == 1);
 }
 }

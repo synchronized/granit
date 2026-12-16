@@ -379,3 +379,47 @@ auto added = atlas.append_to(list, std::span{&glyph, 1}, clip);
   三倍显存，避免依赖后端分量映射。字形四周保留一像素透明边界，采样使用线性过滤。
 - 验收覆盖半透明覆盖率、负 bearing、双倍密度、跨页往返、空白与缺字、预算耗尽、
   上传失败和更新前后复用旧图层的输出。
+
+### 169 Debug Draw 与逐帧列表
+
+沿用 [ADR-001](../../decisions/ADR-001-debug-text-boundary.md) 的逐帧语义。世界图元生成
+临时无光照几何，屏幕图元追加到 Canvas。宿主拥有列表，按帧清空，持久图元由宿主重发。
+同一列表需外部同步，不同列表可以并行构建。图元不持有设备、相机或场景对象。
+
+```cpp
+rd::debug_list debug{4096}; // 当前列表最多接受 4096 个图元
+rd::debug_point a{{10, 10}, {1, 0, 0, 1}}, b{{80, 10}, {1, 0, 0, 1}};
+rd::screen_primitive commands[] = {rd::screen_line{a, b, 2}};
+auto submitted = debug.append(commands);
+auto screen = debug.append_screen_to(canvas, clip);
+debug.clear(); // Canvas 已复制几何
+```
+
+- 一条线段或一个实心三角形计一个图元。输入按批复制。无效坐标、颜色、线宽或容量不足
+  均返回失败，整个批次不追加，不丢弃此前已接纳的命令。清空保留容量。
+- 屏幕位置和线宽使用 Canvas 逻辑单位，左上为原点，Y 向下。线段扩展为平头矩形，
+  零长度线段不产出几何。三角形支持逐顶点线性直通颜色。转换不消耗列表。
+
+#### 世界空间调试绘制候选接口
+
+以下接口尚未提供。世界命令按视图独立裁剪和展开，宽度使用目标像素。默认测试场景深度，
+不写深度。可显式选择始终可见。相同空间内保持追加顺序。
+
+```cpp
+rd::world_primitive bounds[] = {rd::world_line{start, end, 2, rd::visibility::depth_test}};
+auto submitted = debug.append(bounds);
+// 固定视图投影与物理目标尺寸，准备完成后可清空列表。
+auto request = rd::debug_request::begin(device, library, debug, view_projection, extent, format);
+// 轮询得到 layer 后，在配方中显式连接颜色和深度。
+auto pass = layer.over(mapped.color(), scene.depth());
+```
+
+标准配方中世界调试图元与透明材质的关系待确认。两种候选均保持屏幕图元走 Canvas，
+都使用已写入的不透明及通过遮罩测试的深度。
+
+- 建议沿用[旧版顺序](../../../legacy/include/granit/pipeline/render_pipeline.h)，
+  在线性色调映射后、Canvas 和显示编码之前叠加。颜色不受场景曝光影响，透明混合材质
+  不写深度，玻璃后的辅助线依然清晰。可直接消费当前 Forward 的颜色和深度输出。
+- 若要求半透明材质按自身透射效果覆盖辅助线，可在不透明与透明绘制之间插入世界调试绘制，
+  让后续透明混合及曝光作用于结果。需拆分当前 Forward 批次，处理位于辅助线后方的透明片元，
+  并验证透明排序和深度依赖。此路径不保证固定的工具颜色。

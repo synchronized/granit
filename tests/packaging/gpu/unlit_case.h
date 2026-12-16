@@ -8,6 +8,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <granit/rendering/canvas.h>
+#include <granit/rendering/debug_draw.h>
 #include <granit/rendering/opaque.h>
 #include <granit/rendering/post.h>
 #include <granit/rendering/text.h>
@@ -315,6 +316,13 @@ public:
       rd::canvas_state state{view_.ref(), sampler_.ref(), rd::canvas_rect{12.2f, 22.2f, 3.2f, 4.f}};
       UNLIT_CHECK(list.fill_rect({10, 20, 16, 16}, {1, 1, 1, .5f}, state).ok());
       UNLIT_CHECK(list.fill_rect({24, 20, 2, 16}, {0, 0, 1, 1}).ok());
+      rd::debug_list debug{2};
+      rd::debug_point a{{18, 30}, {1, 1, 0, 1}}, b{{24, 30}, {1, 1, 0, 1}},
+          c{{18, 34}, {1, 1, 0, 1}};
+      rd::screen_primitive shapes[] = {rd::screen_line{a, b, 2}, rd::screen_triangle{a, b, c}};
+      UNLIT_CHECK(debug.append(shapes).ok());
+      UNLIT_CHECK(debug.append_screen_to(list, rd::canvas_rect{18, 28, 4, 8}).ok());
+      debug.clear();
       UNLIT_CHECK(rd::canvas_request::begin(d, library(), format, {}, list).failed());
       UNLIT_CHECK(rd::canvas_request::begin(d, library(), format, viewport, list, 0).error() ==
                   rd::material_issue::allocation_failed);
@@ -369,6 +377,11 @@ public:
         check(lo, size - 1, 255, 0, 0, 255);
         check(size - 1, 0, 0, 0, 255, 255);
         check(size * 3 / 4, 0, 0, 0, 0, 0);
+        if (size == 16) {
+          check(9, 9, 255, 255, 0, 255);
+          check(8, 12, 255, 255, 0, 255);
+          check(12, 9, 0, 0, 0, 0);
+        }
       }
       result_.reset();
       return ++round_ == 8;
