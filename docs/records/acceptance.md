@@ -258,8 +258,9 @@ Windows 用 `lifecycle --live surfaces` 运行双窗口探测，浏览器用
 Canvas 后拒绝旧引用。SDL3 消费者检查实例未声明来源时创建失败，换用正确实例后可复用窗口。
 可控后端延迟左侧退休，按轮核对推进次数，分别在提交前后恢复右侧操作，提交与呈现各一次。
 
-063 部分验证。Windows 基础交换链与 Chrome WebGPU 已运行以上流程。SDL3 实机仅覆盖
-Win32，浏览器直接使用 Canvas。057 的增强路径实机、Linux 窗口与真实故障仍待验收，
+063 部分验证。Windows 基础交换链与 Chrome WebGPU 已运行以上流程。SDL3 已覆盖 Win32
+和 [Linux Wayland 软件驱动](#linux-桌面复验)，浏览器直接使用 Canvas。
+057 的增强路径实机、Linux XCB 和真实故障仍待验收，
 延迟注入只证明宿主重试行为。
 
 ## M4 传输、着色器和管线服务 · GMT/GBP/GSH/GSL/GDT
@@ -664,7 +665,7 @@ Windows 共享的导入表中宿主、插件和 Granit 引用同名 Caors DLL，
 
 本地 `archive/legacy` 固定到 `5416b6d2`。其旧版目录与 `c704f34a` 的 Git 树对象
 均为 `064a43cad13b97bb776876c9060fc3769614b3fa`，含 1571 个受控文件。可用
-`git worktree add --detach ../granit-legacy 5416b6d2` 查阅。该分支尚未推送。
+`git worktree add --detach ../granit-legacy 5416b6d2` 查阅。已核对远端 `archive/legacy` 指向该提交。
 
 按[独立检查](../guides/ci.md)的检出规则在仓库内新建副本，排除整个旧版目录。
 以 `5416b6d2` 源码、离线缓存和 Windows Clang 共享 Release 构建，10 项测试通过，
@@ -678,7 +679,7 @@ Windows 共享的导入表中宿主、插件和 Granit 引用同名 Caors DLL，
 
 本地另以 `git bundle create build/legacy-5416b6d2.bundle archive/legacy` 导出完整历史。
 `git bundle verify` 通过。从该文件克隆空白裸仓库后，`git fsck --full` 通过，
-旧版树对象与当前工作分支一致。构建目录内的副本会随清理丢失，仍需持久归档。
+旧版树对象与当前工作分支一致。本地构建目录清理后仍可从远端归档分支恢复。
 旧线仍负责原有发行脚本、兼容性检查、着色器工具链打包与版本文档。
 退役时需同时迁移这些入口，并复核旧版资产下载脚本和历史链接。
 
@@ -697,7 +698,22 @@ PATH 仅含 System32。缺少资产时 `--check` 返回 1，补入 `assets/` 后
 
 使用 `ad6c4a35` 的 Windows Clang Release 产物复验[桌面安装消费者](../guides/ci.md#桌面安装消费者)。
 两个消费者都从同一个迁移前缀解析 GranitGPU、caors 和 CaorsBuild。离线构建后查看器
-5 项、ImGui 3 项通过。Linux 入口已接入，尚无本轮运行结果。
+5 项、ImGui 3 项通过。Linux 结果单列如下。
+
+### Linux 桌面复验
+
+[Linux Desktop](https://github.com/synchronized/granit/actions/runs/49838215704) 验证
+`c2050c537c94aee776cdb1c4e31893881e601936`。排除旧目录后，Linux Clang 共享 Release
+通过核心测试 10 项（含安装与父工程消费）、独立查看器 5 项和 ImGui 消费者 2 项。
+Weston 无头桌面使用 Mesa Lavapipe，设备报告 llvmpipe（LLVM 20.1.2）。
+
+- `viewer-dual-present-ok` 覆盖 SDL3 Wayland 双窗直接呈现、暂停、重配和左窗关闭后
+  右窗继续呈现。`viewer-pixels-ok` 来自单独的离屏检查。
+- `imgui-pixels-ok`、`image-regression-ok`、`forward-pixels-ok` 和 `gpu-live-ok`
+  均出现。此前联网配置将离线开关传空，已改为默认 OFF。随后第 26 轮混合在 (7,6)
+  读到 Alpha 192，按[量化规则](../guides/ci.md#整幅图像回归)补充逐源量化基准。
+  单元测试拒绝同一轮廓内混用 191 与 192，Windows 另复验 ImGui 消费者 3 项。
+- 本轮未验证 Linux 静态链接、XCB、硬件呈现 Fence 或真实设备丢失。
 
 ### 216 交接预审
 
