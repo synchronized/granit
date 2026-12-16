@@ -278,12 +278,6 @@ void command_execution::render_barrier(bool entering) noexcept {
     if (resource->kind != request_stage::texture_view)
       continue;
     auto& view = resource->view;
-    // 同一只读子资源可出现在多个绑定槽，进入和离开时各转换一次。
-    if (std::any_of(deps.begin(), it, [&](const auto& other) {
-          return other->kind == request_stage::texture_view && other->parent == resource->parent &&
-                 other->view.base_mip == view.base_mip && other->view.base_layer == view.base_layer;
-        }))
-      continue;
     VkImageMemoryBarrier image{};
     image.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
     image.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
@@ -292,7 +286,6 @@ void command_execution::render_barrier(bool entering) noexcept {
     image.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
     image.srcQueueFamilyIndex = image.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
     image.image = static_cast<image_allocation&>(*resource->parent->native).handle;
-    image.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, view.base_mip, 1, view.base_layer, 1};
     VkPipelineStageFlags src = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, dst = shaders;
     if (!entering) {
       std::swap(image.oldLayout, image.newLayout);
@@ -301,7 +294,25 @@ void command_execution::render_barrier(bool entering) noexcept {
       image.dstAccessMask =
           VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_COLOR_ATTACHMENT_READ_BIT;
     }
-    api.vkCmdPipelineBarrier(commands, src, dst, 0, 0, nullptr, 0, nullptr, 1, &image);
+    // 只读视图可能部分重叠。按层和级别去重，避免重复转换同一子资源。
+    auto begin = view.base_mip;
+    const auto end = begin + view.mip_count;
+    for (auto mip = begin; mip <= end; ++mip) {
+      // 遇到先前绑定或范围末尾才提交，连续多级共用一次转换。
+      if (mip != end && !std::any_of(deps.begin(), it, [&](const auto& other) {
+            auto& prior = other->view;
+            return other->kind == request_stage::texture_view &&
+                   other->parent == resource->parent && prior.base_layer == view.base_layer &&
+                   mip >= prior.base_mip && mip - prior.base_mip < prior.mip_count;
+          }))
+        continue;
+      if (begin < mip) {
+        image.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, begin, mip - begin, view.base_layer,
+                                  1};
+        api.vkCmdPipelineBarrier(commands, src, dst, 0, 0, nullptr, 0, nullptr, 1, &image);
+      }
+      begin = mip + 1;
+    }
   }
 }
 bool command_execution::pass(pass_action action, const command_use* use, std::uint32_t x,

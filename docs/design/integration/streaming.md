@@ -83,7 +83,8 @@ GPU Asset Manager 按 Device scope 管理资产派生表示。持续 handle 与�
 
 ## 验收
 
-验证 mip view 尺寸/LOD 语义、实际 completion、预算峰值、旧 binding 保活、过期 feedback、hot reload 与 device lost。未执行测试。
+验收包括视图尺寸与 LOD、上传完成、预算峰值、旧绑定保活、过期反馈、热更新与设备丢失。
+独立消费者覆盖范围见 [M8 验收](../../implementation.md#m8-独立消费者--gsigscgrp)。
 
 ## A04.6 Streaming Binding 与 Submission Retention
 

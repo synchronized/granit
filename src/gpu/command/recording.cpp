@@ -253,13 +253,12 @@ bool render_group(const resource_record& target, const retained& group) {
     if (fields[i].kind != binding_kind::texture_2d)
       continue;
     auto& sample = *deps[i];
-    if (sample.view.mip_count != 1 || sample.view.layer_count != 1)
+    if (sample.view.layer_count != 1)
       return false;
-    auto same = [&](const resource_record& other) {
-      return sample.parent == other.parent && sample.view.base_mip == other.view.base_mip &&
-             sample.view.base_layer == other.view.base_layer;
-    };
-    if (same(target))
+    // 附件只写一级，采样可能访问视图中任意一级。
+    if (sample.parent == target.parent && sample.view.base_layer == target.view.base_layer &&
+        target.view.base_mip >= sample.view.base_mip &&
+        target.view.base_mip - sample.view.base_mip < sample.view.mip_count)
       return false;
   }
   return true;
@@ -502,7 +501,7 @@ class access_candidate {
       if (obj->kind == request_stage::texture_view) {
         auto index =
             std::uint64_t(obj->view.base_layer) * obj->image.mip_levels + obj->view.base_mip;
-        if (!readable(obj->parent, index, 1))
+        if (!readable(obj->parent, index, obj->view.mip_count))
           return false;
       } else if (obj->kind == request_stage::buffer && !fields[i].dynamic &&
                  !readable(obj, group.entries[i].offset, group.entries[i].size))

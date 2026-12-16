@@ -46,17 +46,137 @@ inline rd::material_template surface() {
   rd::parameter_desc fields[] = {{7, "颜色", "tint", rd::float4{1, 0, 0, 1}}};
   return rd::material_template::create("surface", library(), "sample", "main", 0, fields).value();
 }
+// 使用第二台设备的 1 MiB 硬上限。按库实际计费增量检查，不把它解释为驱动显存。
+class replacement {
+  enum class phase { start, original, narrow, denied, reduced, retired, released, done };
+  phase step = phase::start;
+  gpu::texture_request request;
+  gpu::texture_view_request viewing;
+  gpu::texture_view narrow;
+  gpu::texture reduced;
+  std::uint64_t baseline{}, original{}, peak{}, remaining{};
+
+public:
+  bool advance(gpu::device& peer) {
+    // 两份相同的表示即使按紧密排列也超过预算，单份已在本设备成功分配。
+    gpu::texture_desc full{320, 320, 1, 3, {}, gpu::texture_usage::sampled};
+    auto backing = [&] { return peer.memory_usage().value().resources.backing; };
+    switch (step) {
+    case phase::start:
+      baseline = backing();
+      request = peer.request_texture(full);
+      step = phase::original;
+      break;
+    case phase::original: {
+      auto ready = request.try_take();
+      if (!ready)
+        return false;
+      MATERIAL_CHECK(ready->ok());
+      original = backing();
+      MATERIAL_CHECK(original > baseline);
+      viewing = peer.request_texture_view(ready->value().ref(), {1, 1});
+      step = phase::narrow;
+      break;
+    }
+    case phase::narrow: {
+      auto ready = viewing.try_take();
+      if (!ready)
+        return false;
+      MATERIAL_CHECK(ready->ok());
+      narrow = std::move(*ready).value();
+      MATERIAL_CHECK(backing() == original);
+      request = peer.request_texture(full);
+      step = phase::denied;
+      break;
+    }
+    case phase::denied: {
+      auto denied = request.try_take();
+      if (!denied)
+        return false;
+      MATERIAL_CHECK(denied->failed() && denied->error().issue == gpu::request_issue::budget_limit);
+      MATERIAL_CHECK(denied->error().required > denied->error().available);
+      MATERIAL_CHECK(backing() == original && peer.contains(narrow.ref()));
+      request = peer.request_texture({128, 128, 1, 1, {}, full.usage});
+      step = phase::reduced;
+      break;
+    }
+    case phase::reduced: {
+      auto ready = request.try_take();
+      if (!ready)
+        return false;
+      MATERIAL_CHECK(ready->ok());
+      reduced = std::move(*ready).value();
+      peak = backing();
+      MATERIAL_CHECK(peak > original && peak <= peer.effective_budget().value().resources.value());
+      remaining = peak - (original - baseline);
+      narrow.reset();
+      step = phase::retired;
+      break;
+    }
+    case phase::retired:
+      if (backing() != remaining)
+        return false;
+      MATERIAL_CHECK(peer.contains(reduced.ref()));
+      std::printf("streaming-budget-ok %llu + %llu = %llu bytes over baseline\n",
+                  static_cast<unsigned long long>(original - baseline),
+                  static_cast<unsigned long long>(remaining - baseline),
+                  static_cast<unsigned long long>(peak - baseline));
+      reduced.reset();
+      step = phase::released;
+      break;
+    case phase::released:
+      if (backing() != baseline)
+        return false;
+      step = phase::done;
+      return true;
+    case phase::done:
+      return true;
+    }
+    return false;
+  }
+};
+
 class scenario {
-  enum class phase { image, views, first, pipeline, second, results, complete };
+  enum class phase { image, views, gap, first, pipeline, filled, second, results, complete };
   phase step = phase::image;
   gpu::buffer_request vertices;
   gpu::buffer allocation;
   gpu::texture_request image;
-  gpu::texture_view_request images[2];
+  gpu::texture texture;
+  gpu::texture_view_request images[4];
+  gpu::texture_view expanded, overlap;
+  std::optional<gpu::submission> transfer;
+  void upload(gpu::device& d, std::initializer_list<unsigned> levels) {
+    auto batch = d.create_upload_batch().value();
+    std::array<std::byte, 32 * 16 * 4> pixels{};
+    for (auto mip : levels) {
+      // 新范围的第一级改变采样结果，旧绑定仍须读取原来的第 2 级。
+      pixels.fill(mip == 0 ? std::byte{128} : std::byte{});
+      MATERIAL_CHECK(
+          batch.upload_texture(texture.ref(), {mip, 0, 0, 0, 32u >> mip, 16u >> mip}, {}, pixels)
+              .ok());
+    }
+    auto commands = std::move(batch).finish().value();
+    auto submitted = d.default_queue().submit(commands);
+    MATERIAL_CHECK(submitted.status == gpu::submit_status::accepted && submitted.observer);
+    transfer = submitted.observer;
+  }
+  bool completed() {
+    auto status = transfer->status();
+    if (!status)
+      return false;
+    MATERIAL_CHECK(status->ok());
+    transfer.reset();
+    return true;
+  }
   gpu::texture_view source, target;
   gpu::sampler_request filter;
   gpu::sampler sampler;
   std::optional<rd::material_instance> instance;
+  gpu::bind_group_layout_request layout_request;
+  gpu::bind_group_layout layout;
+  gpu::bind_group_request group_request;
+  gpu::command_buffer retry;
   std::optional<rd::prepared_material> candidate, late;
   std::optional<rd::draw_pipeline_request> resolving;
   gpu::graphics_pipeline pipeline;
@@ -86,9 +206,9 @@ class scenario {
 public:
   void start(gpu::device& d) {
     auto usage = gpu::texture_usage::render_attachment | gpu::texture_usage::copy_src |
-                 gpu::texture_usage::sampled;
+                 gpu::texture_usage::sampled | gpu::texture_usage::copy_dst;
     vertices = d.request_buffer({36, gpu::buffer_usage::vertex});
-    image = d.request_texture({32, 16, 2, 1, {}, usage});
+    image = d.request_texture({32, 16, 2, 4, {}, usage});
     filter = d.request_sampler();
     instance.emplace(surface());
   }
@@ -101,20 +221,47 @@ public:
       if (!ready)
         return false;
       MATERIAL_CHECK(ready->ok());
-      for (unsigned i = 0; i < 2; ++i)
-        images[i] = d.request_texture_view(ready->value().ref(), {0, 1, i, 1});
+      texture = std::move(*ready).value();
+      images[0] = d.request_texture_view(texture.ref(), {2, 2, 0, 1});
+      images[1] = d.request_texture_view(texture.ref(), {0, 1, 1, 1});
+      images[2] = d.request_texture_view(texture.ref(), {0, 4, 0, 1});
+      images[3] = d.request_texture_view(texture.ref(), {3, 1, 0, 1});
+      gpu::binding_layout slots[] = {
+          {0, gpu::binding_kind::texture_2d, gpu::shader_stage::fragment},
+          {1, gpu::binding_kind::texture_2d, gpu::shader_stage::fragment}};
+      layout_request = d.request_bind_group_layout(slots);
+      upload(d, {2, 3, 0});
       step = phase::views;
       break;
     }
     case phase::views: {
       if (!collect(images[0], source) || !collect(images[1], target) || !collect(filter, sampler) ||
-          !collect(vertices, allocation))
+          !collect(vertices, allocation) || !collect(images[2], expanded) ||
+          !collect(images[3], overlap) || !collect(layout_request, layout) || !completed())
         return false;
+      // 两个只读范围有交集，后端不能重复转换第 2、3 级。
+      gpu::binding entries[] = {{0, source.ref()}, {1, expanded.ref()}};
+      group_request = d.request_bind_group(layout.ref(), entries);
+      step = phase::gap;
+      break;
+    }
+    case phase::gap: {
+      gpu::bind_group inputs;
+      if (!collect(group_request, inputs))
+        return false;
+      auto group = inputs.ref();
       auto encoder = d.create_command_encoder().value();
-      MATERIAL_CHECK(encoder.begin_render_pass(source.ref()).ok());
+      MATERIAL_CHECK(
+          encoder.begin_render_pass(overlap.ref(), gpu::attachment_load::clear, group).failed());
+      MATERIAL_CHECK(
+          encoder.begin_render_pass(target.ref(), gpu::attachment_load::clear, group).ok());
       MATERIAL_CHECK(encoder.end_pass().ok());
-      auto clear = std::move(encoder).finish().value();
-      MATERIAL_CHECK(q.submit(clear).status == gpu::submit_status::accepted);
+      retry = std::move(encoder).finish().value();
+      auto denied = q.submit(retry);
+      MATERIAL_CHECK(denied.status == gpu::submit_status::rejected_reusable &&
+                     denied.issue == gpu::submit_issue::uninitialized_read);
+      layout.reset();
+      overlap.reset();
       resources[0] = {1, source.ref()};
       resources[1] = {2, sampler.ref()};
       MATERIAL_CHECK(instance->prepare(peer, resources).failed());
@@ -158,7 +305,7 @@ public:
           auto model = rd::mesh::create(d, parts, 1).value();
           rd::object item;
           item.materials = {active};
-          item.levels = {{0, {}}, {10, model}};
+          item.levels = {{0, {}}, {10, model}, {25, {}}, {40, model}};
           rd::scene world(1);
           std::array items{item, item, item, item, item};
           for (unsigned i = 0; i < items.size(); ++i) {
@@ -167,8 +314,32 @@ public:
           }
           auto id = world.replace({1, 0}, items).value().front();
           auto snapshot = world.publish().value();
+          // 两个视图共享同一对象。缺少第 2 级时向第 3 级回退，保留原始需求。
+          caors::math::frustum clip = {{{1, 0, 0}, 1},  {{-1, 0, 0}, 1}, {{0, 1, 0}, 1},
+                                       {{0, -1, 0}, 1}, {{0, 0, 1}, 1},  {{0, 0, -1}, 1}};
+          rd::view game, debug;
+          MATERIAL_CHECK(game.consume(snapshot, clip, {30, 0, 0}).ok());
+          MATERIAL_CHECK(debug.consume(snapshot, clip, {0, 0, 0}).ok());
+          MATERIAL_CHECK(game.visible().size() == 2 && game.visible()[0].resident == 3);
+          rd::demand_source main, extra;
+          auto cursor = main.cursor(), other = extra.cursor();
+          auto normal = main.full(game).value(), fine = extra.full(debug).value();
+          MATERIAL_CHECK(cursor.accept(normal, world) && other.accept(fine, world));
+          MATERIAL_CHECK(normal.entries().size() == 2 && fine.entries().size() == 2);
+          MATERIAL_CHECK(normal.entries()[0].id == id && fine.entries()[0].id == id);
+          MATERIAL_CHECK(normal.entries()[0].desired == 2 && fine.entries()[0].desired == 0);
+          auto delayed = extra.full(debug).value();
+          debug = {};
+          MATERIAL_CHECK(other.accept(extra.close().value(), world));
+          MATERIAL_CHECK(!other.accept(delayed, world));
+          auto remaining = main.partial(game, std::span(&id, 1)).value();
+          MATERIAL_CHECK(cursor.accept(remaining, world) && remaining.entries().size() == 1);
+          MATERIAL_CHECK(remaining.entries()[0].desired == 2);
+          auto stale = main.full(game).value();
           rd::change changes[] = {{rd::operation::remove, id}};
           MATERIAL_CHECK(world.apply({1, 1}, changes).ok());
+          MATERIAL_CHECK(!cursor.accept(stale, world));
+          MATERIAL_CHECK(cursor.accept(main.close().value(), world));
           MATERIAL_CHECK(world.publish().error() == rd::scene_issue::capacity);
           MATERIAL_CHECK(!world.contains(id));
           return snapshot;
@@ -252,6 +423,9 @@ public:
         pipeline = std::move(*result).value();
         MATERIAL_CHECK(resolving->try_take(d)->failed());
         auto first = instance->current(d).value();
+        // 缺级期间仍能使用连续尾部。另录一份跨越换版，验证旧绑定保活。
+        auto preview = draw(d, first);
+        MATERIAL_CHECK(q.submit(preview).status == gpu::submit_status::accepted);
         old = draw(d, first);
         MATERIAL_CHECK(instance->prepare(d).failed());
         MATERIAL_CHECK(instance->current(d).value().group() == first.group());
@@ -261,6 +435,17 @@ public:
       MATERIAL_CHECK(ready.ok());
       if (!ready.value())
         return false;
+      upload(d, {1});
+      step = phase::filled;
+      break;
+    }
+    case phase::filled: {
+      if (!completed())
+        return false;
+      MATERIAL_CHECK(q.submit(retry).status == gpu::submit_status::accepted);
+      source = std::move(expanded);
+      texture.reset();
+      resources[0] = {1, source.ref()};
       MATERIAL_CHECK(instance->set(7, rd::float4{0, 0, 1, 1}).ok());
       candidate = instance->prepare(d, resources).value();
       step = phase::second;
@@ -278,12 +463,13 @@ public:
       };
       std::array<std::byte, 4> rgba{std::byte{255}, {}, {}, std::byte{255}};
       MATERIAL_CHECK(std::ranges::equal(pixel(*a), rgba));
-      std::swap(rgba[0], rgba[2]);
+      rgba = {{std::byte{0}, std::byte{128}, std::byte{127}, std::byte{255}}};
       MATERIAL_CHECK(std::ranges::equal(pixel(*b), rgba));
       red.reset();
       blue.reset();
       step = phase::complete;
       std::puts("material-publication-ok");
+      std::puts("streaming-mips-lod-ok");
       return true;
     }
     case phase::complete:

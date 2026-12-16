@@ -1197,6 +1197,7 @@ struct session {
   imgui_case ui;
 #endif
   graph_test::scenario graph_case;
+  material_test::replacement residency;
   material_test::scenario materials;
   unlit_test::scenario unlit;
   gpu::buffer_request geometry_request;
@@ -1762,6 +1763,8 @@ struct session {
       break;
     }
     case phase::materials: {
+      if (!residency.advance(*second))
+        return false;
 #ifdef GPU_TEST_IMGUI
       if (!ui.advance(*first, *second))
         return false;
