@@ -39,6 +39,24 @@ caors::result<texture_slot, issue> builder::import_texture(std::string_view name
   data_->resources.push_back({std::string(name), desc});
   return texture_slot(version(data_, data_->resources.size() - 1));
 }
+caors::result<texture_slot, issue>
+builder::import_texture(std::string_view name, gpu::texture_desc desc,
+                        std::shared_ptr<const gpu::texture> image) {
+  if (!image)
+    return caors::unexpected{issue::invalid_resource};
+  auto slot = import_texture(name, desc);
+  if (slot.ok()) {
+    data_->fixed.emplace_back(slot.value(), image->ref());
+    data_->resources.back().owner = std::move(image);
+  }
+  return slot;
+}
+caors::result<void, issue> builder::observe(pass p, const pass_observer& observer) {
+  if (!data_ || p.owner_.lock() != data_ || !observer.last_ || data_->passes[p.index_].observer)
+    return caors::unexpected{issue::invalid_pass};
+  data_->passes[p.index_].observer = observer;
+  return {};
+}
 caors::result<pass, issue> builder::add_pass(std::string_view name) {
   if (!data_ || !available(data_->passes, name))
     return caors::unexpected{issue::invalid_pass};
@@ -150,11 +168,16 @@ caors::result<void, issue> graph::validate_imports(const gpu::device& device,
                                                    std::span<const binding> inputs) const noexcept {
   if (!data_)
     return caors::unexpected{issue::invalid_definition};
-  for (std::size_t i = 0; i < inputs.size(); ++i) {
-    auto& b = inputs[i];
+  auto count = data_->fixed.size() + inputs.size();
+  auto at = [&](std::size_t i) -> const binding& {
+    return i < data_->fixed.size() ? data_->fixed[i] : inputs[i - data_->fixed.size()];
+  };
+  for (std::size_t i = 0; i < count; ++i) {
+    auto& b = at(i);
     if (b.input_.owner_.lock() != data_ || data_->resources[b.input_.index_].transient)
       return caors::unexpected{issue::invalid_resource};
-    for (auto& prior : inputs.first(i)) {
+    for (std::size_t j = 0; j < i; ++j) {
+      auto& prior = at(j);
       if (prior.input_.index_ == b.input_.index_)
         return caors::unexpected{issue::duplicate_binding};
       // 首版按整资源建立独立槽，禁止重绑引入编译时不可见的物理依赖。
@@ -176,8 +199,8 @@ caors::result<void, issue> graph::validate_imports(const gpu::device& device,
     if (checked.failed())
       return checked;
   }
-  if (inputs.size() != static_cast<std::size_t>(std::ranges::count(data_->resources, false,
-                                                                   &detail::resource::transient)))
+  if (count != static_cast<std::size_t>(
+                   std::ranges::count(data_->resources, false, &detail::resource::transient)))
     return caors::unexpected{issue::missing_binding};
   return {};
 }

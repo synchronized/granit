@@ -143,6 +143,8 @@ class scenario {
   static constexpr auto format = gpu::texture_format::rgba8_unorm;
   std::optional<gpu::buffer_request> mesh_request_;
   rd::shadow_cache shadows_;
+  std::optional<rd::shadow_maps> feature_;
+  bool reuse_{};
   std::optional<rd::shadow_plan> plan_;
   std::optional<gpu::shader_library> shaders_;
   rd::draw_list receivers_;
@@ -156,7 +158,8 @@ class scenario {
       if (!maps)
         return false;
       UNLIT_CHECK(maps->ok());
-      UNLIT_CHECK(shadows_.begin(device, *plan_, *shaders_).value());
+      UNLIT_CHECK(shadows_.begin(device, *plan_, *shaders_).value() == reuse_);
+      feature_ = maps->value();
       auto light = rd::forward_lighting::pack({0, 0, 3}, sources).value();
       caors::math::mat4_t<float> vp{1.f};
       UNLIT_CHECK(rd::opaque_request::begin_shadowed_scene(device, receivers_, format, light, vp,
@@ -176,6 +179,8 @@ class scenario {
                                                              vp, *shaders_, maps->value(), 0)
                         .failed());
       }
+      if (round_ == 19)
+        return true;
       plan_.reset();
       shaders_.reset();
       receivers_ = {};
@@ -313,6 +318,18 @@ public:
       }
       UNLIT_CHECK(data[3] == std::byte{0});
       result_.reset();
+      if (round_ == 19) {
+        UNLIT_CHECK(shadows_.begin(device, *plan_, *shaders_).value());
+        if (!reuse_) {
+          reuse_ = true;
+          return false;
+        }
+        reuse_ = false;
+        shadows_.invalidate();
+        plan_.reset();
+        shaders_.reset();
+        receivers_ = {};
+      }
       ++round_;
       if (round_ == 22)
         surfaces_.clear();
@@ -331,6 +348,10 @@ public:
     }
     auto execute = [&](auto pass, auto key) {
       rd::pipeline_definition recipe;
+      if (feature_) {
+        recipe.add(rd::requirement::required, [shadow = *feature_](const auto&) { return shadow; });
+        feature_.reset();
+      }
       recipe.add(rd::requirement::required, [pass](const auto&) { return pass; });
       recipe.add(rd::requirement::required, [key](const auto&) { return download{key}; });
       auto runtime = recipe.instantiate(device).value();
@@ -338,7 +359,21 @@ public:
       UNLIT_CHECK(runtime.build(device, frame).error().reason == rd::readiness::unavailable);
       frame.format = format;
       auto built = runtime.build(device, frame).value();
-      UNLIT_CHECK(built.plan.order().size() == 2);
+      auto count = round_ < 19 || reuse_ ? 0u : round_ == 20 ? 1u : 2u;
+      auto order = built.plan.order();
+      UNLIT_CHECK(order.size() == 2 + count);
+      if (round_ >= 19) {
+        UNLIT_CHECK(order[count] == "opaque");
+        for (unsigned i = 0; i < count; ++i)
+          UNLIT_CHECK(order[i].starts_with("shadow."));
+        unsigned reads = 0;
+        for (auto& edge : built.plan.dependencies())
+          if (edge.data && edge.before.starts_with("shadow.") && edge.after == "opaque")
+            ++reads;
+        UNLIT_CHECK(reads == count);
+        if (round_ == 19)
+          UNLIT_CHECK(shadows_.begin(device, *plan_, *shaders_).value() == reuse_);
+      }
       execution_.emplace(std::move(built.plan));
       UNLIT_CHECK(execution_->begin(device).ok());
     };

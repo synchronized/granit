@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <granit/rendering/opaque.h>
+#include <string>
 
 namespace granit::rendering {
 namespace rg = render_graph;
@@ -18,6 +19,63 @@ bool same(const draw_list& a, const draw_list& b) {
       });
 }
 }
+struct shadow_maps::prepared {
+  gpu::texture_desc desc;
+  struct layer {
+    gpu::texture target;
+    forward_opaque draw;
+    rg::pass_observer observer;
+    bool complete() const {
+      auto last = observer.latest();
+      if (!last)
+        return false;
+      auto done = last->status();
+      return done && done->ok();
+    }
+  };
+  std::vector<layer> layers;
+};
+readiness shadow_maps::prepare(const feature_input& ctx) const noexcept {
+  if (!data_)
+    return readiness::unavailable;
+  for (auto& v : data_->views)
+    if (!ctx.device.contains(v.ref()))
+      return readiness::unavailable;
+  return readiness::ready;
+}
+bool shadow_maps::build(const feature_input&, blackboard& board, rg::builder& graph) const {
+  auto& passes = *data_->passes;
+  std::vector<rg::version> outputs;
+  for (auto& layer : passes.layers) {
+    auto suffix = std::to_string(outputs.size());
+    auto slot =
+        graph.import_texture("shadow.map." + suffix, passes.desc,
+                             std::shared_ptr<const gpu::texture>(data_->passes, &layer.target));
+    if (slot.failed())
+      return false;
+    auto initial = slot.value().initial();
+    if (layer.complete()) {
+      outputs.push_back(initial);
+      continue;
+    }
+    auto pass = graph.add_pass("shadow." + suffix);
+    auto depth =
+        graph.create_texture("shadow.depth." + suffix, {passes.desc.width, passes.desc.height, 1, 1,
+                                                        gpu::texture_format::depth32_float,
+                                                        gpu::texture_usage::render_attachment});
+    if (pass.failed() || depth.failed())
+      return false;
+    auto write = [&](rg::version input) {
+      return graph.write(pass.value(), input, rg::write_mode::discard, {}, rg::coverage::full);
+    };
+    auto c = write(initial), z = write(depth.value());
+    if (c.failed() || z.failed() || !layer.draw.record(graph, pass.value(), c.value(), z.value()) ||
+        graph.observe(pass.value(), layer.observer).failed())
+      return false;
+    outputs.push_back(c.value());
+  }
+  return board.put(data_->output, std::move(outputs));
+}
 struct shadow_cache::state {
   gpu::queue queue;
   gpu::shader_library library;
@@ -29,8 +87,7 @@ struct shadow_cache::state {
     gpu::texture_request texture;
     gpu::texture target;
     gpu::texture_view_request view;
-    std::optional<rg::execution> execution;
-    std::optional<gpu::submission> submission;
+    std::optional<forward_opaque> draw;
   };
   std::vector<job> jobs;
   std::size_t current{};
@@ -78,14 +135,18 @@ material_result<bool> shadow_cache::begin(const gpu::device& d, const shadow_pla
       state_->images->rows == image.rows && state_->images->direction == image.direction &&
       state_->images->source == image.source && state_->images->cone == image.cone &&
       matches("mesh") && matches("cast") && std::ranges::equal(state_->lists, next->lists, same))
-    return state_->jobs.empty();
+    return state_->jobs.empty() &&
+           std::ranges::all_of(state_->images->passes->layers,
+                               [](auto& layer) { return layer.complete(); });
+  image.passes = std::make_shared<shadow_maps::prepared>();
+  image.passes->desc = next->desc;
   for (auto& layer : plan.layers()) {
     auto pass = opaque_request::scene_impl(d, next->lists[next->jobs.size()], format, nullptr,
                                            layer.view_projection, next->library, "mesh", "cast",
                                            SIZE_MAX, nullptr, 0);
     if (pass.failed())
       return caors::unexpected{pass.error()};
-    next->jobs.push_back({std::move(pass).value(), d.request_texture(next->desc), {}, {}, {}, {}});
+    next->jobs.push_back({std::move(pass).value(), d.request_texture(next->desc), {}, {}, {}});
   }
   state_ = std::move(next);
   return false;
@@ -96,78 +157,34 @@ material_result<bool> shadow_cache::advance(const gpu::device& d) {
     return caors::unexpected{material_issue::device_mismatch};
   if (s.jobs.empty())
     return true;
-  auto& j = s.jobs[s.current];
-  if (j.target.empty()) {
-    auto target = j.texture.try_take();
-    if (!target)
+  while (s.current < s.jobs.size()) {
+    auto& j = s.jobs[s.current];
+    if (j.target.empty()) {
+      auto target = j.texture.try_take();
+      if (!target)
+        return false;
+      if (target->failed())
+        return failed;
+      j.target = std::move(*target).value();
+      j.view = d.request_texture_view(j.target.ref(), {0, 1, 0, 1});
+    }
+    if (!j.draw) {
+      auto ready = j.request.try_take(d);
+      if (!ready)
+        return false;
+      if (ready->failed())
+        return caors::unexpected{ready->error()};
+      j.draw = std::move(*ready).value();
+    }
+    auto view = j.view.try_take();
+    if (!view)
       return false;
-    if (target->failed())
+    if (view->failed())
       return failed;
-    j.target = std::move(*target).value();
-    j.view = d.request_texture_view(j.target.ref(), {0, 1, 0, 1});
+    s.images->views.push_back(std::move(*view).value());
+    s.images->passes->layers.push_back({std::move(j.target), std::move(*j.draw), {}});
+    ++s.current;
   }
-  if (!j.execution) {
-    auto ready = j.request.try_take(d);
-    if (!ready)
-      return false;
-    if (ready->failed())
-      return caors::unexpected{ready->error()};
-    rg::builder graph;
-    auto pass = graph.add_pass("shadow");
-    auto target = graph.import_texture("shadow.map", s.desc);
-    auto depth = graph.create_texture("shadow.depth", {s.desc.width, s.desc.height, 1, 1,
-                                                       gpu::texture_format::depth32_float,
-                                                       gpu::texture_usage::render_attachment});
-    if (pass.failed() || target.failed() || depth.failed())
-      return failed;
-    auto write = [&](rg::version v) {
-      return graph.write(pass.value(), v, rg::write_mode::discard, {}, rg::coverage::full);
-    };
-    auto c = write(target.value().initial()), z = write(depth.value());
-    if (c.failed() || z.failed() ||
-        !ready->value().record(graph, pass.value(), c.value(), z.value()) ||
-        graph.output(c.value()).failed())
-      return failed;
-    auto built = std::move(graph).finish();
-    if (built.failed())
-      return failed;
-    auto plan = built.value().compile();
-    if (plan.failed())
-      return failed;
-    j.execution.emplace(std::move(plan).value());
-    rg::binding inputs[] = {{target.value(), j.target.ref()}};
-    if (j.execution->begin(d, inputs).failed())
-      return failed;
-  }
-  if (!j.submission) {
-    auto prepared = j.execution->poll(d);
-    if (prepared.failed())
-      return failed;
-    if (!prepared.value())
-      return false;
-    auto sent = j.execution->submit(d);
-    if (sent.failed())
-      return failed;
-    if (sent.value().status == gpu::submit_status::rejected_reusable &&
-        sent.value().issue == gpu::submit_issue::capacity)
-      return false;
-    if (sent.value().status != gpu::submit_status::accepted || !sent.value().observer)
-      return failed;
-    j.submission = sent.value().observer;
-  }
-  auto done = j.submission->status();
-  if (!done)
-    return false;
-  if (done->failed())
-    return failed;
-  auto view = j.view.try_take();
-  if (!view)
-    return false;
-  if (view->failed())
-    return failed;
-  s.images->views.push_back(std::move(*view).value());
-  if (++s.current < s.jobs.size())
-    return false;
   s.jobs.clear();
   return true;
 }

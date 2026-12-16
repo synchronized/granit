@@ -25,6 +25,7 @@ struct resource {
   std::variant<gpu::buffer_desc, gpu::texture_desc> desc;
   bool transient{}, output{};
   std::vector<producer> writers;
+  std::shared_ptr<const gpu::texture> owner;
   resource(std::string n, decltype(desc) d) : name(std::move(n)), desc(d) {}
 };
 struct node {
@@ -32,6 +33,7 @@ struct node {
   std::vector<access> accesses;
   mutable caors::unique_function<void(recorder&)> record;
   std::vector<std::size_t> after;
+  std::optional<pass_observer> observer;
   bool side_effect{};
   explicit node(std::string n) : name(std::move(n)) {}
 };
@@ -39,6 +41,7 @@ struct definition {
   mutable std::atomic_flag recording{};
   std::vector<resource> resources;
   std::vector<node> passes;
+  std::vector<binding> fixed;
 };
 enum class action { clear, copy, read, clear_texture, draw_color, draw_opaque, read_texture };
 struct command {

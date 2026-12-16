@@ -3,7 +3,7 @@
 
 #pragma once
 #include <granit/rendering/lighting.h>
-#include <granit/rendering/scene.h>
+#include <granit/rendering/pipeline.h>
 
 namespace granit::rendering {
 /** 距离以米计。指定正交全高时忽略透视垂直视场角（弧度）。 */
@@ -43,17 +43,26 @@ public:
   [[nodiscard]] std::span<const shadow_layer> layers() const noexcept { return layers_; }
   [[nodiscard]] std::uint32_t resolution() const noexcept { return resolution_; }
 };
-/** 不可变的设备结果，副本保活所有级联，不占用场景快照槽。 */
+/** 准备完成的阴影特性，在接收特性前登记，副本保活所有级联，不占用场景快照槽。 */
 class shadow_maps {
   friend class shadow_cache;
   friend class opaque_request;
+  friend class forward_opaque;
+  struct prepared;
   struct data {
+    key<std::vector<render_graph::version>> output;
+    std::shared_ptr<prepared> passes;
     std::array<float4, 20> rows{};
     float4 source{}, direction{}, cone{};
     std::vector<gpu::texture_view> views;
   };
   std::shared_ptr<const data> data_;
   explicit shadow_maps(std::shared_ptr<const data> d) : data_(std::move(d)) {}
+
+public:
+  /** 在主图导入贴图，按需写入。副本共享同一黑板键。 */
+  [[nodiscard]] readiness prepare(const feature_input&) const noexcept;
+  [[nodiscard]] bool build(const feature_input&, blackboard&, render_graph::builder&) const;
 };
 /** 每个投影光源和视图独占一个缓存。设备线程串行调用。 */
 class shadow_cache {
@@ -69,7 +78,7 @@ public:
   /** 复制所需数据，替换在途等待。返回 true 表示命中已完成的结果。 */
   [[nodiscard]] material_result<bool> begin(const gpu::device&, const shadow_plan&,
                                             gpu::shader_library);
-  /** 空表示等待宿主推进。成功结果可重复获取，失败后需重新开始。 */
+  /** 空表示等待宿主推进。只准备绘制依赖，实际写入由主图执行。 */
   [[nodiscard]] std::optional<material_result<shadow_maps>> poll(const gpu::device&);
   /** 原地修改几何内容后须调用。不会撤销已提交的 GPU 工作。 */
   void invalidate() noexcept;

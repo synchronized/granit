@@ -642,6 +642,36 @@ TEST_CASE("几何共享范围并核对布局、索引及材质槽", "[lifecycle]
     root.poll();
   CHECK(root.close_status().drained());
 }
+TEST_CASE("固定导入由图保活，动态槽不能重绑或别名", "[graph]") {
+  namespace rg = granit::render_graph;
+  auto root = create_instance().value();
+  auto d = open_ready(root);
+  texture_desc desc{4, 4, 1, 1, texture_format::rgba8_unorm, texture_usage::render_attachment};
+  auto pending = d.request_texture(desc);
+  root.poll();
+  auto image = std::make_shared<texture>(std::move(*pending.try_take()).value());
+  auto ref = image->ref();
+  {
+    rg::builder b;
+    auto fixed = b.import_texture("fixed", desc, image).value();
+    auto dynamic = b.import_texture("dynamic", desc).value();
+    auto pass = b.add_pass("read").value();
+    REQUIRE(b.read(pass, fixed.initial()).ok());
+    REQUIRE(b.read(pass, dynamic.initial()).ok());
+    auto graph = std::move(b).finish().value();
+    image.reset();
+    REQUIRE(d.contains(ref));
+    rg::binding duplicate[] = {{fixed, ref}}, alias[] = {{dynamic, ref}};
+    CHECK(graph.validate_imports(d, {}).error() == rg::issue::missing_binding);
+    CHECK(graph.validate_imports(d, duplicate).error() == rg::issue::duplicate_binding);
+    CHECK(graph.validate_imports(d, alias).error() == rg::issue::alias);
+  }
+  CHECK_FALSE(d.contains(ref));
+  root.request_close();
+  for (int i = 0; i < 8; ++i)
+    root.poll();
+  CHECK(root.close_status().drained());
+}
 TEST_CASE("图执行在设备预算不足时回滚，在途资源不回池，完成后复用", "[graph]") {
   namespace rg = granit::render_graph;
   auto root = create_instance().value();
@@ -651,13 +681,19 @@ TEST_CASE("图执行在设备预算不足时回滚，在途资源不回池，完
   latest->ready = latest->quiet = true;
   root.poll();
   auto d = std::move(*opening.try_take()).value();
-  auto build = [](unsigned count) {
+  rg::pass_observer tracked, culled;
+  auto build = [&](unsigned count) {
     rg::builder b;
+    auto unused = b.add_pass("unused").value();
+    auto temp = b.create_buffer("unused", 64, buffer_usage::copy_dst).value();
+    REQUIRE(b.write(unused, temp, rg::write_mode::discard, {}, rg::coverage::full).ok());
+    REQUIRE(b.observe(unused, culled).ok());
     for (unsigned i = 0; i < count; ++i) {
       auto name = i ? "second" : "first";
       auto p = b.add_pass(name).value();
       auto v = b.create_buffer(name, 64, buffer_usage::copy_dst).value();
       auto out = b.write(p, v, rg::write_mode::discard, {}, rg::coverage::full).value();
+      REQUIRE(b.observe(p, tracked).ok());
       REQUIRE(b.side_effect(p).ok());
       REQUIRE(b.record(p, out, [](const rg::version& dst, rg::recorder& r) {
                  r.clear_buffer(dst, {0, 64});
@@ -675,8 +711,12 @@ TEST_CASE("图执行在设备预算不足时回滚，在途资源不回池，完
   REQUIRE(run.begin(d).ok());
   root.poll();
   REQUIRE(run.poll(d).value());
+  CHECK_FALSE(tracked.latest());
   auto first = run.submit(d).value();
   REQUIRE(first.observer);
+  REQUIRE(tracked.latest());
+  CHECK_FALSE(tracked.latest()->status());
+  CHECK_FALSE(culled.latest());
   auto* slow = impl::latest_commands;
   REQUIRE(run.begin(d).ok());
   CHECK(run.reused() == 0);
@@ -700,6 +740,8 @@ TEST_CASE("图执行在设备预算不足时回滚，在途资源不回池，完
   impl::latest_commands->decision = impl::submission_evidence::rejected_consumed;
   CHECK(run.submit(d).value().status == submit_status::rejected_consumed);
   CHECK(run.submit(d).failed());
+  CHECK(tracked.latest()->point() == second.observer->point());
+  CHECK_FALSE(culled.latest());
   root.poll();
   CHECK(d.memory_usage().value().resources.backing == 0);
   root.request_close();

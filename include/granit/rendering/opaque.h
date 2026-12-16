@@ -18,6 +18,7 @@ struct opaque_item {
 class forward_opaque {
   friend class opaque_request;
   friend class shadow_cache;
+  friend class shadow_maps;
   [[nodiscard]] bool record(render_graph::builder&, render_graph::pass, render_graph::version,
                             render_graph::version) const;
   struct data;

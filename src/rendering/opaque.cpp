@@ -11,6 +11,7 @@ struct forward_opaque::data {
   gpu::queue queue;
   gpu::texture_format format{};
   key<rg::version> color, depth;
+  std::optional<shadow_maps> shadows;
   std::vector<material> materials;
   std::vector<geometry> meshes;
   gpu::buffer instances;
@@ -146,6 +147,8 @@ opaque_request::start(const gpu::device& d, std::span<const opaque_item> items,
     return result;
   auto& out = result.value();
   auto& data = *out.data_;
+  if (images)
+    data.shadows = *images;
   for (auto& item : items) {
     if (!d.contains(item.surface.group()))
       return caors::unexpected{material_issue::device_mismatch};
@@ -429,6 +432,8 @@ std::optional<material_result<forward_opaque>> opaque_request::try_take(const gp
 key<rg::version> forward_opaque::color() const noexcept { return data_->color; }
 key<rg::version> forward_opaque::depth() const noexcept { return data_->depth; }
 readiness forward_opaque::prepare(const feature_input& input) const noexcept {
+  if (data_->shadows && !input.inputs.get(data_->shadows->data_->output))
+    return readiness::missing_input;
   return input.current.format == data_->format &&
                  data_->queue.check(input.device, gpu::queue_operation::graphics).ok()
              ? readiness::ready
@@ -438,6 +443,14 @@ bool forward_opaque::build(const feature_input& ctx, blackboard& board, rg::buil
   auto pass = graph.add_pass("opaque");
   if (pass.failed())
     return false;
+  if (data_->shadows) {
+    auto* versions = board.get(data_->shadows->data_->output);
+    if (!versions)
+      return false;
+    for (auto v : *versions)
+      if (graph.read(pass.value(), v).failed())
+        return false;
+  }
   auto output = [&](std::string_view name, gpu::texture_format format,
                     gpu::texture_usage usage) -> caors::result<rg::version, rg::issue> {
     auto target =

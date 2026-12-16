@@ -144,6 +144,19 @@ struct dependency {
   bool data;
 };
 class execution;
+/** 设备线程串行使用。副本共享最后一次实际接纳的提交，裁剪或拒绝不推进。 */
+class pass_observer {
+  friend class builder;
+  friend class execution;
+  std::shared_ptr<std::optional<gpu::submission>> last_ =
+      std::make_shared<std::optional<gpu::submission>>();
+
+public:
+  /** 返回独立观察句柄，完成前不可发布本次输出。 */
+  [[nodiscard]] std::optional<gpu::submission> latest() const noexcept {
+    return last_ ? *last_ : std::nullopt;
+  }
+};
 /** 不可变计划，资源和 Pass 的检查结果仅借用至计划释放。 */
 class compiled_plan {
   friend class graph;
@@ -218,6 +231,11 @@ public:
   /** 声明精确纹理形状和格式，用途允许超集。 */
   [[nodiscard]] caors::result<texture_slot, issue> import_texture(std::string_view name,
                                                                   gpu::texture_desc desc);
+  /** 固定绑定到指定纹理。图保活至计划释放，执行时禁止重绑。 */
+  [[nodiscard]] caors::result<texture_slot, issue>
+      import_texture(std::string_view, gpu::texture_desc, std::shared_ptr<const gpu::texture>);
+  /** 为一个 Pass 登记一个观察者，不影响裁剪。 */
+  [[nodiscard]] caors::result<void, issue> observe(pass, const pass_observer&);
   /** 声明执行时分配的临时缓冲区，初始内容无效。 */
   [[nodiscard]] caors::result<version, issue>
   create_buffer(std::string_view name, std::uint64_t bytes, gpu::buffer_usage usage);

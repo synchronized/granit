@@ -172,13 +172,17 @@ caors::result<void, issue> execution::begin(const gpu::device& device,
   if (batch->operations.empty())
     return caors::unexpected{issue::invalid_execution};
   batch->objects.resize(resources.size());
-  for (auto& b : batch->inputs) {
+  auto bind = [&](const binding& b) {
     auto& o = batch->objects[b.input_.index_];
     if (auto* ref = std::get_if<gpu::buffer_ref>(&b.ref_))
       o.bytes = *ref;
     else
       o.image = std::get<gpu::texture_ref>(b.ref_);
-  }
+  };
+  for (auto& b : plan.source->fixed)
+    bind(b);
+  for (auto& b : batch->inputs)
+    bind(b);
   // 每个执行对象固定一份计划，只有同一设备且前一批已成功退休时才能整批复用。
   bool reuse = false;
   if (state_ && state_->queue.check(device, gpu::queue_operation::transfer).ok()) {
@@ -229,6 +233,10 @@ caors::result<gpu::submit_receipt, issue> execution::submit(const gpu::device& d
   auto receipt = state_->queue.submit(*state_->commands);
   if (receipt.status == gpu::submit_status::accepted) {
     state_->submitted = receipt.observer;
+    // 只有保留在最终调度中的 Pass 才真正写入本批命令。
+    for (auto i : plan_.data_->schedule)
+      if (auto& tracking = plan_.data_->source->passes[i].observer)
+        *tracking->last_ = receipt.observer;
     state_->commands.reset();
     state_->views.clear();
     state_->inputs.clear();
