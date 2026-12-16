@@ -542,3 +542,18 @@ Windows Clang Debug 共享和静态构建均通过安装与父工程消费检查
 - Emscripten Release 静态安装消费者在 Chrome 运行。临时包装三种 WebGPU 编码器的
   `insertDebugMarker` 并转调原方法，分别观察到对应标签、`forward-pixels-ok` 和 `gpu-live-ok`。
 - 未在缺少调试扩展的 Vulkan 驱动上实测降级，未验证外部工具的帧捕获或显示。
+
+### 205 整幅图像回归
+
+使用 Caors 0.16.0 和 [204 的 SDK](#204-命令调试标记)（`a2595200`）重编
+[安装消费者](../../tests/packaging/gpu/unlit_case.h)。建立基准时比对直接光、方向光阴影、
+环境光、透明混合和色调映射五轮 RGBA8 原始回读，Windows Vulkan 与 Chrome WebGPU
+逐字节一致。按三角形轮廓、遮挡关系与 3×3 采样可见数核对阴影边缘，保留原采样点断言。
+
+按[整图比较规则](../guides/ci.md#整幅图像回归)复跑 Windows Clang Debug 共享库和
+Emscripten Release 静态库，两端均输出 `image-regression-ok` 和 `gpu-live-ok`。
+阴影缓存复用帧再次参与比较。两端 unit 分别通过 8 项与 7 项，
+[比较器测试](../../tests/standard/image_regression_test.cpp)覆盖容差边界、单像素超差、
+Alpha 偏差、透明背景残色和阴影边缘缺失。
+
+本轮未测 Linux Vulkan。五个固定离屏场景仅覆盖部分标准效果，174 的完整验收仍待补齐。

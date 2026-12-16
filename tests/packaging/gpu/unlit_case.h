@@ -3,6 +3,7 @@
 
 #pragma once
 #include "../../../examples/common/shaders.h"
+#include "image_regression.h"
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -432,6 +433,7 @@ class scenario {
     return true;
   }
   unsigned round_{};
+  std::size_t verified_images_{};
   std::optional<rd::post_request> post_request_;
   std::optional<rd::post_filter> mapper_, fxaa_, srgb_;
   std::optional<gpu::texture_request> pending_hdr_;
@@ -754,7 +756,22 @@ public:
         ++round_;
         return false;
       }
-      UNLIT_CHECK(data.size() == 32 * 16 * 4);
+      UNLIT_CHECK(data.size() == regression::bytes);
+      for (std::size_t i = 0; i < std::size(regression::baselines); ++i) {
+        const auto& reference = regression::baselines[i];
+        if (round_ != reference.round)
+          continue;
+        // 阴影缓存复用会重复同一轮。重复帧仍须通过，但不能顶替遗漏的场景。
+        UNLIT_CHECK(i <= verified_images_);
+        auto error = regression::compare(reference, data.first<regression::bytes>());
+        if (error)
+          std::fprintf(stderr, "%s (%u,%u) %c expected %d +/- %d, got %d\n", reference.name,
+                       error->x, error->y, "RGBA"[error->channel], error->expected,
+                       error->tolerance, error->actual);
+        UNLIT_CHECK(!error);
+        if (i == verified_images_)
+          ++verified_images_;
+      }
       auto pixel = data.subspan((32 * 12 + 8) * 4, 4);
       if (round_ >= 26) {
         auto channel = [&](unsigned x, unsigned c) {
@@ -780,6 +797,8 @@ public:
             env_.reset();
             sky_.reset();
             ++round_;
+            UNLIT_CHECK(verified_images_ == std::size(regression::baselines));
+            std::puts("image-regression-ok");
             std::puts("forward-pixels-ok");
             return false;
           }
