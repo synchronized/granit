@@ -72,7 +72,7 @@
 操作号在调用后端前分配，拒绝后重试使用新号，不依赖已接纳的提交序号。
 先保存业务结果，再尝试向 Caors 写入 `granit.gpu` 日志。`source` 标识失败原因，
 `context.trace` 和 `context.span` 分别复制设备代和操作号。日志不持有资源，
-丢弃计数只用于诊断。模拟验证范围见[实施清单](../implementation.md#007-诊断验证)。
+丢弃计数只用于诊断。模拟验证范围见[实施清单](../records/acceptance.md#007-诊断验证)。
 
 Query pool 与高层 scope 分离。录制、接纳、GPU 完成、resolve/readback ready、sample publication 分离。未提交引用、GPU 写入/resolve、必要读取结束前不复用范围。容量不足跳过采样。样本关联 device epoch、queue、serial、execution、scope。未校准时钟不直接比较。Inspector 返回有界拥有型元数据，不长期保活 GPU 对象。依赖及裁剪原因来自实际 compiler/registry。Fault 状态发布不依赖报告分配或日志成功。
 T0 CPU、T1 Mock、T2 实际 backend、T3 图像回归（容差）、T4 性能/压力。首批目标为 Windows/Linux Vulkan 和 Emscripten 浏览器 WebGPU。无窗口 GPU 测试与无渲染 Headless 测试分别记录。其他平台不在本轮验收范围。区分通过、失败、不支持、未执行。Benchmark 覆盖资源、录制、提交、退休、传输、graph、material、scene、visibility、pipeline、diagnostics。无实测指标。
@@ -80,7 +80,7 @@ T0 CPU、T1 Mock、T2 实际 backend、T3 图像回归（容差）、T4 性能/�
 
 ## 后端与着色器验收矩阵
 
-按[PLT07 构建矩阵](build-platform.md)选择配置。以下为验收方案，尚未执行。任务号省略 GRANIT 前缀。
+按[PLT07 构建矩阵](build-platform.md)选择配置。以下为验收方案，执行结果见[分阶段验收记录](../records/acceptance.md)。任务号省略 GRANIT 前缀。
 
 | 任务 | 正向验证 | 反例与证据 |
 |---|---|---|
@@ -94,7 +94,7 @@ T0 CPU、T1 Mock、T2 实际 backend、T3 图像回归（容差）、T4 性能/�
 ## 生命周期验收矩阵
 
 004 的[提交契约测试](../../tests/gpu/core/submission_test.cpp)已覆盖命令消费与保活计数。[模拟队列](../../tests/gpu/mock/mock_backend_test.cpp)和[故障注入](../../tests/gpu/mock/fault_test.cpp)
-覆盖部分 T1 场景，范围见[实施清单](../implementation.md)。下列场景仍需端到端验证。数字沿用 GRANIT 任务后缀。按[录制与状态](gpu/command-recording.md)、[提交与退休](gpu/submission-retirement.md)、[取得与呈现](gpu/frame-presentation.md)与[宿主推进](integration/window-platform.md)检查，不另建任务或公共追踪接口。
+覆盖部分 T1 场景，范围见[实施清单](../plans/implementation.md)。下列场景仍需端到端验证。数字沿用 GRANIT 任务后缀。按[录制与状态](gpu/command-recording.md)、[提交与退休](gpu/submission-retirement.md)、[取得与呈现](gpu/frame-presentation.md)与[宿主推进](integration/window-platform.md)检查，不另建任务或公共追踪接口。
 
 | 任务 | 复现场景 | 判定与最低证据 |
 |---|---|---|
@@ -156,7 +156,7 @@ CPU Trace 与 Metrics 继承 [Granit 接入](caors-integration.md)。
 
 ## M6–M8 验收矩阵
 
-对应[材质发布](rendering/material.md)、[场景同步与快照](rendering/render-scene.md)、[管线与视图](rendering/render-pipeline.md)与[驻留与反馈](integration/streaming.md)。编号沿用 GRANIT 后缀，场景尚未执行。M8 使用独立调用方模拟资产版本与需求，不引入 Gneiss。真实 World 和 AssetManager 的联调由 Gneiss 负责。
+对应[材质发布](rendering/material.md)、[场景同步与快照](rendering/render-scene.md)、[管线与视图](rendering/render-pipeline.md)与[驻留与反馈](integration/streaming.md)。编号沿用 GRANIT 后缀。M8 使用独立调用方模拟资产版本与需求，不引入 Gneiss。真实 World 和 AssetManager 的联调由 Gneiss 负责。
 
 | 原任务 | 注入的顺序或条件 | 必须观察的结果 |
 |---|---|---|

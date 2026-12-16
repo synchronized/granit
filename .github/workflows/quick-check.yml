@@ -60,7 +60,7 @@ jobs:
               "$web_paths"; then
               suite=webgpu
             elif ! printf '%s\n' "${files[@]}" | grep -qEv \
-              '^(docs/|README\.md$|DOCUMENTATION_GUIDE\.md$|CHANGELOG\.md$)'; then
+              '^(docs/|legacy/docs/|legacy/README\.md$|README\.md$|DOCUMENTATION_GUIDE\.md$|CHANGELOG\.md$)'; then
               suite=documentation
             elif printf '%s\n' "${files[@]}" | grep -qE \
               '^(include/|legacy/include/|legacy/CMakeLists\.txt$|legacy/tests/contracts/headers/|cmake/|CMakeLists\.txt$)'; then

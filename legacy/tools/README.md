@@ -20,7 +20,7 @@ cmake --build --preset windows-clang-debug --target granit_asset_tool
 
 默认 `GRANIT_SHADER_TOOLCHAIN_POLICY=compatible`：版本不同会警告，但通过真实能力探测后仍可用。
 官方可复现构建使用 `locked`，新版本试验可临时使用 `unchecked`。完整约束见
-[AssetTools SDK](../../docs/reference/asset-tools.md)。
+[AssetTools SDK](../docs/reference/asset-tools.md)。
 
 `GRANIT_SHADER_TOOLCHAIN_MODE` 支持 `off`、`system`、`auto` 和 `download`。默认 `system` 只使用
 本机工具且不访问网络；`auto` 在本机工具不完整时获取锁定包；`download` 固定使用锁定缓存；

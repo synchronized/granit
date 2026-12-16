@@ -3,9 +3,9 @@
 
 # 公共 API 使用与验收
 
-[设计索引](README.md) · [架构与公共边界](architecture.md) · [实施清单](../implementation.md)
+[设计索引](README.md) · [架构与公共边界](architecture.md) · [实施清单](../plans/implementation.md)
 
-从调用方要完成的工作开始评审。本文针对重建中的 C++ GPU Core，设备初始化与队列检查已提供公开入口。已提供[缓冲区、纹理和视图请求与借用](gpu/resource-api.md)和提交观察类型，可通过[命令录制](gpu/command-recording.md)提交真实工作。现行 SDK 请查[文档中心](../README.md)。B01/B02 已确认的名字沿用架构表，
+从调用方要完成的工作开始评审。本文针对C++ GPU Core，设备初始化与队列检查已提供公开入口。已提供[缓冲区、纹理和视图请求与借用](gpu/resource-api.md)和提交观察类型，可通过[命令录制](gpu/command-recording.md)提交真实工作。B01/B02 已确认的名字沿用架构表，
 已确认公共 C++ API 直接使用 [Caors 类型](caors-integration.md)。设备用法见[当前入口](gpu/device-api.md)。
 
 ## 今天能调用什么
@@ -114,7 +114,7 @@ Window、Surface、Frame、SDL3、Jobs 或后端 SDK。调用方可以在每次�
 最容易误用的是[队列暂忙](gpu/presentation-api.md#共享队列暂忙)。提交前保留命令，
 提交后只保留图像和完成点。两者都可能返回 Caors `pending`，调用方还需检查操作回执。
 [延迟清理测试](../../tests/gpu/mock/lifecycle_test.cpp)分别从这两个位置恢复，并核对后端调用次数。
-各平台验证范围见 [M3 实施清单](../implementation.md#m3-帧与呈现--gfpgwp)。
+各平台验证范围见 [M3 实施清单](../records/acceptance.md#m3-帧与呈现--gfpgwp)。
 
 ## 每项公共能力如何评审
 

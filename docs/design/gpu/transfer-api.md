@@ -3,7 +3,7 @@
 
 # M4 内存与传输公共 API
 
-[设计索引](../README.md) · [内存契约 GMT](memory-transfer.md) · [实施清单](../../implementation.md)
+[设计索引](../README.md) · [内存契约 GMT](memory-transfer.md) · [实施清单](../../plans/implementation.md)
 
 **070–078 已接入，直接映射当前限 Vulkan。** 以下声明位于 `granit::gpu`，示例使用别名
 `gpu`。现有[单次上传和回读](memory-transfer.md#基础上传与回读)继续可用。

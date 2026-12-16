@@ -7,9 +7,10 @@ set(root "${CMAKE_CURRENT_BINARY_DIR}/release-docs-test")
 set(dir "${root}/docs/versions")
 file(MAKE_DIRECTORY "${dir}")
 
+set(version "1.2.3")
 function(check_gate expected)
   execute_process(
-    COMMAND "${CMAKE_COMMAND}" "-DGRANIT_VERSION=1.2.3" -P "${gate}"
+    COMMAND "${CMAKE_COMMAND}" "-DGRANIT_VERSION=${version}" -P "${gate}"
     WORKING_DIRECTORY "${root}"
     RESULT_VARIABLE result
     ERROR_VARIABLE error
@@ -58,3 +59,19 @@ file(WRITE "${root}/CHANGELOG.md" "${changes}\n## 1.2.2 - 2025-12-31\n旧内容\
 check_gate("为空")
 file(WRITE "${root}/CHANGELOG.md" "${changes}一\n${changes}二\n")
 check_gate("唯一")
+
+# 使用独立目录验证归档版本。任一新位置的文件存在时，不允许从另一处补全。
+set(root "${CMAKE_CURRENT_BINARY_DIR}/release-docs-archive-test")
+set(version "0.74.1")
+set(archive "${root}/legacy/docs/versions")
+file(MAKE_DIRECTORY "${archive}")
+file(WRITE "${archive}/v${version}.md" "${valid}")
+file(WRITE "${archive}/v${version}-acceptance.md" "## 发布状态\n已发布\n")
+file(WRITE "${root}/CHANGELOG.md" "## ${version} - 2026-01-01\n修复缺陷\n")
+check_gate("通过")
+set(root "${CMAKE_CURRENT_BINARY_DIR}/release-docs-mixed-test")
+file(MAKE_DIRECTORY "${root}/docs/versions")
+file(COPY "${archive}/" DESTINATION "${root}/legacy/docs/versions")
+file(WRITE "${root}/CHANGELOG.md" "## ${version} - 2026-01-01\n修复缺陷\n")
+file(WRITE "${root}/docs/versions/v${version}.md" "${valid}")
+check_gate("acceptance.md")

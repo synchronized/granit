@@ -11,8 +11,10 @@ set(
   granit_docs_files
   "${granit_docs_root}/README.md"
   "${granit_docs_root}/DOCUMENTATION_GUIDE.md"
+  "${granit_docs_root}/legacy/README.md"
+  "${granit_docs_root}/CHANGELOG.md"
 )
-file(GLOB_RECURSE granit_docs_tree LIST_DIRECTORIES FALSE "${granit_docs_root}/docs/*.md")
+file(GLOB_RECURSE granit_docs_tree LIST_DIRECTORIES FALSE "${granit_docs_root}/docs/*.md" "${granit_docs_root}/legacy/docs/*.md")
 list(APPEND granit_docs_files ${granit_docs_tree})
 
 set(granit_docs_errors)
@@ -73,21 +75,27 @@ endfunction()
 
 set_property(GLOBAL PROPERTY GRANIT_DOCUMENTATION_COMMAND_ERRORS "")
 granit_require_document_text(
-  "README.md" "find_package(granit CONFIG REQUIRED)" "核心安装包 CMake 入口"
+  "legacy/README.md" "find_package(granit CONFIG REQUIRED)" "核心安装包 CMake 入口"
 )
 granit_require_document_text(
-  "README.md" "COMPONENTS RenderPipeline" "RenderPipeline component 入口"
+  "legacy/README.md" "COMPONENTS RenderPipeline" "RenderPipeline component 入口"
 )
 granit_require_document_text(
-  "docs/guides/build.md"
+  "legacy/docs/guides/build.md"
   "ctest --test-dir build/consumer --output-on-failure"
   "独立安装 Consumer 执行命令"
 )
 granit_require_document_text(
-  "docs/tutorials/02-pbr-assets.md"
+  "legacy/docs/tutorials/02-pbr-assets.md"
   "granit_tutorial_02_pbr_assets"
   "RenderPipeline 教程验证命令"
 )
+granit_require_document_text("README.md" "find_package(GranitGPU CONFIG REQUIRED)" "GPU 安装入口")
+granit_require_document_text("README.md" "granit::gpu" "GPU 链接目标")
+granit_require_document_text("docs/guides/build.md" "COMPONENTS standard" "标准组件入口")
+granit_require_document_text("docs/guides/build.md" "ctest --test-dir build/asset-client" "安装消费者测试")
+granit_require_document_text("docs/tutorials/device.md" "root.request_close()" "设备退出路径")
+granit_require_document_text("docs/guides/model-viewer.md" "GRANIT_BUILD_EXAMPLES=ON" "示例开关")
 if(granit_project_version)
   granit_require_document_text(
     "README.md"
@@ -110,7 +118,7 @@ if(granit_command_errors)
   list(APPEND granit_docs_errors ${granit_command_errors})
 endif()
 
-set(granit_current_contract_docs "${granit_docs_root}/README.md")
+set(granit_current_contract_docs "${granit_docs_root}/README.md" "${granit_docs_root}/docs/README.md")
 foreach(granit_contract_category IN ITEMS concepts reference tutorials)
   file(
     GLOB granit_contract_category_docs
@@ -137,6 +145,12 @@ set(
   "<granit/input"
   "granit_input_system_create"
   "COMPONENTS Input"
+  "granit::granit"
+  "find_package(granit CONFIG"
+  "COMPONENTS RenderPipeline"
+  "<granit/granit.hpp>"
+  "granit_renderer_create"
+  "build/core/"
 )
 foreach(granit_contract_doc IN LISTS granit_current_contract_docs)
   file(READ "${granit_contract_doc}" granit_contract_content)
@@ -146,7 +160,7 @@ foreach(granit_contract_doc IN LISTS granit_current_contract_docs)
       file(RELATIVE_PATH granit_contract_relative "${granit_docs_root}" "${granit_contract_doc}")
       list(
         APPEND granit_docs_errors
-        "${granit_contract_relative}: 当前文档仍引用已删除的 Input component 契约 ${granit_removed_contract}"
+        "${granit_contract_relative}: 当前文档仍引用历史入口 ${granit_removed_contract}"
       )
     endif()
   endforeach()
@@ -234,23 +248,30 @@ function(granit_check_guide_index directory main_index migration_index)
 endfunction()
 
 set_property(GLOBAL PROPERTY GRANIT_DOCUMENTATION_INDEX_ERRORS "")
-granit_check_guide_index(
-  "${granit_docs_root}/docs/guides"
-  "${granit_docs_root}/docs/README.md"
-  "${granit_docs_root}/docs/guides/migrations.md"
-)
-foreach(granit_category IN ITEMS reference concepts)
+foreach(category IN ITEMS guides reference concepts tutorials plans records templates)
   granit_check_document_index(
-    "${granit_docs_root}/docs/${granit_category}"
+    "${granit_docs_root}/docs/${category}"
     "${granit_docs_root}/docs/README.md"
-    "${granit_category}/"
+    "${category}/"
   )
 endforeach()
 granit_check_document_index(
-  "${granit_docs_root}/docs/versions"
-  "${granit_docs_root}/docs/versions/README.md"
-  ""
+  "${granit_docs_root}/docs/decisions" "${granit_docs_root}/docs/decisions/README.md" ""
 )
+set(archive "${granit_docs_root}/legacy/docs")
+granit_check_guide_index(
+  "${archive}/guides" "${archive}/README.md" "${archive}/guides/migrations.md"
+)
+foreach(category IN ITEMS reference concepts)
+  granit_check_document_index("${archive}/${category}" "${archive}/README.md" "${category}/")
+endforeach()
+granit_check_document_index("${archive}/versions" "${archive}/versions/README.md" "")
+file(GLOB current_versions "${granit_docs_root}/docs/versions/*.md")
+if(current_versions)
+  granit_check_document_index(
+    "${granit_docs_root}/docs/versions" "${granit_docs_root}/docs/versions/README.md" ""
+  )
+endif()
 granit_check_document_index(
   "${granit_docs_root}/docs/design"
   "${granit_docs_root}/docs/design/README.md"

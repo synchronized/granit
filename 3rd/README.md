@@ -4,7 +4,7 @@
 # 第三方依赖
 
 本目录保存 `legacy/` 工程使用的第三方源码。新工程使用
-[CaorsBuild 源码缓存](../docs/guides/third-party-dependencies.md#新架构)。
+[CaorsBuild 源码缓存](../docs/guides/third-party-dependencies.md#依赖来源)。
 除 Granit 自己的 CMake 包装外，不直接修改上游源码。
 
 | 依赖 | 版本 | 来源 | 许可证 | 用途 |

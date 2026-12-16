@@ -6,7 +6,7 @@
 本目录保存特性教程的可运行源码和面向使用者的完整应用。聚焦单条渲染路径或明确集成边界的内容
 进入 `tutorials`，完整应用进入 `samples`；单项 API、错误路径和平台能力验证进入 `tests`，不为
 展示数量复制成独立示例。
-构建与运行命令见[示例程序指南](../../docs/guides/examples.md)。
+构建与运行命令见[示例程序指南](../docs/guides/examples.md)。
 
 只使用安装后 SDK 的外部工程位于 [`standalone/window_clear`](standalone/window_clear) 与
 [`standalone/triangle`](standalone/triangle)。它们不参与 Granit 主工程构建，用于验证普通 Consumer

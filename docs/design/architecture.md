@@ -3,7 +3,7 @@
 
 # 架构与公共边界
 
-[目标设计](README.md) · GAF。已发布接口见[现行架构](../concepts/architecture.md)。
+[目标设计](README.md) · GAF。当前实现见[架构与资源寿命](../concepts/architecture.md)。
 
 ## 层次与依赖
 

@@ -319,8 +319,7 @@ FXAA 参考 [NVIDIA 的局部对比、边缘搜索和亚像素处理](https://de
 
 Canvas 可独立绘制至透明背景，也可在线性色调映射后叠加到颜色版本，显示编码统一放在最后。
 宿主按绘制顺序批量提交矩形和带 UV、颜色的索引三角形，只有相邻且纹理、采样与裁剪一致的
-批次允许合并。沿用 [ADR-002](../../decisions/ADR-002-text-input-boundary.md) 的字体边界，
-字形已经完成整形和基线定位。Canvas 不持有窗口、控件树或输入状态。
+批次允许合并。字形已经完成整形和基线定位。Canvas 不持有窗口、控件树或输入状态。
 
 每次提交显式描述逻辑视口，左上原点，
 Y 轴向下。视口与目标同尺寸时一单位对应一个像素。由宿主选择缩放策略，库不查询系统 DPI。
@@ -339,8 +338,7 @@ auto pending = rd::canvas_request::begin(device, library, format, viewport, list
 (32, 24) 开始，占 200×48 像素。非整数比例保留顶点小数，裁剪向外取整并限制到目标内。
 位图分辨率仍由字体提供方决定。适配器传入原始坐标与逻辑视口，避免重复缩放。
 
-[旧 ImGui 适配器](../../../legacy/src/integrations/imgui/renderer.cpp) 在 CPU 逐项转换。
-新适配器使用原始顶点与裁剪坐标，视口由 DisplayPos 和 DisplaySize 给出。
+适配器使用原始顶点与裁剪坐标，视口由 DisplayPos 和 DisplaySize 给出。
 验收覆盖非零视口原点、1 倍、1.25 倍、2 倍、空裁剪、跨目标复用以及独立运行。
 
 `canvas_list::append` 复制一批顶点和局部索引，验证后重定位；相邻同状态范围合并。
@@ -351,9 +349,8 @@ auto pending = rd::canvas_request::begin(device, library, format, viewport, list
 
 ### 168 Text 与不可变字形
 
-按 [ADR-002](../../decisions/ADR-002-text-input-boundary.md)，宿主提交已排版的字形和
-单通道覆盖率，Granit 管理设备图集、上传和 Canvas 批次。沿用
-[旧版字形约定](../../reference/text-draw-list.md)的基线方向和缓存键。
+宿主提交已排版的字形和
+单通道覆盖率，Granit 管理设备图集、上传和 Canvas 批次。
 
 ```cpp
 // 宿主以每逻辑单位 2 个位图像素栅格化，bearing 与宽高均使用位图像素。
@@ -384,7 +381,7 @@ auto added = atlas.append_to(list, std::span{&glyph, 1}, clip);
 
 ### 169 Debug Draw 与逐帧列表
 
-沿用 [ADR-001](../../decisions/ADR-001-debug-text-boundary.md) 的逐帧语义。世界图元生成
+世界图元生成
 临时无光照几何，屏幕图元追加到 Canvas。宿主拥有列表，按帧清空，持久图元由宿主重发。
 同一列表需外部同步，不同列表可以并行构建。图元不持有设备、相机或场景对象。
 
@@ -416,8 +413,7 @@ auto request = rd::debug_request::begin(device, library, debug, view_projection,
 auto pass = layer.over(mapped.color(), scene.depth());
 ```
 
-标准配方沿用[旧版顺序](../../../legacy/include/granit/pipeline/render_pipeline.h)，
-在线性色调映射后、Canvas 和显示编码之前叠加。颜色不受曝光影响，玻璃等透明混合材质
+标准配方在线性色调映射后、Canvas 和显示编码之前叠加。颜色不受曝光影响，玻璃等透明混合材质
 不写深度，玻璃后的辅助线依然清晰。实体及通过遮罩测试的表面可以遮挡辅助线。
 颜色和深度均按保留内容的相邻版本传递，管线只比较深度，不写深度。后续使用
 `pass.color()` 和 `pass.depth()`。两种可见性可以交错，只有相邻同模式图元合批。
@@ -448,8 +444,7 @@ if (result && result->ok()) {
   [场景身份](render-scene.md)。成功回读后通过 `scene::contains` 校验所属场景和代次。
   跨场景、基线更换、删除和复用旧槽产生失效结果。回读失败或编号越界不得解释为背景。
   对象只发生位姿更新且身份仍有效时，点击指向请求当时的对象。悬停可由宿主丢弃过时请求。
-- 不透明与通过遮罩测试的表面遵循主绘制可见性。沿用[旧管线](../../../legacy/src/pipeline/render_pipeline_api.cpp)
-  的范围，跳过透明混合材质，点击玻璃选中后方实体。只处理标准静态网格位置，
+- 不透明与通过遮罩测试的表面遵循主绘制可见性。跳过透明混合材质，点击玻璃选中后方实体。只处理标准静态网格位置，
   无法重现自定义顶点变形。调用方保证借用的网格内容在请求完成前不被改写。
 - 验收覆盖视口边界、背景、近远遮挡、遮罩、透明表面、同一对象多个图元、双视图交错、
   旧结果晚到、场景替换、回读失败与请求提前释放。

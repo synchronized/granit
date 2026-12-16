@@ -8,9 +8,9 @@
 
 ## 公开 C++ 接口的已确认边界
 
-重建线的公共 C++ API 直接使用 Caors 类型。通用结果和错误沿用 `caors::result<T, E>`
+公共 C++ API 直接使用 Caors 类型。通用结果和错误沿用 `caors::result<T, E>`
 与 `caors::error`，GPU 领域定义自己的错误分类、操作信息和恢复条件。具体签名见
-[使用侧评审](public-api.md)。这一决策不改变现行 SDK 的 C ABI，也不把 C++ 对象放进 C 接口。
+[使用侧评审](public-api.md)。
 
 - 由公开类型决定目标依赖。公开 Base 类型时，`granit::gpu` 应公开传递 `caors::base`
   的头文件、编译要求和必要链接项。场景公开 Caors 数学类型与槽位身份，`granit::rendering`
@@ -36,7 +36,7 @@ GPU Core 私有链接 `caors::platform` 和 `caors::containers`。静态包通�
 
 [设备消费者](../../tests/packaging/gpu/lifecycle.cpp)只链接 `granit::gpu`，
 验证公开头、移动成功值、失败的分类和值、队列失效与销毁。结果容器在调用方构造，
-内部状态在库内创建和释放。各平台实际覆盖见[实施清单](../implementation.md)。
+内部状态在库内创建和释放。各平台实际覆盖见[实施清单](../plans/implementation.md)。
 
 ### GPU Core 能力复用
 

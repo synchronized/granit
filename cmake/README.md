@@ -12,10 +12,10 @@
   [可选集成](dependencies/integrations.cmake)优先复用 SDL3 与 ImGui 宿主目标。
 - [dependencies/catch2.cmake](dependencies/catch2.cmake) 仅在新架构测试中加载。
   解析优先级与缓存约定见[第三方依赖与缓存](../docs/guides/third-party-dependencies.md)。
-- `granit_web.cmake` 提供 WebGPU Port 配置，`granit_version.cmake` 保存现行 SDK 版本。
+- `granit_web.cmake` 提供 WebGPU Port 配置，`granit_version.cmake` 保存发行线 SDK 版本。
 - `assets/` 和 `vulkan/` 保留独立资产脚本和运行时打包工具。
 
-## 现行 SDK
+## 发行线 SDK
 
 [旧工程](../legacy/CMakeLists.txt) 单独配置，以下专用模块已移入 `legacy/cmake/`。
 

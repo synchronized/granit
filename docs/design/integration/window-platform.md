@@ -97,7 +97,7 @@ Surface/Swapchain 归 gpu/。可选 SDL3 Surface Adapter 归 integrations/。宿
 
 ## 171 ImGui 渲染适配
 
-按 GWP38–40 与 [ADR-001](../../decisions/ADR-001-debug-text-boundary.md)，宿主管理
+按 GWP38–40，宿主管理
 Context、平台后端、窗口、事件、字体配置和帧循环。[设备级适配器](../../../include/granit/integrations/imgui/renderer.h)
 采用方案 A，负责内部纹理的 GPU 副本和绘制数据转换。按 ImGui 1.92.9 的
 [纹理契约](https://github.com/ocornut/imgui/blob/01380c579715e62fb9a8d6ec0502c4ea83bfde6e/docs/BACKENDS.md)

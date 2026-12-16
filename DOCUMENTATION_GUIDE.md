@@ -69,8 +69,9 @@ docs/
 ├─ guides/                   # 面向任务的操作指南
 ├─ reference/                # API、格式与行为参考
 ├─ concepts/                 # 架构与原理说明
-├─ versions/                 # 版本范围、依赖和验收证据
-├─ implementation.md         # 重建剩余任务和验收依赖
+├─ versions/                 # 准备发布时建立版本页和验收记录
+├─ plans/                    # 任务、依赖和交付缺口
+├─ records/                  # 可复核的环境、结果和限制
 ├─ design/                   # 待验证的目标设计
 ├─ decisions/                # 架构决策记录 ADR
 └─ templates/                # 版本验收模板
@@ -122,7 +123,7 @@ README.md
 共享材料只提取本项目承担的责任，跨项目实现以对应仓库为准。新增领域页加入设计索引。
 设计确认、命名确认、API 定稿、实现和验证分别判断，候选签名不写入当前参考。
 
-[实施清单](docs/implementation.md)维护剩余工作及其依赖。稳定任务编号与软件版本分离。
+[实施清单](docs/plans/implementation.md)维护剩余工作及其依赖。稳定任务编号与软件版本分离。
 改变依赖时核对编号唯一性、前置引用、无环性、可选项隔离和最终验收覆盖。
 同一批任务可以共享 PR 或验收证据。已完成项退出活动表时保留可追溯的证据入口。
 不建立逐任务报告目录。现有版本文档、兼容要求和发布检查继续生效。
@@ -256,12 +257,11 @@ README.md
 
 ## Granit 项目映射
 
-- [文档中心](docs/README.md)提供分类导航和历史快照，根 README 只保留项目入口。
-- [架构与 ABI](docs/concepts/architecture.md)说明当前模型，[目标设计](docs/design/README.md)
-  说明待验证的方案，[决策索引](docs/decisions/README.md)保存长期取舍。
-- [路线图](docs/roadmap.md)记录优先级，[版本索引](docs/versions/README.md)管理范围与验收证据。
-- [性能结果](legacy/benchmarks/results/README.md)保存可复现数据。
-
-`tests/cmake/check_documentation.cmake` 和 `granit.documentation.links` 检查相对文件链接、
-根 README 篇幅、分类索引、版本入口、标签对应的 Changelog 标题和已删除的 Input 契约。
-标题锚点与内容准确性仍需单独核对。发布前另按发布流程检查版本收口。
+- [文档中心](docs/README.md)只导航当前源码。根 README 提供快速开始和已发布 SDK 的单独入口。
+- [架构](docs/concepts/architecture.md)与[组件参考](docs/reference/modules.md)以公共头、
+  导出目标和消费者为准。[设计索引](docs/design/README.md)与[架构决策](docs/decisions/README.md)
+  维护目标契约和决策背景。候选设计不得冒充已交付能力。
+- [路线图](docs/roadmap.md)记录优先级，[实施计划](docs/plans/implementation.md)维护任务与前置，
+  [验收记录](docs/records/acceptance.md)保存实际覆盖。历史版本和迁移材料留在[归档](legacy/docs/README.md)。
+- `tests/cmake/check_documentation.cmake` 检查两套文件链接、分类索引、入口命令、版本与
+  Changelog。标题锚点和示例行为单独复核。发布门禁见[发布流程](docs/guides/release.md)。
