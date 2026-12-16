@@ -105,7 +105,7 @@ check(encoder.dispatch(kernel.ref(), group.ref(), 1));
 check(encoder.end_pass());
 ```
 
-- 当前支持单层、单 mip 的 RGBA8 或 BGRA8 颜色附件，绘制管线须匹配实际格式。默认清除为透明黑，
+- 当前支持单层、单 mip 的 RGBA8、BGRA8 或 RGBA16Float 颜色附件，绘制管线须匹配实际格式。默认清除为透明黑，
   `load` 保留已有内容。不同视图按底层纹理的层与 mip 判断是否访问同一份内容。
   `begin_render_pass(view, load, inputs)` 可在开始时指定第零组只读输入，
   包括缓冲区、单子资源采样视图和采样器。整个通道沿用该组，每次绘制可切换

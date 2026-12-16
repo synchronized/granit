@@ -75,10 +75,12 @@ caors::errc stage(recording* op, resource_id id, std::uint64_t offset, std::uint
         return false;
       output->data.width = std::max(1u, obj->image.width >> obj->view.base_mip);
       output->data.height = std::max(1u, obj->image.height >> obj->view.base_mip);
-      auto pitch = (std::uint64_t(output->data.width) * 4 + 255) & ~std::uint64_t(255);
+      auto row = std::uint64_t(output->data.width) * texel_bytes(obj->image.format);
+      auto pitch = (row + 255) & ~std::uint64_t(255);
       if (pitch > UINT32_MAX || pitch > SIZE_MAX / output->data.height)
         return false;
       output->pitch = static_cast<std::size_t>(pitch);
+      output->row_bytes = static_cast<std::size_t>(row);
       size = pitch * output->data.height;
       use.kind = access_kind::read_texture;
     } else {
@@ -132,7 +134,16 @@ transfer_error append_upload(recording* op, resource_id id, std::uint64_t offset
   auto* input = data.data();
   std::uint64_t logical = data.size(), size = logical, stride{}, pitch{};
   if (region) {
-    auto row = std::uint64_t(region->width) * 4;
+    auto ref = std::bit_cast<resources::ref>(id);
+    std::uint32_t bytes{};
+    if (!op->table->retain_pair(ref, ref, [&](const retained& obj, const retained&) {
+          if (obj->kind != request_stage::texture)
+            return false;
+          bytes = texel_bytes(obj->image.format);
+          return true;
+        }))
+      return {invalid, errc::invalid_argument};
+    auto row = std::uint64_t(region->width) * bytes;
     auto height = region->height;
     stride = layout.bytes_per_row ? layout.bytes_per_row : row;
     if (!height || !row || stride < row || layout.offset > data.size() ||

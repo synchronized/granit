@@ -527,13 +527,18 @@ Vulkan 另测映射写入、GPU 复制、冲突拒绝与映射读取。WebGPU �
 159–161 的[环境光与天空](design/rendering/render-pipeline.md#159161-环境光与天空)接受解码后的
 线性立方体。[离线测试](../tests/rendering/environment_test.cpp)核验标定、制品加载与非法输入。
 [消费者](../tests/packaging/gpu/unlit_case.h)从离线制品异步上传，在同一图内组合天空、直接光、
-IBL 与可选的级联阴影，回读核对倍率、旋转及遮蔽。当前回读目标为线性 UNORM，
-超过 1 的值会截断。尚未接入 163 的浮点目标和后续曝光。
+IBL 与可选的级联阴影，回读核对倍率、旋转及遮蔽。这些环境用例使用线性 UNORM，
+超过 1 的值会截断。
 
 162 的[标准材质透明绘制](design/rendering/render-pipeline.md#162-标准材质透明绘制)
 按冻结的材质模式选择[混合管线](design/gpu/binding-pipeline.md#颜色混合)。
 [像素用例](../tests/packaging/gpu/unlit_case.h)交换半透明物体顺序，检查不同深度和相同深度、
 裁剪常量、背景透明度和实心遮挡。仅处理标准网格的常量 Alpha，不包含透明纹理或相交面排序。
+
+163 的[线性 HDR 目标](design/rendering/render-pipeline.md#163-线性-hdr-目标)
+支持 RGBA16Float 离屏绘制和传输。[消费者](../tests/packaging/gpu/unlit_case.h)
+检查前向光照红通道约 3.104、蓝色自发光及 Alpha，并逐字节核对非紧密源行上传与紧密回读。
+窗口仍按表面能力选择格式，曝光与色调映射单独验收。
 
 | 任务 | 范围 | 验收条件 | 技术输入 | 验收前置 |
 |---|---|---|---|---|

@@ -504,7 +504,7 @@ material_result<bool> opaque_request::prepare_lighting(const gpu::device& d) {
 material_result<opaque_request> opaque_request::begin(const gpu::device& device,
                                                       std::span<const opaque_item> items,
                                                       gpu::texture_format format) {
-  if (format > gpu::texture_format::bgra8_unorm ||
+  if (!gpu::is_color_format(format) ||
       device.default_queue().check(device, gpu::queue_operation::graphics).failed())
     return caors::unexpected{material_issue::incompatible};
   opaque_request result;

@@ -231,7 +231,7 @@ caors::errc prepare_bindings(native_task& task, resources& table,
     if (graphics && (params.samples != 1 || params.blend > blend_mode::premultiplied_over ||
                      params.depth.compare > compare_mode::always ||
                      (params.depth.compare == compare_mode::disabled && params.depth.write) ||
-                     params.color > texture_format::bgra8_unorm))
+                     !is_color_format(params.color)))
       return errc::unsupported;
     auto layout = binding_access::get(table, params.layout);
     if (!layout)

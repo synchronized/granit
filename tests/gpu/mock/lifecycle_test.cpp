@@ -860,6 +860,7 @@ TEST_CASE("暂存切片按实际使用归还，独立大块与空闲页分别释
   pool.trim(false);
   CHECK(pool.snapshot().staging.backing == 0);
   CHECK(texture_bytes({4, 4, 3, 3}) == 252);
+  CHECK(texture_bytes({4, 4, 3, 3, texture_format::rgba16_float}) == 504);
   CHECK(texture_bytes({UINT32_MAX, UINT32_MAX, 2, 1}) == 0);
 }
 

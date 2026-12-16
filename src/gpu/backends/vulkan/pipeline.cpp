@@ -168,6 +168,13 @@ bool check_entry(const SpvReflectEntryPoint& entry, const binding_data& layout, 
 VkResult graphics(native_task& task, vertex_layout input, depth_state depth, blend_mode mode,
                   VkFormat format, VkPipelineLayout layout,
                   const VkPipelineShaderStageCreateInfo* stages, VkPipeline& result) {
+  if (mode != blend_mode::replace) {
+    VkFormatProperties props{};
+    task.selected->functions.vkGetPhysicalDeviceFormatProperties(task.selected->physical, format,
+                                                                 &props);
+    if (!(props.optimalTilingFeatures & VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BLEND_BIT))
+      return VK_ERROR_FORMAT_NOT_SUPPORTED;
+  }
   VkPipelineVertexInputStateCreateInfo vertex{};
   vertex.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
   VkVertexInputBindingDescription streams[8]{};

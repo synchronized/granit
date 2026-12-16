@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <granit/rendering/opaque.h>
 #include <granit/rendering/unlit.h>
 #include <numbers>
@@ -142,6 +143,8 @@ inline lighting_case illumination(unsigned index) {
   const rd::point_light point{{0, 0, 1}, power, {}, red};
   // 正入射粗糙度 1，非金属红通道系数 (0.96 + 0.04/4) / π，金属为 0.25 / π。
   switch (index) {
+  case 29:
+    return {{rd::directional_light{{0, 0, -2}, power * 4, red}}, 0};
   case 5:
     return {{sun}, 198};
   case 6:
@@ -170,6 +173,49 @@ inline lighting_case illumination(unsigned index) {
 }
 class scenario {
   unsigned round_{};
+  std::optional<gpu::texture_request> pending_hdr_;
+  gpu::texture hdr_;
+  std::optional<gpu::texture_view_request> pending_view_;
+  bool transfer_hdr(gpu::device& d) {
+    if (!pending_hdr_) {
+      pending_hdr_ = d.request_texture({3, 2, 1, 1, gpu::texture_format::rgba16_float,
+                                        gpu::texture_usage::sampled | gpu::texture_usage::copy_src |
+                                            gpu::texture_usage::copy_dst});
+      return false;
+    }
+    if (!pending_view_) {
+      auto ready = pending_hdr_->try_take();
+      if (!ready)
+        return false;
+      UNLIT_CHECK(ready->ok());
+      hdr_ = std::move(*ready).value();
+      pending_view_ = d.request_texture_view(hdr_.ref(), {0, 1, 0, 1});
+      return false;
+    }
+    auto view = pending_view_->try_take();
+    if (!view)
+      return false;
+    UNLIT_CHECK(view->ok());
+    auto batch = d.create_upload_batch().value();
+    auto before = batch.remaining();
+    std::byte src[56];
+    for (unsigned i = 0; i < 56; ++i)
+      src[i] = std::byte(i);
+    gpu::texture_region area{0, 0, 0, 0, 3, 2};
+    UNLIT_CHECK(batch.upload_texture(hdr_.ref(), area, {0, 23}, src).failed());
+    UNLIT_CHECK(batch.upload_texture(hdr_.ref(), area, {0, 32}, std::span(src).first(55)).failed());
+    UNLIT_CHECK(batch.upload_texture(hdr_.ref(), area, {0, 32}, src).ok());
+    UNLIT_CHECK(before.bytes - batch.remaining().bytes == 48);
+    auto upload = std::move(batch).finish().value();
+    auto queue = d.default_queue();
+    UNLIT_CHECK(queue.submit(upload).status == gpu::submit_status::accepted);
+    auto encoder = d.create_command_encoder().value();
+    UNLIT_CHECK(encoder.read_texture(view->value().ref()).ok());
+    auto read = std::move(encoder).finish().value();
+    result_ = queue.submit(read).download;
+    UNLIT_CHECK(result_);
+    return false;
+  }
   std::vector<rd::material> surfaces_;
   std::optional<rd::opaque_request> opaque_;
   std::optional<rd::material_instance> edited_;
@@ -383,14 +429,39 @@ class scenario {
 
 public:
   bool advance(gpu::device& device) {
-    if (round_ == 29)
+    if (round_ == 31)
       return true;
+    if (round_ == 30 && !result_)
+      return transfer_hdr(device);
+    auto target_format = round_ == 29 ? gpu::texture_format::rgba16_float : format;
     if (result_) {
       auto bytes = result_->status();
       if (!bytes)
         return false;
       UNLIT_CHECK(bytes->ok());
       auto data = bytes->value().bytes.view();
+      if (round_ == 29) {
+        UNLIT_CHECK(data.size() == 32 * 16 * 8);
+        std::uint16_t channels[4]{};
+        std::memcpy(channels, data.data() + (32 * 12 + 8) * 8, 8);
+        // 正入射红光为 4 × 0.8 × 0.97，蓝色自发光为 64/255。
+        UNLIT_CHECK(channels[0] >= 0x4230 && channels[0] <= 0x423a);
+        UNLIT_CHECK(channels[1] == 0 && channels[2] >= 0x3403 && channels[2] <= 0x3405 &&
+                    channels[3] == 0x3c00);
+        result_.reset();
+        surfaces_.clear();
+        ++round_;
+        return false;
+      }
+      if (round_ == 30) {
+        UNLIT_CHECK(data.size() == 48);
+        for (unsigned i = 0; i < 48; ++i)
+          UNLIT_CHECK(data[i] == std::byte(i + (i >= 24 ? 8 : 0)));
+        result_.reset();
+        hdr_ = {};
+        ++round_;
+        return true;
+      }
       UNLIT_CHECK(data.size() == 32 * 16 * 4);
       auto pixel = data.subspan((32 * 12 + 8) * 4, 4);
       if (round_ >= 26) {
@@ -468,9 +539,7 @@ public:
         receivers_ = {};
       }
       ++round_;
-      if (round_ == 29)
-        surfaces_.clear();
-      return round_ == 29;
+      return false;
     }
     if (execution_) {
       auto ready = execution_->poll(device);
@@ -494,7 +563,7 @@ public:
       auto runtime = recipe.instantiate(device).value();
       rd::frame frame{1, 1, 1, 32, 16, gpu::texture_format::bgra8_unorm};
       UNLIT_CHECK(runtime.build(device, frame).error().reason == rd::readiness::unavailable);
-      frame.format = format;
+      frame.format = target_format;
       auto built = runtime.build(device, frame).value();
       auto count = round_ < 19 || round_ >= 25 || reuse_ ? 0u : round_ == 20 ? 1u : 2u;
       auto order = built.plan.order();
@@ -517,18 +586,19 @@ public:
     if (round_ >= 5 && (round_ != 15 || surfaces_.size() == 3) &&
         (round_ < 26 || surfaces_.size() == 6)) {
       if (!opaque_) {
-        if (round_ >= 16) {
+        if (round_ >= 16 && round_ < 29) {
           if (!prepare_mesh(device))
             return false;
         } else {
           auto test = illumination(round_);
           auto lights = rd::forward_lighting::pack({0, 0, 2}, test.lights).value();
           rd::opaque_item items[] = {{surfaces_[round_ == 15 ? 2 : 0], library(), "triangle"}};
-          UNLIT_CHECK(
-              rd::opaque_request::begin_lit(device, items, format, lights, library(), "unlit")
-                  .failed());
-          opaque_ = rd::opaque_request::begin_lit(device, items, format, lights, library(), "lit")
-                        .value();
+          UNLIT_CHECK(rd::opaque_request::begin_lit(device, items, target_format, lights, library(),
+                                                    "unlit")
+                          .failed());
+          opaque_ =
+              rd::opaque_request::begin_lit(device, items, target_format, lights, library(), "lit")
+                  .value();
         }
       }
       auto done = opaque_->try_take(device);

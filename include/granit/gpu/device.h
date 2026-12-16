@@ -78,7 +78,12 @@ struct buffer_desc {
   bool require_mapping{};
 };
 
-enum class texture_format : std::uint8_t { rgba8_unorm, bgra8_unorm, depth32_float };
+enum class texture_format : std::uint8_t { rgba8_unorm, bgra8_unorm, depth32_float, rgba16_float };
+/** 离屏线性颜色格式。窗口格式仍以实际表面能力为准。 */
+[[nodiscard]] constexpr bool is_color_format(texture_format f) noexcept {
+  return f == texture_format::rgba8_unorm || f == texture_format::bgra8_unorm ||
+         f == texture_format::rgba16_float;
+}
 struct pixel_extent {
   std::uint32_t width{}, height{};
 };
@@ -951,7 +956,7 @@ public:
                                                 std::uint64_t size) noexcept {
     return checked(detail::stage_bytes(work_.ptr_, src.id_, offset, size, nullptr, false));
   }
-  /** 读取单层、单 mip 的 RGBA8 或 BGRA8 颜色附件，返回连续行。 */
+  /** 读取单层、单 mip 的 RGBA8、BGRA8 或 RGBA16Float 纹理，按原格式返回连续行。 */
   [[nodiscard]] caors::result<void> read_texture(texture_view_ref view) noexcept {
     return checked(detail::stage_bytes(work_.ptr_, view.id_, 0, 0, nullptr, true));
   }

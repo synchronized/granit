@@ -140,7 +140,8 @@ bool command_execution::stage(command_use& use, const std::byte* input) noexcept
   auto& api = owner->functions;
   allocation* buffer{};
   if (input) {
-    auto alignment = owner->selected->atom;
+    // 所有暂存切片采用相同的最小对齐，避免紧随小缓冲区的半浮点纹素错位。
+    auto alignment = std::max<std::uint64_t>(8, owner->selected->atom);
     stage_error = memory->upload(
         use.slice, use.size, alignment,
         [&](std::uint64_t capacity, memory_account& account) -> native_resource* {
@@ -206,14 +207,16 @@ bool command_execution::stage(command_use& use, const std::byte* input) noexcept
     region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, mip, layer, 1};
     if (input) {
       region.bufferOffset = use.slice->offset;
-      region.bufferRowLength = static_cast<std::uint32_t>(use.pitch / 4);
+      region.bufferRowLength =
+          static_cast<std::uint32_t>(use.pitch / texel_bytes(target.image.format));
       region.imageOffset = {static_cast<std::int32_t>(use.region.x),
                             static_cast<std::int32_t>(use.region.y), 0};
       region.imageExtent = {use.region.width, use.region.height, 1};
       api.vkCmdCopyBufferToImage(commands, buffer->handle, image.image, image.newLayout, 1,
                                  &region);
     } else {
-      region.bufferRowLength = static_cast<std::uint32_t>(output->pitch / 4);
+      region.bufferRowLength =
+          static_cast<std::uint32_t>(output->pitch / texel_bytes(target.image.format));
       region.imageExtent = {output->data.width, output->data.height, 1};
       api.vkCmdCopyImageToBuffer(commands, image.image, image.newLayout, buffer->handle, 1,
                                  &region);

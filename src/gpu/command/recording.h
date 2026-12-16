@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Granit contributors
 
 #pragma once
+#include "../../resource_shape.h"
 #include "command/timeline.h"
 #include "memory/staging.h"
 #include "pipeline/bindings.h"
@@ -75,7 +76,7 @@ struct command_use {
       std::memcpy(dst, input, static_cast<std::size_t>(size));
       return;
     }
-    auto row = std::size_t(region.width) * 4;
+    auto row = std::size_t(region.width) * texel_bytes(target->image.format);
     for (std::size_t y = 0; y < region.height; ++y) {
       std::memcpy(dst + y * pitch, input + y * stride, row);
       if (pitch > row)

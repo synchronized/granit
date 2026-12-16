@@ -430,7 +430,7 @@ material_result<draw_pipeline_request> draw_pipeline_request::prepare(
   if (m && !d.contains(m->group()))
     return caors::unexpected{device_mismatch};
   auto* shader = library.find(vertex, gpu::target_shader_format());
-  if (!shader || format > gpu::texture_format::bgra8_unorm)
+  if (!shader || !gpu::is_color_format(format))
     return caors::unexpected{incompatible};
   auto* info = shader->reflection.find(entry, gpu::shader_stage::vertex);
   if (!info || !info->bindings.empty())

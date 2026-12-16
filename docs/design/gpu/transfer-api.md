@@ -89,7 +89,7 @@ bool enqueue(gpu::queue& queue, gpu::command_buffer& commands,
 ## 074 纹理区域与行布局
 
 首版每次写一个 mip 的一个数组层。坐标和尺寸以纹素计，相对该级左上角。
-按目标 RGBA8 或 BGRA8 的字节顺序输入，不转换颜色。层与 mip 先验界，再计算该级尺寸。
+按目标格式（RGBA8、BGRA8 每纹素 4 字节，RGBA16Float 每纹素 8 字节）输入，不转换颜色。层与 mip 先验界，再计算该级尺寸。
 宽高非零，检查 `width <= mip_width - x` 前先验证起点，高度同理。
 首版拒绝未支持的压缩格式，不能套用四字节公式。
 
@@ -97,7 +97,7 @@ bool enqueue(gpu::queue& queue, gpu::command_buffer& commands,
 用检查过的整数乘加计算源末端，最后一行无需补齐。
 
 ```text
-row = width * 4
+row = width * texel_bytes(format)
 end = offset + (height - 1) * stride + row
 ```
 
@@ -247,7 +247,7 @@ caors::result<memory_stats> memory_usage() const noexcept;
   让宿主推进后重试。接纳不明时禁止重放。暂存预算耗尽仍按录制阶段的预算错误处理。
 - 同一批可交错上传多个层和 mip，每个子资源分别建立有效性。先完整写入该级再覆盖边缘。
   未完整初始化的级不能回读，提交返回 `uninitialized_read`，可在补齐内容后重试。
-  当前只接受未压缩 RGBA8 和 BGRA8，压缩块没有公共格式入口。
+  当前只接受未压缩 RGBA8、BGRA8 和 RGBA16Float，压缩块没有公共格式入口。
 
 ## 验收要点
 
