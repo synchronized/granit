@@ -56,7 +56,9 @@ bash scripts/check_wayland.sh
 
 Linux 的 `viewer.present` 必须单独运行并输出 `viewer-dual-present-ok`。
 `imgui.live` 检查 `imgui-pixels-ok`、`forward-pixels-ok` 与 `gpu-live-ok`。
-软件驱动上的窗口测试不能证明硬件设备丢失或增强呈现 Fence 行为。
+脚本另在 Xvfb 中单独运行 `imgui.live.surfaces`，由宿主通过 `from_xcb` 提供窗口。
+检查 `multi-window-ok`、`swapchain-ok`、`window-draw-ok`、`xcb-borrow-ok` 和
+`surface-pair-ok`。软件驱动上的窗口测试不能证明硬件设备丢失或增强呈现 Fence 行为。
 
 ## 整幅图像回归
 

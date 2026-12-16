@@ -20,6 +20,8 @@ namespace sdl = granit::integration::sdl3;
 #define NOMINMAX
 #endif
 #include <windows.h>
+#elif defined(GPU_TEST_XCB)
+#include <xcb/xcb.h>
 #endif
 
 #include <array>
@@ -30,6 +32,7 @@ namespace sdl = granit::integration::sdl3;
 #include <granit/render_graph/graph.h>
 #include <granit/rendering/geometry.h>
 #include <limits>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -931,6 +934,24 @@ struct window_pair {
   SDL_Window* windows[2]{};
 #elif defined(_WIN32)
   HWND windows[2]{};
+#elif defined(GPU_TEST_XCB)
+  std::unique_ptr<xcb_connection_t, decltype(&xcb_disconnect)> connection{nullptr, xcb_disconnect};
+  xcb_window_t windows[2]{};
+
+  void checked(xcb_void_cookie_t cookie) {
+    auto* error = xcb_request_check(connection.get(), cookie);
+    if (error) {
+      std::fprintf(stderr, "XCB request %u failed: %u\n", error->major_code, error->error_code);
+      std::free(error);
+      CHECK_STEP(false);
+    }
+    CHECK_STEP(!xcb_connection_has_error(connection.get()));
+  }
+
+  void destroy_window(unsigned index) {
+    checked(xcb_destroy_window_checked(connection.get(), windows[index]));
+    windows[index] = XCB_NONE;
+  }
 #endif
   void create(gpu::instance& root) {
 #ifdef _WIN32
@@ -956,6 +977,27 @@ struct window_pair {
     auto a = root.create_surface(gpu::from_win32(module, windows[0]));
     auto b = root.create_surface(gpu::from_win32(module, windows[1]));
 #endif
+#elif defined(GPU_TEST_XCB)
+    int screen{};
+    connection.reset(xcb_connect(nullptr, &screen));
+    auto* host = connection.get();
+    CHECK_STEP(host && !xcb_connection_has_error(host));
+    auto it = xcb_setup_roots_iterator(xcb_get_setup(host));
+    for (int i = 0; i < screen && it.rem; ++i)
+      xcb_screen_next(&it);
+    CHECK_STEP(it.rem && it.data);
+    const auto& display = *it.data;
+    CHECK_STEP(root.create_surface(gpu::from_xcb(host, XCB_NONE)).failed());
+    for (auto& handle : windows) {
+      handle = xcb_generate_id(host);
+      checked(xcb_create_window_checked(host, XCB_COPY_FROM_PARENT, handle, display.root, 0, 0, 160,
+                                        120, 0, XCB_WINDOW_CLASS_INPUT_OUTPUT, display.root_visual,
+                                        0, nullptr));
+      checked(xcb_map_window_checked(host, handle));
+    }
+    CHECK_STEP(root.create_surface(gpu::from_xcb(nullptr, windows[0])).failed());
+    auto a = root.create_surface(gpu::from_xcb(host, windows[0]));
+    auto b = root.create_surface(gpu::from_xcb(host, windows[1]));
 #elif defined(__EMSCRIPTEN__)
     CHECK_STEP(root.create_surface(gpu::from_canvas("#missing")).failed());
     CHECK_STEP(root.create_surface(gpu::from_canvas("[")).failed());
@@ -964,7 +1006,7 @@ struct window_pair {
 #else
     (void)root;
 #endif
-#if defined(_WIN32) || defined(__EMSCRIPTEN__)
+#if defined(_WIN32) || defined(__EMSCRIPTEN__) || defined(GPU_TEST_XCB)
     CHECK_STEP(a.ok() && b.ok());
     left.emplace(std::move(a).value());
     right.emplace(std::move(b).value());
@@ -1082,6 +1124,9 @@ struct window_pair {
         CHECK_STEP(IsWindow(windows[0]) && DestroyWindow(windows[0]));
         windows[0] = nullptr;
       }
+#elif defined(GPU_TEST_XCB)
+      if (windows[0])
+        destroy_window(0);
 #endif
     }
     if (chain->state() == gpu::target_state::reconfiguring) {
@@ -1092,12 +1137,22 @@ struct window_pair {
       CHECK_STEP(chain->state() == gpu::target_state::paused && chain->configuration().failed());
       CHECK_STEP(chain->try_acquire().error().issue == gpu::acquire_issue::paused);
       config.pixels = {120, 90};
+#ifdef GPU_TEST_XCB
+      // 在暂停期间调整原生窗口，等服务端处理完再恢复交换链。
+      const std::uint32_t size[]{config.pixels.width, config.pixels.height};
+      checked(xcb_configure_window_checked(
+          connection.get(), windows[1], XCB_CONFIG_WINDOW_WIDTH | XCB_CONFIG_WINDOW_HEIGHT, size));
+#endif
       CHECK_STEP(chain->request_reconfigure(config).ok());
     } else {
       CHECK_STEP(chain->state() == gpu::target_state::ready);
       auto actual = chain->configuration().value();
       CHECK_STEP(actual.color.format == config.color.format && actual.mode == config.mode);
       CHECK_STEP(actual.pixels.width && actual.pixels.height);
+#ifdef GPU_TEST_XCB
+      CHECK_STEP(actual.pixels.width == config.pixels.width &&
+                 actual.pixels.height == config.pixels.height);
+#endif
 #ifdef __EMSCRIPTEN__
       CHECK_STEP(actual.pixels.width == config.pixels.width &&
                  EM_ASM_INT({ return document.querySelector('#right').width; }) ==
@@ -1186,6 +1241,11 @@ struct window_pair {
     std::puts("sdl-borrow-ok");
 #elif defined(_WIN32)
     CHECK_STEP(!windows[0] && IsWindow(windows[1]) && DestroyWindow(windows[1]));
+#elif defined(GPU_TEST_XCB)
+    CHECK_STEP(!windows[0] && windows[1]);
+    destroy_window(1);
+    connection.reset();
+    std::puts("xcb-borrow-ok");
 #elif defined(__EMSCRIPTEN__)
     CHECK_STEP(EM_ASM_INT({ return document.querySelector('#right').isConnected; }));
 #endif
@@ -2103,7 +2163,7 @@ struct session {
 int main(int argc, char** argv) {
   gpu::instance_desc config;
   bool surfaces = false;
-#if defined(_WIN32) || defined(__EMSCRIPTEN__)
+#if defined(_WIN32) || defined(__EMSCRIPTEN__) || defined(GPU_TEST_XCB)
   surfaces = argc > 2 && std::string_view(argv[2]) == "surfaces";
 #ifdef _WIN32
   gpu::surface_kind kinds[] = {gpu::surface_kind::win32};
@@ -2113,6 +2173,8 @@ int main(int argc, char** argv) {
     kinds[0] = sdl::presentation_source().value();
   }
 #endif
+#elif defined(GPU_TEST_XCB)
+  gpu::surface_kind kinds[] = {gpu::surface_kind::xcb};
 #else
   gpu::surface_kind kinds[] = {gpu::surface_kind::canvas};
 #endif

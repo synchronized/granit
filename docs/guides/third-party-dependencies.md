@@ -68,7 +68,9 @@ ctest --test-dir build/ui-deps --output-on-failure
 下面的独立消费者显式启用源码回退，使用已安装的
 GranitGPU、Caors 和 CaorsBuild。在有 Vulkan 设备的原生环境加
 `-DGRANIT_GPU_TEST_LIVE=ON` 验证实际像素。Windows 还会运行 `imgui.live.surfaces`，
-需要可创建窗口的桌面环境。该用例在同一进程中验证双窗生命周期、ImGui 离屏像素和标准效果。
+需要可创建窗口的桌面环境。Linux 可额外指定 `-DGRANIT_GPU_TEST_XCB=ON`，
+通过 pkg-config 找到系统 xcb 并只链接到测试程序，在 X11 桌面或 Xvfb 下运行。
+该用例在同一进程中验证双窗生命周期、ImGui 离屏像素和标准效果。
 
 ```sh
 cmake -S tests/packaging/imgui -B build/imgui-test -G Ninja -DCMAKE_BUILD_TYPE=Release \
