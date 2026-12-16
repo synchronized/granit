@@ -10,7 +10,7 @@
       "name": "base-ninja",
       "hidden": true,
       "generator": "Ninja",
-      "binaryDir": "${sourceDir}/build/core/${presetName}",
+      "binaryDir": "${sourceDir}/build/${presetName}",
       "environment": {
         "NINJA_STATUS": "[%f/%t] "
       },
@@ -125,7 +125,7 @@
       "name": "platform-emscripten",
       "hidden": true,
       "generator": "Ninja",
-      "binaryDir": "${sourceDir}/build/core/${presetName}",
+      "binaryDir": "${sourceDir}/build/${presetName}",
       "environment": {
         "NINJA_STATUS": "[%f/%t] "
       },
@@ -139,7 +139,7 @@
       "hidden": true,
       "inherits": "platform-windows",
       "generator": "Visual Studio 17 2022",
-      "binaryDir": "${sourceDir}/build/core/${presetName}",
+      "binaryDir": "${sourceDir}/build/${presetName}",
       "architecture": "x64"
     },
     {
