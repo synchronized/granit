@@ -5,7 +5,6 @@
 include("${root}/cmake/dependencies/catch2.cmake")
 granit_prepare_gpu_catch2()
 
-find_package(caors ${granit_caors_version} EXACT CONFIG REQUIRED COMPONENTS core containers diagnostics platform math)
 add_executable(granit_gpu_contract
   ../render_graph/definition_test.cpp ../render_graph/compile_test.cpp "${root}/src/render_graph/graph.cpp"
   "${root}/src/render_graph/ranges.cpp" "${root}/src/render_graph/compile.cpp"
@@ -36,7 +35,7 @@ target_link_libraries(granit_gpu_contract PRIVATE granit_test_catch2_with_main
   caors::core caors::containers caors::diagnostics caors::platform caors::math)
 if(gpu_target_SYSTEM STREQUAL "Windows" AND caors_linkage STREQUAL "SHARED_LIBRARY")
   add_custom_command(TARGET granit_gpu_contract POST_BUILD COMMAND "${CMAKE_COMMAND}" -E
-    copy_if_different "$<TARGET_FILE:caors_runtime::caors>" "$<TARGET_FILE_DIR:granit_gpu_contract>")
+    copy_if_different "$<TARGET_FILE:${granit_caors_runtime}>" "$<TARGET_FILE_DIR:granit_gpu_contract>")
 endif()
 target_compile_features(granit_gpu_contract PRIVATE cxx_std_20)
 caors_target_warnings(granit_gpu_contract LEVEL STRICT WARNINGS_AS_ERRORS ON)

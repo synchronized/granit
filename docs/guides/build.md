@@ -32,28 +32,27 @@ cmake -E chdir legacy ctest --preset windows-clang-debug
 
 ## 单独构建重建中的 GPU Core
 
-下载 [Caors 源码包](https://github.com/synchronized/caors-core/releases/download/v0.14.0/caors-0.14.0.tar.gz) 到 `build/deps`。先用仓库中的
-[固定版本与摘要](../../src/gpu/caors_pin.cmake)校验，再解包和准备依赖。以下为原生共享示例。
-升级时使用新的构建和安装目录，确保 CaorsBuild、运行库和下游消费者使用相同版本。
-预置上游 GLM 1.0.3 源码缓存后可加 `-DCAORS_DEPENDENCY_OFFLINE=ON` 离线构建。
-缓存位置由 `CAORS_DEPENDENCY_SOURCE_CACHE_DIR` 指定。首次联网准备依赖时使用上游锁定版本。
+根目录、`src/gpu` 和 `src/shader_tools` 共用[依赖入口](../../cmake/dependencies/granit.cmake)。
+最外层加载 CaorsBuild 0.1.0，配置缓存并锁定源码。可用 `CaorsBuild_DIR` 指定已安装的工具；
+未提供时按 SHA256 校验并解包。下面用空缓存联网配置，再用同一缓存离线独立构建。
 
 ```sh
-cmake "-Darchive=build/deps/caors-0.14.0.tar.gz" -P src/gpu/caors_pin.cmake
-tar -xf build/deps/caors-0.14.0.tar.gz -C build/deps
-cmake -S build/deps/caors-0.14.0 -B build/caors -G Ninja -DCMAKE_BUILD_TYPE=Release \
-  -DCAORS_BUILD_TESTING=OFF -DCAORS_BUILD_EXAMPLES=OFF -DCAORS_LIBRARY_TYPE=SHARED
-cmake --build build/caors
-cmake --install build/caors --prefix build/caors-sdk
 cmake -S . -B build/gpu -G Ninja -DCMAKE_BUILD_TYPE=Release \
-  "-DCMAKE_PREFIX_PATH=$PWD/build/caors-sdk"
+  "-DCAORS_BUILD_CACHE_DIR=$PWD/build/cache" -DBUILD_SHARED_LIBS=ON
 cmake --build build/gpu
 ctest --test-dir build/gpu --output-on-failure
+cmake -S src/gpu -B build/offline -G Ninja -DCMAKE_BUILD_TYPE=Release \
+  "-DCAORS_BUILD_CACHE_DIR=$PWD/build/cache" -DCAORS_BUILD_OFFLINE=ON
+cmake --build build/offline
 cmake --install build/gpu --prefix build/gpu-sdk
+# 仅当使用自动构建的 Caors 时，另行安装其 SDK
+cmake --install build/gpu/_deps/caors-build --prefix build/caors-sdk
 ```
 
-独立构建默认启用测试。提交契约测试复用仓库的 Catch2 3，预置 `vendor/cache` 后可加
-`-DGRANIT_DEPENDENCY_OFFLINE=ON`。
+缓存根必须为绝对路径，默认 `vendor/cache`。锁超时由 `CAORS_BUILD_LOCK_TIMEOUT` 指定，
+默认 300 秒。兼容 `GRANIT_DEPENDENCY_SOURCE_CACHE_DIR` 和 `GRANIT_DEPENDENCY_OFFLINE`。
+离线需保留工具归档及实际启用依赖的缓存，缺失时配置失败。切换来源或链接方式请使用新构建目录。
+
 GPU Core 私有使用 Platform 和 Containers，Diagnostics 仅用于契约测试。
 详见[安装边界](../design/caors-integration.md#设备接口的安装边界)。
 以下命令运行 CPU 提交契约、模拟队列、故障注入、诊断、资源与设备寿命测试。
@@ -64,23 +63,28 @@ ctest --test-dir build/gpu -R "^granit\.gpu\.(submission|mock|fault|diagnostics|
 
 仅构建库时加 `-DBUILD_TESTING=OFF` 即可跳过测试依赖。作为子项目接入时不加载这些测试。
 
-CaorsBuild 可通过 `GRANIT_CAORS_SOURCE_DIR` 指向固定源码，或通过 `CaorsBuild_DIR`
-指向安装包。运行库始终从安装包解析，必要时设置 `caors_DIR` 指向 `lib/cmake/caors`。
-若编译时报目标系统或编译器不一致，先核对 CMake 工具链与实际编译命令的目标设置。
-显式指定的模块源码不完整时直接失败。切换来源时使用新构建目录。
-也可使用根预设。例如 Windows Clang 静态开发使用相同配置的 Caors SDK：
+父工程先加载 CaorsBuild、调用 `caors_configure_dependencies` 配置缓存，
+用 `caors_declare_dependency` 锁定源码并提供 `caors::caors`，再调用
+`add_subdirectory(path/to/granit gpu)`。Granit 复用已有工具和组件，只提供目录默认值。
+宿主和插件应共用一个共享 Caors，Windows 应将同一份 DLL 部署到宿主程序目录。
 
-```powershell
-cmake --preset windows-clang-static-release "-DCMAKE_PREFIX_PATH=$PWD/build/caors-static-sdk"
-cmake --build --preset windows-clang-static-release
-ctest --preset windows-clang-static-release
+没有宿主目标时可用 `caors_DIR` 指定安装包目录，支持 0.15.0 和 0.14.0。
+未找到 SDK 时从[锁定的 Caors 提交](../../src/gpu/caors_pin.cmake)构建 0.15.0。
+`GRANIT_CAORS_SOURCE_DIR` 可显式指定该运行库源码，优先于自动查包。
+安装 Granit 不会安装 Caors。根 CI 的 `scripts/check_core.cmake` 使用相同入口。
+
+使用前面联网构建产生的缓存和工具，可单独验证宿主从源码提供运行库的路径。
+该测试关闭 Caors 查包，比较宿主与插件的错误域地址。
+
+```sh
+cmake -S tests/packaging/gpu -B build/host-source -G Ninja -DCMAKE_BUILD_TYPE=Release \
+  "-DGPU_SOURCE=$PWD" "-DMODULES=$PWD/build/caors-sdk/lib/cmake/CaorsBuild" \
+  "-DHOST_CACHE=$PWD/build/cache" -DBUILD_SHARED_LIBS=ON -DCHECK_MATH=ON
+cmake --build build/host-source
+ctest --test-dir build/host-source --output-on-failure
 ```
 
-根 CI 通过 `cmake -Dpreset=windows-clang-static-release -P scripts/check_core.cmake`
-显式校验并构建对应平台的 Caors，再运行根项目构建和测试。普通配置不会下载 Caors。
-已缓存归档可放在 `build/ci-deps/<preset>/caors-0.14.0.tar.gz`。
-
-父工程可在设置包路径后调用 `add_subdirectory(path/to/granit gpu)`。
+以下是平台和链接选项。
 
 - Windows、Linux 选 Vulkan，使用仓库内的 Vulkan-Headers。默认共享，显式
   `-DBUILD_SHARED_LIBS=OFF` 选择静态库。

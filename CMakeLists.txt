@@ -11,6 +11,7 @@ if(PROJECT_IS_TOP_LEVEL)
   option(GRANIT_BUILD_SHADER_TOOLS "同时构建本机着色器工具" OFF)
 endif()
 
+include(cmake/dependencies/granit.cmake)
 set(granit_root_top_level "${PROJECT_IS_TOP_LEVEL}")
 add_subdirectory(src/gpu)
 if(PROJECT_IS_TOP_LEVEL AND GRANIT_BUILD_SHADER_TOOLS)

@@ -1,9 +1,10 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Granit contributors
 
-set(granit_caors_version "0.14.0")
-set(granit_caors_commit "f5ba64239854061fd66df438feb84ac4a9e3e95e")
-set(granit_caors_sha256 "0f81af47aaa37bbdcbdcfd7f5057ed8781505492ef0505d0c125432057a68aae")
+set(granit_caors_version "0.15.0")
+set(granit_caors_commit "9f4dd8b3165a04618d3d00f445a54a4273dd17ef")
+set(granit_caors_url "https://codeload.github.com/synchronized/caors-core/tar.gz/${granit_caors_commit}")
+set(granit_caors_sha256 "537798f331172a0e387b25daedd61a9eb74f784e05f92849cad4d44bf4eb09c9")
 
 # 独立校验下载的源码制品，不在消费工程中下载或执行依赖构建。
 if(CMAKE_SCRIPT_MODE_FILE STREQUAL CMAKE_CURRENT_LIST_FILE)

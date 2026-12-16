@@ -4,22 +4,10 @@
 cmake_minimum_required(VERSION 3.23)
 project(granit_gpu LANGUAGES CXX)
 
-# 构建模块可来自源码或安装包，运行库由宿主显式提供。
-include(caors_pin.cmake)
-if(DEFINED GRANIT_CAORS_SOURCE_DIR)
-  get_filename_component(GRANIT_CAORS_SOURCE_DIR "${GRANIT_CAORS_SOURCE_DIR}" ABSOLUTE)
-  set(modules "${GRANIT_CAORS_SOURCE_DIR}/cmake")
-  if(NOT EXISTS "${modules}/CaorsBuild.cmake")
-    message(FATAL_ERROR "GRANIT_CAORS_SOURCE_DIR 缺少 cmake/CaorsBuild.cmake")
-  endif()
-  include("${modules}/caors_version.cmake")
-  if(NOT CAORS_PROJECT_VERSION STREQUAL granit_caors_version)
-    message(FATAL_ERROR "需要 CaorsBuild ${granit_caors_version}，实际为 ${CAORS_PROJECT_VERSION}")
-  endif()
-  include("${modules}/CaorsBuild.cmake")
-else()
-  find_package(CaorsBuild ${granit_caors_version} EXACT CONFIG REQUIRED)
+if(PROJECT_IS_TOP_LEVEL)
+  include(CTest)
 endif()
+include("../../cmake/dependencies/granit.cmake")
 
 caors_detect_platform(PREFIX gpu_target)
 caors_detect_compiler(PREFIX gpu_cxx LANGUAGE CXX)
@@ -44,12 +32,9 @@ caors_resolve_linkage(OUT_VAR linkage REQUEST AUTO)
 message(STATUS "Granit GPU: ${gpu_target_SYSTEM} / ${gpu_target_ARCH} / ${backend} / ${linkage}")
 message(STATUS "Granit CXX: ${gpu_cxx_ID} ${gpu_cxx_VERSION} / ${gpu_cxx_FRONTEND_VARIANT}")
 
-find_package(caors ${granit_caors_version} EXACT CONFIG REQUIRED COMPONENTS base core platform containers)
-get_target_property(caors_linkage caors_runtime::caors TYPE)
 if(linkage STREQUAL "SHARED" AND caors_linkage STREQUAL "STATIC_LIBRARY")
   message(FATAL_ERROR "共享 GPU Core 需要共享 Caors，避免创建多个运行库身份域")
 endif()
-message(STATUS "Granit Caors: ${caors_VERSION} / ${caors_linkage} / ${caors_DIR}")
 
 include(GNUInstallDirs)
 include(GenerateExportHeader)
@@ -121,13 +106,7 @@ if(PROJECT_IS_TOP_LEVEL OR granit_root_top_level)
       message(FATAL_ERROR "SDL3 窗口测试需要 Windows 和 GRANIT_GPU_TEST_LIVE=ON")
     endif()
     add_subdirectory("${root}/tests/gpu" contract-tests)
-    if(DEFINED GRANIT_CAORS_SOURCE_DIR)
-      set(caors "${GRANIT_CAORS_SOURCE_DIR}")
-      set(source_mode ON)
-    else()
-      set(caors "${CaorsBuild_DIR}")
-      set(source_mode OFF)
-    endif()
+    get_property(modules GLOBAL PROPERTY CAORS_BUILD_MODULE_DIR)
     add_test(NAME granit.gpu.packaging COMMAND "${CMAKE_COMMAND}"
       "-Dsdl3=${GRANIT_GPU_TEST_SDL3_DIR}"
       "-Dlive=${GRANIT_GPU_TEST_LIVE}" "-Dbinary=${CMAKE_BINARY_DIR}" "-Dsource=${granit_entry}"
@@ -136,7 +115,7 @@ if(PROJECT_IS_TOP_LEVEL OR granit_root_top_level)
       "-Dtoolchain=${CMAKE_TOOLCHAIN_FILE}" "-Dconfig=$<CONFIG>"
       "-Dshared=$<STREQUAL:${linkage},SHARED>" "-Dlibdir=${CMAKE_INSTALL_LIBDIR}"
       "-Druntime_dir=${caors_DIR}" "-Dexpected_version=${granit_caors_version}"
-      "-Dcaors=${caors}" "-Dsource_mode=${source_mode}" "-Dbackend=${backend}"
+      "-Dmodules=${modules}" "-Dsdk_binary=${granit_caors_binary}" "-Dbackend=${backend}"
       -P "${root}/tests/packaging/check_gpu_core.cmake")
   endif()
 endif()

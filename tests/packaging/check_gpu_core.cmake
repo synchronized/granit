@@ -4,7 +4,7 @@
 cmake_minimum_required(VERSION 3.23)
 
 # 由独立 Core 的 CTest 调用。使用相同的目标工具链，禁止自动拉取源码。
-set(args "-DGPU_TEST_LIVE=${live}" "-Dcaors_DIR=${runtime_dir}" "-DEXPECTED_CAORS=${expected_version}"
+set(args "-DGPU_TEST_LIVE=${live}" "-DCAORS_BUILD_OFFLINE=ON" "-DEXPECTED_CAORS=${expected_version}"
   -G "${generator}" "-DCMAKE_BUILD_TYPE=${config}" "-DBUILD_SHARED_LIBS=${shared}")
 if(toolchain)
   list(APPEND args "-DCMAKE_TOOLCHAIN_FILE=${toolchain}")
@@ -17,11 +17,7 @@ endif()
 if(toolset)
   list(APPEND args -T "${toolset}")
 endif()
-if(source_mode)
-  set(dependency "-DGRANIT_CAORS_SOURCE_DIR=${caors}")
-else()
-  set(dependency "-DCaorsBuild_DIR=${caors}")
-endif()
+set(dependency "-DCMAKE_PROJECT_INCLUDE=${modules}/CaorsBuild.cmake")
 
 function(run)
   execute_process(COMMAND ${ARGV} COMMAND_ERROR_IS_FATAL ANY)
@@ -42,12 +38,18 @@ set(stage "${work}/stage-${token}")
 set(prefix "${work}/relocated-${token}")
 run("${CMAKE_COMMAND}" --install "${binary}" ${configuration} --prefix "${stage}")
 file(RENAME "${stage}" "${prefix}")
+if(sdk_binary)
+  set(sdk "${work}/sdk-${token}")
+  run("${CMAKE_COMMAND}" --install "${sdk_binary}" ${configuration} --prefix "${sdk}")
+  set(runtime_dir "${sdk}/${libdir}/cmake/caors")
+endif()
+list(APPEND args "-Dcaors_DIR=${runtime_dir}")
 foreach(mode IN ITEMS installed parent)
   set(dir "${work}/${mode}")
   if(mode STREQUAL "installed")
     set(inputs "-DGranitGPU_DIR=${prefix}/${libdir}/cmake/GranitGPU")
   else()
-    set(inputs "-DCHECK_MATH=ON" "-DGPU_SOURCE=${source}" "${dependency}")
+    set(inputs "-DCHECK_MATH=ON" "-DGPU_SOURCE=${source}" "-DMODULES=${modules}")
   endif()
   run("${CMAKE_COMMAND}" -S "${fixture}" -B "${dir}" ${args} ${inputs})
   run("${CMAKE_COMMAND}" --build "${dir}" ${configuration})
@@ -67,7 +69,7 @@ endforeach()
 function(expect_failure name expected)
   execute_process(
     COMMAND "${CMAKE_COMMAND}" -S "${source}" -B "${work}/reject-${name}" ${args} ${ARGN}
-    RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error
+    RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error ENCODING UTF-8
   )
   if(result EQUAL 0 OR NOT error MATCHES "${expected}")
     message(FATAL_ERROR "${name} 未得到预期错误 ${expected}：${output}${error}")
@@ -83,10 +85,12 @@ endif()
 file(MAKE_DIRECTORY "${work}/wrong-version/cmake")
 file(WRITE "${work}/wrong-version/cmake/caors_version.cmake" "set(CAORS_PROJECT_VERSION 0.0.0)")
 file(WRITE "${work}/wrong-version/cmake/CaorsBuild.cmake" "message(FATAL_ERROR bad-module)")
-expect_failure(version "CaorsBuild ${expected_version}"
+include("${CMAKE_CURRENT_LIST_DIR}/../../src/gpu/caors_pin.cmake")
+expect_failure(version "Caors ${granit_caors_version}" "${dependency}"
   "-DGRANIT_CAORS_SOURCE_DIR=${work}/wrong-version")
 expect_failure(runtime_missing "caors" "${dependency}" "-DCMAKE_DISABLE_FIND_PACKAGE_caors=ON")
-expect_failure(missing "GRANIT_CAORS_SOURCE_DIR" "-DGRANIT_CAORS_SOURCE_DIR=${work}/absent")
+expect_failure(missing "GRANIT_CAORS_SOURCE_DIR" "${dependency}"
+  "-DGRANIT_CAORS_SOURCE_DIR=${work}/absent")
 expect_failure(wrong "GRANIT_GPU_BACKEND" "${dependency}" "-DGRANIT_GPU_BACKEND=${wrong}")
 expect_failure(disabled "GRANIT_GPU_BACKEND" "${dependency}" "-DGRANIT_GPU_BACKEND=OFF")
 if(backend STREQUAL "WEBGPU")

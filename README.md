@@ -11,7 +11,7 @@ Granit 是面向桌面 Vulkan 与浏览器 WebGPU 的 C++20 渲染库，服务�
 > **最新发布版本：0.74.1。** 0.x 不保证 API/ABI 稳定；升级前请阅读
 > [变更记录](CHANGELOG.md)和[兼容策略](docs/reference/compatibility.md)。
 
-根目录默认构建新架构，需先准备 Caors 0.14.0，见[构建入口](docs/guides/build.md#选择源码入口)。
+根目录默认构建新架构，可复用宿主 Caors 或按锁定版本自动构建，见[构建入口](docs/guides/build.md#选择源码入口)。
 本页发布包、示例和 C ABI 对应 [legacy/](legacy/CMakeLists.txt)，使用其独立预设。
 
 ## 项目定位

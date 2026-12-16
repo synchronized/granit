@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Granit contributors
 
-# 仅在启用测试时加载。与 Caors 0.14 的 Catch2 归档使用同一内容键。
+# 仅在启用测试时加载。与 Caors 的 Catch2 归档使用同一内容键。
 function(granit_prepare_gpu_catch2)
   set(policy "${GRANIT_DEPENDENCY_CATCH2}")
   if(NOT policy)
@@ -36,19 +36,8 @@ function(granit_prepare_gpu_catch2)
     endif()
   endif()
 
-  set(cache_root "${GRANIT_DEPENDENCY_SOURCE_CACHE_DIR}")
-  if(NOT cache_root)
-    set(cache_root "${root}/vendor/cache")
-  endif()
-  get_filename_component(cache_root "${cache_root}" ABSOLUTE)
-  set(sha "1a89a8a42d387f8cd319b0c3ba94d9da02ce129c0e4f1b0b0aa35310f5397403")
-  set(url "https://codeload.github.com/catchorg/Catch2/tar.gz/6ee0826dcae55ed1e06b2c5701981221e979e1e6")
-  set(offline OFF)
-  if(GRANIT_DEPENDENCY_OFFLINE)
-    set(offline ON)
-  endif()
-  caors_cache_source(GRANIT_CATCH2_DIR NAME catch2 ROOT "${cache_root}" URL "${url}"
-    SHA256 "${sha}" MARKER extras/catch_amalgamated.cpp OFFLINE "${offline}" TIMEOUT 300)
+  caors_cache_source(GRANIT_CATCH2_DIR NAME Catch2 CACHE_NAME catch2
+    MARKER extras/catch_amalgamated.cpp)
 
   set(CATCH_CONFIG_DEFAULT_REPORTER "console")
   set(CATCH_CONFIG_CONSOLE_WIDTH 80)

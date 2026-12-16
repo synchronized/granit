@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Granit contributors
 
-find_package(caors ${granit_caors_version} EXACT CONFIG REQUIRED COMPONENTS math containers)
 add_library(granit_rendering STATIC picking.cpp debug_world.cpp debug_draw.cpp text.cpp canvas.cpp post.cpp geometry.cpp environment.cpp material.cpp scene.cpp draw.cpp pipeline.cpp unlit.cpp opaque.cpp lighting.cpp shadow.cpp shadow_cache.cpp)
 add_library(granit::rendering ALIAS granit_rendering)
 set_target_properties(granit_rendering PROPERTIES EXPORT_NAME rendering POSITION_INDEPENDENT_CODE ON)
