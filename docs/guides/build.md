@@ -162,7 +162,7 @@ target_link_libraries(app PRIVATE granit::standard)
   [SDL3 宿主](../design/gpu/presentation-api.md#060-可选-sdl3-适配)（测试使用 SDL 3.4）。
   `consumer-check/sdl-installed` 和 `consumer-check/sdl-parent` 各自构建，保留原有
   Win32 消费者。清空该缓存变量即可关闭附加测试。
-- Web 构建完成并运行打包测试后，在对应的 `consumer-check/installed` 目录执行
+- Web 构建完成并运行打包测试后，在日志所示的 `consumer-check/deploy-<标识>` 目录执行
   `python -m http.server 8000 --bind 127.0.0.1`。使用支持 WebGPU 的浏览器打开
   `http://127.0.0.1:8000/lifecycle.html`。只有 `gpu-live-ok` 表示真实设备用例通过。
   在 `lifecycle.html` 或静态测试目录 `contract-tests/progress.html` 的地址后追加

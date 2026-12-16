@@ -82,6 +82,7 @@ else()
   include(backends/webgpu/backend.cmake)
 endif()
 
+install(FILES "${root}/LICENSE" DESTINATION "${CMAKE_INSTALL_DATADIR}/licenses/GranitGPU")
 install(TARGETS granit_gpu EXPORT GranitGPU
   RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}"
   LIBRARY DESTINATION "${CMAKE_INSTALL_LIBDIR}"
@@ -118,7 +119,7 @@ if(PROJECT_IS_TOP_LEVEL OR granit_root_top_level)
       -S "${root}/tests/packaging/ui_dependencies" -B "${CMAKE_CURRENT_BINARY_DIR}/ui-host")
     get_property(modules GLOBAL PROPERTY CAORS_BUILD_MODULE_DIR)
     add_test(NAME granit.gpu.packaging COMMAND "${CMAKE_COMMAND}"
-      "-Dcache_root=${granit_cache_root}"
+      "-Dcache_root=${granit_cache_root}" "-Ddatadir=${CMAKE_INSTALL_DATADIR}"
       "-Dsdl3=${GRANIT_GPU_TEST_SDL3_DIR}"
       "-Dlive=${GRANIT_GPU_TEST_LIVE}" "-Dbinary=${CMAKE_BINARY_DIR}" "-Dsource=${granit_entry}"
       "-Dgenerator=${CMAKE_GENERATOR}" "-Dplatform=${CMAKE_GENERATOR_PLATFORM}"

@@ -91,3 +91,22 @@ ctest --test-dir build/bench -L benchmark -V
 
 准备、录制等子区间与端到端区间有重叠，不相加。测试检查工作量、结果和关闭状态，
 不设跨机器耗时阈值。原生同步轮询不可用于浏览器。
+
+## 安装迁移和运行目录
+
+按[实机步骤](build.md#验证无窗口设备)运行 `granit.gpu.packaging`，加 `-V` 查看本次
+`consumer-check/deploy-<标识>` 的准确路径。原生共享、静态与浏览器构建分开运行。
+
+- [打包检查](../../tests/packaging/check_gpu_core.cmake)安装 Granit 后迁移前缀。
+  由本次构建提供 Caors 时也迁移它。外部预装的 Caors 保持调用方路径。
+  独立消费工程复制到 `fixture`，在 `isolated` 构建，禁用 CMake 用户和系统包注册表。
+  `parent` 另测源码子工程。共享 Caors 配置由宿主和插件比较同进程错误域地址。
+- [部署检查](../../tests/packaging/deployment.cmake)检查导出路径和非空许可文件。
+  桌面运行目录只放探针、生命周期程序及配置需要的宿主、插件和运行库。Windows 子进程
+  的 PATH 只含系统目录，Linux 的 LD_LIBRARY_PATH 指向运行目录。仍需系统运行环境和显卡驱动。
+- Web 运行目录只含 `lifecycle.html`、`lifecycle.js` 和 `lifecycle.wasm`。
+  CTest 核对文件集合，浏览器实测需另行记录。运行目录用于验证加载，不能直接作为发行包。
+
+验证完全隔离时，在独立副本构建并将 SDK 从 A 移到 B。让副本的源码、构建树和缓存原路径
+不可见，仅传入 B 编译调用方。安装调用方后，再让 B 和调用方构建树不可见，从运行目录复验。
+常规脚本检查导出文件中的原路径，不能单独证明环境完全隔离。

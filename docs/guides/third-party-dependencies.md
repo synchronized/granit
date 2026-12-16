@@ -75,3 +75,11 @@ cmake -S tests/packaging/imgui -B build/imgui-test -G Ninja -DCMAKE_BUILD_TYPE=R
 cmake --build build/imgui-test
 ctest --test-dir build/imgui-test --output-on-failure
 ```
+
+## SDK 许可文件
+
+Granit 在安装数据目录的 `licenses/GranitGPU` 提供项目 LICENSE。Vulkan 配置还安装
+Volk、Vulkan-Headers、SPIRV-Headers 和 SPIRV-Reflect 的许可文件。随源码构建的 Caors
+在自己的前缀提供 `doc/caors/LICENSE` 和 `licenses/caors/glm/copying.txt`。
+[部署检查](ci.md#安装迁移和运行目录)检查这些文件。发布时另按实际制品核对引入的工具链、
+Web Port、可选组件、NOTICE 和许可证清单。
