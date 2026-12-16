@@ -140,6 +140,7 @@ public:
 class draw_pipeline_request {
   friend class canvas_request;
   friend class debug_request;
+  friend class pick_request;
   friend class post_request;
   friend class opaque_request;
   static material_result<draw_pipeline_request>

@@ -11,6 +11,7 @@
 #include <granit/render_graph/graph.h>
 #include <granit/rendering/geometry.h>
 #include <granit/rendering/material.h>
+#include <granit/rendering/picking.h>
 #include <granit/rendering/pipeline.h>
 #include <granit/rendering/text.h>
 
@@ -377,6 +378,113 @@ device open_ready(instance& root) {
   latest->ready = latest->quiet = true;
   root.poll();
   return std::move(*opening.try_take()).value();
+}
+TEST_CASE("拾取拒绝损坏编号，区分背景、失败和提交后换代", "[lifecycle]") {
+  namespace rd = granit::rendering;
+  auto root = create_instance().value();
+  {
+    auto peer = open_ready(root);
+    auto d = open_ready(root);
+    shader_binding bindings[] = {{0, 0, binding_kind::uniform_buffer, shader_stage::fragment, 16}};
+    shader_member members[] = {{"tint", 0, 0, 0, 16, 16}};
+    reflected_entry entries[] = {{"main", shader_stage::fragment, bindings, members}};
+    reflected_entry vs[] = {{"main", shader_stage::vertex}},
+                    fs[] = {{"main", shader_stage::fragment}};
+    shader_artifact code[] = {
+        {"sample", shader_code::validated_spirv(portable::sample_words),
+         shader_reflection::create(entries).value()},
+        {"pick_vertex", shader_code::validated_spirv(portable::pick_vertex_words),
+         shader_reflection::create(vs).value()},
+        {"canvas_solid", shader_code::validated_spirv(portable::canvas_solid_words),
+         shader_reflection::create(fs).value()}};
+    auto lib = shader_library::load(code).value();
+    rd::parameter_desc fields[] = {{1, "color", "tint", rd::float4{1, 0, 0, 1}}};
+    rd::material_instance material(
+        rd::material_template::create("m", lib, "sample", "main", 0, fields).value());
+    auto candidate = material.prepare(d).value();
+    auto pending = d.request_buffer({36, buffer_usage::vertex | buffer_usage::copy_dst});
+    auto submitted = latest->submits;
+    for (int i = 0; i < 12 && latest->submits == submitted; ++i) {
+      root.poll();
+      REQUIRE_FALSE(candidate.poll(d).value());
+    }
+    REQUIRE(latest->submits == submitted + 1);
+    impl::latest_commands->safe = true;
+    root.poll();
+    REQUIRE(candidate.poll(d).value());
+    REQUIRE(material.publish(d, std::move(candidate)).ok());
+    auto owner = rd::geometry_buffer::adopt(d, std::move(*pending.try_take()).value()).value();
+    auto encoder = d.create_command_encoder().value();
+    REQUIRE(encoder.clear_buffer(owner.ref(), 0, 36).ok());
+    auto clear = std::move(encoder).finish().value();
+    REQUIRE(d.default_queue().submit(clear).observer);
+    impl::latest_commands->safe = true;
+    root.poll();
+    rd::vertex_stream streams[] = {{owner, 0, 12}};
+    rd::vertex_attribute attrs[] = {{0, 0, 0, vertex_format::float3}};
+    rd::primitive parts[] = {{rd::geometry::create(d, 3, streams, attrs).value(), 0, 3, 0}};
+    rd::object item;
+    item.bounds = caors::math::sphere{{0, 0, 0}, 1};
+    item.levels = {{0, rd::mesh::create(d, parts, 1).value()}};
+    item.materials = {material.current(d).value()};
+    rd::scene world(1);
+    auto id = world.replace({1, 0}, {&item, 1}).value().front();
+    rd::view camera;
+    caors::math::frustum clip = {{{1, 0, 0}, 1},  {{-1, 0, 0}, 1}, {{0, 1, 0}, 1},
+                                 {{0, -1, 0}, 1}, {{0, 0, 1}, 1},  {{0, 0, -1}, 1}};
+    REQUIRE(camera.consume(world.publish().value(), clip, {0, 0, 10}).ok());
+    auto list = rd::draw_list::collect(d, camera).value();
+    caors::math::mat4_t<float> vp{1.f};
+    REQUIRE(rd::pick_request::begin(peer, lib, list, vp, {1, 1}, {}).error() ==
+            rd::pick_issue::device_mismatch);
+    auto background = rd::pick_request::begin(d, lib, {}, vp, {1, 1}, {}).value();
+    REQUIRE_FALSE(background.try_take(d, world)->value());
+    auto wrong = rd::pick_request::begin(d, lib, list, vp, {1, 1}, {}).value();
+    CHECK(wrong.try_take(peer, world)->error() == rd::pick_issue::device_mismatch);
+    for (unsigned mode = 0; mode < 5; ++mode) {
+      CAPTURE(mode);
+      auto job = rd::pick_request::begin(d, lib, list, vp, {1, 1}, {}).value();
+      bool read = false;
+      for (int i = 0; i < 32 && !read; ++i) {
+        auto before = latest->submits;
+        REQUIRE_FALSE(job.try_take(d, world));
+        if (latest->submits != before) {
+          auto* op = impl::latest_commands;
+          op->safe = true;
+          if (op->output) {
+            read = true;
+            std::byte bytes[] = {std::byte{1}, std::byte{}, std::byte{}, std::byte{}};
+            if (mode == 0)
+              bytes[0] = std::byte{};
+            if (mode == 2)
+              bytes[3] = std::byte{255};
+            if (mode != 3)
+              op->output->copy(bytes);
+            if (mode == 4)
+              REQUIRE(world.replace({2, 0}, {&item, 1}).ok());
+          }
+        }
+        root.poll();
+      }
+      REQUIRE(read);
+      auto hit = job.try_take(d, world);
+      REQUIRE(hit);
+      if (mode == 0)
+        CHECK_FALSE(hit->value());
+      if (mode == 1)
+        CHECK(hit->value() == id);
+      if (mode == 2)
+        CHECK(hit->error() == rd::pick_issue::invalid_id);
+      if (mode == 3)
+        CHECK(hit->error() == rd::pick_issue::readback_failed);
+      if (mode == 4)
+        CHECK(hit->error() == rd::pick_issue::stale_object);
+    }
+  }
+  root.request_close();
+  for (int i = 0; i < 8; ++i)
+    root.poll();
+  CHECK(root.close_status().drained());
 }
 TEST_CASE("字形上传按整批发布，同键不允许改写覆盖率", "[lifecycle]") {
   namespace rd = granit::rendering;

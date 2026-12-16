@@ -10,6 +10,7 @@
 #include <granit/rendering/canvas.h>
 #include <granit/rendering/debug_draw.h>
 #include <granit/rendering/opaque.h>
+#include <granit/rendering/picking.h>
 #include <granit/rendering/post.h>
 #include <granit/rendering/text.h>
 #include <granit/rendering/unlit.h>
@@ -68,6 +69,7 @@ inline gpu::shader_library library() {
     return gpu::shader_reflection::create(e).value();
   };
 #ifdef __EMSCRIPTEN__
+  auto pick_vertex = gpu::shader_code::wgsl(portable::pick_vertex_text);
   auto canvas_world = gpu::shader_code::wgsl(portable::canvas_world_text);
   auto canvas_vertex = gpu::shader_code::wgsl(portable::canvas_vertex_text);
   auto canvas_image = gpu::shader_code::wgsl(portable::canvas_image_text);
@@ -94,6 +96,7 @@ inline gpu::shader_library library() {
   auto base = gpu::shader_code::wgsl(portable::unlit_text);
   auto custom = gpu::shader_code::wgsl(portable::custom_text);
 #else
+  auto pick_vertex = gpu::shader_code::validated_spirv(portable::pick_vertex_words);
   auto canvas_world = gpu::shader_code::validated_spirv(portable::canvas_world_words);
   auto canvas_vertex = gpu::shader_code::validated_spirv(portable::canvas_vertex_words);
   auto canvas_image = gpu::shader_code::validated_spirv(portable::canvas_image_words);
@@ -128,6 +131,7 @@ inline gpu::shader_library library() {
                                         {0, 1, gpu::binding_kind::sampler, stage}};
   gpu::reflected_entry image_entry[] = {{"main", stage, image_fields}};
   gpu::shader_artifact artifacts[] = {
+      {"pick_vertex", pick_vertex, gpu::shader_reflection::create(vertex).value()},
       {"canvas_world", canvas_world, gpu::shader_reflection::create(vertex).value()},
       {"canvas_vertex", canvas_vertex, gpu::shader_reflection::create(vertex).value()},
       {"canvas_image", canvas_image, gpu::shader_reflection::create(image_entry).value()},
@@ -426,7 +430,107 @@ public:
     return false;
   }
 };
+class pick_case {
+  rd::scene world_{1};
+  rd::scene peer_{1};
+  std::vector<rd::pick_request> jobs_;
+  rd::object_id expected_{};
+  rd::object replacement_;
+  unsigned step_{};
+
+public:
+  void start(gpu::device& d, const std::vector<rd::object>& layers,
+             const caors::math::frustum& clip) {
+    // 左侧为玻璃、已裁掉的遮罩和远近两个实体，右侧只有玻璃。重复远端实例使编号跨字节。
+    auto solid = layers[4];
+    solid.world[3][0] = -.5f;
+    solid.world[3][1] = .5f;
+    solid.bounds = caors::math::sphere{{-.5f, .5f, .5f}, .25f};
+    auto far = solid;
+    far.world[3][2] = .9f;
+    far.bounds = caors::math::sphere{{-.5f, .5f, .9f}, .25f};
+    std::vector<rd::object> items(256, far);
+    for (unsigned i : {0u, 2u, 3u}) {
+      auto item = layers[i];
+      item.world[3][1] = .5f;
+      item.bounds = caors::math::sphere{{item.world[3][0], .5f, item.world[3][2]}, .25f};
+      items.push_back(item);
+    }
+    auto part = solid.levels[0].resident->primitives()[0];
+    rd::primitive pair[] = {part, part};
+    solid.levels[0].resident = rd::mesh::create(d, pair, 1).value();
+    items.push_back(solid);
+    replacement_ = solid;
+    expected_ = world_.replace({1, 0}, items).value().back();
+    rd::view view;
+    UNLIT_CHECK(view.consume(world_.publish().value(), clip, {0, 0, 10}).ok());
+    auto list = rd::draw_list::collect(d, view).value();
+    rd::view shifted;
+    caors::math::frustum left = {{{1, 0, 0}, 2},  {{-1, 0, 0}, 0}, {{0, 1, 0}, 1},
+                                 {{0, -1, 0}, 1}, {{0, 0, 1}, 1},  {{0, 0, -1}, 1}};
+    UNLIT_CHECK(shifted.consume(*view.source(), left, {-1, 0, 10}).ok());
+    auto alternate = rd::draw_list::collect(d, shifted).value();
+    auto start = [&](rd::pick_point point, float offset = 0) {
+      caors::math::mat4_t<float> vp{1.f};
+      vp[3][0] = offset;
+      return rd::pick_request::begin(d, library(), offset == 0 ? list : alternate, vp, {32, 16},
+                                     point);
+    };
+    UNLIT_CHECK(start({32, 0}).error() == rd::pick_issue::invalid_parameter);
+    UNLIT_CHECK(start({0, 16}).failed());
+    jobs_.push_back(start({8, 4}).value());
+    jobs_.push_back(start({24, 4}, 1).value());
+    jobs_.push_back(start({24, 4}).value());
+    jobs_.push_back(start({31, 15}).value());
+    jobs_.push_back(start({8, 4}).value());
+    jobs_.push_back(start({8, 4}).value());
+    jobs_.push_back(start({8, 4}).value());
+    auto abandoned = start({0, 0}).value();
+    UNLIT_CHECK(!abandoned.try_take(d, world_));
+  }
+  bool advance(gpu::device& d) {
+    if (step_ == jobs_.size())
+      return true;
+    // 同时推进两份不同相机的请求，后续按序校验晚到回读。
+    if (step_ == 0 && !second_) {
+      auto ready = jobs_[1].try_take(d, world_);
+      if (ready) {
+        UNLIT_CHECK(ready->ok() && ready->value() == expected_);
+        second_ = true;
+      }
+    }
+    if (step_ == 1 && second_) {
+      ++step_;
+      return false;
+    }
+    auto& job = jobs_[step_];
+    auto hit = job.try_take(d, step_ == 4 ? peer_ : world_);
+    if (!hit)
+      return false;
+    if (step_ < 2)
+      UNLIT_CHECK(hit->ok() && hit->value() == expected_);
+    else if (step_ < 4)
+      UNLIT_CHECK(hit->ok() && !hit->value());
+    else
+      UNLIT_CHECK(hit->failed() && hit->error() == rd::pick_issue::stale_object);
+    UNLIT_CHECK(job.try_take(d, world_)->error() == rd::pick_issue::consumed);
+    if (step_ == 4) {
+      rd::change changes[] = {{rd::operation::remove, expected_},
+                              {rd::operation::create, {}, replacement_}};
+      auto ids = world_.apply({1, 1}, changes);
+      UNLIT_CHECK(ids.ok() && ids.value().front() != expected_);
+    }
+    if (step_ == 5)
+      UNLIT_CHECK(world_.replace({2, 0}, {&replacement_, 1}).ok());
+    ++step_;
+    return false;
+  }
+
+private:
+  bool second_{};
+};
 class scenario {
+  std::optional<pick_case> picking_;
   canvas_case canvas_;
   std::optional<rd::debug_request> pending_debug_;
   std::optional<rd::debug_layer> debug_;
@@ -669,6 +773,8 @@ class scenario {
     rd::view camera;
     caors::math::frustum clip = {{{1, 0, 0}, 1},  {{-1, 0, 0}, 1}, {{0, 1, 0}, 1},
                                  {{0, -1, 0}, 1}, {{0, 0, 1}, 1},  {{0, 0, -1}, 1}};
+    if (round_ == 26)
+      picking_.emplace().start(device, objects, clip);
     UNLIT_CHECK(camera.consume(scene.publish().value(), clip, {0, 0, 100}).ok());
     auto list = rd::draw_list::collect(device, camera).value();
     if (round_ >= 26) {
@@ -716,6 +822,11 @@ class scenario {
 
 public:
   bool advance(gpu::device& device) {
+    if (picking_) {
+      if (!picking_->advance(device))
+        return false;
+      picking_.reset();
+    }
     if (round_ == 35)
       return canvas_.advance(device);
     if (round_ >= 31 && (!mapper_ || (round_ >= 33 && !fxaa_) || (round_ >= 34 && !srgb_))) {

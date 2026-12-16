@@ -2,7 +2,7 @@
 # Copyright (c) 2026 Granit contributors
 
 find_package(caors ${granit_caors_version} EXACT CONFIG REQUIRED COMPONENTS math containers)
-add_library(granit_rendering STATIC debug_world.cpp debug_draw.cpp text.cpp canvas.cpp post.cpp geometry.cpp environment.cpp material.cpp scene.cpp draw.cpp pipeline.cpp unlit.cpp opaque.cpp lighting.cpp shadow.cpp shadow_cache.cpp)
+add_library(granit_rendering STATIC picking.cpp debug_world.cpp debug_draw.cpp text.cpp canvas.cpp post.cpp geometry.cpp environment.cpp material.cpp scene.cpp draw.cpp pipeline.cpp unlit.cpp opaque.cpp lighting.cpp shadow.cpp shadow_cache.cpp)
 add_library(granit::rendering ALIAS granit_rendering)
 set_target_properties(granit_rendering PROPERTIES EXPORT_NAME rendering POSITION_INDEPENDENT_CODE ON)
 target_link_libraries(granit_rendering PUBLIC granit::render_graph granit::gpu caors::math caors::containers)
@@ -18,8 +18,10 @@ target_sources(granit_rendering PUBLIC FILE_SET HEADERS BASE_DIRS "${root}/inclu
     "${root}/include/granit/rendering/canvas.h"
     "${root}/include/granit/rendering/text.h"
     "${root}/include/granit/rendering/debug_draw.h"
+    "${root}/include/granit/rendering/picking.h"
     "${root}/include/granit/rendering/hlsl/canvas_vertex.hlsl"
     "${root}/include/granit/rendering/hlsl/canvas_world.hlsl"
+    "${root}/include/granit/rendering/hlsl/pick_vertex.hlsl"
     "${root}/include/granit/rendering/hlsl/canvas_image.hlsl"
     "${root}/include/granit/rendering/hlsl/canvas_solid.hlsl"
     "${root}/include/granit/rendering/hlsl/fullscreen.hlsl"

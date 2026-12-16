@@ -562,6 +562,12 @@ IBL 与可选的级联阴影，回读核对倍率、旋转及遮蔽。这些环�
 [消费者](../tests/packaging/gpu/unlit_case.h)回读线段、三角形与裁剪。[世界空间绘制](design/rendering/render-pipeline.md#世界空间调试绘制)
 在色调映射后叠加。两档曝光下对照半透明与实体遮挡、始终可见三角形、跨近面线段与像素宽度。
 
+170 的[单点拾取](../include/granit/rendering/picking.h)使用[独立的 1×1 图](design/rendering/render-pipeline.md#170-单点对象拾取)，
+跳过半透明和未通过遮罩测试的表面。[消费者](../tests/packaging/gpu/unlit_case.h)覆盖
+双视图交错、跨字节编号、近远遮挡、多图元、背景、删除复用与放弃请求。
+[模拟设备](../tests/gpu/mock/lifecycle_test.cpp)验证损坏编号、回读失败及提交后更换基线。
+当前支持标准静态网格，未提供自定义变形或框选。
+
 | 任务 | 范围 | 验收条件 | 技术输入 | 验收前置 |
 |---|---|---|---|---|
 | GRANIT-150 | Standard Material | 标准渲染领域契约：标准材质参数与布局。 | 128, 090 | — |

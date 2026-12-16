@@ -28,35 +28,21 @@ auto inspect(const fs::path& path) {
   return reflect_portable(words);
 }
 void compare(const fs::path& root) {
-  for (auto name : {"triangle",
-                    "mesh",
-                    "forward",
-                    "canvas_world",
-                    "canvas_vertex",
-                    "canvas_image",
-                    "canvas_solid",
-                    "fullscreen",
-                    "fxaa",
-                    "encode_srgb",
-                    "filmic",
-                    "forward_blend",
-                    "shadowed_blend",
-                    "ibl_blend",
-                    "shadow_ibl_blend",
-                    "cast",
-                    "sky_vertex",
-                    "sky",
-                    "ibl",
-                    "shadow_ibl",
-                    "shadowed",
-                    "distant",
-                    "sample",
-                    "unlit",
-                    "lit",
-                    "custom",
-                    "empty",
-                    "strides",
-                    "unsupported",
+  for (auto name : {"triangle",      "mesh",
+                    "forward",       "pick_vertex",
+                    "canvas_world",  "canvas_vertex",
+                    "canvas_image",  "canvas_solid",
+                    "fullscreen",    "fxaa",
+                    "encode_srgb",   "filmic",
+                    "forward_blend", "shadowed_blend",
+                    "ibl_blend",     "shadow_ibl_blend",
+                    "cast",          "sky_vertex",
+                    "sky",           "ibl",
+                    "shadow_ibl",    "shadowed",
+                    "distant",       "sample",
+                    "unlit",         "lit",
+                    "custom",        "empty",
+                    "strides",       "unsupported",
                     "dynamic"}) {
     auto a = inspect(root / (std::string(name) + ".spv"));
     auto b = inspect(root / (std::string(name) + ".rt.spv"));
@@ -82,7 +68,8 @@ void compare(const fs::path& root) {
                                                {0, 1, resource_kind::sampler, {}}};
       check(info.target == stage::fragment && info.resources == expected, "画布采样布局不匹配");
     }
-    if (id == "canvas_world" || id == "canvas_vertex" || id == "canvas_solid")
+    if (id == "pick_vertex" || id == "canvas_world" || id == "canvas_vertex" ||
+        id == "canvas_solid")
       check(info.resources.empty() &&
                 info.target == (id != "canvas_solid" ? stage::vertex : stage::fragment),
             "画布接口不匹配");
@@ -207,6 +194,7 @@ int main(int argc, char** argv) try {
                               {"unlit", stage::fragment},
                               {"mesh", stage::vertex},
                               {"forward", stage::fragment},
+                              {"pick_vertex", stage::vertex},
                               {"canvas_world", stage::vertex},
                               {"canvas_vertex", stage::vertex},
                               {"canvas_solid", stage::fragment},
@@ -233,12 +221,12 @@ int main(int argc, char** argv) try {
                               {"dynamic", stage::compute}}) {
     auto file = std::string(name) + ".hlsl";
     auto text =
-        read(file.starts_with("canvas_") || file == "fxaa.hlsl" || file == "encode_srgb.hlsl" ||
-                     file == "filmic.hlsl" || file == "fullscreen.hlsl" ||
-                     file.ends_with("_blend.hlsl") || file == "sky_vertex.hlsl" ||
-                     file == "sky.hlsl" || file == "ibl.hlsl" || file == "shadow_ibl.hlsl" ||
-                     file == "cast.hlsl" || file == "shadowed.hlsl" || file == "mesh.hlsl" ||
-                     file == "forward.hlsl" || file == "unlit.hlsl"
+        read(file == "pick_vertex.hlsl" || file.starts_with("canvas_") || file == "fxaa.hlsl" ||
+                     file == "encode_srgb.hlsl" || file == "filmic.hlsl" ||
+                     file == "fullscreen.hlsl" || file.ends_with("_blend.hlsl") ||
+                     file == "sky_vertex.hlsl" || file == "sky.hlsl" || file == "ibl.hlsl" ||
+                     file == "shadow_ibl.hlsl" || file == "cast.hlsl" || file == "shadowed.hlsl" ||
+                     file == "mesh.hlsl" || file == "forward.hlsl" || file == "unlit.hlsl"
                  ? headers / "granit/rendering/hlsl" / file
                  : root / file);
     auto result = compile_hlsl({file, text, target}, resolve);
@@ -248,7 +236,8 @@ int main(int argc, char** argv) try {
     if (file.ends_with("_blend.hlsl"))
       file.erase(file.size() - 11, 6);
     check(output.includes.size() ==
-              (file.starts_with("canvas_") || file == "sky_vertex.hlsl" || file == "fullscreen.hlsl"
+              (file == "pick_vertex.hlsl" || file.starts_with("canvas_") ||
+                       file == "sky_vertex.hlsl" || file == "fullscreen.hlsl"
                    ? 0u
                : file == "sky.hlsl"        ? 1u
                : file == "shadow_ibl.hlsl" ? 6u
