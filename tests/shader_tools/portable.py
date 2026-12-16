@@ -4,6 +4,7 @@
 """由同一次 DXC 编译生成两种制品。默认只核对，显式指定 --write 才更新样例。"""
 
 from pathlib import Path
+import argparse
 import runpy
 import struct
 import subprocess
@@ -26,6 +27,11 @@ def emit(name, spv, wgsl):
 
 
 def main():
+    parser = argparse.ArgumentParser()
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--write", action="store_true")
+    mode.add_argument("--output", type=Path)
+    args = parser.parse_args(sys.argv[6:])
     host, tint, validator = sys.argv[1:4]
     translate = runpy.run_path(sys.argv[4])["translate"]
     headers = Path(sys.argv[5])
@@ -57,8 +63,16 @@ def main():
             sys.exit("翻译失败时覆盖了既有 WGSL")
     parts.append("} // namespace portable\n// clang-format on\n")
     data = "\n\n".join(parts).encode()
-    if sys.argv[6:] == ["--write"]:
-        fixture.write_bytes(data)
+    if args.write or args.output:
+        target = args.output or fixture
+        if args.output and target.resolve() == fixture.resolve():
+            parser.error("更新源码基准需要 --write")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        # 编译、翻译和反射比对全部成功后才替换目标文件。
+        with tempfile.TemporaryDirectory(dir=target.parent) as staging:
+            pending = Path(staging, "portable.h")
+            pending.write_bytes(data)
+            pending.replace(target)
     elif fixture.read_bytes() != data:
         sys.exit("交付样例与工具输出不一致，请检查工具版本和源码差异")
 

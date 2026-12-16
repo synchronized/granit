@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Granit contributors
 
 #pragma once
-#include "../../../examples/common/portable.h"
+#include "../../../examples/common/shaders.h"
 #include <algorithm>
 #include <array>
 #include <cstdio>

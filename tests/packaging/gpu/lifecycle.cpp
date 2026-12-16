@@ -3,7 +3,6 @@
 
 #include "graph_case.h"
 #include "material_case.h"
-#include "../../../examples/common/portable.h"
 #include "unlit_case.h"
 #ifdef GPU_TEST_IMGUI
 #include <granit/integrations/imgui/renderer.h>

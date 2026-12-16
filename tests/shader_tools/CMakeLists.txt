@@ -35,7 +35,11 @@ if(NOT EXISTS "${GRANIT_TEST_STANDARD_INCLUDE_DIR}/granit/standard/hlsl/surface.
 endif()
 add_test(NAME granit.shader.host COMMAND host_contract "${CMAKE_CURRENT_SOURCE_DIR}"
   "${GRANIT_TEST_STANDARD_INCLUDE_DIR}")
-add_test(NAME granit.shader.portable COMMAND "${Python3_EXECUTABLE}"
+set(portable_command "${Python3_EXECUTABLE}"
   "${CMAKE_CURRENT_SOURCE_DIR}/portable.py" "$<TARGET_FILE:host_contract>"
   "${GRANIT_TINT_EXECUTABLE}" "${spirv_val}" "${GRANIT_TRANSLATE_SCRIPT}"
   "${GRANIT_TEST_STANDARD_INCLUDE_DIR}")
+add_test(NAME granit.shader.portable COMMAND ${portable_command})
+add_custom_target(granit_test_assets
+  COMMAND ${portable_command} --output "${CMAKE_CURRENT_BINARY_DIR}/assets/portable.h"
+  DEPENDS host_contract VERBATIM)

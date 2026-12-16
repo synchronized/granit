@@ -224,6 +224,23 @@ ctest --test-dir build/shader-consumer --output-on-failure
 显式指定后缺少标准着色器即失败。测试输入样例和比对基准仍来自本仓库，
 宿主工具不链接目标 GPU 库。
 
+独立资源构建目标把 SPIR-V 与 WGSL 一起写入构建目录。以下以桌面共享库为例，
+把生成文件显式传给安装消费者。切换到 Web 时沿用同一份文件，改用目标工具链、
+静态 SDK 与浏览器运行入口。
+
+```sh
+cmake --build build/shader-consumer --target granit_test_assets
+cmake -S tests/packaging/gpu -B build/asset-client -G Ninja -DCMAKE_BUILD_TYPE=Release \
+  -DBUILD_SHARED_LIBS=ON -DGPU_TEST_LIVE=ON \
+  "-DCMAKE_PREFIX_PATH=$PWD/build/gpu-sdk;$PWD/build/caors-sdk" \
+  "-DGRANIT_TEST_PORTABLE_HEADER=$PWD/build/shader-consumer/assets/portable.h"
+cmake --build build/asset-client
+ctest --test-dir build/asset-client --output-on-failure
+```
+
+未指定制品时沿用仓库样例。指定文件不存在时配置失败。修改 HLSL 后需要重新执行
+资源构建目标并重新构建消费者。
+
 ## CMake 选项
 
 以下章节针对现行 SDK，从仓库根目录显式配置 `legacy`。

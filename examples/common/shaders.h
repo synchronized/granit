@@ -2,7 +2,11 @@
 // Copyright (c) 2026 Granit contributors
 
 #pragma once
+#ifdef GRANIT_TEST_PORTABLE_HEADER
+#include GRANIT_TEST_PORTABLE_HEADER
+#else
 #include "portable.h"
+#endif
 #include <granit/gpu/shader_library.h>
 #include <vector>
 
