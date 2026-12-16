@@ -207,6 +207,23 @@ cmake --install build/host --prefix build/host-sdk
 `ctest --test-dir build/host -N -V` 列出的 portable 命令追加 `--write`，
 核对生成差异，再运行两个后端的独立消费者。
 
+复验安装交付时，宿主工具使用宿主版 Caors，标准 HLSL 从待验收的目标 SDK 读取。
+以下示例假设目标 SDK 已安装到 `build/gpu-sdk`，宿主工具已安装到 `build/host-sdk`。
+保持宿主工具的构建类型和链接方式与安装的宿主库匹配。
+
+```sh
+cmake -S tests/shader_tools -B build/shader-consumer -G Ninja -DCMAKE_BUILD_TYPE=Release \
+  "-DCMAKE_PREFIX_PATH=$PWD/build/host-sdk;$PWD/build/caors-sdk" \
+  "-DGRANIT_SHADER_TOOLCHAIN_ROOT=$package" \
+  "-DGRANIT_TEST_STANDARD_INCLUDE_DIR=$PWD/build/gpu-sdk/include"
+cmake --build build/shader-consumer
+ctest --test-dir build/shader-consumer --output-on-failure
+```
+
+未指定 `GRANIT_TEST_STANDARD_INCLUDE_DIR` 时使用当前源码的 `include`。
+显式指定后缺少标准着色器即失败。测试输入样例和比对基准仍来自本仓库，
+宿主工具不链接目标 GPU 库。
+
 ## CMake 选项
 
 以下章节针对现行 SDK，从仓库根目录显式配置 `legacy`。

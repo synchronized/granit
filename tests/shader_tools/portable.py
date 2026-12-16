@@ -28,6 +28,7 @@ def emit(name, spv, wgsl):
 def main():
     host, tint, validator = sys.argv[1:4]
     translate = runpy.run_path(sys.argv[4])["translate"]
+    headers = Path(sys.argv[5])
     source = Path(__file__).resolve().parent
     fixture = source.parents[1] / "examples/common/portable.h"
     parts = ["// SPDX-License-Identifier: MIT\n// Copyright (c) 2026 Granit contributors",
@@ -35,7 +36,7 @@ def main():
              "// 由 tests/shader_tools/portable.py 生成。只在宿主机更新。\n"
              "// clang-format off\nnamespace portable {"]
     with tempfile.TemporaryDirectory() as temp:
-        run(host, source, temp)
+        run(host, source, headers, temp)
         for name in ("triangle", "pick_vertex", "canvas_world", "canvas_vertex", "canvas_image", "canvas_solid", "fullscreen", "fxaa", "encode_srgb", "filmic", "mesh", "forward", "forward_blend","shadowed_blend","ibl_blend","shadow_ibl_blend", "cast", "sky_vertex", "sky", "ibl", "shadow_ibl", "shadowed", "distant", "sample", "unlit", "lit", "custom", "empty", "strides", "unsupported", "dynamic"):
             spv = Path(temp, name + ".spv")
             wgsl = spv.with_suffix(".wgsl")
@@ -56,7 +57,7 @@ def main():
             sys.exit("翻译失败时覆盖了既有 WGSL")
     parts.append("} // namespace portable\n// clang-format on\n")
     data = "\n\n".join(parts).encode()
-    if sys.argv[5:] == ["--write"]:
+    if sys.argv[6:] == ["--write"]:
         fixture.write_bytes(data)
     elif fixture.read_bytes() != data:
         sys.exit("交付样例与工具输出不一致，请检查工具版本和源码差异")

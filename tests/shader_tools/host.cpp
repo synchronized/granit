@@ -17,7 +17,8 @@ void check(bool ok, const char* message) {
 }
 std::string read(const fs::path& path) {
   std::ifstream input(path, std::ios::binary);
-  check(input.good(), "无法读取测试输入");
+  if (!input.good())
+    throw std::runtime_error("无法读取测试输入 " + path.string());
   return {std::istreambuf_iterator<char>(input), {}};
 }
 auto inspect(const fs::path& path) {
@@ -158,11 +159,11 @@ void definitions() {
 }
 }
 int main(int argc, char** argv) try {
-  check(argc == 2 || argc == 3, "需要输入目录及可选的输出目录");
   if (argc == 3 && std::string_view(argv[1]) == "--compare") {
     compare(argv[2]);
     return 0;
   }
+  check(argc == 3 || argc == 4, "需要输入目录、标准着色器根目录及可选的输出目录");
   definitions();
   fs::path root = argv[1];
   check(compile_hlsl({"-help", "void main() {}", stage::compute}).failed(), "文件名被解释为选项");
@@ -173,7 +174,7 @@ int main(int argc, char** argv) try {
   auto missing = compile_hlsl({"triangle.hlsl", source, stage::vertex});
   check(missing.failed() && missing.error().message.find("color.hlsli") != std::string::npos,
         "未报告缺失依赖");
-  auto headers = root.parent_path().parent_path() / "include";
+  fs::path headers = argv[2];
   int calls = 0;
   auto resolve = [&](std::string_view name) -> std::optional<std::string> {
     ++calls;
@@ -250,8 +251,8 @@ int main(int argc, char** argv) try {
                                  ? 1u
                                  : 0u))),
           "依赖数量错误");
-    if (argc == 3) {
-      std::ofstream f(fs::path(argv[2]) / (std::string(name) + ".spv"), std::ios::binary);
+    if (argc == 4) {
+      std::ofstream f(fs::path(argv[3]) / (std::string(name) + ".spv"), std::ios::binary);
       f.write(reinterpret_cast<const char*>(output.spirv.data()),
               static_cast<std::streamsize>(output.spirv.size() * 4));
       f.close();

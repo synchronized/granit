@@ -27,7 +27,15 @@ if(WIN32)
       "$<TARGET_FILE:${granit_caors_runtime}>" "$<TARGET_FILE_DIR:host_contract>")
   endif()
 endif()
-add_test(NAME granit.shader.host COMMAND host_contract "${CMAKE_CURRENT_SOURCE_DIR}")
+# 宿主编译器和目标 SDK 可来自不同平台，只传标准 HLSL 根目录，不链接目标库。
+set(GRANIT_TEST_STANDARD_INCLUDE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../include" CACHE PATH
+  "待验收的标准着色器 include 目录")
+if(NOT EXISTS "${GRANIT_TEST_STANDARD_INCLUDE_DIR}/granit/standard/hlsl/surface.hlsli")
+  message(FATAL_ERROR "标准着色器目录无效：${GRANIT_TEST_STANDARD_INCLUDE_DIR}")
+endif()
+add_test(NAME granit.shader.host COMMAND host_contract "${CMAKE_CURRENT_SOURCE_DIR}"
+  "${GRANIT_TEST_STANDARD_INCLUDE_DIR}")
 add_test(NAME granit.shader.portable COMMAND "${Python3_EXECUTABLE}"
   "${CMAKE_CURRENT_SOURCE_DIR}/portable.py" "$<TARGET_FILE:host_contract>"
-  "${GRANIT_TINT_EXECUTABLE}" "${spirv_val}" "${GRANIT_TRANSLATE_SCRIPT}")
+  "${GRANIT_TINT_EXECUTABLE}" "${spirv_val}" "${GRANIT_TRANSLATE_SCRIPT}"
+  "${GRANIT_TEST_STANDARD_INCLUDE_DIR}")
