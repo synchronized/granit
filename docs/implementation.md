@@ -573,6 +573,11 @@ IBL 与可选的级联阴影，回读核对倍率、旋转及遮蔽。这些环�
 [独立消费者](../tests/packaging/imgui/CMakeLists.txt)验证错误路径、真实字体图集、
 业务图片借用、版本替换以及销毁后的图层重放。局部更新目前按整图上传。
 
+172 的[标准 Forward PBR 配方](design/rendering/render-pipeline.md#172-标准-forward-pbr-配方)
+复用管线定义和场景的阴影特性，公开 HDR、深度和后处理输出键。
+[安装消费者](../tests/packaging/gpu/unlit_case.h)覆盖两级阴影、IBL、天空和色调映射组合，
+另验透明混合、调试叠加、FXAA 与显式编码。
+
 | 任务 | 范围 | 验收条件 | 技术输入 | 验收前置 |
 |---|---|---|---|---|
 | GRANIT-150 | Standard Material | 标准渲染领域契约：标准材质参数与布局。 | 128, 090 | — |

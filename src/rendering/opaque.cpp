@@ -4,7 +4,7 @@
 #include <algorithm>
 #include <bit>
 #include <cmath>
-#include <granit/rendering/opaque.h>
+#include <granit/rendering/forward.h>
 #include <string>
 namespace granit::rendering {
 namespace rg = render_graph;
@@ -592,6 +592,34 @@ material_result<forward_opaque> forward_opaque::with_sky(const gpu::device& d,
 }
 key<rg::version> forward_opaque::color() const noexcept { return data_->color; }
 key<rg::version> forward_opaque::depth() const noexcept { return data_->depth; }
+material_result<forward_recipe> forward_recipe::compose(const forward_opaque& scene,
+                                                        const post_filter& tone,
+                                                        manual_exposure exposure,
+                                                        std::span<const post_filter> filters) {
+  if (!scene.data_ || scene.data_->format != gpu::texture_format::rgba16_float)
+    return caors::unexpected{material_issue::incompatible};
+  auto mapped = tone.apply(scene.color(), exposure);
+  if (mapped.failed())
+    return caors::unexpected{mapped.error()};
+  forward_recipe recipe{{}, scene.color(), scene.depth(), mapped.value().color()};
+  auto add = [&](const auto& feature) {
+    recipe.definition.add(requirement::required, [feature](const gpu::device&) { return feature; });
+  };
+  if (scene.data_->shadows)
+    add(*scene.data_->shadows);
+  add(scene);
+  add(mapped.value());
+  for (std::size_t i = 0; i < filters.size(); ++i) {
+    if (filters[i].encodes_srgb() && i + 1 != filters.size())
+      return caors::unexpected{material_issue::incompatible};
+    auto next = filters[i].apply(recipe.color);
+    if (next.failed())
+      return caors::unexpected{next.error()};
+    recipe.color = next.value().color();
+    add(next.value());
+  }
+  return recipe;
+}
 readiness forward_opaque::prepare(const feature_input& input) const noexcept {
   if (data_->shadows && !input.inputs.get(data_->shadows->data_->output))
     return readiness::missing_input;

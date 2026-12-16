@@ -451,3 +451,31 @@ if (result && result->ok()) {
   无法重现自定义顶点变形。调用方保证借用的网格内容在请求完成前不被改写。
 - 验收覆盖视口边界、背景、近远遮挡、遮罩、透明表面、同一对象多个图元、双视图交错、
   旧结果晚到、场景替换、回读失败与请求提前释放。
+
+## 172 标准 Forward PBR 配方
+
+按 GRP07–10、22–23、30、34–37，宿主在设备线程推进场景、阴影与后处理请求。
+准备完成后把同一视图的结果交给 [forward_recipe](../../../include/granit/rendering/forward.h)。
+场景通过 `opaque_request` 准备，可包含直接光照、IBL 和透明队列，天空用 `with_sky` 合成。
+配方自动登记该场景引用的阴影特性，使用原有黑板键和图访问声明。无需重复登记阴影。
+
+```cpp
+// 省略错误处理。scene 为已准备的 RGBA16F 场景，filmic 为 tone_map 过滤器。
+auto recipe = rd::forward_recipe::compose(scene, filmic, rd::manual_exposure{2, 2}).value();
+recipe.definition.add(rd::requirement::required,
+                      [key = recipe.color](const auto&) { return download{key}; });
+auto instance = recipe.definition.instantiate(device).value();
+auto built = instance.build(device, frame).value();
+```
+
+`download` 是宿主提供的输出特性。帧格式为 RGBA16F，`hdr`、`depth` 分别指向
+场景的线性 HDR 和深度。`color` 默认指向色调映射后的线性颜色。第四个参数可传
+按顺序执行的过滤器序列，显式 sRGB 编码只能出现于末尾。若要叠加 Canvas 或调试图层，
+先保留线性颜色，追加图层后再连接编码或直接交给执行硬件编码的输出端。
+配方冻结本次场景、曝光和过滤器，资源由各特性保活。输入变化时重新组合。
+实例按视图独立创建。构建阶段验证设备和帧兼容性，录制不等待资源。
+
+组合失败不消耗输入。场景格式或编码顺序错误返回 `material_issue::incompatible`，
+曝光无效或过滤器用途错误返回 `invalid_parameter`，修正后重新组合。
+若 `build` 返回 `required_feature`，按 `index` 和 `reason` 定位未就绪的特性。
+修正帧描述后可以用原序号重试，跨设备则须在目标设备重新准备特性。

@@ -17,6 +17,7 @@ struct opaque_item {
 };
 /** 有序不透明绘制，副本共享已准备的管线、材质及两个独立输出键。 */
 class forward_opaque {
+  friend struct forward_recipe;
   friend class opaque_request;
   friend class shadow_cache;
   friend class shadow_maps;

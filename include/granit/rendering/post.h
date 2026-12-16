@@ -16,6 +16,8 @@ class post_pass;
 class post_request;
 /** 同设备各视图共享已就绪的管线，不保存可变曝光状态。 */
 class post_filter {
+  friend struct forward_recipe;
+  [[nodiscard]] bool encodes_srgb() const noexcept;
   friend class post_pass;
   friend class post_request;
   struct data;

@@ -24,6 +24,9 @@ struct post_filter::data {
   gpu::graphics_pipeline pipeline;
   gpu::texture_format format{};
 };
+bool post_filter::encodes_srgb() const noexcept {
+  return data_ && data_->effect == post_effect::encode_srgb;
+}
 struct post_request::state {
   gpu::queue queue;
   gpu::shader_library library;

@@ -28,6 +28,7 @@ target_sources(granit_rendering PUBLIC FILE_SET HEADERS BASE_DIRS "${root}/inclu
     "${root}/include/granit/rendering/hlsl/filmic.hlsl"
     "${root}/include/granit/rendering/hlsl/fxaa.hlsl"
     "${root}/include/granit/rendering/hlsl/encode_srgb.hlsl"
+    "${root}/include/granit/rendering/forward.h"
     "${root}/include/granit/rendering/opaque.h"
     "${root}/include/granit/rendering/environment.h"
     "${root}/include/granit/rendering/lighting.h"

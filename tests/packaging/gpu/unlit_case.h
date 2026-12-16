@@ -9,7 +9,7 @@
 #include <cstring>
 #include <granit/rendering/canvas.h>
 #include <granit/rendering/debug_draw.h>
-#include <granit/rendering/opaque.h>
+#include <granit/rendering/forward.h>
 #include <granit/rendering/picking.h>
 #include <granit/rendering/post.h>
 #include <granit/rendering/text.h>
@@ -626,10 +626,13 @@ class scenario {
   std::optional<rd::opaque_request> sky_request_;
   std::optional<rd::forward_opaque> sky_;
   bool prepare_mesh(gpu::device& device) {
-    if (round_ >= 22 && round_ < 26 && !env_) {
+    // 用同一遮挡场景对照线性 LDR 和完整 HDR 管线的结果。
+    const auto scene_case = round_ == 35 ? 22u : round_;
+    const auto scene_format = round_ >= 31 ? gpu::texture_format::rgba16_float : format;
+    if (scene_case >= 22 && scene_case < 26 && !env_) {
       if (!upload_env_) {
         std::vector<rd::float3> pixels(96, {0.5f, 0.5f, 0.5f});
-        if (round_ == 24) {
+        if (scene_case == 24) {
           std::fill_n(pixels.begin(), 16, rd::float3{0, 1, 1});
           std::fill_n(pixels.begin() + 16, 16, rd::float3{1, 0, 0});
         }
@@ -640,14 +643,16 @@ class scenario {
       if (!ready)
         return false;
       UNLIT_CHECK(ready->ok());
-      env_ = rd::environment_light{ready->value(), 1, round_ == 23 ? 0.5f : 1.f,
-                                   round_ == 24 ? std::numbers::pi_v<float> / 2 : 0};
+      env_ = rd::environment_light{ready->value(), 1, scene_case == 23 ? 0.5f : 1.f,
+                                   scene_case == 24 ? std::numbers::pi_v<float> / 2 : 0};
       upload_env_.reset();
       caors::math::mat4_t<float> inv{1.f};
       auto bad = *env_;
       bad.lux = -1;
-      UNLIT_CHECK(rd::opaque_request::begin_sky(device, format, inv, library(), bad).failed());
-      sky_request_ = rd::opaque_request::begin_sky(device, format, inv, library(), *env_).value();
+      UNLIT_CHECK(
+          rd::opaque_request::begin_sky(device, scene_format, inv, library(), bad).failed());
+      sky_request_ =
+          rd::opaque_request::begin_sky(device, scene_format, inv, library(), *env_).value();
     }
     if (sky_request_) {
       auto sky = sky_request_->try_take(device);
@@ -659,7 +664,7 @@ class scenario {
     }
     auto sources = illumination(5).lights;
     rd::spot_light lamp{{{-0.5f, 0, 3}, 20, 5, {1, 0, 0}}, {0, 0, -1}, 0.45f, 0.65f};
-    if (round_ == 20)
+    if (scene_case == 20)
       sources[0] = lamp;
     if (plan_) {
       auto maps = shadows_.poll(device);
@@ -670,29 +675,29 @@ class scenario {
       feature_ = maps->value();
       auto light = rd::forward_lighting::pack({0, 0, 3}, sources).value();
       caors::math::mat4_t<float> vp{1.f};
-      UNLIT_CHECK(rd::opaque_request::begin_shadowed_scene(device, receivers_, format, light, vp,
-                                                           *shaders_, maps->value(), 1)
+      UNLIT_CHECK(rd::opaque_request::begin_shadowed_scene(device, receivers_, scene_format, light,
+                                                           vp, *shaders_, maps->value(), 1)
                       .failed());
       if (env_)
-        opaque_ = rd::opaque_request::begin_environment_scene(device, receivers_, format, light, vp,
-                                                              *shaders_, *env_, &maps->value())
+        opaque_ = rd::opaque_request::begin_environment_scene(
+                      device, receivers_, scene_format, light, vp, *shaders_, *env_, &maps->value())
                       .value();
       else
-        opaque_ = rd::opaque_request::begin_shadowed_scene(device, receivers_, format, light, vp,
-                                                           *shaders_, maps->value(), 0)
+        opaque_ = rd::opaque_request::begin_shadowed_scene(device, receivers_, scene_format, light,
+                                                           vp, *shaders_, maps->value(), 0)
                       .value();
-      if (round_ == 20) {
+      if (scene_case == 20) {
         auto& source = *plan_->layers().front().casters.source();
         auto resized = rd::shadow_plan::spot(source, {0, 0, 3}, lamp, {64, 1}).value();
         UNLIT_CHECK(!shadows_.begin(device, resized, *shaders_).value());
         lamp.direction = {0, 1, 0};
         rd::light rotated[] = {lamp};
         auto changed = rd::forward_lighting::pack({0, 0, 3}, rotated).value();
-        UNLIT_CHECK(rd::opaque_request::begin_shadowed_scene(device, receivers_, format, changed,
-                                                             vp, *shaders_, maps->value(), 0)
+        UNLIT_CHECK(rd::opaque_request::begin_shadowed_scene(
+                        device, receivers_, scene_format, changed, vp, *shaders_, maps->value(), 0)
                         .failed());
       }
-      if (round_ == 19)
+      if (scene_case == 19)
         return true;
       plan_.reset();
       shaders_.reset();
@@ -717,10 +722,10 @@ class scenario {
     std::uint32_t long_indices[] = {0, 0, 1, 2};
     auto upload = device.create_command_encoder().value();
     UNLIT_CHECK(upload.upload_buffer(buffer.ref(), 0, std::as_bytes(std::span(vertices))).ok());
-    if (round_ == 17)
+    if (scene_case == 17)
       UNLIT_CHECK(
           upload.upload_buffer(buffer.ref(), 72, std::as_bytes(std::span(short_indices))).ok());
-    if (round_ >= 18)
+    if (scene_case >= 18)
       UNLIT_CHECK(
           upload.upload_buffer(buffer.ref(), 72, std::as_bytes(std::span(long_indices))).ok());
     auto cmd = std::move(upload).finish().value();
@@ -729,9 +734,9 @@ class scenario {
     rd::vertex_attribute attrs[] = {{0, 0, 0, rd::vertex_format::float3},
                                     {1, 0, 12, rd::vertex_format::float3}};
     std::optional<rd::index_stream> indices;
-    if (round_ > 16)
+    if (scene_case > 16)
       indices = rd::index_stream{
-          buffer, 72, 4, round_ == 17 ? rd::index_format::uint16 : rd::index_format::uint32};
+          buffer, 72, 4, scene_case == 17 ? rd::index_format::uint16 : rd::index_format::uint32};
     auto geo = rd::geometry::create(device, 3, streams, attrs, indices).value();
     rd::primitive parts[] = {{geo, indices ? 1u : 0u, 3, 0}};
     auto mesh = rd::mesh::create(device, parts, 1).value();
@@ -744,15 +749,15 @@ class scenario {
       obj.materials.push_back(surfaces_.front());
       obj.levels = {{0, mesh}};
     }
-    if (round_ >= 19 && round_ < 25) {
+    if (scene_case >= 19 && scene_case < 25) {
       auto blocker = objects.front();
       blocker.world[3][2] = 2;
-      if (round_ == 21)
+      if (scene_case == 21)
         blocker.world[3][0] = -0.60f;
       blocker.bounds = caors::math::sphere{{blocker.world[3][0], 0, 2}, 0.5f};
       objects.push_back(blocker);
     }
-    if (round_ >= 26) {
+    if (scene_case >= 26) {
       auto layer = [&](unsigned id, float x, float z) {
         auto obj = objects[0];
         obj.world[3][0] = x;
@@ -762,9 +767,9 @@ class scenario {
         return obj;
       };
       std::vector<rd::object> stack{layer(3, -.5f, .25f),
-                                    layer(4, -.5f, round_ == 28 ? .25f : .75f), layer(5, -.5f, .1f),
-                                    layer(3, .5f, .7f), layer(0, .5f, .5f)};
-      if (round_ == 27)
+                                    layer(4, -.5f, scene_case == 28 ? .25f : .75f),
+                                    layer(5, -.5f, .1f), layer(3, .5f, .7f), layer(0, .5f, .5f)};
+      if (scene_case == 27)
         std::swap(stack[0], stack[1]);
       objects = std::move(stack);
     }
@@ -773,21 +778,20 @@ class scenario {
     rd::view camera;
     caors::math::frustum clip = {{{1, 0, 0}, 1},  {{-1, 0, 0}, 1}, {{0, 1, 0}, 1},
                                  {{0, -1, 0}, 1}, {{0, 0, 1}, 1},  {{0, 0, -1}, 1}};
-    if (round_ == 26)
+    if (scene_case == 26)
       picking_.emplace().start(device, objects, clip);
     UNLIT_CHECK(camera.consume(scene.publish().value(), clip, {0, 0, 100}).ok());
     auto list = rd::draw_list::collect(device, camera).value();
-    if (round_ >= 26) {
+    if (scene_case >= 26) {
       UNLIT_CHECK(list.packets().size() == 4);
       auto dark = rd::forward_lighting::pack({0, 0, 3}, {}).value();
-      opaque_ = rd::opaque_request::begin_scene(
-                    device, list, round_ >= 31 ? gpu::texture_format::rgba16_float : format, dark,
-                    caors::math::mat4_t<float>{1.f}, library())
+      opaque_ = rd::opaque_request::begin_scene(device, list, scene_format, dark,
+                                                caors::math::mat4_t<float>{1.f}, library())
                     .value();
       return true;
     }
     UNLIT_CHECK(list.batches(2).value().size() == 1);
-    if (round_ >= 19 && round_ < 25) {
+    if (scene_case >= 19 && scene_case < 25) {
       UNLIT_CHECK(list.packets().size() == 2);
       receivers_ = std::move(list);
       shaders_ = library();
@@ -797,7 +801,7 @@ class scenario {
       cam.far_distance = 5;
       rd::shadow_settings settings{128, 2};
       auto& source = *camera.source();
-      if (round_ == 20)
+      if (scene_case == 20)
         plan_ = rd::shadow_plan::spot(source, cam.eye, lamp, settings).value();
       else
         plan_ = rd::shadow_plan::directional(source, cam, {}, settings).value();
@@ -810,7 +814,7 @@ class scenario {
     UNLIT_CHECK(rd::opaque_request::begin_scene(device, list, format, lights, vp, library(), "mesh",
                                                 "forward", 255)
                     .failed());
-    if (round_ == 25)
+    if (scene_case == 25)
       opaque_ = rd::opaque_request::begin_environment_scene(device, list, format, lights, vp,
                                                             library(), *env_)
                     .value();
@@ -827,9 +831,9 @@ public:
         return false;
       picking_.reset();
     }
-    if (round_ == 35)
+    if (round_ == 36)
       return canvas_.advance(device);
-    if (round_ >= 31 && (!mapper_ || (round_ >= 33 && !fxaa_) || (round_ >= 34 && !srgb_))) {
+    if (round_ >= 28 && (!mapper_ || (round_ >= 33 && !fxaa_) || (round_ >= 34 && !srgb_))) {
       auto effect = !mapper_ ? rd::post_effect::tone_map
                     : !fxaa_ ? rd::post_effect::fxaa
                              : rd::post_effect::encode_srgb;
@@ -886,6 +890,28 @@ public:
           return std::to_integer<int>(data[(32 * 8 + x) * 4 + c]);
         };
         if (round_ >= 31) {
+          if (round_ == 35) {
+            auto filmic = [](float value) {
+              float x = value / 255.f / 1.2f;
+              return 255.f * x * (x + .1f) / (x * (x + .6f) + .15f);
+            };
+            // 天空、阴影内仅有 IBL、无遮挡的直接光与 IBL。
+            UNLIT_CHECK(std::abs(std::to_integer<int>(data[0]) - filmic(81)) < 3);
+            UNLIT_CHECK(std::abs(channel(8, 0) - filmic(40)) < 3);
+            UNLIT_CHECK(std::abs(channel(24, 0) - filmic(238)) < 3);
+            UNLIT_CHECK(channel(8, 3) == 255 && channel(24, 3) == 255);
+            result_.reset();
+            surfaces_.clear();
+            debug_.reset();
+            mapper_.reset();
+            fxaa_.reset();
+            srgb_.reset();
+            env_.reset();
+            sky_.reset();
+            ++round_;
+            std::puts("forward-pixels-ok");
+            return false;
+          }
           bool brighter = round_ >= 32;
           if (round_ <= 32) {
             auto at = [&](unsigned x, unsigned y, unsigned c) {
@@ -924,13 +950,7 @@ public:
           for (unsigned c = 0; c < 4; ++c)
             UNLIT_CHECK(data[c] == std::byte{});
           result_.reset();
-          if (++round_ == 35) {
-            surfaces_.clear();
-            debug_.reset();
-            mapper_.reset();
-            fxaa_.reset();
-            srgb_.reset();
-          }
+          ++round_;
           return false;
         }
         // 红在近端时应覆盖绿色；同深度按原序让绿色最后叠加。
@@ -1019,38 +1039,52 @@ public:
     }
     auto execute = [&](auto pass, auto key) {
       rd::pipeline_definition recipe;
-      if (feature_) {
-        recipe.add(rd::requirement::required, [shadow = *feature_](const auto&) { return shadow; });
-        feature_.reset();
-      }
-      recipe.add(rd::requirement::required, [pass](const auto&) { return pass; });
-      if (round_ >= 31) {
-        UNLIT_CHECK(mapper_->apply(key, rd::manual_exposure{1000, 0}).failed());
+      if (round_ < 31) {
+        if constexpr (requires { pass.depth(); }) {
+          if (round_ == 28)
+            UNLIT_CHECK(rd::forward_recipe::compose(pass, *mapper_, {}).error() ==
+                        rd::material_issue::incompatible);
+        }
+        if (feature_) {
+          recipe.add(rd::requirement::required,
+                     [shadow = *feature_](const auto&) { return shadow; });
+          feature_.reset();
+        }
+        recipe.add(rd::requirement::required, [pass](const auto&) { return pass; });
+      } else if constexpr (requires { pass.depth(); }) {
+        rd::manual_exposure exposure{2, round_ == 31 || round_ == 35 ? 2.f : 3.f};
+        UNLIT_CHECK(rd::forward_recipe::compose(pass, *mapper_, {1000, 0}).failed());
         UNLIT_CHECK(mapper_->apply(key).failed());
-        auto post = mapper_->apply(key, rd::manual_exposure{2, round_ == 31 ? 2.f : 3.f}).value();
         rd::blackboard empty;
         rd::frame missing_frame{};
+        auto post = mapper_->apply(key, exposure).value();
         UNLIT_CHECK(post.prepare({device, missing_frame, empty, {}}) ==
                     rd::readiness::missing_input);
-        key = post.color();
-        recipe.add(rd::requirement::required, [post](const auto&) { return post; });
-        if constexpr (requires { pass.depth(); }) {
-          if (round_ <= 32) {
-            auto debug = debug_->over(key, pass.depth());
-            UNLIT_CHECK(debug.prepare({device, missing_frame, empty, {}}) ==
-                        rd::readiness::missing_input);
-            key = debug.color();
-            recipe.add(rd::requirement::required, [debug](const auto&) { return debug; });
-          }
+        std::vector<rd::post_filter> filters;
+        if (round_ == 33 || round_ == 34) {
+          UNLIT_CHECK(rd::forward_recipe::compose(pass, *fxaa_, exposure).failed());
+          UNLIT_CHECK(fxaa_->apply(key, exposure).failed());
+          filters.push_back(*fxaa_);
         }
-        for (auto* filter : {&fxaa_, &srgb_})
-          if (*filter) {
-            UNLIT_CHECK((*filter)->apply(key, rd::manual_exposure{}).failed());
-            auto pass_filter = (*filter)->apply(key).value();
-            key = pass_filter.color();
-            recipe.add(rd::requirement::required,
-                       [pass_filter](const auto&) { return pass_filter; });
-          }
+        if (round_ == 34) {
+          rd::post_filter reversed[]{*srgb_, *fxaa_};
+          UNLIT_CHECK(rd::forward_recipe::compose(pass, *mapper_, exposure, reversed).failed());
+          rd::post_filter twice[]{*srgb_, *srgb_};
+          UNLIT_CHECK(rd::forward_recipe::compose(pass, *mapper_, exposure, twice).failed());
+          UNLIT_CHECK(srgb_->apply(key, exposure).failed());
+          filters.push_back(*srgb_);
+        }
+        feature_.reset();
+        auto forward = rd::forward_recipe::compose(pass, *mapper_, exposure, filters).value();
+        recipe = std::move(forward.definition);
+        key = forward.color;
+        if (round_ <= 32) {
+          auto debug = debug_->over(key, forward.depth);
+          UNLIT_CHECK(debug.prepare({device, missing_frame, empty, {}}) ==
+                      rd::readiness::missing_input);
+          key = debug.color();
+          recipe.add(rd::requirement::required, [debug](const auto&) { return debug; });
+        }
       }
       recipe.add(rd::requirement::required, [key](const auto&) { return download{key}; });
       auto runtime = recipe.instantiate(device).value();
@@ -1058,9 +1092,19 @@ public:
       UNLIT_CHECK(runtime.build(device, frame).error().reason == rd::readiness::unavailable);
       frame.format = target_format;
       auto built = runtime.build(device, frame).value();
+      if (round_ == 34) {
+        auto other = recipe.instantiate(device).value();
+        auto smaller = frame;
+        smaller.width /= 2;
+        UNLIT_CHECK(other.build(device, smaller).ok());
+        UNLIT_CHECK(runtime.build(device, frame).error().code == rd::pipeline_issue::invalid_frame);
+      }
       auto count = round_ < 19 || round_ >= 25 || reuse_ ? 0u : round_ == 20 ? 1u : 2u;
       auto order = built.plan.order();
-      if (round_ >= 31) {
+      if (round_ == 35) {
+        count = 2;
+        UNLIT_CHECK(order.size() == 5 && order[3] == "tone_map" && order[4] == "readback");
+      } else if (round_ >= 31) {
         UNLIT_CHECK(order.size() == 3u + unsigned(round_ <= 32) + unsigned(fxaa_.has_value()) +
                                         unsigned(srgb_.has_value()) &&
                     order[0] == "opaque" && order[1] == "tone_map" && order.back() == "readback");
@@ -1072,7 +1116,7 @@ public:
           UNLIT_CHECK(order[3] == "encode_srgb");
       } else
         UNLIT_CHECK(order.size() == 2 + count);
-      if (round_ >= 19 && round_ < 25) {
+      if ((round_ >= 19 && round_ < 25) || round_ == 35) {
         UNLIT_CHECK(order[count] == "opaque");
         for (unsigned i = 0; i < count; ++i)
           UNLIT_CHECK(order[i].starts_with("shadow."));
