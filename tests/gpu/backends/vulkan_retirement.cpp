@@ -5,6 +5,8 @@
 #include "pipeline/bindings.h"
 #include <array>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
+#include <string_view>
 #include <type_traits>
 
 namespace granit::gpu::detail {
@@ -142,6 +144,100 @@ struct driver {
     return generation->acquire(view);
   }
 };
+
+struct device_probe {
+  std::vector<const char*> names;
+  bool feature{}, queried{}, enabled{};
+  std::vector<std::string_view> requested;
+
+  static device_probe& from(VkPhysicalDevice physical) {
+    return *reinterpret_cast<device_probe*>(physical);
+  }
+  static VKAPI_ATTR VkResult VKAPI_CALL enumerate(VkPhysicalDevice physical, const char*,
+                                                  std::uint32_t* n, VkExtensionProperties* out) {
+    const auto& list = from(physical).names;
+    *n = static_cast<std::uint32_t>(list.size());
+    if (out)
+      for (auto name : list)
+        std::memcpy((out++)->extensionName, name, std::strlen(name) + 1);
+    return VK_SUCCESS;
+  }
+  static VKAPI_ATTR void VKAPI_CALL features(VkPhysicalDevice physical,
+                                             VkPhysicalDeviceFeatures2* f) {
+    auto& p = from(physical);
+    auto* dynamic = static_cast<VkPhysicalDeviceDynamicRenderingFeatures*>(f->pNext);
+    dynamic->dynamicRendering = VK_TRUE;
+    if (auto* extra =
+            static_cast<VkPhysicalDeviceSwapchainMaintenance1FeaturesKHR*>(dynamic->pNext)) {
+      p.queried =
+          extra->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SWAPCHAIN_MAINTENANCE_1_FEATURES_KHR;
+      extra->swapchainMaintenance1 = p.feature;
+    }
+  }
+  static VKAPI_ATTR VkResult VKAPI_CALL create(VkPhysicalDevice physical,
+                                               const VkDeviceCreateInfo* info,
+                                               const VkAllocationCallbacks*, VkDevice* device) {
+    auto& p = from(physical);
+    auto* dynamic = static_cast<const VkPhysicalDeviceDynamicRenderingFeatures*>(info->pNext);
+    auto* extra =
+        static_cast<const VkPhysicalDeviceSwapchainMaintenance1FeaturesKHR*>(dynamic->pNext);
+    if (extra && !extra->swapchainMaintenance1)
+      return VK_ERROR_FEATURE_NOT_PRESENT;
+    p.enabled = extra != nullptr;
+    for (std::uint32_t i = 0; i < info->enabledExtensionCount; ++i)
+      p.requested.emplace_back(info->ppEnabledExtensionNames[i]);
+    *device = token<VkDevice>(1);
+    return VK_SUCCESS;
+  }
+};
+
+TEST_CASE("交换链增强路径只启用配对且特性可用的扩展") {
+  constexpr auto base = VK_KHR_SWAPCHAIN_EXTENSION_NAME;
+  constexpr auto khr = VK_KHR_SWAPCHAIN_MAINTENANCE_1_EXTENSION_NAME;
+  constexpr auto ext = VK_EXT_SWAPCHAIN_MAINTENANCE_1_EXTENSION_NAME;
+  const bool khr_surface = GENERATE(false, true);
+  const bool ext_surface = GENERATE(false, true);
+  const bool khr_device = GENERATE(false, true);
+  const bool ext_device = GENERATE(false, true);
+  const bool feature = GENERATE(false, true);
+  CAPTURE(khr_surface, ext_surface, khr_device, ext_device, feature);
+  device_probe p;
+  p.feature = feature;
+  if (khr_device)
+    p.names.push_back(khr);
+  if (ext_device)
+    p.names.push_back(ext);
+  driver s;
+  auto& gpu = *s.task.selected;
+  gpu.physical = reinterpret_cast<VkPhysicalDevice>(&p);
+  gpu.functions.vkEnumerateDeviceExtensionProperties = device_probe::enumerate;
+  gpu.functions.vkGetPhysicalDeviceFeatures2 = device_probe::features;
+  gpu.functions.vkCreateDevice = device_probe::create;
+  gpu.khr_surface = khr_surface;
+  gpu.ext_surface = ext_surface;
+  REQUIRE_FALSE(gpu.can_swap());
+  p.names.push_back(base);
+  gpu.swapchain = gpu.can_swap();
+  REQUIRE(gpu.swapchain);
+  VkDevice created{};
+  REQUIRE(s.task.create_device(created) == VK_SUCCESS);
+  const bool use_khr = khr_surface && khr_device;
+  const bool paired = use_khr || (ext_surface && ext_device);
+  const bool enhanced = paired && feature;
+  CHECK(p.queried == paired);
+  CHECK(p.enabled == enhanced);
+  CHECK(s.task.maintenance == enhanced);
+  CHECK(s.task.rendering);
+  REQUIRE(p.requested.size() == (enhanced ? 2u : 1u));
+  CHECK(p.requested.front() == base);
+  if (enhanced)
+    CHECK(p.requested.back() == (use_khr ? khr : ext));
+  REQUIRE(s.take(0).reason.ok());
+  REQUIRE(s.generation->retire());
+  CHECK(s.khr == unsigned(enhanced && use_khr));
+  CHECK(s.ext == unsigned(enhanced && !use_khr));
+  CHECK(s.valid);
+}
 
 TEST_CASE("末帧关闭分开等待两张图像的呈现 Fence，不需要再取得图像") {
   driver s;

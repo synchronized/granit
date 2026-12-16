@@ -18,21 +18,6 @@ bool offers(const std::vector<VkExtensionProperties>& list, const char* name) {
   return std::any_of(list.begin(), list.end(),
                      [&](const auto& ext) { return std::strcmp(ext.extensionName, name) == 0; });
 }
-bool can_swap(selection& gpu) {
-  gpu.maintenance = nullptr;
-  auto enumerate = gpu.functions.vkEnumerateDeviceExtensionProperties;
-  std::uint32_t n{};
-  if (enumerate(gpu.physical, nullptr, &n, nullptr) != VK_SUCCESS || !n)
-    return false;
-  std::vector<VkExtensionProperties> extensions(n);
-  if (enumerate(gpu.physical, nullptr, &n, extensions.data()) != VK_SUCCESS)
-    return false;
-  if (gpu.khr_surface && offers(extensions, VK_KHR_SWAPCHAIN_MAINTENANCE_1_EXTENSION_NAME))
-    gpu.maintenance = VK_KHR_SWAPCHAIN_MAINTENANCE_1_EXTENSION_NAME;
-  else if (gpu.ext_surface && offers(extensions, VK_EXT_SWAPCHAIN_MAINTENANCE_1_EXTENSION_NAME))
-    gpu.maintenance = VK_EXT_SWAPCHAIN_MAINTENANCE_1_EXTENSION_NAME;
-  return offers(extensions, VK_KHR_SWAPCHAIN_EXTENSION_NAME);
-}
 bool matches(selection& gpu, presentation requested) {
   for (const auto& t : requested.targets)
     if (probe(gpu, t).failed())
@@ -140,7 +125,7 @@ progress choose(selection& out, device_desc desc, presentation requested) {
         continue;
       out.family = i;
       out.physical = physical;
-      out.swapchain = requested.kinds && can_swap(out);
+      out.swapchain = requested.kinds && out.can_swap();
       if (!matches(out, requested))
         continue;
       out.atom = std::max<std::uint64_t>(4, base.limits.nonCoherentAtomSize);
@@ -151,16 +136,28 @@ progress choose(selection& out, device_desc desc, presentation requested) {
   return {{}, caors::errc::unsupported, request_stage::adapter, best};
 }
 } // namespace
-progress native_task::initialize() {
-  if (!selected) {
-    selected = std::make_shared<selection>();
-    return choose(*selected, desc, requested);
-  }
+
+bool selection::can_swap() {
+  maintenance = nullptr;
+  auto enumerate = functions.vkEnumerateDeviceExtensionProperties;
+  std::uint32_t n{};
+  if (enumerate(physical, nullptr, &n, nullptr) != VK_SUCCESS || !n)
+    return false;
+  std::vector<VkExtensionProperties> extensions(n);
+  if (enumerate(physical, nullptr, &n, extensions.data()) != VK_SUCCESS)
+    return false;
+  extensions.resize(n);
+  if (!offers(extensions, VK_KHR_SWAPCHAIN_EXTENSION_NAME))
+    return false;
+  if (khr_surface && offers(extensions, VK_KHR_SWAPCHAIN_MAINTENANCE_1_EXTENSION_NAME))
+    maintenance = VK_KHR_SWAPCHAIN_MAINTENANCE_1_EXTENSION_NAME;
+  else if (ext_surface && offers(extensions, VK_EXT_SWAPCHAIN_MAINTENANCE_1_EXTENSION_NAME))
+    maintenance = VK_EXT_SWAPCHAIN_MAINTENANCE_1_EXTENSION_NAME;
+  return true;
+}
+
+VkResult native_task::create_device(VkDevice& created) {
   auto& gpu = *selected;
-  if (gpu.limits.max_buffer_size < desc.required_limits.max_buffer_size)
-    return {{}, caors::errc::unsupported, request_stage::device, gpu.limits};
-  if (!matches(gpu, requested))
-    return {{}, caors::errc::unsupported, request_stage::device};
   constexpr float priority = 1.0f;
   VkDeviceQueueCreateInfo family{};
   family.sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO;
@@ -193,8 +190,21 @@ progress native_task::initialize() {
   }
   info.queueCreateInfoCount = 1;
   info.pQueueCreateInfos = &family;
+  return gpu.functions.vkCreateDevice(gpu.physical, &info, nullptr, &created);
+}
+
+progress native_task::initialize() {
+  if (!selected) {
+    selected = std::make_shared<selection>();
+    return choose(*selected, desc, requested);
+  }
+  auto& gpu = *selected;
+  if (gpu.limits.max_buffer_size < desc.required_limits.max_buffer_size)
+    return {{}, caors::errc::unsupported, request_stage::device, gpu.limits};
+  if (!matches(gpu, requested))
+    return {{}, caors::errc::unsupported, request_stage::device};
   VkDevice created{};
-  if (gpu.functions.vkCreateDevice(gpu.physical, &info, nullptr, &created) != VK_SUCCESS)
+  if (create_device(created) != VK_SUCCESS)
     return {{}, caors::errc::backend_failure, request_stage::device};
   {
     std::lock_guard guard(dispatch_lock);

@@ -59,12 +59,13 @@ set_tests_properties(granit.gpu.submission granit.render_graph.definition granit
 # 与模拟设备分开链接，只替换 Vulkan 函数表，复用生产交换链和视图实现。
 if(backend STREQUAL "VULKAN")
   add_executable(granit_vulkan_retirement backends/vulkan_retirement.cpp
+    "${root}/src/gpu/backends/vulkan/device.cpp"
     "${root}/src/gpu/backends/vulkan/swapchain.cpp"
     "${root}/src/gpu/backends/vulkan/resources.cpp")
   granit_configure_gpu_test(granit_vulkan_retirement)
   target_include_directories(granit_vulkan_retirement SYSTEM PRIVATE "${volk}")
   target_include_directories(granit_vulkan_retirement PRIVATE "${vulkan_headers}/include")
-  target_link_libraries(granit_vulkan_retirement PRIVATE Threads::Threads)
+  target_link_libraries(granit_vulkan_retirement PRIVATE Threads::Threads ${CMAKE_DL_LIBS})
   add_test(NAME granit.gpu.vulkan.retirement COMMAND granit_vulkan_retirement)
   set_tests_properties(granit.gpu.vulkan.retirement PROPERTIES LABELS unit TIMEOUT 20)
 endif()

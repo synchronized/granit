@@ -241,7 +241,11 @@ Windows 用 `lifecycle --live surfaces` 运行双窗口探测，浏览器用
 [生命周期测试](../../tests/gpu/mock/lifecycle_test.cpp)验证退休尚未结束时，设备丢失立即
 通知设备和实例，其他使用继续阻止释放。复现命令见[构建指南](../guides/build.md#验证无窗口设备)。
 本机 Intel UHD Graphics 630 未报告交换链 maintenance1，Windows 实机只覆盖基础路径。
-增强路径的设备选择和驱动行为、真实设备丢失及 Linux 窗口实测仍待补，057 保持待验收。
+[设备选择测试](../../tests/gpu/backends/vulkan_retirement.cpp)用可控分派表执行生产代码的
+设备扩展枚举、特性查询、逻辑设备创建参数组装和取消归还。枚举 KHR、EXT 两种表面支持、
+两种设备扩展和特性位的 32 种组合，逐组检查缺少基础交换链时拒绝、同族配对、KHR 优先、
+特性未开启时只启用基础交换链，以及归还所调用的实际分派入口。表面支持由测试输入给出，
+未经过真实实例扩展协商。增强路径驱动行为、真实设备丢失及 Linux 窗口实测仍待补。
 
 058–059 已接入[帧上下文和租约](../design/gpu/presentation-api.md#058059-帧上下文与租约)。
 独立消费者用同一租约创建两个录制器，回收后再用该槽绘制窗口。
@@ -479,6 +483,18 @@ IBL 与可选的级联阴影，回读核对倍率、旋转及遮蔽。这些环�
 173 的[桌面示例](../guides/model-viewer.md#新架构桌面示例)通过安装接口加载静态 glTF，
 使用 Forward、阴影、环境和 ImGui，验证相机交互后的离屏输出。交互模式可直接呈现，离屏回读保留用于像素测试。
 063 尚未完整验收，双视图在 Linux 和浏览器上的组合仍需独立验证。
+
+### 174 标准效果与窗口组合
+
+Windows Clang 共享 Release 根工程 10 项通过。使用该次迁移后的安装前缀离线构建
+[ImGui 消费者](../../tests/packaging/imgui/CMakeLists.txt)，契约、离屏和双窗口共 3 项通过。
+`imgui.live.surfaces` 在同一进程内完成双窗口生命周期、ImGui 离屏回读、材质发布、
+整图比较与 Forward 像素检查，随后完成窗口绘制及关闭。另跑 `imgui_live --live startup`
+得到 `startup-drained` 和 `gpu-live-ok`。以上窗口使用基础交换链。
+
+Debug 查看器另跑模型、相机、离屏、取消和双窗呈现，得到 `viewer-pixels-ok`
+与 `viewer-dual-present-ok`。各效果的拒绝路径仍按本节分项记录。上述结果没有证明
+ImGui 在交换链上的逐像素输出，也没有覆盖 Linux 或浏览器窗口组合。174 仍受 063 限制。
 
 ## M8 独立消费者 · GSI/GSC/GRP
 

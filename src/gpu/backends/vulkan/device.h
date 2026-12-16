@@ -50,6 +50,7 @@ struct selection {
   bool khr_surface{}, ext_surface{};
   const char* maintenance{};
 
+  bool can_swap();
   ~selection() {
     if (instance)
       functions.vkDestroyInstance(instance, nullptr);
@@ -76,6 +77,7 @@ struct native_task {
       functions.vkDestroyDevice(device, nullptr);
   }
 
+  VkResult create_device(VkDevice& created);
   progress initialize();
 };
 
