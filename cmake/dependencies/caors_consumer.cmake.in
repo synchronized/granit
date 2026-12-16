@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Granit contributors
+
+# 宿主已有源码目标时直接核对，避免再次导入另一份运行库。
+if(TARGET caors_runtime::caors)
+  set(_granit_version "${caors_VERSION}")
+  get_target_property(_granit_type caors_runtime::caors TYPE)
+else()
+  get_target_property(_granit_version caors::caors VERSION)
+  get_target_property(_granit_type caors::caors TYPE)
+endif()
+if(NOT _granit_version STREQUAL "@granit_caors_version@" OR
+    NOT _granit_type STREQUAL "@caors_linkage@")
+  set(${CMAKE_FIND_PACKAGE_NAME}_FOUND FALSE)
+  set(${CMAKE_FIND_PACKAGE_NAME}_NOT_FOUND_MESSAGE
+    "需要 Caors @granit_caors_version@ / @caors_linkage@，实际为 ${_granit_version} / ${_granit_type}")
+  return()
+endif()
+unset(_granit_version)
+unset(_granit_type)

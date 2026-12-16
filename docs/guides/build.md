@@ -68,13 +68,17 @@ ctest --test-dir build/gpu -R "^granit\.gpu\.(submission|mock|fault|diagnostics|
 `add_subdirectory(path/to/granit gpu)`。Granit 复用已有工具和组件，只提供目录默认值。
 宿主和插件应共用一个共享 Caors，Windows 应将同一份 DLL 部署到宿主程序目录。
 
-没有宿主目标时可用 `caors_DIR` 指定安装包目录，支持 0.15.0 和 0.14.0。
-未找到 SDK 时从[锁定的 Caors 提交](../../src/gpu/caors_pin.cmake)构建 0.15.0。
+独立构建精确使用 Caors 0.15.0。可通过 `caors_DIR` 指定安装包目录。
+未找到 SDK 时从[锁定的发布附件](../../cmake/dependencies/caors_pin.cmake)构建。
+旧的提交归档与发布附件摘要不同，离线升级前须预填新归档。
+作为子工程时，父工程可直接提供目标，或只锁定 `caors` 让 Granit 引入。
+后者不会自动搜索系统 SDK。子工程接受 0.15.x，安装包要求与构建时的版本和链接模式一致。
 `GRANIT_CAORS_SOURCE_DIR` 可显式指定该运行库源码，优先于自动查包。
 安装 Granit 不会安装 Caors。根 CI 的 `scripts/check_core.cmake` 使用相同入口。
 
 使用前面联网构建产生的缓存和工具，可单独验证宿主从源码提供运行库的路径。
 该测试关闭 Caors 查包，比较宿主与插件的错误域地址。
+换用新构建目录并加 `-DHOST_LOCK_ONLY=ON` 可验证宿主只声明源码的路径。
 
 ```sh
 cmake -S tests/packaging/gpu -B build/host-source -G Ninja -DCMAKE_BUILD_TYPE=Release \

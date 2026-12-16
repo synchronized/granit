@@ -5,6 +5,7 @@
 使用方式和独立安装前缀见[构建指南](../docs/guides/build.md#选择源码入口)。
 
 - [dependencies/granit.cmake](dependencies/granit.cmake) 统一解析运行库和源码锁。
+  [Caors 发布包](dependencies/caors_pin.cmake)供主工程和父工程测试共用。
   [自举模块](dependencies/caors_build.cmake) 负责加载工具和配置缓存。
 - [dependencies/catch2.cmake](dependencies/catch2.cmake) 仅在新架构测试中加载。
   解析优先级与缓存约定见[第三方依赖与缓存](../docs/guides/third-party-dependencies.md)。

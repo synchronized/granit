@@ -85,7 +85,7 @@ endif()
 file(MAKE_DIRECTORY "${work}/wrong-version/cmake")
 file(WRITE "${work}/wrong-version/cmake/caors_version.cmake" "set(CAORS_PROJECT_VERSION 0.0.0)")
 file(WRITE "${work}/wrong-version/cmake/CaorsBuild.cmake" "message(FATAL_ERROR bad-module)")
-include("${CMAKE_CURRENT_LIST_DIR}/../../src/gpu/caors_pin.cmake")
+include("${CMAKE_CURRENT_LIST_DIR}/../../cmake/dependencies/caors_pin.cmake")
 expect_failure(version "Caors ${granit_caors_version}" "${dependency}"
   "-DGRANIT_CAORS_SOURCE_DIR=${work}/wrong-version")
 expect_failure(runtime_missing "caors" "${dependency}" "-DCMAKE_DISABLE_FIND_PACKAGE_caors=ON")

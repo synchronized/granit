@@ -8,13 +8,18 @@
 [CaorsBuild v0.1.0](https://github.com/synchronized/caors-build/tree/v0.1.0)
 为 MIT 许可的 CMake 工具，独立于 Caors 运行库版本，不增加链接依赖。
 使用方式见[构建指南](build.md#选择源码入口)。
+[Caors 0.15.0](https://github.com/synchronized/caors-core/releases/tag/v0.15.0)
+使用 MIT 许可的 `caors-0.15.0.tar.gz` 发布附件，摘要来自同一发布的 `SHA256SUMS`。
+最外层通过 `caors_configure_dependencies` 统一设置缓存、离线策略和锁超时，
+通过 `caors_declare_dependency` 锁定源码，子工程用 `DEFAULTS` 提供默认值。
+`caors_add_dependency` 只构建运行库，测试、示例和基准均关闭。
 仓库随附的 Vulkan-Headers、Volk、SPIRV-Headers、SPIRV-Reflect 直接从 `3rd/` 私有编译。
 WebGPU 使用 Emscripten Port。预编译宿主工具包保留独立验证流程。
 
 仅测试开启时加载 [Catch2 解析](../../cmake/dependencies/catch2.cmake)。
 优先使用父目标或系统包，回退到 Caors 同一份 Catch2 3.15.0 提交归档。
 `CAORS_BUILD_CACHE_DIR` 默认为 `vendor/cache`，可显式指向 Caors 的源码缓存根。
-`GRANIT_DEPENDENCY_OFFLINE=ON` 禁止下载，`GRANIT_DEPENDENCY_POLICY` 和
+`CAORS_BUILD_OFFLINE=ON` 禁止下载源码，`GRANIT_DEPENDENCY_POLICY` 和
 `GRANIT_DEPENDENCY_CATCH2` 支持 auto、system、download。旧 SDK 的 commit 目录不能当作
 Caors 的 SHA256 完成凭证。只共享校验后的源码，各项目独立编译。
 

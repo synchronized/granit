@@ -10,22 +10,37 @@ if(DEFINED GPU_SOURCE)
     # 宿主从自己的离线缓存构建，子工程不得再查找安装包。
     enable_language(C)
     caors_configure_dependencies(ROOT "${HOST_CACHE}" OFFLINE ON TIMEOUT 1)
-    include("${CMAKE_CURRENT_LIST_DIR}/../../../src/gpu/caors_pin.cmake")
+    include("${CMAKE_CURRENT_LIST_DIR}/../../../cmake/dependencies/caors_pin.cmake")
     set(EXPECTED_CAORS "${granit_caors_version}")
-    caors_declare_dependency(caors VERSION ${granit_caors_version}
-      URL "${granit_caors_url}"
-      SHA256 "${granit_caors_sha256}")
-    caors_add_dependency(caors)
+    granit_declare_caors()
+    if(NOT HOST_LOCK_ONLY)
+      caors_add_dependency(caors OPTIONS
+        CAORS_BUILD_TESTING OFF CAORS_BUILD_EXAMPLES OFF CAORS_BUILD_BENCHMARKS OFF)
+    endif()
     set(CMAKE_DISABLE_FIND_PACKAGE_caors ON)
   else()
     caors_configure_dependencies(ROOT "${CMAKE_BINARY_DIR}/empty-cache" OFFLINE ON TIMEOUT 1)
     find_package(caors ${EXPECTED_CAORS} EXACT CONFIG REQUIRED)
+  endif()
+  get_property(host_tools GLOBAL PROPERTY CAORS_BUILD_MODULE_ORIGIN)
+  if(TARGET caors::caors)
+    get_target_property(host_runtime caors::caors BINARY_DIR)
   endif()
   set(host_compiler "${CMAKE_CXX_COMPILER}")
   set(host_flags "${CMAKE_CXX_FLAGS}")
   set(host_shared "${BUILD_SHARED_LIBS}")
   set(host_prefix "${CMAKE_PREFIX_PATH}")
   add_subdirectory("${GPU_SOURCE}" gpu)
+  get_property(child_tools GLOBAL PROPERTY CAORS_BUILD_MODULE_ORIGIN)
+  get_target_property(child_runtime caors::caors BINARY_DIR)
+  if(NOT child_tools STREQUAL host_tools OR
+      (DEFINED host_runtime AND NOT child_runtime STREQUAL host_runtime))
+    message(FATAL_ERROR "子工程替换了宿主的 CaorsBuild 或 Caors")
+  endif()
+  if(HOST_CACHE AND (TARGET caors_runtime::caors OR CAORS_BUILD_TESTING OR
+      CAORS_BUILD_EXAMPLES OR CAORS_BUILD_BENCHMARKS))
+    message(FATAL_ERROR "源码集成额外加载了运行库或启用了 Caors 开发目标")
+  endif()
   if(NOT "${CMAKE_CXX_COMPILER}" STREQUAL host_compiler OR
       NOT "${CMAKE_CXX_FLAGS}" STREQUAL host_flags OR
       NOT "${BUILD_SHARED_LIBS}" STREQUAL host_shared OR

@@ -54,9 +54,9 @@ GPU Core 私有链接 `caors::platform` 和 `caors::containers`。静态包通�
 
 ## 上游交接基线
 
-[构建入口](../../cmake/dependencies/granit.cmake) 复用宿主运行库，支持 0.14.0 和 0.15.0。
-独立源码回退使用[固定提交和摘要](../../src/gpu/caors_pin.cmake)对应的 Caors 0.15.0，
-该提交支持复用独立的 CaorsBuild 0.1.0。安装包按构建时运行库版本与链接类型校验，
+[构建入口](../../cmake/dependencies/granit.cmake) 优先复用宿主运行库，独立构建锁定 Caors 0.15.0。
+独立的 CaorsBuild 0.1.0 按[发布包和摘要](../../cmake/dependencies/caors_pin.cmake)引入源码。
+安装包按构建时运行库版本与链接类型校验，
 无法仅凭版本证明来源。宿主和插件应共享同一动态库，测试比较两侧的错误域地址。
 
 GRANIT-000 核对了上游记录的 Linux、Windows、Emscripten、ASan/TSan 和独立消费者结果。
