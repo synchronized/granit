@@ -37,7 +37,8 @@ caors::result<bool, issue> collect(std::optional<gpu::request<T>>& pending, T& o
   return true;
 }
 bool encode(gpu::command_encoder& encoder, const detail::command& c,
-            const std::vector<allocation>& objects, const attachment& view) {
+            const std::vector<allocation>& objects, const attachment& view,
+            gpu::texture_view_ref surface) {
   auto src = objects[c.resource].bytes;
   switch (c.op) {
   case detail::action::clear:
@@ -52,7 +53,9 @@ bool encode(gpu::command_encoder& encoder, const detail::command& c,
   case detail::action::fullscreen:
     return encoder.upload_buffer(view.constants.ref(), 0, std::as_bytes(std::span(c.constants)))
                .ok() &&
-           encoder.begin_render_pass(view.view.ref(), gpu::attachment_load::clear, view.group.ref())
+           encoder
+               .begin_render_pass(c.surface ? surface : view.view.ref(),
+                                  gpu::attachment_load::clear, view.group.ref())
                .ok() &&
            encoder.draw(c.pipeline, 3).ok() && encoder.end_pass().ok();
   case detail::action::draw_color:
@@ -96,9 +99,12 @@ struct execution::state {
   std::optional<gpu::command_buffer> commands;
   std::optional<gpu::submission> submitted;
   std::size_t reused{};
+  std::optional<gpu::pixel_extent> extent;
+  gpu::texture_view_ref bound;
+  bool prepared{};
 
   caors::result<bool, issue> prepare(const gpu::device& device) {
-    if (commands)
+    if (prepared)
       return true;
     for (auto& o : objects) {
       if (o.buffer_request) {
@@ -119,7 +125,8 @@ struct execution::state {
       for (std::size_t i = 0; i < operations.size(); ++i) {
         auto& op = operations[i];
         if (op.op == detail::action::fullscreen) {
-          views[i].request = device.request_texture_view(objects[op.resource].image, op.view);
+          if (!op.surface)
+            views[i].request = device.request_texture_view(objects[op.resource].image, op.view);
           views[i].source_request = device.request_texture_view(objects[op.target].image, op.view);
           views[i].constant_request = device.request_buffer(
               {sizeof(op.constants), gpu::buffer_usage::uniform | gpu::buffer_usage::copy_dst});
@@ -159,11 +166,18 @@ struct execution::state {
       if (done.failed() || !done.value())
         return done;
     }
+    prepared = true;
+    // 待所有异步分配就绪再取得图像，避免浏览器跨事件持有当前纹理。
+    if (extent)
+      return true;
+    return record(device);
+  }
+  caors::result<bool, issue> record(const gpu::device& device) {
     auto encoder = device.create_command_encoder();
     if (encoder.failed())
       return caors::unexpected{issue::recording_failed};
     for (std::size_t i = 0; i < operations.size(); ++i)
-      if (!encode(encoder.value(), operations[i], objects, views[i]))
+      if (!encode(encoder.value(), operations[i], objects, views[i], bound))
         return caors::unexpected{issue::recording_failed};
     auto result = std::move(encoder).value().finish();
     if (result.failed())
@@ -217,6 +231,10 @@ caors::result<void, issue> execution::begin(const gpu::device& device,
       if (budget < sizeof(op.constants))
         return caors::unexpected{issue::budget_exceeded};
       budget -= sizeof(op.constants);
+      if (op.surface) {
+        auto& src = std::get<gpu::texture_desc>(resources[op.target].desc);
+        batch->extent = gpu::pixel_extent{src.width, src.height};
+      }
     }
   batch->objects.resize(resources.size());
   auto bind = [&](const binding& b) {
@@ -272,11 +290,38 @@ caors::result<bool, issue> execution::poll(const gpu::device& device) {
   return result;
 }
 caors::result<gpu::submit_receipt, issue> execution::submit(const gpu::device& device) {
-  if (!state_ || !state_->commands)
+  return submit_impl(device, nullptr);
+}
+caors::result<gpu::submit_receipt, issue> execution::submit(const gpu::device& device,
+                                                            const gpu::acquired_image& image) {
+  return submit_impl(device, &image);
+}
+caors::result<gpu::submit_receipt, issue> execution::submit_impl(const gpu::device& device,
+                                                                 const gpu::acquired_image* image) {
+  if (!state_ || state_->submitted || !state_->prepared ||
+      state_->extent.has_value() != (image != nullptr))
     return caors::unexpected{issue::invalid_execution};
   auto ready = poll(device);
   if (ready.failed())
     return caors::unexpected{ready.error()};
+  if (image) {
+    auto config = image->configuration();
+    auto view = image->view();
+    if (config.failed() || !device.contains(view))
+      return caors::unexpected{issue::expired_resource};
+    if (config.value().pixels.width != state_->extent->width ||
+        config.value().pixels.height != state_->extent->height ||
+        (state_->commands && state_->bound != view))
+      return caors::unexpected{issue::incompatible_resource};
+    if (!state_->commands) {
+      state_->bound = view;
+      auto recorded = state_->record(device);
+      if (recorded.failed()) {
+        reset();
+        return caors::unexpected{recorded.error()};
+      }
+    }
+  }
   auto receipt = state_->queue.submit(*state_->commands);
   if (receipt.status == gpu::submit_status::accepted) {
     state_->submitted = receipt.observer;

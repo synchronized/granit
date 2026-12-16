@@ -13,6 +13,7 @@ struct recording {
   std::vector<region> missing;
   std::optional<issue> error;
   bool& download;
+  bool& surface;
 };
 }
 void recorder::fail() noexcept {
@@ -133,6 +134,25 @@ void recorder::draw_fullscreen(version src, version dst, gpu::graphics_pipeline_
   cmd.constants = constants;
   state_.commands.push_back(std::move(cmd));
 }
+void recorder::draw_to_surface(version src, gpu::graphics_pipeline_ref pipeline,
+                               gpu::bind_group_layout_ref layout, std::array<float, 4> constants) {
+  gpu::texture_view_desc view{0, 1, 0, 1};
+  if (!check(src, view, false, true))
+    return;
+  auto& desc = std::get<gpu::texture_desc>(state_.graph.resources[src.index_].desc);
+  if (!state_.pass.side_effect || state_.surface || !gpu::is_color_format(desc.format) ||
+      desc.layers != 1 || desc.mip_levels != 1 || pipeline == gpu::graphics_pipeline_ref{} ||
+      layout == gpu::bind_group_layout_ref{}) {
+    fail();
+    return;
+  }
+  state_.surface = true;
+  detail::command cmd{detail::action::fullscreen, src.index_, {}, src.index_, 0, view, pipeline};
+  cmd.layout = layout;
+  cmd.constants = constants;
+  cmd.surface = true;
+  state_.commands.push_back(std::move(cmd));
+}
 void recorder::draw_opaque(version color, version depth, std::span<const opaque_draw> draws) {
   gpu::texture_view_desc view{0, 1, 0, 1};
   if (!check(color, view, true) || !check(depth, view, true))
@@ -223,12 +243,12 @@ caors::result<void, issue> compiled_plan::record(std::vector<detail::command>& c
     std::atomic_flag& flag;
     ~guard() { flag.clear(); }
   } reset{busy};
-  bool download = false;
+  bool download = false, surface = false;
   for (auto i : data_->schedule) {
     auto& p = data_->source->passes[i];
     if (!p.record)
       return caors::unexpected{issue::invalid_pass};
-    detail::recording state{*data_->source, p, commands, {}, {}, download};
+    detail::recording state{*data_->source, p, commands, {}, {}, download, surface};
     for (auto& a : p.accesses)
       state.missing.push_back(a.mode && a.extent == coverage::full ? a.ranges : detail::region{});
     recorder r(state);

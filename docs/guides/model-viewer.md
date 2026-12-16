@@ -12,7 +12,7 @@
 ```powershell
 cmake --preset windows-clang-debug -DGRANIT_BUILD_EXAMPLES=ON
 cmake --build --preset windows-clang-debug
-.\build\core\windows-clang-debug\bin\granit_model_viewer.exe
+.\build\windows-clang-debug\bin\granit_model_viewer.exe
 ```
 
 同一构建目录会保留开关。只编译查看器及其依赖时使用
@@ -41,8 +41,17 @@ ctest --test-dir build/viewer --output-on-failure
 面板可调整方向光照度、曝光补偿、水平角、俯仰角和距离。
 按 Esc 或关闭窗口退出。宿主在等待设备时继续处理事件，退出时放弃待处理帧并排空设备。
 示例使用 Forward PBR、方向光阴影、合成环境光与天空，在显示编码前合成 ImGui。
-固定 768×512 的 Vulkan 离屏结果经回读送到 SDL3 窗口，每帧需要 CPU 传输和同步，
-不用于交换链、性能或浏览器验收。`--check` 检查默认资产，`--smoke` 使用隐藏窗口，
+在 SDL3 的 Windows 和 Wayland 驱动上，交互模式通过交换链直接呈现。
+图完成异步准备后才取得本帧图像，最后一个通道按窗口格式执行 sRGB 编码。
+其他未适配的桌面驱动沿用 SDL3 回读显示。
+
+`--present-smoke` 打开 768×512 和 512×384 两个窗口，使用同一设备与场景快照、
+不同相机和独立阴影缓存。左窗暂停时右窗呈现，恢复左窗并再呈现一次，排空左侧
+Surface 并销毁左窗后再向右窗呈现。测试还拒绝错误尺寸、已取消图像和重复提交。
+Windows 打开 `GRANIT_GPU_TEST_LIVE` 后可用 `ctest --preset windows-clang-debug -R viewer`
+运行。该测试检查提交和呈现结果，不捕获桌面像素。
+
+`--check` 检查默认资产。`--smoke` 保留隐藏窗口的离屏回读路径，
 在工作目录写入 `viewer.png` 和 `viewer-pitch.png`，依次验证俯仰、水平旋转、平移、
 缩放和复位后的模型区域像素。
 

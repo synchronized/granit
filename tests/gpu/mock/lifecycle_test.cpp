@@ -1423,6 +1423,7 @@ TEST_CASE("左窗延迟退休时右窗仅重试未完成的操作", "[lifecycle]
       if (submitted) {
         auto retry = second.present(image, *point);
         CHECK(retry.disposition == present_disposition::retained);
+        CHECK(image.configuration().ok());
         CHECK(retry.error.code() == caors::make_error_code(caors::errc::pending));
       } else {
         auto retry = queue.submit(cmd);
@@ -1461,6 +1462,9 @@ TEST_CASE("取得资格绑定目标和一次提交，未释放录制阻止退休
   auto first = std::move(*left.try_take()).value();
   auto second = std::move(*right.try_take()).value();
   auto img = first.try_acquire().value();
+  REQUIRE(img.configuration().ok());
+  CHECK(img.configuration().value().pixels.width == 64);
+  CHECK(img.configuration().value().pixels.height == 32);
   auto record = [&] {
     auto encoder = d.create_command_encoder().value();
     REQUIRE(encoder.begin_render_pass(img.view()).ok());
@@ -1485,9 +1489,11 @@ TEST_CASE("取得资格绑定目标和一次提交，未释放录制阻止退休
   latest->busy = true;
   auto retry = first.present(img, point);
   CHECK(retry.disposition == present_disposition::retained);
+  CHECK(img.configuration().ok());
   CHECK(retry.error.code() == caors::make_error_code(caors::errc::pending));
   latest->busy = false;
   CHECK(first.present(img, point).disposition == present_disposition::queued);
+  CHECK(img.configuration().failed());
   CHECK(d.default_queue().submit(duplicate).issue == submit_issue::expired_image);
   root.poll();
   img = second.try_acquire().value();

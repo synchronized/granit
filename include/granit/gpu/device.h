@@ -699,6 +699,12 @@ public:
   [[nodiscard]] texture_view_ref view() const noexcept {
     return empty() ? texture_view_ref{} : texture_view_ref(id_);
   }
+  /** 宿主线程查询当前取得图像的实际配置，资格失效后返回错误。 */
+  [[nodiscard]] caors::result<swapchain_desc> configuration() const noexcept {
+    if (empty())
+      return caors::unexpected{caors::error{caors::errc::invalid_argument}};
+    return link_.configuration();
+  }
   void cancel() noexcept {
     link_.discard(id_);
     link_ = {};

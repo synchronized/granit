@@ -190,11 +190,11 @@ M0–M2 范围内，108 项属于正在收口的 M3–M7，23 项属于 M8–M9�
 | 111–117 | 已实现 | [图消费者](../tests/packaging/gpu/graph_case.h)和 M7 绘制已有覆盖。按真实附件与绑定复核计划重用、拒绝和池化。 |
 | 118 | 待综合验收 | 关联图计划、实际录制、提交与失败证据。 |
 | 120–135 | 已实现 | [材质与场景消费者](../tests/packaging/gpu/material_case.h)覆盖替换、旧版本和快照保活。 |
-| 136–147 | 已实现 | 远近视图、分批、Feature、历史和需求反馈已有分项测试。补共享快照的双窗口组合。 |
+| 136–147 | 已实现 | 远近视图、分批、Feature、历史和需求反馈已有分项测试。Windows 双窗口组合见下文。 |
 | 148 | 部分验证 | 已有双视图与像素验证，复核 118 及视图独立关闭后的资源寿命。 |
 | 150–162 | 已实现 | [标准绘制消费者](../tests/packaging/gpu/unlit_case.h)与 M7 各节记录覆盖光照、阴影、环境及透明。 |
 | 163–172 | 已实现 | 汇总后处理、Canvas、文字、调试绘制、拾取、ImGui 与 Forward 的输出及失败测试。 |
-| 173–174 | 部分验证 | [Viewer](../examples/model_viewer/main.cpp)验证静态 glTF、相机与离屏输出。063、148 和标准效果验收尚未收齐。 |
+| 173–174 | 部分验证 | [Viewer](../examples/model_viewer/main.cpp)验证静态 glTF、相机、离屏输出与 Windows 双窗呈现。063、148 和标准效果验收尚未收齐。 |
 | 180 | 部分验证 | 安装后的 GPU 消费者已能启动、绘制并退出。汇总独立构建、双后端和负向用例。 |
 | 181 | 部分实现 | 已有[宿主编译测试](../tests/shader_tools/host.cpp)，需从独立构建工具生成制品，再由安装消费者加载。 |
 | 182–183 | 部分验证 | 复用材质与图消费者，独立核对 Scene 换版、Snapshot 保活和自定义 Feature 组合。 |
@@ -213,18 +213,23 @@ M0–M2 范围内，108 项属于正在收口的 M3–M7，23 项属于 M8–M9�
 
 ### 优先核对的使用路径
 
-1. 保留现有离屏像素测试。当前示例用 `SDL_UpdateWindowSurface` 显示回读结果。
-   [交换链](../include/granit/gpu/device.h)的 `acquired_image::view()` 返回
-   `texture_view_ref`，[图绑定](../include/granit/render_graph/graph.h)的纹理槽接收
-   `texture_ref`。先验证如何将图输出交给本帧有效的呈现视图，检查取消、重配和提交后
-   呈现失败时的所有权，不重提已接纳命令。直接呈现是验证组合的建议路径。
-2. 按 GSC26–27、GWP20/41，让两个 View 共享同一 Snapshot 和 Device，分别向两个
-   Surface 呈现。暂停、重建、关闭其中之一，核对另一视图继续输出和旧资源最终释放。
-   当前双窗口呈现与双视图快照分别有证据，不能相互代替。
+1. Windows 已验证[图输出到交换链](design/rendering/render-graph.md#输出到交换链)。
+   [Viewer 双窗测试](guides/model-viewer.md#新架构桌面示例)按 GSC26–27、GWP20/41 共享
+   Snapshot 和 Device，验证不同尺寸的 View 分别提交、暂停、恢复与独立关闭。
+   原离屏测试仍负责像素比较。待复验其他目标平台及延迟退休时的资源占用。
+2. 补 057 的增强路径和 063 的跨平台证据，分开记录模拟故障与真实故障。
 3. 并行汇总 094、118、148、174 与独立消费者。Gneiss 的 World 同步、资产调度和
    实际接入仍由消费方负责。两仓均固定 Caors 0.15.0，仍需核验最终进程运行库身份。
 
-### 本次复验范围
+### 窗口输出复验
+
+Windows Clang Debug 共享库，开启 `GRANIT_BUILD_EXAMPLES` 和 `GRANIT_GPU_TEST_LIVE`。
+14 项测试通过，包含 `viewer.present`、`viewer.live`、取消和安装消费。
+另在 Intel UHD Graphics 630 上加载 Vulkan 验证层运行 `--present-smoke`，未见验证错误。
+测试检查提交接纳、呈现结果和左窗关闭后的右窗输出路径。只在离屏用例比较像素，
+不据此认定窗口色彩管理、增强路径或其他平台已通过。
+
+### 初次审计复验范围
 
 Windows Clang Debug 共享库，`GRANIT_BUILD_EXAMPLES=ON`。将根工程和 Caors 分别安装，
 用 [GPU 消费者](../tests/packaging/gpu/CMakeLists.txt) 的 `GranitGPU_DIR` 和 `caors_DIR`
@@ -646,8 +651,8 @@ IBL 与可选的级联阴影，回读核对倍率、旋转及遮蔽。这些环�
 另验透明混合、调试叠加、FXAA 与显式编码。
 
 173 的[桌面示例](guides/model-viewer.md#新架构桌面示例)通过安装接口加载静态 glTF，
-使用 Forward、阴影、环境和 ImGui，验证相机交互后的离屏输出。当前使用 SDL3 回读显示。
-063 尚未完整验收，窗口呈现和浏览器路径仍需独立验证。
+使用 Forward、阴影、环境和 ImGui，验证相机交互后的离屏输出。交互模式可直接呈现，离屏回读保留用于像素测试。
+063 尚未完整验收，双视图在 Linux 和浏览器上的组合仍需独立验证。
 
 | 任务 | 范围 | 验收条件 | 技术输入 | 验收前置 |
 |---|---|---|---|---|

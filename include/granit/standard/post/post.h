@@ -14,11 +14,13 @@ struct manual_exposure {
 enum class post_effect { tone_map, fxaa, encode_srgb };
 class post_pass;
 class post_request;
+class surface_pass;
 /** 同设备各视图共享已就绪的管线，不保存可变曝光状态。 */
 class post_filter {
   friend struct forward_recipe;
   [[nodiscard]] bool encodes_srgb() const noexcept;
   friend class post_pass;
+  friend class surface_pass;
   friend class post_request;
   struct data;
   std::shared_ptr<const data> data_;
@@ -28,6 +30,20 @@ public:
   /** 按值冻结输入键与曝光。仅 tone_map 需要曝光，缺少或多传均失败。 */
   [[nodiscard]] material_result<post_pass>
   apply(key<render_graph::version>, std::optional<manual_exposure> exposure = {}) const;
+  /** 仅供 encode_srgb 使用。直接写入取得的窗口图像，不发布可采样版本。 */
+  [[nodiscard]] material_result<surface_pass> to_surface(key<render_graph::version> input) const;
+};
+/** 只声明输出，提交与呈现由宿主驱动。 */
+class surface_pass {
+  friend class post_filter;
+  post_filter mapper_;
+  key<render_graph::version> input_;
+  surface_pass(post_filter mapper, key<render_graph::version> input)
+      : mapper_(std::move(mapper)), input_(std::move(input)) {}
+
+public:
+  [[nodiscard]] readiness prepare(const feature_input&) const noexcept;
+  [[nodiscard]] bool build(const feature_input&, blackboard&, render_graph::builder&) const;
 };
 /** 独立全屏特性。输入须为线性预乘颜色。通过输出键连接后续特性。 */
 class post_pass {

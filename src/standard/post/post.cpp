@@ -130,6 +130,31 @@ material_result<post_pass> post_filter::apply(key<rg::version> input,
     return caors::unexpected{material_issue::invalid_parameter};
   return post_pass(*this, std::move(input), scale.value());
 }
+material_result<surface_pass> post_filter::to_surface(key<rg::version> input) const {
+  if (!encodes_srgb())
+    return caors::unexpected{material_issue::invalid_parameter};
+  return surface_pass(*this, std::move(input));
+}
+readiness surface_pass::prepare(const feature_input& ctx) const noexcept {
+  if (!ctx.inputs.get(input_))
+    return readiness::missing_input;
+  return ctx.device.contains(mapper_.data_->pipeline.ref()) ? readiness::ready
+                                                            : readiness::unavailable;
+}
+bool surface_pass::build(const feature_input& ctx, blackboard&, rg::builder& graph) const {
+  auto* src = ctx.inputs.get(input_);
+  auto pass = graph.add_pass("encode_surface");
+  if (!src || pass.failed() || graph.read(pass.value(), *src).failed() ||
+      graph.side_effect(pass.value()).failed())
+    return false;
+  std::array<float, 4> size{float(ctx.current.width), float(ctx.current.height), 0, 0};
+  return graph
+      .record(pass.value(), *src,
+              [data = mapper_.data_, size](const auto& v, rg::recorder& r) {
+                r.draw_to_surface(v, data->pipeline.ref(), data->layout.ref(), size);
+              })
+      .ok();
+}
 readiness post_pass::prepare(const feature_input& ctx) const noexcept {
   if (!ctx.inputs.get(input_))
     return readiness::missing_input;

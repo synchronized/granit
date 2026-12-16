@@ -138,6 +138,10 @@ public:
    *  调用方保活管线与布局至编码，图在执行准备时解析输入。 */
   void draw_fullscreen(version src, version dst, gpu::graphics_pipeline_ref pipeline,
                        gpu::bind_group_layout_ref layout, std::array<float, 4> constants);
+  /** 在副作用通道中声明一次全屏输出。输入与 draw_fullscreen 相同。
+   * 每次执行只允许一个取得图像，目标由宿主在提交时提供。 */
+  void draw_to_surface(version src, gpu::graphics_pipeline_ref pipeline,
+                       gpu::bind_group_layout_ref layout, std::array<float, 4> constants);
   /** 回读单层单级颜色附件。 */
   void read_texture(version src, std::uint32_t mip = 0, std::uint32_t layer = 0);
   /** 主动放弃本次录制。 */
@@ -202,6 +206,8 @@ public:
 /** 单计划的设备线程执行对象。持有一次准备和至多一批可复用临时资源。 */
 class execution {
   struct state;
+  caors::result<gpu::submit_receipt, issue> submit_impl(const gpu::device&,
+                                                        const gpu::acquired_image*);
   compiled_plan plan_;
   std::unique_ptr<state> state_;
 
@@ -218,6 +224,10 @@ public:
   [[nodiscard]] caors::result<bool, issue> poll(const gpu::device&);
   /** 仅准备完成后可用。只有本地拒绝且命令仍有效时可重试。 */
   [[nodiscard]] caors::result<gpu::submit_receipt, issue> submit(const gpu::device&);
+  /** 在 poll 就绪后借用与输入同尺寸、与管线同格式的取得图像。
+   * 仅本地可重试拒绝允许用原图像重试。宿主负责按提交点呈现或取消。 */
+  [[nodiscard]] caors::result<gpu::submit_receipt, issue> submit(const gpu::device&,
+                                                                 const gpu::acquired_image&);
   /** 放弃准备和缓存，不撤销已接纳的提交。 */
   void reset() noexcept;
   /** 当前批次从同计划上轮成功提交中复用的资源数。 */

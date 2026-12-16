@@ -154,4 +154,24 @@ TEST_CASE("不透明通道同时校验两个输出的格式、尺寸和初始化
     CHECK(ok == (mode == 0));
   }
 }
+TEST_CASE("窗口全屏输出必须声明采样输入并提供有效管线", "[graph]") {
+  for (bool declared : {false, true}) {
+    builder b;
+    auto source = b.import_texture("source", {4, 4, 1, 1, {}, gpu::texture_usage::sampled}).value();
+    auto pass = b.add_pass("surface").value();
+    REQUIRE(b.side_effect(pass).ok());
+    auto other = b.import_texture("other", {4, 4, 1, 1, {}, gpu::texture_usage::sampled}).value();
+    REQUIRE(b.read(pass, declared ? source.initial() : other.initial()).ok());
+    REQUIRE(b.record(pass, source.initial(), [](const version& v, recorder& r) {
+               r.draw_to_surface(v, {}, {}, {});
+             }).ok());
+    auto graph = std::move(b).finish();
+    REQUIRE(graph.ok());
+    auto plan = graph.value().compile();
+    REQUIRE(plan.ok());
+    auto result = plan.value().validate_recording();
+    REQUIRE(result.failed());
+    CHECK(result.error() == (declared ? issue::recording_failed : issue::undeclared_access));
+  }
+}
 } // namespace granit::render_graph
