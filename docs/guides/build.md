@@ -154,7 +154,7 @@ target_link_libraries(app PRIVATE granit::standard)
 - 原生使用已有 Vulkan 1.3 基线和支持图形、计算的通用队列。配置 GPU Core 时加
   `-DGRANIT_GPU_TEST_LIVE=ON` 后构建，再运行
   `ctest --test-dir build/gpu -R granit.gpu.packaging -V`。检查父工程和安装包的 `gpu.lifecycle.live` 与
-  `gpu.lifecycle.startup`。静态配置另跑 `granit.gpu.progress`。可在当前终端为进程设置
+  `gpu.lifecycle.startup`，以及[压力测试](ci.md#离屏压力测试) `gpu.lifecycle.stress`。静态配置另跑 `granit.gpu.progress`。可在当前终端为进程设置
   `VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation` 和 `VK_LOADER_DEBUG=layer,error`，
   从 Loader 输出确认验证层实际加载并检查错误。
 - Windows 实机模式还运行 `gpu.lifecycle.surfaces`。额外指定

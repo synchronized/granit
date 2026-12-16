@@ -557,3 +557,20 @@ Emscripten Release 静态库，两端均输出 `image-regression-ok` 和 `gpu-li
 Alpha 偏差、透明背景残色和阴影边缘缺失。
 
 本轮未测 Linux Vulkan。五个固定离屏场景仅覆盖部分标准效果，174 的完整验收仍待补齐。
+
+### 206 离屏压力与满载关闭
+
+使用 Caors 0.16.0 和 `a2595200` 的 SDK 重编[消费者](../../tests/packaging/gpu/lifecycle.cpp)，
+按[压力测试规则](../guides/ci.md#离屏压力测试)验证。每批八个提交槽满后第九条可重试，
+全量回读检查通过，三类记账均回零后才进入下一批。最后另提交八条，放弃观察者并关闭。
+
+| 配置 | 结果 |
+|---|---|
+| Windows Clang Debug Vulkan 动态安装与父工程、静态安装 | 每种配置的五项生命周期测试均通过，含 256 批压力、双窗口与启动退出 |
+| Windows Clang Debug Vulkan 静态安装，开启验证层 | 4096 批、36864 次回读后满载关闭，无验证错误 |
+| Chrome WebGPU，Emscripten Release 静态安装 | 256 批、2304 次回读后满载关闭，另跑常规场景通过 |
+
+各配置输出 `stress-close in-flight=8`、`stress-drained` 和 `gpu-live-ok`。
+资源和回读底层字节的采样峰值分别为 4096、73728。测量限于小纹理离屏清屏与回读，
+无法推断驱动物理显存、进程内存或完整场景长期驻留。未跑 Linux Vulkan 或浏览器长测。
+174 的整体验收仍待补齐。

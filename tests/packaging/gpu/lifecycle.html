@@ -10,6 +10,8 @@
   // 仅测试页注入通知，原生设备本身仍可用。
   const order = new URLSearchParams(location.search).get("loss");
   const args = ["--live"];
+  const stress = new URLSearchParams(location.search).get("stress");
+  if (stress !== null) args.push(stress === "long" ? "stress-long" : "stress");
   if (new URLSearchParams(location.search).has("surfaces")) {
     for (const id of ["left", "right"]) {
       const canvas = document.createElement("canvas");
