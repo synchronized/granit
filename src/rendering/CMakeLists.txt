@@ -7,7 +7,8 @@ set_target_properties(granit_rendering PROPERTIES EXPORT_NAME rendering POSITION
 target_link_libraries(granit_rendering PUBLIC granit::render_graph granit::gpu caors::math caors::containers)
 caors_target_warnings(granit_rendering LEVEL STRICT WARNINGS_AS_ERRORS ON)
 target_sources(granit_rendering PUBLIC FILE_SET HEADERS BASE_DIRS "${root}/include"
-  FILES "${root}/include/granit/rendering/geometry.h"
+  FILES "${root}/include/granit/integrations/imgui/renderer.h"
+    "${root}/include/granit/rendering/geometry.h"
     "${root}/include/granit/rendering/material.h"
     "${root}/include/granit/rendering/scene.h"
     "${root}/include/granit/rendering/draw.h"

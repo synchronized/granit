@@ -5,6 +5,9 @@
 #include "material_case.h"
 #include "portable.h"
 #include "unlit_case.h"
+#ifdef GPU_TEST_IMGUI
+#include <granit/integrations/imgui/renderer.h>
+#endif
 #include <granit/gpu/shader_library.h>
 #include <granit/gpu/surface_source.h>
 #ifdef GPU_TEST_SDL3
@@ -1187,7 +1190,13 @@ struct window_pair {
     std::puts("surface-pair-ok");
   }
 };
+#ifdef GPU_TEST_IMGUI
+#include "../imgui/live.h"
+#endif
 struct session {
+#ifdef GPU_TEST_IMGUI
+  imgui_case ui;
+#endif
   graph_test::scenario graph_case;
   material_test::scenario materials;
   unlit_test::scenario unlit;
@@ -1754,6 +1763,10 @@ struct session {
       break;
     }
     case phase::materials: {
+#ifdef GPU_TEST_IMGUI
+      if (!ui.advance(*first, *second))
+        return false;
+#endif
       if (!materials.advance(*first, *second) || !unlit.advance(*first))
         return false;
       step = phase::display;

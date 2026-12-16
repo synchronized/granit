@@ -95,34 +95,62 @@ Surface/Swapchain 归 gpu/。可选 SDL3 Surface Adapter 归 integrations/。宿
 
 示例：第 1 次推进请求关闭并停止普通帧，第 2 次仍未收到 GPU 通知，立即返回。晚到回调只触发原记录结算。下一次推进检查呈现和清理条件，满足后才结束。次数仅为示意。参考 [Emscripten 浏览器执行模型](https://emscripten.org/docs/porting/emscripten-runtime-environment.html)。后端条件见[提交与退休](../gpu/submission-retirement.md)与[取得与呈现](../gpu/frame-presentation.md)。
 
-## 171 ImGui 渲染适配公共 API 草案
+## 171 ImGui 渲染适配
 
-本节为候选接口。GWP38–40 与 [ADR-001](../../decisions/ADR-001-debug-text-boundary.md)
-已确定宿主管理 Context、平台后端、窗口、事件、输入和帧循环。适配器只处理绘制和 GPU
-资源。可选目标复用宿主的 ImGui 版本与编译配置，关闭时核心不查找、不链接 ImGui。
+按 GWP38–40 与 [ADR-001](../../decisions/ADR-001-debug-text-boundary.md)，宿主管理
+Context、平台后端、窗口、事件、字体配置和帧循环。[设备级适配器](../../../include/granit/integrations/imgui/renderer.h)
+采用方案 A，负责内部纹理的 GPU 副本和绘制数据转换。按 ImGui 1.92.9 的
+[纹理契约](https://github.com/ocornut/imgui/blob/01380c579715e62fb9a8d6ec0502c4ea83bfde6e/docs/BACKENDS.md)
+接入。适配器随宿主编译，复用宿主的 ImGui 分支、索引宽度和颜色打包配置。
+默认构建和安装消费不查找任何 ImGui 包。
 
-[旧适配器](../../../legacy/include/granit/integrations/imgui/renderer.hpp) 接收绘制数据和
-纹理解析函数。仓库[锁定版本](../../../legacy/cmake/granit_dependency_catalog.cmake)为
-ImGui 1.92.9（MIT）。该版[渲染后端契约](https://github.com/ocornut/imgui/blob/01380c579715e62fb9a8d6ec0502c4ea83bfde6e/docs/BACKENDS.md)
-允许通过 `RendererHasTextures` 处理字体等内部纹理的创建、局部更新及销毁。
+### 宿主调用
 
-### 宿主调用示意
+已有宿主目标 `editor_imgui` 时，安装消费者按下列方式创建可选接口目标。
+源码消费者可在引入 Granit 后直接调用同一函数。
 
-```cpp
-// 方案 A。宿主调用 ImGui::Render() 后，仍控制下一帧何时开始。
-auto pending = renderer.capture(device, *ImGui::GetDrawData(), resolve_image);
-// 在设备线程推进请求。就绪的 Canvas 图层可接在世界调试图元之后、显示编码之前。
+```cmake
+find_package(GranitGPU CONFIG REQUIRED COMPONENTS rendering)
+granit_add_imgui_renderer(editor_imgui)
+target_link_libraries(editor PRIVATE granit::imgui)
 ```
 
-- `capture` 返回前复制顶点、索引、裁剪及必要像素，异步阶段不持有绘制列表裸指针。
-  按 `DisplayPos` 和 `DisplaySize` 建立 [Canvas 逻辑视口](../rendering/render-pipeline.md#167-canvas-逻辑视口)，
-  不二次应用帧缓冲缩放。支持非零顶点与索引偏移，保留绘制顺序。跳过重置渲染状态标记，
-  拒绝未支持的自定义绘制回调及越界数据，不发布残缺帧。
-- **A（建议）** 使用设备级适配器处理 ImGui 发出的纹理请求。仅管理其创建的 GPU 副本。
-  宿主仍决定字体、字号及排版，业务图片通过 `resolve_image` 借用，适配器不销毁它们。
-  状态写回应在宿主允许访问 ImGui 的同步调用内完成。设备线程与 UI 线程分离时，
-  需要在后续同步点核验纹理身份，再提交完成状态。销毁不能提前释放在途绘制资源。
-- **B** 仅转换绘制数据，沿用外部解析函数，字体纹理上传、更新、回收及状态写回
-  全由宿主实现。转换器自身不声明支持 `RendererHasTextures`。
-- 选择影响 GPU 纹理的所有权和调用步骤。两种路径都不接管平台后端，也不要求把
-  ImGui 字体图集接入 Granit Text 的字形缓存。
+每台设备、每套纹理表各用一个实例。宿主在首次 NewFrame 前设置
+`ImGuiBackendFlags_RendererHasTextures` 和 `ImGuiBackendFlags_RendererHasVtxOffset`。
+以下示意省略错误处理，`library` 包含 Canvas 着色器，`format` 对应线性合成目标。
+
+```cpp
+namespace ui = granit::integration::imgui;
+ui::renderer renderer(library, format);
+// UI 线程在 ImGui::Render() 后采集。resolve_image 返回可选的 ui::image_binding。
+auto captured = renderer.capture(*ImGui::GetDrawData(), resolve_image,
+                                  ImGui::GetPlatformIO().DrawCallback_ResetRenderState);
+// 设备线程在每次推进设备后调用，成功且值为 true 才交回 UI 线程。
+auto ready = renderer.advance(device);
+// UI 线程在下一帧开始前确认当前纹理表。
+auto published = renderer.publish(ImGui::GetDrawData()->Textures);
+// 设备线程取走图层，用 layer.value().over(input) 接在显示编码之前。
+auto layer = renderer.take();
+```
+
+- 各步由宿主串行交接，不并发访问或重入。每个实例最多有一帧待处理。
+  `capture` 在返回前复制几何、裁剪及变更纹理的像素。宿主须保持纹理对象、身份及内容
+  不变直至发布或放弃。业务图片通过直接的 `ImTextureID` 解析，只借用视图和采样器至
+  就绪或取消。适配器生成的标识只用于内部纹理状态，绘制时应保留其 `ImTextureRef`。
+- `advance` 首次绑定设备。容量暂满时等待下一次推进。创建和更新都上传新版本，
+  支持 Alpha8、RGBA32。局部变化会重新上传整张图，代价是额外带宽和新旧版本同时驻留。
+  已发布图层通过绑定组保留实际资源，销毁或替换纹理后仍可重放。
+- `publish` 在 UI 同步点核对整批变更的对象身份、编号、原标识及请求状态，再写回。
+  冲突不写回，宿主可恢复正确纹理表并重试。采集失败不会发布半帧。推进失败或放弃时
+  由设备线程调用 `cancel()`，已接纳的上传仍正常退休。发布后取消只放弃图层。
+- 退出前先取走或取消待处理帧。UI 线程调用
+  `renderer.detach(&ImGui::GetPlatformIO().Textures)`，成功后清除上述标志，再销毁 Context。
+  设备线程释放适配器和图层后关闭设备。宿主自有图片始终由宿主回收。
+
+### 坐标与颜色
+
+按 `DisplayPos` 和正的 `DisplaySize` 建立
+[Canvas 逻辑视口](../rendering/render-pipeline.md#167-canvas-逻辑视口)，物理目标决定缩放。
+最小化且尺寸为零时跳过采集。顶点 RGB 按 sRGB 解码为线性值，Alpha 保持直通；
+内部 RGBA32 纹理按线性 UNORM 采样。支持非零顶点和索引偏移，保留绘制顺序。
+跳过渲染状态重置标记，拒绝其他绘制回调与越界索引。

@@ -568,6 +568,11 @@ IBL 与可选的级联阴影，回读核对倍率、旋转及遮蔽。这些环�
 [模拟设备](../tests/gpu/mock/lifecycle_test.cpp)验证损坏编号、回读失败及提交后更换基线。
 当前支持标准静态网格，未提供自定义变形或框选。
 
+171 的[可选 ImGui 适配器](design/integration/window-platform.md#171-imgui-渲染适配)
+将宿主绘制转换为 Canvas 图层，负责内部纹理副本。
+[独立消费者](../tests/packaging/imgui/CMakeLists.txt)验证错误路径、真实字体图集、
+业务图片借用、版本替换以及销毁后的图层重放。局部更新目前按整图上传。
+
 | 任务 | 范围 | 验收条件 | 技术输入 | 验收前置 |
 |---|---|---|---|---|
 | GRANIT-150 | Standard Material | 标准渲染领域契约：标准材质参数与布局。 | 128, 090 | — |

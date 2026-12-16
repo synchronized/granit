@@ -59,6 +59,22 @@ cmake --build build/ui-deps
 ctest --test-dir build/ui-deps --output-on-failure
 ```
 
+### ImGui 渲染适配验收
+
+[宿主调用与关闭顺序](../design/integration/window-platform.md#171-imgui-渲染适配)
+使用与宿主一致的 ImGui 目标。根工程或独立 GPU 构建可加 `-DGRANIT_GPU_TEST_IMGUI=ON`。
+默认关闭。自定义目标可通过 `GRANIT_IMGUI_TARGET` 指定。
+下面的独立消费者显式启用源码回退，使用已安装的
+GranitGPU、Caors 和 CaorsBuild。在有 Vulkan 设备的原生环境加
+`-DGRANIT_GPU_TEST_LIVE=ON` 验证实际像素。
+
+```sh
+cmake -S tests/packaging/imgui -B build/imgui-test -G Ninja -DCMAKE_BUILD_TYPE=Release \
+  "-DCMAKE_PREFIX_PATH=$PWD/build/gpu-sdk;$PWD/build/caors-sdk"
+cmake --build build/imgui-test
+ctest --test-dir build/imgui-test --output-on-failure
+```
+
 ## 现行 SDK
 
 
