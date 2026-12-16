@@ -1273,6 +1273,11 @@ TEST_CASE("两个视图共用一帧，直到最后一份执行安全结束才复
   auto* slow = impl::latest_commands;
   auto right = frame.create_command_encoder().value();
   auto* fast = impl::latest_commands;
+  // 保留独立的 CPU 录制借用，不能由两个视图的执行完成代为归还。
+  std::optional<command_encoder> cpu(frame.create_command_encoder().value());
+  const auto* slot = impl::latest_commands->frame.get();
+  REQUIRE(slot);
+  const auto incarnation = slot->incarnation;
   frame.end();
   frame.end();
   CHECK(frame.create_command_encoder().failed());
@@ -1300,9 +1305,28 @@ TEST_CASE("两个视图共用一帧，直到最后一份执行安全结束才复
   root.poll();
   CHECK(frames.try_begin().error().issue == frame_issue::busy);
   slow->mapping = false;
-  slow->safe = true;
+  SECTION("先还 CPU 借用，慢提交仍阻止复用") {
+    cpu.reset();
+    root.poll();
+    CHECK(frames.try_begin().error().issue == frame_issue::busy);
+    slow->safe = true;
+  }
+  SECTION("先完成慢提交，CPU 借用仍阻止复用") {
+    slow->safe = true;
+    root.poll();
+    CHECK(frames.try_begin().error().issue == frame_issue::busy);
+    CHECK(cpu->clear_buffer(target.ref(), 0, 16).ok());
+    cpu.reset();
+  }
   root.poll();
   auto next = frames.try_begin().value();
+  {
+    auto probe = next.create_command_encoder();
+    REQUIRE(probe.ok());
+    REQUIRE(impl::latest_commands->frame.get() == slot);
+    CHECK(slot->incarnation != incarnation);
+  }
+  root.poll();
   frame.end();
   CHECK(frames.try_begin().error().issue == frame_issue::busy);
   auto moved = std::move(next);

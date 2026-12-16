@@ -5,6 +5,9 @@
 #include "pipeline/bindings.h"
 #include "resources.h"
 #include "window_chain.h"
+#ifdef GRANIT_GPU_TEST_RETIREMENT_TRACE
+#include <cstdio>
+#endif
 
 namespace granit::gpu::detail {
 
@@ -280,6 +283,11 @@ bool window_chain::retire() noexcept {
       release.pImageIndices = &index;
       result = task.khr_release ? api.vkReleaseSwapchainImagesKHR(task.device, &release)
                                 : api.vkReleaseSwapchainImagesEXT(task.device, &release);
+#ifdef GRANIT_GPU_TEST_RETIREMENT_TRACE
+      if (result == VK_SUCCESS)
+        std::fprintf(stderr, "retire-release-ok %s image=%u\n", task.khr_release ? "KHR" : "EXT",
+                     index);
+#endif
     }
     if (result == VK_ERROR_DEVICE_LOST)
       lost = true;
@@ -304,6 +312,12 @@ bool window_chain::retire() noexcept {
         code = caors::errc::backend_failure;
         return false;
       }
+#ifdef GRANIT_GPU_TEST_RETIREMENT_TRACE
+      if (result == VK_SUCCESS)
+        std::fprintf(stderr, "retire-present-fence-ok %s image=%zu\n",
+                     task.khr_release ? "KHR" : "EXT",
+                     static_cast<std::size_t>(&entry - images.data()));
+#endif
       entry.pending = false;
     }
     return true;
@@ -314,6 +328,10 @@ bool window_chain::retire() noexcept {
       return false;
     idle.join();
     task.waiting_queue = false;
+#ifdef GRANIT_GPU_TEST_RETIREMENT_TRACE
+    if (idle_result == VK_SUCCESS)
+      std::fputs("retire-queue-idle-ok\n", stderr);
+#endif
     if (idle_result == VK_ERROR_DEVICE_LOST)
       lost = true;
     else if (idle_result != VK_SUCCESS) {

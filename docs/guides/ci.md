@@ -58,7 +58,18 @@ Linux 的 `viewer.present` 必须单独运行并输出 `viewer-dual-present-ok`�
 `imgui.live` 检查 `imgui-pixels-ok`、`forward-pixels-ok` 与 `gpu-live-ok`。
 脚本另在 Xvfb 中单独运行 `imgui.live.surfaces`，由宿主通过 `from_xcb` 提供窗口。
 检查 `multi-window-ok`、`swapchain-ok`、`window-draw-ok`、`xcb-borrow-ok` 和
-`surface-pair-ok`。软件驱动上的窗口测试不能证明硬件设备丢失或增强呈现 Fence 行为。
+`surface-pair-ok`。软件驱动上的窗口测试不能证明硬件设备丢失或硬件驱动的行为。
+
+Linux 桌面作业在构建测试库时启用 `GRANIT_GPU_TEST_RETIREMENT_TRACE`。
+本地在 Vulkan 构建中设置 `-DBUILD_TESTING=ON -DGRANIT_GPU_TEST_RETIREMENT_TRACE=ON`，
+重建后运行查看器的 `--present-smoke`。只依据实际成功的后端调用区分两条路径。
+
+- `retire-queue-idle-ok` 表示基础路径等待呈现队列空闲成功。
+- `retire-release-ok` 表示取消的图像已显式归还，`retire-present-fence-ok` 表示
+  旧代待处理图像的呈现 Fence 已就绪。两者均注明 KHR 或 EXT 和图像索引。
+
+还须检查双窗测试通过及进程正常结束。日志不表示用户看到了某帧。此开关默认关闭，
+只用于验收构建，不能把开启日志的库当作正式发行候选。
 
 ## 整幅图像回归
 
