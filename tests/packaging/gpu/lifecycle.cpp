@@ -1960,6 +1960,9 @@ int main(int argc, char** argv) {
     app_local.open_windows();
   if (startup)
     app_local.exit_during_startup();
+#ifdef _WIN32
+  unsigned polls = 0;
+#endif
   while (!app_local.tick()) {
 #ifdef _WIN32
 #ifdef GPU_TEST_SDL3
@@ -1976,6 +1979,12 @@ int main(int argc, char** argv) {
     // 无设备用例在首次推进前已关闭，不允许依赖浏览器事件。
     return 1;
 #else
+#ifdef _WIN32
+    // 避免每个异步步骤都等待一个系统定时周期。每步仍处理消息，空转次数有上限。
+    if (++polls < 8)
+      continue;
+    polls = 0;
+#endif
     std::this_thread::sleep_for(std::chrono::milliseconds(1));
 #endif
   }

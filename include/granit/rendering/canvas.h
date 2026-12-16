@@ -31,6 +31,7 @@ struct canvas_state {
 };
 /** 宿主侧有序列表，修改须外部同步。颜色为线性直通 RGBA。 */
 class canvas_list {
+  friend class text_atlas;
   friend class canvas_request;
   struct batch {
     canvas_state state;

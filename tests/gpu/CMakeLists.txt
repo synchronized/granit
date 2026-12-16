@@ -16,6 +16,7 @@ add_executable(granit_gpu_contract
   "${root}/src/rendering/shadow_cache.cpp"
   "${root}/src/rendering/shadow.cpp" ../rendering/shadow_test.cpp
   "${root}/src/rendering/post.cpp"
+  "${root}/src/rendering/text.cpp"
   "${root}/src/rendering/canvas.cpp" ../rendering/canvas_test.cpp
   "${root}/src/rendering/lighting.cpp" ../rendering/lighting_test.cpp
   "${root}/src/rendering/opaque.cpp"

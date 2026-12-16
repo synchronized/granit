@@ -552,6 +552,11 @@ IBL 与可选的级联阴影，回读核对倍率、旋转及遮蔽。这些环�
 检查索引、颜色、裁剪和有序合批，[消费者](../tests/packaging/gpu/unlit_case.h)回读
 1、1.25、2 倍目标，检查纹理混色、裁剪恢复、空层与连续叠加。当前只接受图外纹理。
 
+168 的 [Text](../include/granit/rendering/text.h) 接收[已定位字形](design/rendering/render-pipeline.md#168-text-与不可变字形)，
+按批发布不可变内容。设备[故障用例](../tests/gpu/mock/lifecycle_test.cpp)覆盖冲突、缺字、
+预算拒绝、放弃请求和传输失败。[消费者](../tests/packaging/gpu/unlit_case.h)回读跨页字形、
+裁剪与覆盖率，换键后释放图集再绘旧图层。当前按变化页整页上传，不包含字体排版后端。
+
 | 任务 | 范围 | 验收条件 | 技术输入 | 验收前置 |
 |---|---|---|---|---|
 | GRANIT-150 | Standard Material | 标准渲染领域契约：标准材质参数与布局。 | 128, 090 | — |

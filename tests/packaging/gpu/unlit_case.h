@@ -10,6 +10,7 @@
 #include <granit/rendering/canvas.h>
 #include <granit/rendering/opaque.h>
 #include <granit/rendering/post.h>
+#include <granit/rendering/text.h>
 #include <granit/rendering/unlit.h>
 #include <numbers>
 
@@ -202,6 +203,55 @@ inline lighting_case illumination(unsigned index) {
   }
 }
 class canvas_case {
+  std::optional<rd::text_atlas> atlas_;
+  std::optional<rd::glyph_upload> uploading_;
+  std::optional<rd::canvas_request> letters_;
+  std::optional<rd::canvas_layer> old_text_, new_text_;
+  bool prepare_text(gpu::device& d) {
+    bool first = round_ == 5;
+    auto& output = first ? old_text_ : new_text_;
+    if (output)
+      return true;
+    if (!atlas_)
+      atlas_ = rd::text_atlas::create(d, {12, 6, 2}).value();
+    if (!letters_) {
+      rd::canvas_list list;
+      rd::positioned_glyph run[] = {{{first ? 1u : 2u, 0}, {3, 4}, {1, 0, 0, 1}, 2},
+                                    {{3, 0}, {7, 4}, {0, 1, 0, 1}, 2},
+                                    {{2, 0}, {11, 4}, {0, 0, 1, 1}, 2}};
+      auto glyphs = std::span(run).first(first ? 1 : 3);
+      if (!uploading_) {
+        std::array<std::byte, 19> bytes;
+        bytes.fill(first ? std::byte{128} : std::byte{255});
+        rd::glyph_bitmap data[] = {{{first ? 1u : 2u, 0}, 4, 4, -2, 4, 5, bytes},
+                                   {{3, 0}, 4, 4, -2, 4, 5, bytes}};
+        uploading_ = atlas_->upload(d, std::span(data).first(first ? 1 : 2)).value();
+        UNLIT_CHECK(atlas_->append_to(list, glyphs).error().reason == rd::text_issue::missing);
+        if (!first) {
+          rd::positioned_glyph old[] = {{{1, 0}, {3, 4}}};
+          UNLIT_CHECK(atlas_->append_to(list, old).ok());
+        }
+        return false;
+      }
+      auto done = uploading_->try_take(d);
+      if (!done)
+        return false;
+      UNLIT_CHECK(done->ok());
+      uploading_.reset();
+      UNLIT_CHECK(atlas_->append_to(list, glyphs, rd::canvas_rect{0, 0, 16, 3}).ok());
+      UNLIT_CHECK(list.batch_count() == glyphs.size());
+      letters_ = rd::canvas_request::begin(d, library(), format, {{0, 0}, {16, 16}}, list).value();
+    }
+    auto built = letters_->try_take(d);
+    if (!built)
+      return false;
+    UNLIT_CHECK(built->ok());
+    output = std::move(*built).value();
+    letters_.reset();
+    if (!first)
+      atlas_.reset();
+    return true;
+  }
   static constexpr auto format = gpu::texture_format::rgba8_unorm;
   std::optional<gpu::texture_request> texture_;
   gpu::texture image_;
@@ -217,8 +267,10 @@ class canvas_case {
 
 public:
   bool advance(gpu::device& d) {
-    if (round_ == 5)
+    if (round_ == 8)
       return true;
+    if (round_ >= 5 && !prepare_text(d))
+      return false;
     constexpr rd::canvas_viewport viewport{{10, 20}, {16, 16}};
     if (!texture_) {
       texture_ = d.request_texture(
@@ -297,7 +349,16 @@ public:
           UNLIT_CHECK(std::abs(actual - expected[i]) <= 1);
         }
       };
-      if (round_ == 4)
+      if (round_ >= 5) {
+        int coverage = round_ == 6 ? 255 : 128;
+        check(2, 2, coverage, 0, 0, coverage);
+        check(2, 3, 0, 0, 0, 0);
+        check(4, 2, 0, 0, 0, 0);
+        if (round_ == 6) {
+          check(6, 2, 0, 255, 0, 255);
+          check(10, 2, 0, 0, 255, 255);
+        }
+      } else if (round_ == 4)
         check(0, 0, 0, 0, 0, 0);
       else {
         unsigned lo = size == 32 ? 4 : 2, hi = size == 32 ? 11 : size == 20 ? 7 : 6;
@@ -310,7 +371,7 @@ public:
         check(size * 3 / 4, 0, 0, 0, 0, 0);
       }
       result_.reset();
-      return ++round_ == 5;
+      return ++round_ == 8;
     }
     if (execution_) {
       auto ready = execution_->poll(d);
@@ -324,7 +385,10 @@ public:
       return false;
     }
     rd::pipeline_definition recipe;
-    auto base = round_ >= 3 ? *empty_ : *layer_;
+    auto base = round_ == 6   ? *new_text_
+                : round_ >= 5 ? *old_text_
+                : round_ >= 3 ? *empty_
+                              : *layer_;
     auto key = base.color();
     recipe.add(rd::requirement::required, [base](const auto&) { return base; });
     if (round_ == 3) {

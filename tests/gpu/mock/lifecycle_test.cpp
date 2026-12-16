@@ -12,6 +12,7 @@
 #include <granit/rendering/geometry.h>
 #include <granit/rendering/material.h>
 #include <granit/rendering/pipeline.h>
+#include <granit/rendering/text.h>
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -376,6 +377,73 @@ device open_ready(instance& root) {
   latest->ready = latest->quiet = true;
   root.poll();
   return std::move(*opening.try_take()).value();
+}
+TEST_CASE("字形上传按整批发布，同键不允许改写覆盖率", "[lifecycle]") {
+  namespace rd = granit::rendering;
+  using enum rd::text_issue;
+  auto root = create_instance().value();
+  {
+    auto d = open_ready(root);
+    auto peer = open_ready(root);
+    REQUIRE(rd::text_atlas::create(d, {2, 5, 1}).failed());
+    REQUIRE(rd::text_atlas::create(d, {UINT32_MAX, UINT32_MAX, 1}).failed());
+    auto atlas = rd::text_atlas::create(d, {4, 4, 1}).value();
+    std::byte pixels[5]{};
+    rd::glyph_bitmap data[] = {{{1, 0}, 2, 2, -1, 2, 3, pixels}, {{1, 1}, 0, 0, 0, 0}};
+    rd::canvas_list list;
+    rd::positioned_glyph run[] = {{{1, 0}, {1, 2}}, {{1, 1}, {4, 2}}, {{2, 0}, {5, 2}}};
+    REQUIRE(atlas.upload(peer, data).error().reason == device_mismatch);
+    data[0].row_bytes = SIZE_MAX;
+    REQUIRE(atlas.upload(d, data).error().reason == invalid_parameter);
+    data[0].row_bytes = 3;
+    {
+      auto abandoned = atlas.upload(d, data);
+      REQUIRE(abandoned.ok());
+      REQUIRE(atlas.upload(d, data).error().reason == busy);
+    }
+    auto job = atlas.upload(d, data).value();
+    REQUIRE(atlas.append_to(list, run).error().key == data[0].key);
+    auto complete = [&](rd::glyph_upload& request, bool fail) {
+      impl::latest_commands = nullptr;
+      for (int i = 0; i < 12; ++i) {
+        root.poll();
+        auto done = request.try_take(d);
+        if (done)
+          return *done;
+        if (impl::latest_commands) {
+          impl::latest_commands->safe = true;
+          impl::latest_commands->invalid = fail;
+          impl::latest_commands = nullptr;
+        }
+      }
+      FAIL("上传未终止");
+    };
+    REQUIRE(complete(job, false).ok());
+    REQUIRE(job.try_take(d)->error().reason == stale);
+    REQUIRE(atlas.append_to(list, run).error().key == run[2].key);
+    REQUIRE(list.batch_count() == 0);
+    REQUIRE(atlas.append_to(list, std::span(run).first(2)).ok());
+    REQUIRE(list.batch_count() == 1);
+    run[1].density = 0;
+    REQUIRE(atlas.append_to(list, std::span(run).first(2)).error().reason == invalid_parameter);
+    pixels[2] = std::byte{1};
+    auto repeat = atlas.upload(d, data).value();
+    REQUIRE(repeat.try_take(d)->ok());
+    pixels[3] = std::byte{1};
+    REQUIRE(atlas.upload(d, data).error().reason == conflict);
+    data[0].key.font_key = 2;
+    REQUIRE(atlas.upload(d, data).error().reason == budget);
+    auto other = rd::text_atlas::create(d, {4, 4, 1}).value();
+    auto failed = other.upload(d, data).value();
+    REQUIRE(complete(failed, true).error().reason == upload_failed);
+    run[1].density = 1;
+    REQUIRE(other.append_to(list, std::span(run).subspan(1, 1)).error().reason == missing);
+    REQUIRE(other.append_to(list, std::span(run).last(1)).error().reason == missing);
+  }
+  root.request_close();
+  for (int i = 0; i < 8; ++i)
+    root.poll();
+  CHECK(root.close_status().drained());
 }
 TEST_CASE("深度附件保留按提交顺序校验，拒绝跨设备和不匹配的视图", "[lifecycle]") {
   auto root = create_instance().value();
