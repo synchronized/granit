@@ -19,7 +19,14 @@
 [GPU Core](../../src/gpu/CMakeLists.txt) 仍可独立配置。原生平台可加
 `-DGRANIT_BUILD_SHADER_TOOLS=ON` 同时构建宿主工具，交叉编译时请单独准备宿主工具。
 
-现行 C ABI、示例和发行 SDK 使用 [legacy](../../legacy/CMakeLists.txt)。直接配置
+桌面根工程将可执行程序和 Windows 运行时 DLL 放在构建目录的 `bin/` 下。
+多配置生成器使用 `bin/<配置名>/`。显式指定的 `CMAKE_RUNTIME_OUTPUT_DIRECTORY`
+和父工程的目录设置优先。此约定不改变安装路径。
+
+桌面根工程可用 `-DGRANIT_BUILD_EXAMPLES=ON` 构建
+[Model Viewer](model-viewer.md#新架构桌面示例)。默认关闭，作为子工程时不自动构建示例。
+
+现行 C ABI、旧版示例和发行 SDK 使用 [legacy](../../legacy/CMakeLists.txt)。直接配置
 `cmake -S legacy -B build/legacy`，或在仓库根执行以下命令。旧 preset 写入
 `build/<preset>`。切换源码目录时请使用新的构建目录，不复用指向旧根入口的 CMakeCache。
 两套 SDK 应安装到不同前缀。

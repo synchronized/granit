@@ -5,7 +5,21 @@
 
 ## 新架构桌面示例
 
-[独立示例](../../examples/model_viewer/main.cpp)使用已安装的 GranitGPU standard 组件与
+在仓库根目录使用 Windows Clang Debug preset 时，首次配置显式打开示例。
+[查看器](../../examples/model_viewer/main.cpp)直接链接当前构建的 `granit::standard`，
+无需安装 SDK。首次配置可能下载 SDL3、ImGui 和 cgltf。
+
+```powershell
+cmake --preset windows-clang-debug -DGRANIT_BUILD_EXAMPLES=ON
+cmake --build --preset windows-clang-debug
+.\build\core\windows-clang-debug\bin\granit_model_viewer.exe
+```
+
+同一构建目录会保留开关。只编译查看器及其依赖时使用
+`cmake --build --preset windows-clang-debug --target granit_model_viewer`。
+关闭时重新配置并传入 `-DGRANIT_BUILD_EXAMPLES=OFF`。
+
+也可独立配置示例，使用已安装的 GranitGPU standard 组件与
 匹配的 Caors SDK。依赖和离线策略见[第三方依赖](third-party-dependencies.md#新架构)。
 在仓库根目录执行，以下为 Ninja 单配置示例。
 

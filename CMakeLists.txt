@@ -7,7 +7,12 @@ project(granit DESCRIPTION "Granit GPU and rendering" LANGUAGES CXX)
 
 # 作为子项目时沿用宿主配置，不自动启用测试或构建宿主工具。
 if(PROJECT_IS_TOP_LEVEL)
+  # 让源码依赖与宿主共享运行目录，多配置生成器会自动追加配置名。
+  if(NOT EMSCRIPTEN AND NOT DEFINED CMAKE_RUNTIME_OUTPUT_DIRECTORY)
+    set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+  endif()
   include(CTest)
+  option(GRANIT_BUILD_EXAMPLES "构建桌面示例" OFF)
   option(GRANIT_BUILD_SHADER_TOOLS "同时构建本机着色器工具" OFF)
 endif()
 
@@ -19,4 +24,10 @@ if(PROJECT_IS_TOP_LEVEL AND GRANIT_BUILD_SHADER_TOOLS)
     message(FATAL_ERROR "交叉编译时请单独用宿主工具链配置 src/shader_tools")
   endif()
   add_subdirectory(src/shader_tools)
+endif()
+if(PROJECT_IS_TOP_LEVEL AND GRANIT_BUILD_EXAMPLES)
+  if(EMSCRIPTEN)
+    message(FATAL_ERROR "Model Viewer 当前仅支持桌面平台，请关闭 GRANIT_BUILD_EXAMPLES")
+  endif()
+  add_subdirectory(examples/model_viewer)
 endif()
