@@ -14,13 +14,9 @@ if(NOT PROJECT_IS_TOP_LEVEL)
 endif()
 granit_configure_build()
 
-# 仅最外层锁定全局来源。作为子工程时只提供目录默认值。
-caors_declare_dependency(Catch2 ${granit_defaults} VERSION 3.15.0 ${granit_catch_range}
-  URL "https://codeload.github.com/catchorg/Catch2/tar.gz/6ee0826dcae55ed1e06b2c5701981221e979e1e6"
-  SHA256 1a89a8a42d387f8cd319b0c3ba94d9da02ce129c0e4f1b0b0aa35310f5397403)
-caors_declare_dependency(glm ${granit_defaults} VERSION 1.0.3
-  URL "https://codeload.github.com/g-truc/glm/tar.gz/8d1fd52e5ab5590e2c81768ace50c72bae28f2ed"
-  SHA256 36eefbae41503e6822e8d9e1b4cc85c6a6621f17676f6258aaf0a64c2de0a09c)
+include("${CMAKE_CURRENT_LIST_DIR}/catalog.cmake")
+include("${CMAKE_CURRENT_LIST_DIR}/spirv.cmake")
+include("${CMAKE_CURRENT_LIST_DIR}/integrations.cmake")
 
 if(PROJECT_NAME STREQUAL "granit_shader_tools")
   set(granit_components base)

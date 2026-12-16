@@ -106,8 +106,11 @@ if(PROJECT_IS_TOP_LEVEL OR granit_root_top_level)
       message(FATAL_ERROR "SDL3 窗口测试需要 Windows 和 GRANIT_GPU_TEST_LIVE=ON")
     endif()
     add_subdirectory("${root}/tests/gpu" contract-tests)
+    add_test(NAME granit.dependencies.host COMMAND "${CMAKE_COMMAND}"
+      -S "${root}/tests/packaging/ui_dependencies" -B "${CMAKE_CURRENT_BINARY_DIR}/ui-host")
     get_property(modules GLOBAL PROPERTY CAORS_BUILD_MODULE_DIR)
     add_test(NAME granit.gpu.packaging COMMAND "${CMAKE_COMMAND}"
+      "-Dcache_root=${granit_cache_root}"
       "-Dsdl3=${GRANIT_GPU_TEST_SDL3_DIR}"
       "-Dlive=${GRANIT_GPU_TEST_LIVE}" "-Dbinary=${CMAKE_BINARY_DIR}" "-Dsource=${granit_entry}"
       "-Dgenerator=${CMAKE_GENERATOR}" "-Dplatform=${CMAKE_GENERATOR_PLATFORM}"

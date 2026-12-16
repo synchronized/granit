@@ -7,6 +7,9 @@
 - [dependencies/granit.cmake](dependencies/granit.cmake) 统一解析运行库和源码锁。
   [Caors 发布包](dependencies/caors_pin.cmake)供主工程和父工程测试共用。
   [自举模块](dependencies/caors_build.cmake) 负责加载工具和配置缓存。
+- [源码清单](dependencies/catalog.cmake)集中声明第三方源码的版本、地址和摘要。
+  [反射对象](dependencies/spirv.cmake)供 GPU 和 Shader Tools 共用。
+  [可选集成](dependencies/integrations.cmake)优先复用 SDL3 与 ImGui 宿主目标。
 - [dependencies/catch2.cmake](dependencies/catch2.cmake) 仅在新架构测试中加载。
   解析优先级与缓存约定见[第三方依赖与缓存](../docs/guides/third-party-dependencies.md)。
 - `granit_web.cmake` 提供 WebGPU Port 配置，`granit_version.cmake` 保存现行 SDK 版本。

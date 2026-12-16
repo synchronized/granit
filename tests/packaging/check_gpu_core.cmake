@@ -4,7 +4,8 @@
 cmake_minimum_required(VERSION 3.23)
 
 # 由独立 Core 的 CTest 调用。使用相同的目标工具链，禁止自动拉取源码。
-set(args "-DGPU_TEST_LIVE=${live}" "-DCAORS_BUILD_OFFLINE=ON" "-DEXPECTED_CAORS=${expected_version}"
+set(args "-DCAORS_BUILD_CACHE_DIR=${cache_root}"
+  "-DGPU_TEST_LIVE=${live}" "-DCAORS_BUILD_OFFLINE=ON" "-DEXPECTED_CAORS=${expected_version}"
   -G "${generator}" "-DCMAKE_BUILD_TYPE=${config}" "-DBUILD_SHARED_LIBS=${shared}")
 if(toolchain)
   list(APPEND args "-DCMAKE_TOOLCHAIN_FILE=${toolchain}")

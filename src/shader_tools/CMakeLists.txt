@@ -20,14 +20,8 @@ find_library(GRANIT_DXC_LIBRARY dxcompiler HINTS "${GRANIT_SHADER_TOOLCHAIN_ROOT
   "$ENV{VULKAN_SDK}/Lib" REQUIRED)
 add_library(GranitShaderTools::dxc UNKNOWN IMPORTED)
 set_target_properties(GranitShaderTools::dxc PROPERTIES IMPORTED_LOCATION "${GRANIT_DXC_LIBRARY}")
-set(reflect "${root}/3rd/spirv-reflect-1.4.350.0")
-add_library(granit_shader_reflect OBJECT "${reflect}/spirv_reflect.c")
-add_library(granit_shader_tools STATIC compiler.cpp definition.cpp reflection.cpp
-  $<TARGET_OBJECTS:granit_shader_reflect>)
-foreach(t IN ITEMS granit_shader_reflect granit_shader_tools)
-  target_compile_definitions(${t} PRIVATE SPIRV_REFLECT_USE_SYSTEM_SPIRV_H)
-  target_include_directories(${t} SYSTEM PRIVATE "${reflect}" "${root}/3rd/spirv-headers-1.4.350.0/include")
-endforeach()
+add_library(granit_shader_tools STATIC compiler.cpp definition.cpp reflection.cpp)
+granit_use_spirv(granit_shader_tools GranitShaderTools)
 add_library(granit::shader_tools ALIAS granit_shader_tools)
 target_compile_features(granit_shader_tools PUBLIC cxx_std_20)
 set_target_properties(granit_shader_tools PROPERTIES EXPORT_NAME shader_tools)
@@ -38,9 +32,6 @@ target_link_libraries(granit_shader_tools PUBLIC caors::base PRIVATE GranitShade
 caors_target_warnings(granit_shader_tools LEVEL STRICT WARNINGS_AS_ERRORS ON)
 install(TARGETS granit_shader_tools EXPORT GranitShaderTools FILE_SET HEADERS)
 install(FILES translate.py DESTINATION "${CMAKE_INSTALL_DATADIR}/GranitShaderTools")
-install(FILES "${reflect}/LICENSE" DESTINATION "${CMAKE_INSTALL_DATADIR}/licenses/GranitShaderTools/spirv-reflect")
-install(FILES "${root}/3rd/spirv-headers-1.4.350.0/LICENSE"
-  DESTINATION "${CMAKE_INSTALL_DATADIR}/licenses/GranitShaderTools/spirv-headers")
 set(package_dir "${CMAKE_INSTALL_LIBDIR}/cmake/GranitShaderTools")
 configure_package_config_file(GranitShaderToolsConfig.cmake.in
   "${CMAKE_CURRENT_BINARY_DIR}/GranitShaderToolsConfig.cmake"

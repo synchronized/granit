@@ -72,7 +72,8 @@ tests/       重建测试、独立消费者和仓库共用检查
 两条线的 Vulkan 相关声明只能位于各自的 `src/` 内部目录，不能通过公共头文件间接泄漏。
 
 Vulkan-Headers 与 Volk 必须锁定同一 registry 版本并成对升级，升级时同步更新
-`3rd/README.md` 和编译期版本检查。
+[新工程的源码清单](../../cmake/dependencies/catalog.cmake)和编译期版本检查。
+旧工程的内置版本单独记录在 [3rd/README.md](../../3rd/README.md)。
 
 ## CMake 配置归属
 

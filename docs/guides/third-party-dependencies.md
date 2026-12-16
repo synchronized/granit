@@ -13,7 +13,17 @@
 最外层通过 `caors_configure_dependencies` 统一设置缓存、离线策略和锁超时，
 通过 `caors_declare_dependency` 锁定源码，子工程用 `DEFAULTS` 提供默认值。
 `caors_add_dependency` 只构建运行库，测试、示例和基准均关闭。
-仓库随附的 Vulkan-Headers、Volk、SPIRV-Headers、SPIRV-Reflect 直接从 `3rd/` 私有编译。
+[源码清单](../../cmake/dependencies/catalog.cmake)按需声明下列依赖。源码回退使用
+`caors_cache_source`，通过同一缓存和 SHA256 校验，只把私有编译要求传给实际使用方。
+
+| 依赖键 | 锁定版本 | 使用方 |
+| --- | --- | --- |
+| `Vulkan-Headers`、`volk` | 1.4.350 | 桌面 GPU，保持配对及编译期检查 |
+| `SPIRV-Headers`、`SPIRV-Reflect` | 1.4.350.0 | Vulkan 和 Shader Tools 共用反射对象 |
+| `SDL3` | 3.4.10 | 可选窗口宿主，源码回退使用 `caors_add_dependency` |
+| `imgui` | 1.92.9 | 可选 UI 依赖，仅提供库目标，不创建 Context |
+
+`3rd/` 副本保留给旧工程。新工程默认不查找或获取 SDL3 和 ImGui。
 WebGPU 使用 Emscripten Port。预编译宿主工具包保留独立验证流程。
 
 仅测试开启时加载 [Catch2 解析](../../cmake/dependencies/catch2.cmake)。
@@ -22,6 +32,32 @@ WebGPU 使用 Emscripten Port。预编译宿主工具包保留独立验证流程
 `CAORS_BUILD_OFFLINE=ON` 禁止下载源码，`GRANIT_DEPENDENCY_POLICY` 和
 `GRANIT_DEPENDENCY_CATCH2` 支持 auto、system、download。旧 SDK 的 commit 目录不能当作
 Caors 的 SHA256 完成凭证。只共享校验后的源码，各项目独立编译。
+
+### 可选宿主目标
+
+源码集成时，宿主配置 CaorsBuild 并通过 `add_subdirectory` 引入 Granit 后，可调用
+[目标解析函数](../../cmake/dependencies/integrations.cmake)。它们不属于安装包 API。
+
+```cmake
+granit_resolve_sdl3(window_lib ALLOW_SOURCE)
+granit_resolve_imgui(ui_lib TARGET editor_imgui)
+target_link_libraries(editor PRIVATE ${window_lib} ${ui_lib})
+```
+
+显式 `TARGET` 必须存在。未指定时 SDL3 优先使用 `SDL3::SDL3`，其次查找 SDL3 3.4 包。
+ImGui 依次检查 `imgui::imgui`、`ImGui::ImGui`、`imgui`。docking 或自定义配置应传入
+宿主实际使用的目标，保持头文件、编译定义和库一致。只有传入 `ALLOW_SOURCE` 且未找到目标
+时才允许使用锁定源码。应用负责部署 SDL3 动态库，Granit 不安装这两个可选依赖。
+
+验证源码回退时，使用具备 C 和 C++ 编译器的原生环境，执行以下命令。
+测试工程禁用 SDL3 系统包查找，强制覆盖源码路径。
+
+```sh
+cmake -S tests/packaging/ui_dependencies -B build/ui-deps -G Ninja \
+  -DTEST_UI_SOURCE=ON -DSDL_STATIC=ON -DSDL_SHARED=OFF
+cmake --build build/ui-deps
+ctest --test-dir build/ui-deps --output-on-failure
+```
 
 ## 现行 SDK
 

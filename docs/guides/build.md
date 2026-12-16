@@ -9,7 +9,7 @@
 - 支持 C++20 的编译器：MSVC、Clang 或 GCC。
 - Ninja 或 Visual Studio 2022。
 
-- 仓库内置 Vulkan-Headers 1.4.350 和 Volk 1.4.350，编译 Granit 不要求安装完整 Vulkan SDK。
+- 新工程通过 CaorsBuild 缓存 Vulkan-Headers 1.4.350 和 Volk 1.4.350，编译 Granit 不要求安装完整 Vulkan SDK。
 - 运行 Vulkan 后端仍需要操作系统中可用的 Vulkan loader 和显卡驱动。
 
 ## 选择源码入口
@@ -51,7 +51,9 @@ cmake --install build/gpu/_deps/caors-build --prefix build/caors-sdk
 
 缓存根必须为绝对路径，默认 `vendor/cache`。锁超时由 `CAORS_BUILD_LOCK_TIMEOUT` 指定，
 默认 300 秒。兼容 `GRANIT_DEPENDENCY_SOURCE_CACHE_DIR` 和 `GRANIT_DEPENDENCY_OFFLINE`。
-离线需保留工具归档及实际启用依赖的缓存，缺失时配置失败。切换来源或链接方式请使用新构建目录。
+离线需保留工具归档及实际启用依赖的缓存，缺失时配置失败。
+桌面构建还需要 Vulkan 和 SPIR-V 的四个[源码归档](third-party-dependencies.md#新架构)。
+独立 Shader Tools 只需要其中两个 SPIR-V 归档。切换来源或链接方式请使用新构建目录。
 
 GPU Core 私有使用 Platform 和 Containers，Diagnostics 仅用于契约测试。
 详见[安装边界](../design/caors-integration.md#设备接口的安装边界)。
@@ -90,7 +92,7 @@ ctest --test-dir build/host-source --output-on-failure
 
 以下是平台和链接选项。
 
-- Windows、Linux 选 Vulkan，使用仓库内的 Vulkan-Headers。默认共享，显式
+- Windows、Linux 选 Vulkan，从统一缓存获取 Vulkan-Headers 和 Volk。默认共享，显式
   `-DBUILD_SHARED_LIBS=OFF` 选择静态库。
 - 浏览器用 `emcmake cmake` 替换配置命令中的 `cmake`，指定新的构建目录。
   两个工程使用同一目标工具链。Web 仅允许静态库，Caors 选择 `STATIC`，使用 Emscripten 的 emdawnwebgpu Port，离线构建前须预置该 Port。

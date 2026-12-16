@@ -65,6 +65,7 @@ function(granit_configure_build)
   if(CAORS_BUILD_OFFLINE OR GRANIT_DEPENDENCY_OFFLINE OR FETCHCONTENT_FULLY_DISCONNECTED)
     set(offline ON)
   endif()
+  set(granit_cache_root "${cache}" PARENT_SCOPE)
   granit_load_build("${cache}" "${offline}" "${timeout}")
   caors_configure_dependencies(${granit_defaults}
     ROOT "${cache}" OFFLINE "${offline}" TIMEOUT "${timeout}")
