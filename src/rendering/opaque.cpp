@@ -622,7 +622,8 @@ bool forward_opaque::build(const feature_input& ctx, blackboard& board, rg::buil
                        rg::coverage::full);
   };
   auto c = output("opaque.color", data_->format,
-                  gpu::texture_usage::render_attachment | gpu::texture_usage::copy_src);
+                  gpu::texture_usage::render_attachment | gpu::texture_usage::copy_src |
+                      gpu::texture_usage::sampled);
   auto z = output("opaque.depth", gpu::texture_format::depth32_float,
                   gpu::texture_usage::render_attachment);
   if (c.failed() || z.failed() || !board.put(color(), c.value()) || !board.put(depth(), z.value()))

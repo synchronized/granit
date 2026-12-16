@@ -540,6 +540,13 @@ IBL 与可选的级联阴影，回读核对倍率、旋转及遮蔽。这些环�
 检查前向光照红通道约 3.104、蓝色自发光及 Alpha，并逐字节核对非紧密源行上传与紧密回读。
 窗口仍按表面能力选择格式，曝光与色调映射单独验收。
 
+164–166 的[手动曝光与映射](design/rendering/render-pipeline.md#164165-手动曝光与离屏输出)
+和[可选 FXAA 与编码](design/rendering/render-pipeline.md#166-可选抗锯齿与输出编码)
+通过 [post.h](../include/granit/rendering/post.h) 独立准备，使用[全屏采样](design/rendering/render-graph.md#全屏采样)
+连接实际颜色版本。[消费者](../tests/packaging/gpu/unlit_case.h)复用映射管线调整曝光，
+验证预乘、透明黑、边缘覆盖率、单次 sRGB 编码、预算不足和输入缺失。当前为离屏输出，
+未覆盖窗口的显示色彩管理。
+
 | 任务 | 范围 | 验收条件 | 技术输入 | 验收前置 |
 |---|---|---|---|---|
 | GRANIT-150 | Standard Material | 标准渲染领域契约：标准材质参数与布局。 | 128, 090 | — |

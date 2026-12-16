@@ -275,28 +275,40 @@ RGB 使用线性 sRGB 原色，允许超过 1，Alpha 仍表示覆盖率。每�
 上传和回读按 RGBA 顺序，每纹素 8 字节，回读移除行尾填充。窗口格式独立选择。
 浮点目标不可用时通过设备请求或管线准备报告失败，不静默截断到 UNORM。
 
-### 164–165 手动曝光与离屏输出（候选，待评审）
+### 164–165 手动曝光与离屏输出
 
-已确定手动曝光、filmic 色调映射和输出转换各自独立。以下是使用侧草案，尚未提供接口。
+手动曝光、filmic 色调映射和输出转换各自独立。宿主按视图配置曝光。
 
 ```cpp
 namespace rd = granit::rendering;
 rd::manual_exposure exposure{.ev100 = 12.f, .compensation_ev = 1.f};
-auto scale = exposure.linear_scale(); // caors::result<float>，供标准或自定义 Feature 使用
+auto scale = exposure.linear_scale(); // caors::result<float>，供自定义 Feature 使用
+auto pending = rd::post_request::begin(device, library, rd::post_effect::tone_map,
+                                       gpu::texture_format::rgba8_unorm);
+// 设备线程轮询 try_take(device)，就绪后按视图组合。
+auto feature = mapper.apply(forward.color(), exposure);
 ```
 
-建议每个视图独立提供曝光。EV100 增加一档，进入色调映射的 RGB 减半，补偿增加一档则翻倍。
+EV100 增加一档，进入色调映射的 RGB 减半，补偿增加一档则翻倍。
 采用 [Filament 的相机曝光基准](https://github.com/google/filament/blob/main/filament/src/Exposure.cpp)，
 倍率为 `exp2(compensation_ev - ev100) / 1.2`。拒绝非有限输入及不能表示为有限正值的结果。
-曝光不作用于 Alpha，不改变光源、环境制品或原始 HDR 回读。另一选择是沿用旧版的
-`exp2(exposure_ev)` 相对增益，零档保持输入，宿主自行换算相机基准。两者不可直接互换数值。
+曝光不作用于 Alpha，不改变光源、环境制品或原始 HDR 回读。
 
-建议为离屏预览保留透明背景。无天空时清为透明黑，有天空时背景不透明。
-输入为线性预乘颜色，对正覆盖率像素先还原直通 RGB，曝光并映射后再预乘，
-零覆盖率返回透明黑。输出仍为线性颜色，显示编码由输出转换负责。
+在帧格式为 RGBA16Float 的前向特性之后添加映射特性，通过输出键取得独立的线性颜色版本。
+无天空时清为透明黑，有天空时背景不透明。输入为线性预乘颜色，对正覆盖率像素先还原
+直通 RGB，曝光并映射后再预乘，零覆盖率返回透明黑。显示编码由输出转换负责。
 例如覆盖率 0.5、直通红色 4 的像素，单位曝光下应得到红色 `0.5 * filmic(4)` 和 Alpha 0.5。
-这是显示端叠加语义。需要与背景共同参与光照映射时，应在线性 HDR 内先合成再映射。
-另一选择是标准后处理仅输出不透明画面，由宿主在映射前提供背景或自行处理透明预览。
+需要与背景共同参与光照映射时，在线性 HDR 内先合成再映射。
+首版逐通道使用有理曲线 `x(x+0.1)/(x(x+0.6)+0.15)`，限制到非负输入，亮部趋近 1。
 
-后处理需通过图声明颜色版本读取，准备可采样的 HDR 目标和对应绑定，并保留实际输出格式
-与中间格式的区别。验收包括曝光相消、双视图独立、零覆盖率、天空、半透明边缘和单次编码。
+### 166 可选抗锯齿与输出编码
+
+每个 `post_request` 仅准备一种效果。用同一接口单独请求 `post_effect::fxaa` 或
+`post_effect::encode_srgb`，就绪后调用 `filter.apply(previous.color())`，分别添加至管线。
+只有 tone_map 接受并要求曝光参数。推荐顺序为线性 HDR、色调映射、FXAA、显示编码。
+需要线性合成时保留 FXAA 的预乘输出，目标已负责 sRGB 编码时省略最后一步。
+
+FXAA 参考 [NVIDIA 的局部对比、边缘搜索和亚像素处理](https://developer.download.nvidia.com/assets/gamedev/files/sdk/11/FXAA_WhitePaper.pdf)。
+首版最多向边缘两侧各搜索八个纹素，亮度或覆盖率中对比更强的信号决定边缘，
+按同一权重过滤预乘 RGB 与 Alpha。输出编码还原直通颜色后应用 sRGB 分段函数，再预乘。
+宿主负责选择效果次序，图版本本身不携带颜色空间标记。

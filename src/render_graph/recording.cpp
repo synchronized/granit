@@ -19,7 +19,7 @@ void recorder::fail() noexcept {
   if (!state_.error)
     state_.error = issue::recording_failed;
 }
-bool recorder::check(const version& v, access_range range, bool write) {
+bool recorder::check(const version& v, access_range range, bool write, bool sample) {
   if (state_.error)
     return false;
   auto& s = state_;
@@ -39,7 +39,9 @@ bool recorder::check(const version& v, access_range range, bool write) {
       return false;
   } else {
     auto usage = std::get<gpu::texture_desc>(r.desc).usage;
-    auto need = write ? gpu::texture_usage::render_attachment : gpu::texture_usage::copy_src;
+    auto need = sample  ? gpu::texture_usage::sampled
+                : write ? gpu::texture_usage::render_attachment
+                        : gpu::texture_usage::copy_src;
     if ((usage | need) != usage)
       return false;
   }
@@ -111,6 +113,25 @@ void recorder::draw_color(version dst, gpu::graphics_pipeline_ref pipeline,
   }
   state_.commands.push_back(
       {detail::action::draw_color, dst.index_, {}, 0, 0, view, pipeline, inputs, vertices});
+}
+void recorder::draw_fullscreen(version src, version dst, gpu::graphics_pipeline_ref pipeline,
+                               gpu::bind_group_layout_ref layout, std::array<float, 4> constants) {
+  gpu::texture_view_desc view{0, 1, 0, 1};
+  if (!check(src, view, false, true) || !check(dst, view, true))
+    return;
+  auto& a = std::get<gpu::texture_desc>(state_.graph.resources[src.index_].desc);
+  auto& b = std::get<gpu::texture_desc>(state_.graph.resources[dst.index_].desc);
+  if (src.index_ == dst.index_ || !gpu::is_color_format(a.format) ||
+      !gpu::is_color_format(b.format) || a.width != b.width || a.height != b.height ||
+      a.layers != 1 || b.layers != 1 || a.mip_levels != 1 || b.mip_levels != 1 ||
+      pipeline == gpu::graphics_pipeline_ref{} || layout == gpu::bind_group_layout_ref{}) {
+    fail();
+    return;
+  }
+  detail::command cmd{detail::action::fullscreen, dst.index_, {}, src.index_, 0, view, pipeline};
+  cmd.layout = layout;
+  cmd.constants = constants;
+  state_.commands.push_back(std::move(cmd));
 }
 void recorder::draw_opaque(version color, version depth, std::span<const opaque_draw> draws) {
   gpu::texture_view_desc view{0, 1, 0, 1};

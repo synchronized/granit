@@ -15,7 +15,12 @@ struct allocation {
   std::optional<gpu::texture_request> image_request;
 };
 struct attachment {
-  gpu::texture_view view, depth;
+  gpu::texture_view view, depth, source;
+  gpu::buffer constants;
+  gpu::bind_group group;
+  std::optional<gpu::texture_view_request> source_request;
+  std::optional<gpu::buffer_request> constant_request;
+  std::optional<gpu::bind_group_request> group_request;
   std::optional<gpu::texture_view_request> request, depth_request;
 };
 template <class T>
@@ -44,6 +49,12 @@ bool encode(gpu::command_encoder& encoder, const detail::command& c,
     return encoder.read_buffer(src, c.bytes.offset, c.bytes.size).ok();
   case detail::action::clear_texture:
     return encoder.begin_render_pass(view.view.ref()).ok() && encoder.end_pass().ok();
+  case detail::action::fullscreen:
+    return encoder.upload_buffer(view.constants.ref(), 0, std::as_bytes(std::span(c.constants)))
+               .ok() &&
+           encoder.begin_render_pass(view.view.ref(), gpu::attachment_load::clear, view.group.ref())
+               .ok() &&
+           encoder.draw(c.pipeline, 3).ok() && encoder.end_pass().ok();
   case detail::action::draw_color:
     return encoder.begin_render_pass(view.view.ref(), gpu::attachment_load::clear, c.inputs).ok() &&
            encoder.draw(c.pipeline, c.vertices).ok() && encoder.end_pass().ok();
@@ -103,6 +114,12 @@ struct execution::state {
       views.resize(operations.size());
       for (std::size_t i = 0; i < operations.size(); ++i) {
         auto& op = operations[i];
+        if (op.op == detail::action::fullscreen) {
+          views[i].request = device.request_texture_view(objects[op.resource].image, op.view);
+          views[i].source_request = device.request_texture_view(objects[op.target].image, op.view);
+          views[i].constant_request = device.request_buffer(
+              {sizeof(op.constants), gpu::buffer_usage::uniform | gpu::buffer_usage::copy_dst});
+        }
         if (op.op == detail::action::draw_opaque)
           views[i].depth_request = device.request_texture_view(objects[op.target].image, op.view);
         if (op.op == detail::action::draw_opaque || op.op == detail::action::draw_color ||
@@ -110,7 +127,26 @@ struct execution::state {
           views[i].request = device.request_texture_view(objects[op.resource].image, op.view);
       }
     }
-    for (auto& v : views) {
+    for (std::size_t i = 0; i < views.size(); ++i) {
+      auto& v = views[i];
+      auto& op = operations[i];
+      if (op.op == detail::action::fullscreen) {
+        auto source = collect(v.source_request, v.source);
+        if (source.failed() || !source.value())
+          return source;
+        auto buffer = collect(v.constant_request, v.constants);
+        if (buffer.failed() || !buffer.value())
+          return buffer;
+        // 图内版本只有在本次执行分配后才能绑定。
+        if (!v.group_request && v.group.ref() == gpu::bind_group_ref{}) {
+          gpu::binding entries[] = {{0, v.source.ref()},
+                                    {1, v.constants.ref(), 0, sizeof(op.constants)}};
+          v.group_request = device.request_bind_group(op.layout, entries);
+        }
+        auto group = collect(v.group_request, v.group);
+        if (group.failed() || !group.value())
+          return group;
+      }
       auto depth = collect(v.depth_request, v.depth);
       if (depth.failed() || !depth.value())
         return depth;
@@ -171,6 +207,12 @@ caors::result<void, issue> execution::begin(const gpu::device& device,
     return recorded;
   if (batch->operations.empty())
     return caors::unexpected{issue::invalid_execution};
+  for (auto& op : batch->operations)
+    if (op.op == detail::action::fullscreen) {
+      if (budget < sizeof(op.constants))
+        return caors::unexpected{issue::budget_exceeded};
+      budget -= sizeof(op.constants);
+    }
   batch->objects.resize(resources.size());
   auto bind = [&](const binding& b) {
     auto& o = batch->objects[b.input_.index_];

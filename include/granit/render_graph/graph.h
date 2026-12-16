@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Granit contributors
 
 #pragma once
+#include <array>
 #include <caors/core/unique_function.h>
 #include <granit/gpu/device.h>
 #include <memory>
@@ -110,7 +111,7 @@ struct opaque_draw {
 class recorder {
   friend class compiled_plan;
   detail::recording& state_;
-  bool check(const version&, access_range, bool write);
+  bool check(const version&, access_range, bool write, bool sample = false);
   explicit recorder(detail::recording& state) : state_(state) {}
 
 public:
@@ -128,6 +129,10 @@ public:
                   std::uint32_t vertices, std::uint32_t mip = 0, std::uint32_t layer = 0);
   /** 清除并保留颜色和深度。复制绘制列表，组只允许图外不可变输入。 */
   void draw_opaque(version color, version depth, std::span<const opaque_draw> draws);
+  /** 全屏三角形。组 0 绑定 0 读取同尺寸颜色版本，绑定 1 复制四个浮点数。
+   *  调用方保活管线与布局至编码，图在执行准备时解析输入。 */
+  void draw_fullscreen(version src, version dst, gpu::graphics_pipeline_ref pipeline,
+                       gpu::bind_group_layout_ref layout, std::array<float, 4> constants);
   /** 回读单层单级颜色附件。 */
   void read_texture(version src, std::uint32_t mip = 0, std::uint32_t layer = 0);
   /** 主动放弃本次录制。 */

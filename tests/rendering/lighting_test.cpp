@@ -5,7 +5,21 @@
 #include <cmath>
 #include <granit/rendering/lighting.h>
 
+#include <granit/rendering/post.h>
+#include <limits>
 namespace granit::rendering {
+TEST_CASE("手动曝光的基准、相消和不可表示输入", "[lifecycle]") {
+  auto base = manual_exposure{}.linear_scale().value();
+  CHECK(std::abs(base - 1.f / 1.2f) < 1e-6f);
+  CHECK(manual_exposure{1, 0}.linear_scale().value() == base / 2);
+  CHECK(manual_exposure{0, 1}.linear_scale().value() == base * 2);
+  CHECK(manual_exposure{12, 12}.linear_scale().value() == base);
+  for (float bad : {1000.f, -1000.f, std::numeric_limits<float>::infinity(),
+                    std::numeric_limits<float>::quiet_NaN()}) {
+    CHECK(manual_exposure{bad, 0}.linear_scale().failed());
+    CHECK(manual_exposure{0, bad}.linear_scale().failed());
+  }
+}
 TEST_CASE("光源采用米和传播方向，视图常量拥有数据并清零未用行", "[lifecycle]") {
   light lights[] = {directional_light{{0, 0, -9}, 4, {1, 0.5f, 0}}, point_light{{1, 2, 3}, 12, 5},
                     spot_light{{{4, 5, 6}, 8, {}}, {0, -10, 0}, 0, 1}};

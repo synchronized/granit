@@ -43,7 +43,16 @@ struct definition {
   std::vector<node> passes;
   std::vector<binding> fixed;
 };
-enum class action { clear, copy, read, clear_texture, draw_color, draw_opaque, read_texture };
+enum class action {
+  clear,
+  copy,
+  read,
+  clear_texture,
+  draw_color,
+  fullscreen,
+  draw_opaque,
+  read_texture
+};
 struct command {
   action op;
   std::size_t resource;
@@ -55,6 +64,8 @@ struct command {
   gpu::bind_group_ref inputs{};
   std::uint32_t vertices{};
   std::vector<opaque_draw> draws{};
+  gpu::bind_group_layout_ref layout{};
+  std::array<float, 4> constants{};
 };
 struct plan {
   std::shared_ptr<const definition> source;

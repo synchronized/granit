@@ -8,6 +8,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <granit/rendering/opaque.h>
+#include <granit/rendering/post.h>
 #include <granit/rendering/unlit.h>
 #include <numbers>
 
@@ -64,6 +65,10 @@ inline gpu::shader_library library() {
     return gpu::shader_reflection::create(e).value();
   };
 #ifdef __EMSCRIPTEN__
+  auto fullscreen = gpu::shader_code::wgsl(portable::fullscreen_text);
+  auto filmic = gpu::shader_code::wgsl(portable::filmic_text);
+  auto fxaa = gpu::shader_code::wgsl(portable::fxaa_text);
+  auto encode_srgb = gpu::shader_code::wgsl(portable::encode_srgb_text);
   auto sky_vertex = gpu::shader_code::wgsl(portable::sky_vertex_text);
   auto sky = gpu::shader_code::wgsl(portable::sky_text);
   auto ibl = gpu::shader_code::wgsl(portable::ibl_text);
@@ -82,6 +87,10 @@ inline gpu::shader_library library() {
   auto base = gpu::shader_code::wgsl(portable::unlit_text);
   auto custom = gpu::shader_code::wgsl(portable::custom_text);
 #else
+  auto fullscreen = gpu::shader_code::validated_spirv(portable::fullscreen_words);
+  auto filmic = gpu::shader_code::validated_spirv(portable::filmic_words);
+  auto fxaa = gpu::shader_code::validated_spirv(portable::fxaa_words);
+  auto encode_srgb = gpu::shader_code::validated_spirv(portable::encode_srgb_words);
   auto sky_vertex = gpu::shader_code::validated_spirv(portable::sky_vertex_words);
   auto sky = gpu::shader_code::validated_spirv(portable::sky_words);
   auto ibl = gpu::shader_code::validated_spirv(portable::ibl_words);
@@ -100,7 +109,15 @@ inline gpu::shader_library library() {
   auto base = gpu::shader_code::validated_spirv(portable::unlit_words);
   auto custom = gpu::shader_code::validated_spirv(portable::custom_words);
 #endif
+  gpu::shader_binding post_fields[] = {{0, 0, gpu::binding_kind::texture_2d, stage},
+                                       {0, 1, gpu::binding_kind::uniform_buffer, stage, 16}};
+  gpu::shader_member setting[] = {{"settings", 0, 1, 0, 16, 16, 16, 1}};
+  gpu::reflected_entry post_entry[] = {{"main", stage, post_fields, setting}};
   gpu::shader_artifact artifacts[] = {
+      {"fullscreen", fullscreen, gpu::shader_reflection::create(vertex).value()},
+      {"filmic", filmic, gpu::shader_reflection::create(post_entry).value()},
+      {"fxaa", fxaa, gpu::shader_reflection::create(post_entry).value()},
+      {"encode_srgb", encode_srgb, gpu::shader_reflection::create(post_entry).value()},
       {"triangle", vs, gpu::shader_reflection::create(vertex).value()},
       {"distant", distant, gpu::shader_reflection::create(vertex).value()},
       {"mesh", mesh, gpu::shader_reflection::create(vertex).value()},
@@ -173,6 +190,8 @@ inline lighting_case illumination(unsigned index) {
 }
 class scenario {
   unsigned round_{};
+  std::optional<rd::post_request> post_request_;
+  std::optional<rd::post_filter> mapper_, fxaa_, srgb_;
   std::optional<gpu::texture_request> pending_hdr_;
   gpu::texture hdr_;
   std::optional<gpu::texture_view_request> pending_view_;
@@ -388,8 +407,9 @@ class scenario {
     if (round_ >= 26) {
       UNLIT_CHECK(list.packets().size() == 4);
       auto dark = rd::forward_lighting::pack({0, 0, 3}, {}).value();
-      opaque_ = rd::opaque_request::begin_scene(device, list, format, dark,
-                                                caors::math::mat4_t<float>{1.f}, library())
+      opaque_ = rd::opaque_request::begin_scene(
+                    device, list, round_ >= 31 ? gpu::texture_format::rgba16_float : format, dark,
+                    caors::math::mat4_t<float>{1.f}, library())
                     .value();
       return true;
     }
@@ -429,11 +449,29 @@ class scenario {
 
 public:
   bool advance(gpu::device& device) {
-    if (round_ == 31)
+    if (round_ == 35)
       return true;
+    if (round_ >= 31 && (!mapper_ || (round_ >= 33 && !fxaa_) || (round_ >= 34 && !srgb_))) {
+      auto effect = !mapper_ ? rd::post_effect::tone_map
+                    : !fxaa_ ? rd::post_effect::fxaa
+                             : rd::post_effect::encode_srgb;
+      if (!post_request_) {
+        UNLIT_CHECK(
+            rd::post_request::begin(device, library(), effect, gpu::texture_format::depth32_float)
+                .failed());
+        post_request_ = rd::post_request::begin(device, library(), effect, format).value();
+      }
+      auto ready = post_request_->try_take(device);
+      if (!ready)
+        return false;
+      UNLIT_CHECK(ready->ok());
+      (!mapper_ ? mapper_ : !fxaa_ ? fxaa_ : srgb_) = std::move(*ready).value();
+      UNLIT_CHECK(post_request_->try_take(device)->error() == rd::material_issue::stale);
+      post_request_.reset();
+    }
     if (round_ == 30 && !result_)
       return transfer_hdr(device);
-    auto target_format = round_ == 29 ? gpu::texture_format::rgba16_float : format;
+    auto target_format = round_ >= 29 ? gpu::texture_format::rgba16_float : format;
     if (result_) {
       auto bytes = result_->status();
       if (!bytes)
@@ -449,7 +487,6 @@ public:
         UNLIT_CHECK(channels[1] == 0 && channels[2] >= 0x3403 && channels[2] <= 0x3405 &&
                     channels[3] == 0x3c00);
         result_.reset();
-        surfaces_.clear();
         ++round_;
         return false;
       }
@@ -460,7 +497,7 @@ public:
         result_.reset();
         hdr_ = {};
         ++round_;
-        return true;
+        return false;
       }
       UNLIT_CHECK(data.size() == 32 * 16 * 4);
       auto pixel = data.subspan((32 * 12 + 8) * 4, 4);
@@ -468,6 +505,41 @@ public:
         auto channel = [&](unsigned x, unsigned c) {
           return std::to_integer<int>(data[(32 * 8 + x) * 4 + c]);
         };
+        if (round_ >= 31) {
+          bool brighter = round_ >= 32;
+          if (round_ >= 33) {
+            unsigned partial = 0;
+            for (std::size_t i = 3; i < data.size(); i += 4) {
+              auto a = std::to_integer<int>(data[i]);
+              if (a > 0 && a < 191)
+                ++partial;
+              for (unsigned c = 1; c <= 3; ++c)
+                UNLIT_CHECK(std::to_integer<int>(data[i - c]) <= a);
+            }
+            UNLIT_CHECK(partial > 0);
+          }
+          if (round_ == 34) {
+            UNLIT_CHECK(std::abs(channel(8, 0) - 158) <= 2 && std::abs(channel(8, 1) - 135) <= 2);
+            UNLIT_CHECK(std::abs(channel(24, 2) - 165) <= 2 && channel(8, 3) == 191);
+          } else {
+            UNLIT_CHECK(std::abs(channel(8, 0) - (brighter ? 125 : 88)) <= 1);
+            UNLIT_CHECK(std::abs(channel(8, 1) - (brighter ? 88 : 51)) <= 1);
+            UNLIT_CHECK(channel(8, 2) == 0 && channel(8, 3) == 191);
+            UNLIT_CHECK(std::abs(channel(24, 2) - (brighter ? 96 : 52)) <= 1 &&
+                        channel(24, 3) == 255);
+          }
+          for (unsigned c = 0; c < 4; ++c)
+            UNLIT_CHECK(data[c] == std::byte{});
+          result_.reset();
+          if (++round_ == 35) {
+            surfaces_.clear();
+            mapper_.reset();
+            fxaa_.reset();
+            srgb_.reset();
+            return true;
+          }
+          return false;
+        }
         // 红在近端时应覆盖绿色；同深度按原序让绿色最后叠加。
         UNLIT_CHECK(std::abs(channel(8, 0) - (round_ == 28 ? 64 : 128)) <= 1);
         UNLIT_CHECK(std::abs(channel(8, 1) - (round_ == 28 ? 128 : 64)) <= 1);
@@ -559,6 +631,25 @@ public:
         feature_.reset();
       }
       recipe.add(rd::requirement::required, [pass](const auto&) { return pass; });
+      if (round_ >= 31) {
+        UNLIT_CHECK(mapper_->apply(key, rd::manual_exposure{1000, 0}).failed());
+        UNLIT_CHECK(mapper_->apply(key).failed());
+        auto post = mapper_->apply(key, rd::manual_exposure{2, round_ == 31 ? 2.f : 3.f}).value();
+        rd::blackboard empty;
+        rd::frame missing_frame{};
+        UNLIT_CHECK(post.prepare({device, missing_frame, empty, {}}) ==
+                    rd::readiness::missing_input);
+        key = post.color();
+        recipe.add(rd::requirement::required, [post](const auto&) { return post; });
+        for (auto* filter : {&fxaa_, &srgb_})
+          if (*filter) {
+            UNLIT_CHECK((*filter)->apply(key, rd::manual_exposure{}).failed());
+            auto pass_filter = (*filter)->apply(key).value();
+            key = pass_filter.color();
+            recipe.add(rd::requirement::required,
+                       [pass_filter](const auto&) { return pass_filter; });
+          }
+      }
       recipe.add(rd::requirement::required, [key](const auto&) { return download{key}; });
       auto runtime = recipe.instantiate(device).value();
       rd::frame frame{1, 1, 1, 32, 16, gpu::texture_format::bgra8_unorm};
@@ -567,7 +658,16 @@ public:
       auto built = runtime.build(device, frame).value();
       auto count = round_ < 19 || round_ >= 25 || reuse_ ? 0u : round_ == 20 ? 1u : 2u;
       auto order = built.plan.order();
-      UNLIT_CHECK(order.size() == 2 + count);
+      if (round_ >= 31) {
+        UNLIT_CHECK(order.size() ==
+                        3u + unsigned(fxaa_.has_value()) + unsigned(srgb_.has_value()) &&
+                    order[0] == "opaque" && order[1] == "tone_map" && order.back() == "readback");
+        if (fxaa_)
+          UNLIT_CHECK(order[2] == "fxaa");
+        if (srgb_)
+          UNLIT_CHECK(order[3] == "encode_srgb");
+      } else
+        UNLIT_CHECK(order.size() == 2 + count);
       if (round_ >= 19 && round_ < 25) {
         UNLIT_CHECK(order[count] == "opaque");
         for (unsigned i = 0; i < count; ++i)
@@ -581,12 +681,15 @@ public:
           UNLIT_CHECK(shadows_.begin(device, *plan_, *shaders_).value() == reuse_);
       }
       execution_.emplace(std::move(built.plan));
+      if (round_ >= 31)
+        UNLIT_CHECK(execution_->begin(device, {}, 32 * 16 * (8 + 4 + 4) + 15).error() ==
+                    rg::issue::budget_exceeded);
       UNLIT_CHECK(execution_->begin(device).ok());
     };
     if (round_ >= 5 && (round_ != 15 || surfaces_.size() == 3) &&
         (round_ < 26 || surfaces_.size() == 6)) {
       if (!opaque_) {
-        if (round_ >= 16 && round_ < 29) {
+        if (round_ >= 16 && round_ != 29) {
           if (!prepare_mesh(device))
             return false;
         } else {
