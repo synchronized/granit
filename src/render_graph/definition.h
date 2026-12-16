@@ -51,6 +51,7 @@ enum class action {
   draw_color,
   fullscreen,
   draw_opaque,
+  layer,
   read_texture
 };
 struct command {
@@ -64,6 +65,7 @@ struct command {
   gpu::bind_group_ref inputs{};
   std::uint32_t vertices{};
   std::vector<opaque_draw> draws{};
+  gpu::attachment_load load{};
   gpu::bind_group_layout_ref layout{};
   std::array<float, 4> constants{};
 };

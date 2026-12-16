@@ -332,6 +332,10 @@ bool command_execution::pass(pass_action action, const command_use* use, std::ui
   if (action == pass_action::draw || action == pass_action::dispatch) {
     auto pipeline = static_cast<pipeline_allocation&>(*use->target->native).handle;
     if (action == pass_action::draw) {
+      auto clip = use->clip;
+      VkRect2D rect{{static_cast<std::int32_t>(clip.x), static_cast<std::int32_t>(clip.y)},
+                    {clip.width, clip.height}};
+      api.vkCmdSetScissor(commands, 0, 1, &rect);
       api.vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
       if (render_inputs) {
         auto& layout = *use->target->bindings->dependencies.front();
@@ -442,7 +446,6 @@ bool command_execution::pass(pass_action action, const command_use* use, std::ui
                       0,
                       1};
   api.vkCmdSetViewport(commands, 0, 1, &viewport);
-  api.vkCmdSetScissor(commands, 0, 1, &info.renderArea);
   return true;
 }
 void command_execution::transfer_barrier() noexcept {

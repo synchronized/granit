@@ -159,6 +159,30 @@ void recorder::draw_opaque(version color, version depth, std::span<const opaque_
   op.draws.assign(draws.begin(), draws.end());
   state_.commands.push_back(std::move(op));
 }
+void recorder::draw_layer(version color, gpu::texture_format format, std::uint32_t width,
+                          std::uint32_t height, std::span<const opaque_draw> draws) {
+  gpu::texture_view_desc view{0, 1, 0, 1};
+  if (!check(color, view, true))
+    return;
+  const auto& a = std::get<gpu::texture_desc>(state_.graph.resources[color.index_].desc);
+  if (!gpu::is_color_format(format) || a.format != format || a.width != width ||
+      a.height != height || a.layers != 1 || a.mip_levels != 1) {
+    fail();
+    return;
+  }
+  detail::command op{detail::action::layer, color.index_, {}, 0, 0, view};
+  for (auto& access : state_.pass.accesses)
+    if (access.resource_index == color.index_ && access.mode == write_mode::preserve)
+      op.load = gpu::attachment_load::load;
+  for (auto& draw : draws)
+    if (!draw.vertices || draw.streams.empty() || !draw.count || draw.count % 3 ||
+        !draw.instances || draw.pipeline == gpu::graphics_pipeline_ref{}) {
+      fail();
+      return;
+    }
+  op.draws.assign(draws.begin(), draws.end());
+  state_.commands.push_back(std::move(op));
+}
 void recorder::read_texture(version src, std::uint32_t mip, std::uint32_t layer) {
   if (state_.download) {
     fail();

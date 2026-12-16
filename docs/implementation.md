@@ -547,6 +547,11 @@ IBL 与可选的级联阴影，回读核对倍率、旋转及遮蔽。这些环�
 验证预乘、透明黑、边缘覆盖率、单次 sRGB 编码、预算不足和输入缺失。当前为离屏输出，
 未覆盖窗口的显示色彩管理。
 
+167 的 [Canvas](../include/granit/rendering/canvas.h) 按[逻辑视口](design/rendering/render-pipeline.md#167-canvas-逻辑视口)
+独立绘制或叠加到颜色版本，无需 Scene。[列表测试](../tests/rendering/canvas_test.cpp)
+检查索引、颜色、裁剪和有序合批，[消费者](../tests/packaging/gpu/unlit_case.h)回读
+1、1.25、2 倍目标，检查纹理混色、裁剪恢复、空层与连续叠加。当前只接受图外纹理。
+
 | 任务 | 范围 | 验收条件 | 技术输入 | 验收前置 |
 |---|---|---|---|---|
 | GRANIT-150 | Standard Material | 标准渲染领域契约：标准材质参数与布局。 | 128, 090 | — |

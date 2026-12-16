@@ -2005,6 +2005,13 @@ TEST_CASE("顶点输入按真实范围验证布局、初始化、跨设备与退
     input.first = UINT32_MAX;
     CHECK(e.draw_geometry(pipeline.ref(), input).failed());
     input.first = 1;
+    input.clip = scissor_rect{0, 0, 0, 4};
+    CHECK(e.draw_geometry(pipeline.ref(), input).failed());
+    input.clip = scissor_rect{3, 0, UINT32_MAX, 4};
+    CHECK(e.draw_geometry(pipeline.ref(), input).failed());
+    input.clip = scissor_rect{1, 2, 3, 2};
+    REQUIRE(e.draw_geometry(pipeline.ref(), input).ok());
+    input.clip.reset();
     REQUIRE(e.draw_geometry(pipeline.ref(), input).ok());
     REQUIRE(e.end_pass().ok());
     auto command = std::move(e).finish().value();

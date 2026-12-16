@@ -30,6 +30,7 @@ struct command_use {
   std::vector<draw_range> streams;
   draw_range indices;
   index_format index_type{};
+  scissor_rect clip{};
   std::vector<std::uint32_t> offsets;
   std::unique_ptr<upload_slice> slice;
   bool in_flight{};
@@ -100,6 +101,7 @@ struct recorded_work : execution {
   const resource_record* render_inputs{};
   resource_record* acquired{};
   texture_format attachment_format{};
+  scissor_rect bounds{};
   bool has_depth{};
   std::uint32_t max_groups[3]{};
   bool rendering{};

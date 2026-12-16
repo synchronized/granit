@@ -43,6 +43,7 @@ struct feature_input {
   const frame& current;
   const blackboard& inputs;
   std::optional<gpu::texture_ref> history;
+  std::size_t feature_index{}; ///< 当前特性在配方中的序号，用于区分同类 Pass。
 };
 enum class readiness { ready, pending, unavailable, missing_input };
 enum class requirement { required, optional };

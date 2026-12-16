@@ -58,18 +58,22 @@ bool encode(gpu::command_encoder& encoder, const detail::command& c,
   case detail::action::draw_color:
     return encoder.begin_render_pass(view.view.ref(), gpu::attachment_load::clear, c.inputs).ok() &&
            encoder.draw(c.pipeline, c.vertices).ok() && encoder.end_pass().ok();
+  case detail::action::layer:
   case detail::action::draw_opaque: {
-    auto load = gpu::attachment_load::clear;
+    auto load = c.load;
     if (c.draws.empty())
       return encoder.begin_render_pass(view.view.ref(), load, {}, {view.depth.ref()}).ok() &&
              encoder.end_pass().ok();
     for (auto& draw : c.draws) {
-      if (encoder.begin_render_pass(view.view.ref(), load, draw.inputs, {view.depth.ref(), load})
-              .failed() ||
+      gpu::depth_attachment depth{};
+      if (c.op == detail::action::draw_opaque)
+        depth = {view.depth.ref(), load};
+      if (encoder.begin_render_pass(view.view.ref(), load, draw.inputs, depth).failed() ||
           (draw.streams.empty()
                ? encoder.draw(draw.pipeline, draw.vertices)
-               : encoder.draw_geometry(draw.pipeline, {draw.streams, draw.indices, draw.vertices,
-                                                       draw.first, draw.count, draw.instances}))
+               : encoder.draw_geometry(draw.pipeline,
+                                       {draw.streams, draw.indices, draw.vertices, draw.first,
+                                        draw.count, draw.instances, draw.clip}))
               .failed() ||
           encoder.end_pass().failed())
         return false;
@@ -122,8 +126,9 @@ struct execution::state {
         }
         if (op.op == detail::action::draw_opaque)
           views[i].depth_request = device.request_texture_view(objects[op.target].image, op.view);
-        if (op.op == detail::action::draw_opaque || op.op == detail::action::draw_color ||
-            op.op == detail::action::clear_texture || op.op == detail::action::read_texture)
+        if (op.op == detail::action::layer || op.op == detail::action::draw_opaque ||
+            op.op == detail::action::draw_color || op.op == detail::action::clear_texture ||
+            op.op == detail::action::read_texture)
           views[i].request = device.request_texture_view(objects[op.resource].image, op.view);
       }
     }

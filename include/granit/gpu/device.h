@@ -297,11 +297,17 @@ struct index_source {
   std::uint64_t offset{};
   index_format format{};
 };
+/** 左上原点像素范围，尺寸非零且不得越过颜色附件。 */
+struct scissor_rect {
+  std::uint32_t x{}, y{}, width{}, height{};
+};
 /** first 和 count 按顶点或索引计。实际索引值由上传方保证小于 vertex_count。 */
 struct geometry_input {
   std::span<const vertex_source> streams;
   std::optional<index_source> indices{};
   std::uint32_t vertex_count{}, first{}, count{}, instances = 1;
+  /** 仅作用于本次绘制，省略时使用整个附件。 */
+  std::optional<scissor_rect> clip{};
 };
 /** 直通或预乘源颜色叠加到预乘目标。 */
 enum class blend_mode : std::uint8_t { replace, source_over, premultiplied_over };

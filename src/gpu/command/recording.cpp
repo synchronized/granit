@@ -266,6 +266,12 @@ bool render_group(const resource_record& target, const retained& group) {
 }
 bool capture_geometry(recording& op, command_use& use, const geometry_input* geometry) {
   auto& layout = *use.target->bindings->pipeline;
+  auto bounds = op.commands().bounds;
+  use.clip = geometry && geometry->clip ? *geometry->clip : bounds;
+  auto c = use.clip;
+  if (!c.width || !c.height || c.x >= bounds.width || c.y >= bounds.height ||
+      c.width > bounds.width - c.x || c.height > bounds.height - c.y)
+    return false;
   if (!geometry)
     return layout.streams.empty();
   auto& in = *geometry;
@@ -462,6 +468,9 @@ caors::errc record_pass(recording* op, pass_action action, resource_id first, re
       work.acquired = use->target.get();
     work.has_depth = bool(use->depth);
     work.attachment_format = use->target->image.format;
+    auto mip = use->target->view.base_mip;
+    work.bounds = {0, 0, std::max(1u, use->target->image.width >> mip),
+                   std::max(1u, use->target->image.height >> mip)};
     work.render_inputs = use->source.get();
   }
   if (!work.pass(action, use, x, y, z)) {

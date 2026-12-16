@@ -138,6 +138,7 @@ public:
 };
 /** 使用设备管线服务解析无顶点流的三角列表。宿主线程调用，释放请求即取消观察。 */
 class draw_pipeline_request {
+  friend class canvas_request;
   friend class post_request;
   friend class opaque_request;
   static material_result<draw_pipeline_request>

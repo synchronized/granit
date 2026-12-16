@@ -266,6 +266,8 @@ bool command_execution::pass(pass_action action, const command_use* use, std::ui
       break;
     case pass_action::draw: {
       using pipeline = binding_allocation<WGPURenderPipeline, wgpuRenderPipelineRelease>;
+      auto clip = use->clip;
+      wgpuRenderPassEncoderSetScissorRect(render, clip.x, clip.y, clip.width, clip.height);
       wgpuRenderPassEncoderSetPipeline(render, static_cast<pipeline&>(*use->target->native).handle);
       if (render_inputs)
         wgpuRenderPassEncoderSetBindGroup(

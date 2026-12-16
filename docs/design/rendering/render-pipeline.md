@@ -313,7 +313,7 @@ FXAA 参考 [NVIDIA 的局部对比、边缘搜索和亚像素处理](https://de
 按同一权重过滤预乘 RGB 与 Alpha。输出编码还原直通颜色后应用 sRGB 分段函数，再预乘。
 宿主负责选择效果次序，图版本本身不携带颜色空间标记。
 
-### 167 Canvas 逻辑视口（坐标约定已确认，接口待实现）
+### 167 Canvas 逻辑视口
 
 Canvas 可独立绘制至透明背景，也可在线性色调映射后叠加到颜色版本，显示编码统一放在最后。
 宿主按绘制顺序批量提交矩形和带 UV、颜色的索引三角形，只有相邻且纹理、采样与裁剪一致的
@@ -324,11 +324,12 @@ Canvas 可独立绘制至透明背景，也可在线性色调映射后叠加到�
 Y 轴向下。视口与目标同尺寸时一单位对应一个像素。由宿主选择缩放策略，库不查询系统 DPI。
 
 ```cpp
-// 候选接口。视口覆盖整张输出，物理尺寸来自 frame。
+// 视口覆盖整张输出，物理尺寸来自 frame。
 rd::canvas_viewport viewport{.origin = {0, 0}, .extent = {800, 600}};
 rd::canvas_list list;
-list.fill_rect({16, 12, 100, 24}, {1, 1, 1, 0.5f});
-auto layer = canvas.prepare(device, viewport, list);
+auto added = list.fill_rect({16, 12, 100, 24}, {1, 1, 1, 0.5f});
+auto pending = rd::canvas_request::begin(device, library, format, viewport, list);
+// 设备线程轮询 try_take(device)。就绪后直接添加 layer 或添加 layer.over(previous.color())。
 ```
 
 顶点、字形位置与裁剪矩形使用同一映射，逐轴计算
@@ -339,3 +340,9 @@ auto layer = canvas.prepare(device, viewport, list);
 [旧 ImGui 适配器](../../../legacy/src/integrations/imgui/renderer.cpp) 在 CPU 逐项转换。
 新适配器使用原始顶点与裁剪坐标，视口由 DisplayPos 和 DisplaySize 给出。
 验收覆盖非零视口原点、1 倍、1.25 倍、2 倍、空裁剪、跨目标复用以及独立运行。
+
+`canvas_list::append` 复制一批顶点和局部索引，验证后重定位；相邻同状态范围合并。
+颜色和可选纹理均为线性直通 RGBA，覆盖率在 [0,1]。纹理视图与采样器必须成对提供，
+只接受图外已发布资源，调用方保活至请求就绪。输入列表在 begin 返回后可重用。
+每个图层有独立颜色键，`over` 派生新键，输入与输出使用同一附件的相邻版本。
+独立空列表产生透明黑，空叠加保留原图。设备线程异步准备和上传，图录制不等待。

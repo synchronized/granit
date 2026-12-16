@@ -7,6 +7,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <granit/rendering/canvas.h>
 #include <granit/rendering/opaque.h>
 #include <granit/rendering/post.h>
 #include <granit/rendering/unlit.h>
@@ -65,6 +66,9 @@ inline gpu::shader_library library() {
     return gpu::shader_reflection::create(e).value();
   };
 #ifdef __EMSCRIPTEN__
+  auto canvas_vertex = gpu::shader_code::wgsl(portable::canvas_vertex_text);
+  auto canvas_image = gpu::shader_code::wgsl(portable::canvas_image_text);
+  auto canvas_solid = gpu::shader_code::wgsl(portable::canvas_solid_text);
   auto fullscreen = gpu::shader_code::wgsl(portable::fullscreen_text);
   auto filmic = gpu::shader_code::wgsl(portable::filmic_text);
   auto fxaa = gpu::shader_code::wgsl(portable::fxaa_text);
@@ -87,6 +91,9 @@ inline gpu::shader_library library() {
   auto base = gpu::shader_code::wgsl(portable::unlit_text);
   auto custom = gpu::shader_code::wgsl(portable::custom_text);
 #else
+  auto canvas_vertex = gpu::shader_code::validated_spirv(portable::canvas_vertex_words);
+  auto canvas_image = gpu::shader_code::validated_spirv(portable::canvas_image_words);
+  auto canvas_solid = gpu::shader_code::validated_spirv(portable::canvas_solid_words);
   auto fullscreen = gpu::shader_code::validated_spirv(portable::fullscreen_words);
   auto filmic = gpu::shader_code::validated_spirv(portable::filmic_words);
   auto fxaa = gpu::shader_code::validated_spirv(portable::fxaa_words);
@@ -113,7 +120,13 @@ inline gpu::shader_library library() {
                                        {0, 1, gpu::binding_kind::uniform_buffer, stage, 16}};
   gpu::shader_member setting[] = {{"settings", 0, 1, 0, 16, 16, 16, 1}};
   gpu::reflected_entry post_entry[] = {{"main", stage, post_fields, setting}};
+  gpu::shader_binding image_fields[] = {{0, 0, gpu::binding_kind::texture_2d, stage},
+                                        {0, 1, gpu::binding_kind::sampler, stage}};
+  gpu::reflected_entry image_entry[] = {{"main", stage, image_fields}};
   gpu::shader_artifact artifacts[] = {
+      {"canvas_vertex", canvas_vertex, gpu::shader_reflection::create(vertex).value()},
+      {"canvas_image", canvas_image, gpu::shader_reflection::create(image_entry).value()},
+      {"canvas_solid", canvas_solid, gpu::shader_reflection::create(cast_entry).value()},
       {"fullscreen", fullscreen, gpu::shader_reflection::create(vertex).value()},
       {"filmic", filmic, gpu::shader_reflection::create(post_entry).value()},
       {"fxaa", fxaa, gpu::shader_reflection::create(post_entry).value()},
@@ -188,7 +201,153 @@ inline lighting_case illumination(unsigned index) {
     return {{sun}, 51};
   }
 }
+class canvas_case {
+  static constexpr auto format = gpu::texture_format::rgba8_unorm;
+  std::optional<gpu::texture_request> texture_;
+  gpu::texture image_;
+  std::optional<gpu::texture_view_request> pending_;
+  gpu::texture_view view_;
+  std::optional<gpu::sampler_request> sampling_;
+  gpu::sampler sampler_;
+  std::optional<rd::canvas_request> request_;
+  std::optional<rd::canvas_layer> empty_, layer_;
+  std::optional<rg::execution> execution_;
+  std::optional<gpu::readback> result_;
+  unsigned round_ = 0;
+
+public:
+  bool advance(gpu::device& d) {
+    if (round_ == 5)
+      return true;
+    constexpr rd::canvas_viewport viewport{{10, 20}, {16, 16}};
+    if (!texture_) {
+      texture_ = d.request_texture(
+          {1, 1, 1, 1, format, gpu::texture_usage::sampled | gpu::texture_usage::copy_dst});
+      sampling_ = d.request_sampler();
+      return false;
+    }
+    if (!pending_) {
+      auto ready = texture_->try_take();
+      if (!ready)
+        return false;
+      UNLIT_CHECK(ready->ok());
+      image_ = std::move(*ready).value();
+      pending_ = d.request_texture_view(image_.ref(), {0, 1, 0, 1});
+      auto batch = d.create_upload_batch().value();
+      std::byte pixel[] = {std::byte{}, std::byte{255}, std::byte{}, std::byte{255}};
+      UNLIT_CHECK(batch.upload_texture(image_.ref(), {0, 0, 0, 0, 1, 1}, {0, 4}, pixel).ok());
+      auto cmd = std::move(batch).finish().value();
+      UNLIT_CHECK(d.default_queue().submit(cmd).status == gpu::submit_status::accepted);
+    }
+    if (!empty_) {
+      auto req = rd::canvas_request::begin(d, library(), format, viewport, {}).value();
+      empty_ = req.try_take(d)->value();
+      UNLIT_CHECK(req.try_take(d)->error() == rd::material_issue::stale);
+    }
+    if (!request_) {
+      if (sampling_) {
+        auto sampler = sampling_->try_take();
+        if (!sampler)
+          return false;
+        UNLIT_CHECK(sampler->ok());
+        sampler_ = std::move(*sampler).value();
+        sampling_.reset();
+      }
+      auto view = pending_->try_take();
+      if (!view)
+        return false;
+      UNLIT_CHECK(view->ok());
+      view_ = std::move(*view).value();
+      rd::canvas_list list;
+      UNLIT_CHECK(list.fill_rect({10, 20, 8, 16}, {1, 0, 0, 1}).ok());
+      rd::canvas_state state{view_.ref(), sampler_.ref(), rd::canvas_rect{12.2f, 22.2f, 3.2f, 4.f}};
+      UNLIT_CHECK(list.fill_rect({10, 20, 16, 16}, {1, 1, 1, .5f}, state).ok());
+      UNLIT_CHECK(list.fill_rect({24, 20, 2, 16}, {0, 0, 1, 1}).ok());
+      UNLIT_CHECK(rd::canvas_request::begin(d, library(), format, {}, list).failed());
+      UNLIT_CHECK(rd::canvas_request::begin(d, library(), format, viewport, list, 0).error() ==
+                  rd::material_issue::allocation_failed);
+      request_ = rd::canvas_request::begin(d, library(), format, viewport, list).value();
+      list.clear();
+    }
+    if (!layer_) {
+      auto done = request_->try_take(d);
+      if (!done)
+        return false;
+      UNLIT_CHECK(done->ok());
+      layer_ = std::move(*done).value();
+      view_.reset();
+      sampler_.reset();
+      image_.reset();
+    }
+    unsigned size = round_ == 1 ? 20 : round_ == 2 ? 32 : 16;
+    if (result_) {
+      auto done = result_->status();
+      if (!done)
+        return false;
+      UNLIT_CHECK(done->ok());
+      auto bytes = done->value().bytes.view();
+      UNLIT_CHECK(bytes.size() == size * size * 4);
+      auto check = [&](unsigned x, unsigned y, int r, int g, int b, int a) {
+        int expected[] = {r, g, b, a};
+        for (unsigned i = 0; i < 4; ++i) {
+          auto actual = std::to_integer<int>(bytes[(y * size + x) * 4 + i]);
+          if (std::abs(actual - expected[i]) > 1)
+            std::fprintf(stderr, "canvas %u (%u,%u) [%u] %d vs %d\n", round_, x, y, i, actual,
+                         expected[i]);
+          UNLIT_CHECK(std::abs(actual - expected[i]) <= 1);
+        }
+      };
+      if (round_ == 4)
+        check(0, 0, 0, 0, 0, 0);
+      else {
+        unsigned lo = size == 32 ? 4 : 2, hi = size == 32 ? 11 : size == 20 ? 7 : 6;
+        check(lo - 1, lo, 255, 0, 0, 255);
+        check(lo, lo, 127, 128, 0, 255);
+        check(hi - 1, lo, 127, 128, 0, 255);
+        check(hi, lo, 255, 0, 0, 255);
+        check(lo, size - 1, 255, 0, 0, 255);
+        check(size - 1, 0, 0, 0, 255, 255);
+        check(size * 3 / 4, 0, 0, 0, 0, 0);
+      }
+      result_.reset();
+      return ++round_ == 5;
+    }
+    if (execution_) {
+      auto ready = execution_->poll(d);
+      UNLIT_CHECK(ready.ok());
+      if (!ready.value())
+        return false;
+      auto sent = execution_->submit(d).value();
+      UNLIT_CHECK(sent.status == gpu::submit_status::accepted && sent.download);
+      result_ = sent.download;
+      execution_.reset();
+      return false;
+    }
+    rd::pipeline_definition recipe;
+    auto base = round_ >= 3 ? *empty_ : *layer_;
+    auto key = base.color();
+    recipe.add(rd::requirement::required, [base](const auto&) { return base; });
+    if (round_ == 3) {
+      for (auto layer : {*layer_, *empty_}) {
+        auto over = layer.over(key);
+        key = over.color();
+        recipe.add(rd::requirement::required, [over](const auto&) { return over; });
+      }
+    }
+    recipe.add(rd::requirement::required, [key](const auto&) { return download{key}; });
+    auto runtime = recipe.instantiate(d).value();
+    rd::frame frame{1, 1, 1, size, size, format};
+    rd::blackboard board;
+    UNLIT_CHECK(layer_->over(key).prepare({d, frame, board, {}}) == rd::readiness::missing_input);
+    auto built = runtime.build(d, frame);
+    UNLIT_CHECK(built.ok());
+    execution_.emplace(std::move(built.value().plan));
+    UNLIT_CHECK(execution_->begin(d).ok());
+    return false;
+  }
+};
 class scenario {
+  canvas_case canvas_;
   unsigned round_{};
   std::optional<rd::post_request> post_request_;
   std::optional<rd::post_filter> mapper_, fxaa_, srgb_;
@@ -450,7 +609,7 @@ class scenario {
 public:
   bool advance(gpu::device& device) {
     if (round_ == 35)
-      return true;
+      return canvas_.advance(device);
     if (round_ >= 31 && (!mapper_ || (round_ >= 33 && !fxaa_) || (round_ >= 34 && !srgb_))) {
       auto effect = !mapper_ ? rd::post_effect::tone_map
                     : !fxaa_ ? rd::post_effect::fxaa
@@ -536,7 +695,6 @@ public:
             mapper_.reset();
             fxaa_.reset();
             srgb_.reset();
-            return true;
           }
           return false;
         }

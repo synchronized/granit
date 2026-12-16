@@ -106,6 +106,7 @@ struct opaque_draw {
   std::vector<gpu::vertex_source> streams{};
   std::optional<gpu::index_source> indices{};
   std::uint32_t first{}, count{}, instances = 1;
+  std::optional<gpu::scissor_rect> clip{};
 };
 /** 仅在回调内可用。错误会使整批录制失败，后续操作无效。 */
 class recorder {
@@ -129,6 +130,9 @@ public:
                   std::uint32_t vertices, std::uint32_t mip = 0, std::uint32_t layer = 0);
   /** 清除并保留颜色和深度。复制绘制列表，组只允许图外不可变输入。 */
   void draw_opaque(version color, version depth, std::span<const opaque_draw> draws);
+  /** 单层单级无深度颜色绘制。按写入声明清除或保留，复制批次并借用组和管线至编码。 */
+  void draw_layer(version color, gpu::texture_format format, std::uint32_t width,
+                  std::uint32_t height, std::span<const opaque_draw> draws);
   /** 全屏三角形。组 0 绑定 0 读取同尺寸颜色版本，绑定 1 复制四个浮点数。
    *  调用方保活管线与布局至编码，图在执行准备时解析输入。 */
   void draw_fullscreen(version src, version dst, gpu::graphics_pipeline_ref pipeline,

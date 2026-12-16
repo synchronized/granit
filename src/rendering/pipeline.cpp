@@ -40,6 +40,7 @@ pipeline_result<built_frame> pipeline::build(const gpu::device& d, const frame& 
       input.history = history_.ref();
     std::vector<skipped_feature> skipped;
     for (auto& [mode, run] : features_) {
+      input.feature_index = index;
       auto status = run(input, board, graph);
       if (!status)
         return caors::unexpected{pipeline_error{pipeline_issue::build, index}};
