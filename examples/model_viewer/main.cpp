@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Granit contributors
 
+#include "../common/orbit_camera.h"
 #include "../common/shaders.h"
 #include "model.h"
 #include <SDL3/SDL.h>
@@ -49,29 +50,53 @@ struct download {
 struct stopped {};
 struct host {
   gpu::instance root = get(gpu::create_instance());
-  float angle{.27f}, zoom = 1, exposure{.45f}, light = 4;
-  bool dragging{};
+  granit_examples::orbit_camera orbit;
+  float exposure{.45f}, light = 4;
+  int drag = -1;
   void pump() {
     SDL_Event e;
     auto& io = ImGui::GetIO();
     while (SDL_PollEvent(&e)) {
       if (e.type == SDL_EVENT_QUIT || (e.type == SDL_EVENT_KEY_DOWN && e.key.key == SDLK_ESCAPE))
         throw stopped{};
+      if (e.type == SDL_EVENT_WINDOW_FOCUS_LOST || e.type == SDL_EVENT_WINDOW_MOUSE_LEAVE) {
+        drag = -1;
+        for (int i = 0; i < 3; ++i)
+          io.AddMouseButtonEvent(i, false);
+      }
+      if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat && !io.WantCaptureKeyboard) {
+        if (e.key.key == SDLK_HOME)
+          orbit.reset();
+        if (e.key.key == SDLK_F)
+          orbit.focus(float(width) / height);
+      }
       if (e.type == SDL_EVENT_MOUSE_MOTION) {
         io.AddMousePosEvent(e.motion.x, e.motion.y);
-        if (dragging)
-          angle += e.motion.xrel * .01f;
+        if (drag == 2)
+          orbit.pan(e.motion.xrel, e.motion.yrel, height);
+        else if (drag >= 0)
+          orbit.orbit(e.motion.xrel, e.motion.yrel, height);
       }
-      if ((e.type == SDL_EVENT_MOUSE_BUTTON_DOWN || e.type == SDL_EVENT_MOUSE_BUTTON_UP) &&
-          e.button.button == SDL_BUTTON_LEFT) {
-        io.AddMouseButtonEvent(0, e.button.down);
-        dragging = e.button.down && !io.WantCaptureMouse;
+      if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN || e.type == SDL_EVENT_MOUSE_BUTTON_UP) {
+        int button = e.button.button == SDL_BUTTON_LEFT     ? 0
+                     : e.button.button == SDL_BUTTON_RIGHT  ? 1
+                     : e.button.button == SDL_BUTTON_MIDDLE ? 2
+                                                            : -1;
+        if (button < 0)
+          continue;
+        io.AddMousePosEvent(e.button.x, e.button.y);
+        io.AddMouseButtonEvent(button, e.button.down);
+        if (e.button.down && !io.WantCaptureMouse)
+          drag = button;
+        if (!e.button.down && drag == button)
+          drag = -1;
       }
       if (e.type == SDL_EVENT_MOUSE_WHEEL) {
+        float delta = e.wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -e.wheel.y : e.wheel.y;
         if (io.WantCaptureMouse)
-          io.AddMouseWheelEvent(e.wheel.x, e.wheel.y);
+          io.AddMouseWheelEvent(e.wheel.x, delta);
         else
-          zoom = std::clamp(zoom + e.wheel.y * .1f, .4f, 2.f);
+          orbit.zoom(delta);
       }
     }
     root.poll();
@@ -153,6 +178,21 @@ struct overlay {
 };
 void run(host& h, SDL_Window* window, const std::vector<viewer::part>& parts, bool smoke,
          bool cancel) {
+  namespace m = caors::math;
+  auto& orbit = h.orbit;
+  // 加载器已将整个场景居中。按变换后的顶点计算实际包围球。
+  for (auto& part : parts) {
+    const auto& a = part.world;
+    for (auto& v : part.vertices) {
+      auto p = v.position;
+      auto axis = [&](int i) {
+        return a[i] * p[0] + a[i + 4] * p[1] + a[i + 8] * p[2] + a[i + 12];
+      };
+      orbit.radius = std::max(orbit.radius, std::hypot(axis(0), axis(1), axis(2)));
+    }
+  }
+  check(orbit.radius > 0 && std::isfinite(orbit.radius));
+  orbit.focus(float(width) / height);
   auto opening = h.root.request_device();
   if (cancel) {
     SDL_Event quit{};
@@ -197,15 +237,22 @@ void run(host& h, SDL_Window* window, const std::vector<viewer::part>& parts, bo
     last = now;
     ImGui::NewFrame();
     ImGui::SetNextWindowPos({12, 12}, ImGuiCond_Once);
-    ImGui::SetNextWindowSize({222, 218}, ImGuiCond_Once);
+    ImGui::SetNextWindowSize({226, 274}, ImGuiCond_Once);
     if (ImGui::Begin("Granit / Forward PBR")) {
       ImGui::Text("%zu triangles", triangles);
       ImGui::TextUnformatted(textures ? "PBR factors / maps omitted" : "PBR factors");
       ImGui::SliderFloat("Sun", &h.light, 0, 10);
       ImGui::SliderFloat("EV", &h.exposure, -3, 3);
-      ImGui::SliderFloat("Orbit", &h.angle, -3.14f, 3.14f);
-      ImGui::SliderFloat("Zoom", &h.zoom, .4f, 2);
-      ImGui::TextUnformatted("Drag to orbit / wheel to zoom");
+      ImGui::SliderAngle("Yaw", &orbit.yaw, -180, 180);
+      ImGui::SliderAngle("Pitch", &orbit.pitch, -89.4f, 89.4f);
+      ImGui::SliderFloat("Distance", &orbit.distance, orbit.nearest(), orbit.farthest());
+      if (ImGui::Button("Fit (F)"))
+        orbit.focus(float(width) / height);
+      ImGui::SameLine();
+      if (ImGui::Button("Home"))
+        orbit.reset();
+      ImGui::TextUnformatted("Left / right drag: orbit");
+      ImGui::TextUnformatted("Middle: pan / wheel: zoom");
     }
     ImGui::End();
     ImGui::Render();
@@ -214,21 +261,19 @@ void run(host& h, SDL_Window* window, const std::vector<viewer::part>& parts, bo
               .capture(*ImGui::GetDrawData(), {},
                        ImGui::GetPlatformIO().DrawCallback_ResetRenderState)
               .ok());
-    const float c = std::cos(h.angle), s = std::sin(h.angle), z = h.zoom;
     rd::shadow_camera camera;
-    camera.eye = {3 * s, 0, 3 * c};
-    camera.forward = {-s, 0, -c};
+    camera.forward = -orbit.direction();
+    camera.eye = orbit.target - camera.forward * orbit.distance;
     camera.aspect = float(width) / height;
-    camera.near_distance = 1.5f;
-    camera.far_distance = 4.5f;
-    camera.vertical_fov = 2.f * std::atan(1.f / (3 * z));
-    namespace m = caors::math;
+    camera.near_distance = orbit.radius * .05f;
+    camera.far_distance = orbit.distance + orbit.radius * 2.1f;
+    camera.vertical_fov = orbit.fov;
     auto projection = m::perspective_rh_zo(camera.vertical_fov, camera.aspect, camera.near_distance,
                                            camera.far_distance);
     // 非对称视锥给面板留空，阴影视锥保守覆盖移轴后的左右边界。
     projection[2][0] = -.23f;
     camera.aspect *= 1.23f;
-    auto vp = projection * m::look_at_rh(camera.eye, {}, camera.up);
+    auto vp = projection * m::look_at_rh(camera.eye, orbit.target, camera.up);
     m::mat4_t<float> inv{};
     check(m::try_inverse(vp, inv));
     rd::view view;
@@ -274,30 +319,62 @@ void run(host& h, SDL_Window* window, const std::vector<viewer::part>& parts, bo
                             surface->format, surface->pixels, surface->pitch));
     check(SDL_UpdateWindowSurface(window));
     if (smoke) {
-      if (frame == 1) {
-        check(SDL_SavePNG(surface, "viewer.png"));
-        previous.assign(bytes.begin(), bytes.end());
-        SDL_Event drag{};
-        drag.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
-        drag.button.button = SDL_BUTTON_LEFT;
-        drag.button.down = true;
-        check(SDL_PushEvent(&drag));
-        drag = {};
-        drag.type = SDL_EVENT_MOUSE_MOTION;
-        drag.motion.x = 480;
-        drag.motion.y = 250;
-        drag.motion.xrel = 48;
-        check(SDL_PushEvent(&drag));
-      } else {
+      auto drag = [&](Uint8 button, float x, float y) {
+        SDL_Event event{};
+        event.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
+        event.button.button = button;
+        event.button.down = true;
+        event.button.x = 480;
+        event.button.y = 250;
+        check(SDL_PushEvent(&event));
+        SDL_Event motion{};
+        motion.type = SDL_EVENT_MOUSE_MOTION;
+        motion.motion.x = 480 + x;
+        motion.motion.y = 250 + y;
+        motion.motion.xrel = x;
+        motion.motion.yrel = y;
+        check(SDL_PushEvent(&motion));
+        event.type = SDL_EVENT_MOUSE_BUTTON_UP;
+        event.button.down = false;
+        check(SDL_PushEvent(&event));
+      };
+      if (frame > 1) {
         size_t changed = 0;
-        for (unsigned y = 80; y < height - 80; y++)
-          for (unsigned x = 260; x < width - 120; x++) {
+        for (unsigned y = 80; y < height - 80; ++y)
+          for (unsigned x = 260; x < width - 120; ++x) {
             auto i = 4 * (y * width + x);
             if (bytes[i] != previous[i])
               ++changed;
           }
-        check(h.angle > .7f && changed > 1000);
-        std::printf("viewer-pixels-ok %zu\n", changed);
+        check(changed > 1000);
+      }
+      previous.assign(bytes.begin(), bytes.end());
+      if (frame == 1) {
+        check(SDL_SavePNG(surface, "viewer.png"));
+        drag(SDL_BUTTON_LEFT, 0, 80);
+      } else if (frame == 2) {
+        check(orbit.pitch > .45f && orbit.yaw == orbit.home_yaw);
+        check(SDL_SavePNG(surface, "viewer-pitch.png"));
+        drag(SDL_BUTTON_RIGHT, 80, 0);
+      } else if (frame == 3) {
+        check(orbit.yaw < 0);
+        drag(SDL_BUTTON_MIDDLE, 45, 15);
+      } else if (frame == 4) {
+        check(m::dot(orbit.target, orbit.target) > 0);
+        SDL_Event wheel{};
+        wheel.type = SDL_EVENT_MOUSE_WHEEL;
+        wheel.wheel.y = 3;
+        check(SDL_PushEvent(&wheel));
+      } else if (frame == 5) {
+        check(orbit.distance < orbit.home_distance);
+        SDL_Event key{};
+        key.type = SDL_EVENT_KEY_DOWN;
+        key.key.key = SDLK_HOME;
+        check(SDL_PushEvent(&key));
+      } else {
+        check(orbit.pitch == 0 && orbit.yaw == orbit.home_yaw &&
+              orbit.distance == orbit.home_distance && m::dot(orbit.target, orbit.target) == 0);
+        std::puts("viewer-pixels-ok");
         return;
       }
     }
@@ -307,6 +384,28 @@ void run(host& h, SDL_Window* window, const std::vector<viewer::part>& parts, bo
 int main(int argc, char** argv) {
   try {
     std::string_view mode = argc > 1 ? argv[1] : "";
+    if (mode == "--camera-check") {
+      granit_examples::orbit_camera camera;
+      camera.radius = 1;
+      camera.focus(1.5f);
+      float initial = camera.distance;
+      camera.orbit(120, 100000, height);
+      check(camera.pitch == camera.limit);
+      camera.pan(10000, 10000, height);
+      check(std::abs(caors::math::dot(camera.target, camera.target) - 1) < .001f);
+      camera.zoom(10000);
+      check(camera.distance == camera.nearest());
+      camera.zoom(-10000);
+      check(camera.distance == camera.farthest());
+      camera.focus(.5f);
+      check(camera.distance > initial && caors::math::dot(camera.target, camera.target) == 0);
+      camera.orbit(-120, -100000, height);
+      check(camera.pitch == -camera.limit);
+      camera.reset();
+      check(camera.pitch == camera.limit && camera.yaw == camera.home_yaw &&
+            camera.distance == camera.home_distance);
+      return 0;
+    }
     bool cancel = mode == "--cancel";
     bool smoke = mode == "--smoke" || cancel;
     auto parts = viewer::load(argc == 1 || smoke || mode == "--check" ? VIEWER_SAMPLE : argv[1]);
