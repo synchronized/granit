@@ -178,11 +178,10 @@ int main(int argc, char** argv) try {
   auto resolve = [&](std::string_view name) -> std::optional<std::string> {
     ++calls;
 
-    if (name == "granit/rendering/hlsl/environment.hlsli" ||
-        name == "granit/rendering/hlsl/shadow_filter.hlsli" ||
-        name == "granit/rendering/hlsl/ibl.hlsli" ||
-        name == "granit/rendering/hlsl/surface.hlsli" ||
-        name == "granit/rendering/hlsl/lighting.hlsli" || name == "granit/rendering/hlsl/pbr.hlsli")
+    if (name == "granit/standard/hlsl/environment.hlsli" ||
+        name == "granit/standard/hlsl/shadow_filter.hlsli" ||
+        name == "granit/standard/hlsl/ibl.hlsli" || name == "granit/standard/hlsl/surface.hlsli" ||
+        name == "granit/standard/hlsl/lighting.hlsli" || name == "granit/standard/hlsl/pbr.hlsli")
       return read(headers / name);
     if (name != "color.hlsli")
       return {};
@@ -227,7 +226,7 @@ int main(int argc, char** argv) try {
                      file == "sky_vertex.hlsl" || file == "sky.hlsl" || file == "ibl.hlsl" ||
                      file == "shadow_ibl.hlsl" || file == "cast.hlsl" || file == "shadowed.hlsl" ||
                      file == "mesh.hlsl" || file == "forward.hlsl" || file == "unlit.hlsl"
-                 ? headers / "granit/rendering/hlsl" / file
+                 ? headers / "granit/standard/hlsl" / file
                  : root / file);
     auto result = compile_hlsl({file, text, target}, resolve);
     if (result.failed())

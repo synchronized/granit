@@ -11,18 +11,19 @@ add_executable(granit_gpu_contract
   "${root}/src/render_graph/recording.cpp" "${root}/src/render_graph/execution.cpp"
   "${root}/src/rendering/geometry.cpp" "${root}/src/rendering/material.cpp"
   "${root}/src/rendering/draw.cpp" "${root}/src/rendering/scene.cpp" ../rendering/scene_test.cpp
-  "${root}/src/rendering/environment.cpp" ../rendering/environment_test.cpp
-  "${root}/src/rendering/shadow_cache.cpp"
-  "${root}/src/rendering/shadow.cpp" ../rendering/shadow_test.cpp
-  "${root}/src/rendering/post.cpp"
-  "${root}/src/rendering/picking.cpp"
-  "${root}/src/rendering/debug_world.cpp"
-  "${root}/src/rendering/debug_draw.cpp"
-  "${root}/src/rendering/text.cpp"
-  "${root}/src/rendering/canvas.cpp" ../rendering/canvas_test.cpp
-  "${root}/src/rendering/lighting.cpp" ../rendering/lighting_test.cpp
-  "${root}/src/rendering/opaque.cpp"
-  "${root}/src/rendering/unlit.cpp" "${root}/src/rendering/pipeline.cpp" ../rendering/material_test.cpp
+  "${root}/src/standard/material/surface.cpp" ../standard/material/surface_test.cpp
+  "${root}/src/standard/environment/environment.cpp" ../standard/environment/environment_test.cpp
+  "${root}/src/standard/shadow/shadow_cache.cpp"
+  "${root}/src/standard/shadow/shadow.cpp" ../standard/shadow/shadow_test.cpp
+  "${root}/src/standard/post/post.cpp"
+  "${root}/src/standard/picking/picking.cpp"
+  "${root}/src/standard/debug/debug_world.cpp"
+  "${root}/src/standard/debug/debug_draw.cpp"
+  "${root}/src/standard/text/text.cpp"
+  "${root}/src/standard/canvas/canvas.cpp" ../standard/canvas/canvas_test.cpp
+  "${root}/src/standard/lighting/lighting.cpp" ../standard/lighting/lighting_test.cpp
+  "${root}/src/standard/forward/opaque.cpp"
+  "${root}/src/standard/forward/unlit.cpp" "${root}/src/rendering/pipeline.cpp" ../rendering/material_test.cpp
   core/submission_test.cpp core/resource_test.cpp
   mock/mock_backend_test.cpp mock/fault_test.cpp mock/diagnostics_test.cpp mock/lifecycle_test.cpp
   ${gpu_common_sources}

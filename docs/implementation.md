@@ -493,7 +493,7 @@ Vulkan 另测映射写入、GPU 复制、冲突拒绝与映射读取。WebGPU �
 
 150–151 已接入[标准颜色材质](design/rendering/material.md#150-标准材质与自定义-hlsl)
 和[独立无光照特性](design/rendering/render-pipeline.md#151-独立无光照输出)。
-[宿主](../tests/shader_tools/host.cpp)校验[默认](../include/granit/rendering/hlsl/unlit.hlsl)
+[宿主](../tests/shader_tools/host.cpp)校验[默认](../include/granit/standard/hlsl/unlit.hlsl)
 与[自定义](../tests/shader_tools/custom.hlsl)入口的双目标布局。
 [独立消费者](../tests/packaging/gpu/unlit_case.h)复用同一组参数，组合绘制与回读并核对像素。
 无光照配置使用程序化三角形和只读常量。
@@ -506,7 +506,7 @@ Vulkan 另测映射写入、GPU 复制、冲突拒绝与映射读取。WebGPU �
 程序化入口与网格入口共用此绘制路径。
 
 153–156 已接入[米制世界、光源打包和直接光照](design/rendering/render-pipeline.md#153156-米制世界与直接光照)。
-[打包测试](../tests/rendering/lighting_test.cpp)核对容量、单位、方向和非法参数。
+[打包测试](../tests/standard/lighting/lighting_test.cpp)核对容量、单位、方向和非法参数。
 [自定义 HLSL 入口](../tests/shader_tools/lit.hlsl)调用安装的光照函数，
 [独立消费者](../tests/packaging/gpu/unlit_case.h)在固定着色点验证方向光、点光、聚光、
 多光源、无光照自发光和金属响应。验证使用线性 UNORM 目标，这些直接光照用例未覆盖 IBL 或 HDR。
@@ -516,7 +516,7 @@ Vulkan 另测映射写入、GPU 复制、冲突拒绝与映射读取。WebGPU �
 [可控测试](../tests/gpu/mock/lifecycle_test.cpp)覆盖布局缓存、错误范围、跨设备和提交前初始化。
 
 157–158 接入[标准阴影入口](design/rendering/render-pipeline.md#标准阴影入口)。
-[视图测试](../tests/rendering/shadow_test.cpp)覆盖自动分级、稳定性、光源裁剪和非法投影。
+[视图测试](../tests/standard/shadow/shadow_test.cpp)覆盖自动分级、稳定性、光源裁剪和非法投影。
 [独立消费者](../tests/packaging/gpu/unlit_case.h)用画面外遮挡物验证方向光与聚光阴影、
 部分覆盖的过滤边缘、未遮挡区域和自发光，以及重复准备、分辨率改变和主动失效。
 阴影与不透明接收、回读共用一个主图。未命中时逐级验证到接收 Pass 的数据依赖，
@@ -525,7 +525,7 @@ Vulkan 另测映射写入、GPU 复制、冲突拒绝与映射读取。WebGPU �
 没有遮挡材质的透明度测试、级联间渐变或多光源图集。
 
 159–161 的[环境光与天空](design/rendering/render-pipeline.md#159161-环境光与天空)接受解码后的
-线性立方体。[离线测试](../tests/rendering/environment_test.cpp)核验标定、制品加载与非法输入。
+线性立方体。[离线测试](../tests/standard/environment/environment_test.cpp)核验标定、制品加载与非法输入。
 [消费者](../tests/packaging/gpu/unlit_case.h)从离线制品异步上传，在同一图内组合天空、直接光、
 IBL 与可选的级联阴影，回读核对倍率、旋转及遮蔽。这些环境用例使用线性 UNORM，
 超过 1 的值会截断。
@@ -542,27 +542,27 @@ IBL 与可选的级联阴影，回读核对倍率、旋转及遮蔽。这些环�
 
 164–166 的[手动曝光与映射](design/rendering/render-pipeline.md#164165-手动曝光与离屏输出)
 和[可选 FXAA 与编码](design/rendering/render-pipeline.md#166-可选抗锯齿与输出编码)
-通过 [post.h](../include/granit/rendering/post.h) 独立准备，使用[全屏采样](design/rendering/render-graph.md#全屏采样)
+通过 [post.h](../include/granit/standard/post/post.h) 独立准备，使用[全屏采样](design/rendering/render-graph.md#全屏采样)
 连接实际颜色版本。[消费者](../tests/packaging/gpu/unlit_case.h)复用映射管线调整曝光，
 验证预乘、透明黑、边缘覆盖率、单次 sRGB 编码、预算不足和输入缺失。当前为离屏输出，
 未覆盖窗口的显示色彩管理。
 
-167 的 [Canvas](../include/granit/rendering/canvas.h) 按[逻辑视口](design/rendering/render-pipeline.md#167-canvas-逻辑视口)
-独立绘制或叠加到颜色版本，无需 Scene。[列表测试](../tests/rendering/canvas_test.cpp)
+167 的 [Canvas](../include/granit/standard/canvas/canvas.h) 按[逻辑视口](design/rendering/render-pipeline.md#167-canvas-逻辑视口)
+独立绘制或叠加到颜色版本，无需 Scene。[列表测试](../tests/standard/canvas/canvas_test.cpp)
 检查索引、颜色、裁剪和有序合批，[消费者](../tests/packaging/gpu/unlit_case.h)回读
 1、1.25、2 倍目标，检查纹理混色、裁剪恢复、空层与连续叠加。当前只接受图外纹理。
 
-168 的 [Text](../include/granit/rendering/text.h) 接收[已定位字形](design/rendering/render-pipeline.md#168-text-与不可变字形)，
+168 的 [Text](../include/granit/standard/text/text.h) 接收[已定位字形](design/rendering/render-pipeline.md#168-text-与不可变字形)，
 按批发布不可变内容。设备[故障用例](../tests/gpu/mock/lifecycle_test.cpp)覆盖冲突、缺字、
 预算拒绝、放弃请求和传输失败。[消费者](../tests/packaging/gpu/unlit_case.h)回读跨页字形、
 裁剪与覆盖率，换键后释放图集再绘旧图层。当前按变化页整页上传，不包含字体排版后端。
 
-169 的[屏幕图元](../include/granit/rendering/debug_draw.h)支持限量批量追加、清空复用和
-按顺序转换至 Canvas。[列表测试](../tests/rendering/canvas_test.cpp)覆盖拒绝和退化路径，
+169 的[屏幕图元](../include/granit/standard/debug/debug_draw.h)支持限量批量追加、清空复用和
+按顺序转换至 Canvas。[列表测试](../tests/standard/canvas/canvas_test.cpp)覆盖拒绝和退化路径，
 [消费者](../tests/packaging/gpu/unlit_case.h)回读线段、三角形与裁剪。[世界空间绘制](design/rendering/render-pipeline.md#世界空间调试绘制)
 在色调映射后叠加。两档曝光下对照半透明与实体遮挡、始终可见三角形、跨近面线段与像素宽度。
 
-170 的[单点拾取](../include/granit/rendering/picking.h)使用[独立的 1×1 图](design/rendering/render-pipeline.md#170-单点对象拾取)，
+170 的[单点拾取](../include/granit/standard/picking/picking.h)使用[独立的 1×1 图](design/rendering/render-pipeline.md#170-单点对象拾取)，
 跳过半透明和未通过遮罩测试的表面。[消费者](../tests/packaging/gpu/unlit_case.h)覆盖
 双视图交错、跨字节编号、近远遮挡、多图元、背景、删除复用与放弃请求。
 [模拟设备](../tests/gpu/mock/lifecycle_test.cpp)验证损坏编号、回读失败及提交后更换基线。

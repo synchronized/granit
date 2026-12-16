@@ -22,8 +22,7 @@ struct instance_layout {
 };
 /** 单次绘制的 CPU 中间数据，不依赖原场景或视图的寿命。 */
 class draw_list {
-  friend class opaque_request;
-  friend class shadow_cache;
+  friend struct detail::draw_access;
   std::vector<draw_packet> packets_;
 
 public:

@@ -89,35 +89,20 @@ TEST_CASE("迁移按稳定编号覆盖，重命名和布局变化不丢失参数
   CHECK(std::get<std::uint32_t>(instance.get(4).value()) == 1u);
 }
 
-TEST_CASE("标准材质按逻辑名称识别并拒绝物理错位", "[lifecycle]") {
-  constexpr auto stage = gpu::shader_stage::fragment;
-  gpu::shader_binding bindings[] = {{0, 0, gpu::binding_kind::uniform_buffer, stage, 48}};
-  gpu::shader_member fields[] = {{"surface_factors", 0, 0, 32, 16, 16},
-                                 {"base_color", 0, 0, 0, 16, 16},
-                                 {"emission_metallic", 0, 0, 16, 16, 16}};
-  auto make = [&] {
-    gpu::reflected_entry entries[] = {{"main", stage, bindings, fields}};
-    auto info = gpu::shader_reflection::create(entries).value();
-    gpu::shader_artifact artifacts[] = {
-        {"f", gpu::shader_code::wgsl(portable::custom_text), info},
-        {"f", gpu::shader_code::validated_spirv(portable::custom_words), info}};
-    return standard_surface::create(gpu::shader_library::load(artifacts).value(), "f");
+TEST_CASE("通用材质仅接受已声明的四分量透明度参数", "[lifecycle]") {
+  parameter_desc fields[] = {{3, "color", "color", float4{0, 0, 0, 1}},
+                             {4, "factor", "factor", 0.5f}};
+  auto create = [&](std::optional<alpha_parameters> alpha) {
+    return material_template::create("surface", fixture(), "f", "main", 0, fields, alpha);
   };
-  auto schema = make().value();
-  CHECK(standard_surface::matches(schema));
-  material_instance instance(schema);
-  auto packed = instance.pack().value();
-  std::array<float, 12> expected = {1, 1, 1, 1, 0, 0, 0, 0, 1, 1, 1, 0.5f};
-  REQUIRE(packed.view().size() == sizeof(expected));
-  CHECK(std::memcmp(packed.view().data(), expected.data(), sizeof(expected)) == 0);
-  std::swap(fields[0].offset, fields[1].offset);
-  CHECK(make().error() == material_issue::incompatible);
-  std::swap(fields[0].offset, fields[1].offset);
-  fields[0].name = "extra";
-  CHECK(make().failed());
-  fields[0].name = "surface_factors";
-  bindings[0].min_size = 64;
-  CHECK(make().failed());
-  CHECK(standard_surface::create(fixture(), "f").failed());
+  CHECK(create(alpha_parameters{3, 4}).failed());
+  CHECK(create(alpha_parameters{7, 3}).failed());
+  auto plain = create({}).value();
+  material_instance instance(plain);
+  CHECK(instance.set_alpha_mode(alpha_mode::mask).failed());
+  auto covered = create(alpha_parameters{3, 3}).value();
+  CHECK(instance.migrate(covered).value().applied);
+  CHECK(instance.set_alpha_mode(alpha_mode::blend).ok());
+  CHECK(instance.migrate(plain).failed());
 }
 } // namespace granit::rendering

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Granit contributors
 
-#include "../../packaging/gpu/pipeline_words.h"
 #include "../../../examples/common/portable.h"
+#include "../../packaging/gpu/pipeline_words.h"
 #include "command/recording.h"
 #include "command/timeline.h"
 #include "pipeline/pipeline_cache.h"
@@ -11,9 +11,9 @@
 #include <granit/render_graph/graph.h>
 #include <granit/rendering/geometry.h>
 #include <granit/rendering/material.h>
-#include <granit/rendering/picking.h>
 #include <granit/rendering/pipeline.h>
-#include <granit/rendering/text.h>
+#include <granit/standard/picking/picking.h>
+#include <granit/standard/text/text.h>
 
 #include <catch2/catch_test_macros.hpp>
 

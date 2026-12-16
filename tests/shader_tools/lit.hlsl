@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Granit contributors
 
-#include "granit/rendering/hlsl/pbr.hlsli"
+#include "granit/standard/hlsl/pbr.hlsli"
 
 // 固定原点和法线，便于分别核对各光源的响应。
 float4 main() : SV_Target0 {

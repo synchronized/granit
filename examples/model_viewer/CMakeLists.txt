@@ -3,8 +3,8 @@
 
 cmake_minimum_required(VERSION 3.23)
 project(granit_model_viewer LANGUAGES C CXX)
-if(NOT TARGET granit::rendering)
-  find_package(GranitGPU CONFIG REQUIRED COMPONENTS rendering)
+if(NOT TARGET granit::standard)
+  find_package(GranitGPU CONFIG REQUIRED COMPONENTS standard)
 endif()
 if(NOT COMMAND granit_resolve_imgui)
   set(deps "${CMAKE_CURRENT_LIST_DIR}/../../cmake/dependencies")

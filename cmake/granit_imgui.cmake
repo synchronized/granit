@@ -16,5 +16,5 @@ function(granit_add_imgui_renderer imgui_target)
   add_library(granit::imgui INTERFACE IMPORTED)
   set_target_properties(granit::imgui PROPERTIES
     GRANIT_IMGUI_TARGET "${imgui_target}"
-    INTERFACE_LINK_LIBRARIES "granit::rendering;${imgui_target}")
+    INTERFACE_LINK_LIBRARIES "granit::standard;${imgui_target}")
 endfunction()

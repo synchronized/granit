@@ -7,7 +7,10 @@
 
 ## 123–126 从参数到 Uniform
 
-包含 `<granit/rendering/material.h>`，链接 `granit::rendering`。定义取已加载的
+包含 `<granit/rendering/material.h>`，链接 `granit::rendering`。
+模板可用 `alpha_parameters` 指定两个 float4 参数的 ID，分别从第四分量读取透明度与
+裁剪阈值。未声明时不支持设置覆盖模式。迁移非不透明实例时新模板也须提供该声明。
+定义取已加载的
 Shader Library 快照、目标名称和片元入口。逻辑类型由参数声明提供，成员名用于找到
 反射中的物理布局。下例使用同源采样着色器的 tint，省略错误处理。
 
@@ -157,13 +160,15 @@ Definition → CPU Instance → Prepared Material → immutable Binding。参数
 逻辑接口及双目标布局，运行时按目标反射复核。约定只在标准渲染层生效。
 通用 GPU 与自定义 Feature 保留显式布局。首个配置为无光照、无纹理的颜色输出。
 
+包含 `<granit/standard/material/surface.h>`，链接 `granit::standard`。
+`standard_surface::create` 在创建模板时声明透明度和阈值来源。
 `standard_surface` 约定片元第 0 组第 0 项为 48 字节 Uniform。使用安装包的
-[共享声明](../../../include/granit/rendering/hlsl/surface.hlsli)，将宿主编译器的 include
-解析器指向安装的 include 目录。直接编译[默认入口](../../../include/granit/rendering/hlsl/unlit.hlsl)
+[共享声明](../../../include/granit/standard/hlsl/surface.hlsli)，将宿主编译器的 include
+解析器指向安装的 include 目录。直接编译[默认入口](../../../include/granit/standard/hlsl/unlit.hlsl)
 或按[自定义样例](../../../tests/shader_tools/custom.hlsl)编写片元函数。
 
 ```hlsl
-#include "granit/rendering/hlsl/surface.hlsli"
+#include "granit/standard/hlsl/surface.hlsli"
 
 float4 main() : SV_Target0 {
   return granit_surface.base_color;

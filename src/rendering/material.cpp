@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Granit contributors
 
+#include "draw_access.h"
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -37,11 +38,13 @@ struct material_template::data {
   std::deque<std::string> names;
   std::vector<parameter_desc> parameters;
   std::vector<std::size_t> offsets;
+  std::optional<alpha_parameters> alpha;
 };
 material_result<material_template>
 material_template::create(std::string_view family, gpu::shader_library library,
                           std::string_view shader, std::string_view entry, std::uint32_t binding,
-                          std::span<const parameter_desc> parameters) {
+                          std::span<const parameter_desc> parameters,
+                          std::optional<alpha_parameters> alpha) {
   if (!valid_name(family) || parameters.empty())
     return caors::unexpected{invalid_definition};
   auto d = std::make_shared<data>();
@@ -85,54 +88,18 @@ material_template::create(std::string_view family, gpu::shader_library library,
     d->parameters.push_back(p);
     d->offsets.push_back(static_cast<std::size_t>(f->offset));
   }
+  if (alpha) {
+    for (auto id : {alpha->opacity, alpha->cutoff}) {
+      auto index = locate(parameters, id);
+      if (index == parameters.size() || !std::holds_alternative<float4>(parameters[index].initial))
+        return caors::unexpected{invalid_parameter};
+    }
+    d->alpha = alpha;
+  }
   return material_template(std::move(d));
 }
-namespace {
-const parameter_desc surface_fields[] = {
-    {standard_surface::base_color, "base_color", "base_color", float4{1, 1, 1, 1}},
-    {standard_surface::emission_metallic, "emission_metallic", "emission_metallic", float4{}},
-    {standard_surface::surface_factors, "surface_factors", "surface_factors",
-     float4{1, 1, 1, 0.5f}}};
-
-bool surface_layout(const gpu::reflected_entry* info) noexcept {
-  if (!info || info->bindings.size() != 1 || info->members.size() != 3)
-    return false;
-  auto& binding = info->bindings.front();
-  if (binding.group || binding.binding || binding.kind != gpu::binding_kind::uniform_buffer ||
-      binding.min_size != 48 || binding.visibility != gpu::shader_stage::fragment)
-    return false;
-  for (std::size_t i = 0; i < std::size(surface_fields); ++i) {
-    auto f = std::ranges::find(info->members, surface_fields[i].member, &gpu::shader_member::name);
-    if (f == info->members.end() || f->size != 16 || f->count != 1 || f->offset != 16 * i ||
-        f->alignment != 16 || f->stride)
-      return false;
-  }
-
-  return true;
-}
-}
-bool standard_surface::matches(const material_template& t) noexcept {
-  if (!t.data_ || !surface_layout(t.data_->entry))
-    return false;
-  for (auto& p : surface_fields) {
-    auto i = locate(t.parameters(), p.id);
-    if (i == t.parameters().size() || t.parameters()[i].member != p.member ||
-        !std::holds_alternative<float4>(t.parameters()[i].initial))
-      return false;
-  }
-  return true;
-}
-material_result<material_template> standard_surface::create(gpu::shader_library library,
-                                                            std::string_view shader,
-                                                            std::string_view entry) {
-  auto* artifact = library.find(shader, gpu::target_shader_format());
-  if (!artifact)
-    return caors::unexpected{material_issue::invalid_definition};
-  auto* info = artifact->reflection.find(entry, gpu::shader_stage::fragment);
-  if (!surface_layout(info))
-    return caors::unexpected{material_issue::incompatible};
-  return material_template::create("granit.standard_surface", std::move(library), shader, entry, 0,
-                                   surface_fields);
+const gpu::reflected_entry* detail::draw_access::reflection(const material_template& t) noexcept {
+  return t.data_ ? t.data_->entry : nullptr;
 }
 std::string_view material_template::family() const noexcept { return data_->family; }
 std::span<const parameter_desc> material_template::parameters() const noexcept {
@@ -141,8 +108,8 @@ std::span<const parameter_desc> material_template::parameters() const noexcept {
 material_instance::material_instance(material_template d)
     : definition_(std::move(d)), overrides_(definition_.parameters().size()) {}
 material_result<void> material_instance::set_alpha_mode(alpha_mode mode) {
-  if (!standard_surface::matches(definition_) || mode < alpha_mode::opaque ||
-      mode > alpha_mode::blend || revision_ == UINT64_MAX)
+  if (!definition_.data_->alpha || mode < alpha_mode::opaque || mode > alpha_mode::blend ||
+      revision_ == UINT64_MAX)
     return caors::unexpected{invalid_parameter};
   if (mode != alpha_) {
     alpha_ = mode;
@@ -209,7 +176,7 @@ material_result<migration_report> material_instance::migrate(material_template n
   if (policy == migration_policy::preserve_all &&
       (!report.incompatible.empty() || !report.removed.empty()))
     return report;
-  if (alpha_ != alpha_mode::opaque && !standard_surface::matches(next))
+  if (alpha_ != alpha_mode::opaque && !next.data_->alpha)
     return caors::unexpected{incompatible};
   overrides_ = std::move(updated);
   definition_ = std::move(next);
@@ -382,8 +349,8 @@ material_result<void> material_instance::publish(const gpu::device& d,
   // 绑定组已保活实际参数区间和纹理，发布后不再暴露可写缓冲区。
   bool discarded = false;
   if (alpha_ == alpha_mode::mask) {
-    auto color = std::get<float4>(get(standard_surface::base_color).value());
-    auto factors = std::get<float4>(get(standard_surface::surface_factors).value());
+    auto color = std::get<float4>(get(definition_.data_->alpha->opacity).value());
+    auto factors = std::get<float4>(get(definition_.data_->alpha->cutoff).value());
     discarded = std::clamp(color[3], 0.f, 1.f) < std::clamp(factors[3], 0.f, 1.f);
   }
   auto next = std::make_shared<material::data>(
@@ -419,10 +386,10 @@ draw_pipeline_request::begin(const gpu::device& d, material m, gpu::shader_libra
                              std::string_view vertex, std::string_view entry,
                              gpu::texture_format format, gpu::depth_state depth) {
   auto& fragment = *m.definition().data_;
-  return prepare(d, m, library, vertex, entry, format, depth, m.layout(), *fragment.artifact,
-                 *fragment.entry);
+  return detail::draw_access::prepare(d, m, library, vertex, entry, format, depth, m.layout(),
+                                      *fragment.artifact, *fragment.entry);
 }
-material_result<draw_pipeline_request> draw_pipeline_request::prepare(
+material_result<draw_pipeline_request> detail::draw_access::prepare(
     const gpu::device& d, std::optional<material> m, const gpu::shader_library& library,
     std::string_view vertex, std::string_view entry, gpu::texture_format format,
     gpu::depth_state depth, gpu::bind_group_layout_ref layout, const gpu::shader_artifact& fragment,
@@ -435,7 +402,7 @@ material_result<draw_pipeline_request> draw_pipeline_request::prepare(
   auto* info = shader->reflection.find(entry, gpu::shader_stage::vertex);
   if (!info || !info->bindings.empty())
     return caors::unexpected{incompatible};
-  auto s = std::make_unique<state>(m, entry, format);
+  auto s = std::make_unique<draw_pipeline_request::state>(m, entry, format);
   s->streams.assign(vertices.streams.begin(), vertices.streams.end());
   s->attributes.assign(vertices.attributes.begin(), vertices.attributes.end());
   s->depth = depth;

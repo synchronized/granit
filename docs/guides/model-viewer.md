@@ -5,7 +5,7 @@
 
 ## 新架构桌面示例
 
-[独立示例](../../examples/model_viewer/main.cpp)使用已安装的 GranitGPU rendering 组件与
+[独立示例](../../examples/model_viewer/main.cpp)使用已安装的 GranitGPU standard 组件与
 匹配的 Caors SDK。依赖和离线策略见[第三方依赖](third-party-dependencies.md#新架构)。
 在仓库根目录执行，以下为 Ninja 单配置示例。
 

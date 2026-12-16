@@ -14,6 +14,32 @@ GPU Core 提供设备、队列、资源和命令。上传、回读、帧资源�
 一个通用逻辑队列不限制后端物理队列数量。设备创建操作的签名、具体库和导出目标待核验。
 物理组织和旧模块处置见[重建策略](reconstruction.md)。
 
+### 目标目录与实际依赖
+
+依据 [GLI 重建约束](reconstruction.md) 和 v0.269 的 L3、L4 分层，公共头以
+`include/granit/` 为根，实现以 `src/` 为根，单元测试按领域放在 `tests/`。
+目录决定代码归属。物理库和安装组件按消费需求划分，C++ 名称遵循本文命名表。
+
+| 相对目录 | 职责与依赖 |
+|---|---|
+| `gpu/` | 设备、资源、传输、提交、回收和呈现。后端仅在 `src/gpu/backends/` |
+| `render_graph/` | 逻辑版本、图编译与执行，依赖 GPU |
+| `rendering/` | L3 几何、材质模板、场景、绘制列表、通用管线，依赖图和 GPU |
+| `standard/` | L4 标准材质与渲染技术，依赖 L3，HLSL 在 `include/granit/standard/hlsl/` |
+| `shader_tools/` | 宿主着色器工具，独立构建 |
+| `asset_tools/` | 预留资产工具边界，尚无独立实现 |
+| `integrations/` | 可选宿主适配。仅头文件的适配器只需公共目录 |
+
+[通用框架](../../src/rendering/CMakeLists.txt)不引用具体效果或宿主库。
+[标准层](../../src/standard/CMakeLists.txt)按 `material`、`forward`、`lighting`、
+`shadow`、`environment`、`post`、`canvas`、`text`、`debug`、`picking` 组织。
+它们沿用 `granit::rendering` 命名空间，链接入口见[构建指南](../guides/build.md)。
+标准层内部的 Canvas 和 Text 不要求构建 PBR 场景。库间私有访问只在源码树可见。
+
+`examples/` 保存宿主和示例资产处理代码，`examples/common/` 共享由 HLSL 生成的
+示例制品，均不安装。跨领域使用路径由 `tests/packaging/` 验证，构建逻辑由
+`cmake/` 管理。旧实现和第三方副本分别留在 `legacy/` 与 `3rd/`。
+
 ### GPU Core 源码布局
 
 公共头位于 [include/granit/gpu](../../include/granit/gpu/)，按使用场景组织。宿主只链接

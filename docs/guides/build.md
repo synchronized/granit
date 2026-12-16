@@ -14,8 +14,8 @@
 
 ## 选择源码入口
 
-根目录和根 preset 默认构建新 C++ 架构，提供 `granit::gpu`、`granit::render_graph` 和
-`granit::rendering`。根 preset 写入 `build/core/<preset>`。父工程引入根目录时不建立测试目标。
+根目录和根 preset 默认构建新 C++ 架构，提供 `granit::gpu`、`granit::render_graph`、
+`granit::rendering` 和 `granit::standard`。根 preset 写入 `build/core/<preset>`。父工程引入根目录时不建立测试目标。
 [GPU Core](../../src/gpu/CMakeLists.txt) 仍可独立配置。原生平台可加
 `-DGRANIT_BUILD_SHADER_TOOLS=ON` 同时构建宿主工具，交叉编译时请单独准备宿主工具。
 
@@ -112,12 +112,25 @@ C++20 调用方包含 `<granit/gpu/backend.h>`，通过 `granit::gpu::compiled_b
 [独立消费者](../../tests/packaging/gpu/main.cpp)演示了如何检查结果。
 
 重建的渲染图直接链接 `granit::render_graph`。几何、材质与场景由可选安装组件提供，
-只有场景所在的 `granit::rendering` 目标传递 Caors Math 的 GLM 配置。
+`granit::rendering` 传递 Caors Math 的 GLM 配置。仅请求该组件不会加载标准效果。
 
 ```cmake
 find_package(GranitGPU CONFIG REQUIRED COMPONENTS rendering)
 target_link_libraries(app PRIVATE granit::rendering)
 ```
+
+使用标准材质、Forward、Canvas 或 ImGui 适配器时，请求 `standard` 组件。
+它传递通用框架依赖。两层都是静态库，GPU 继续按所选模式链接。
+
+```cmake
+find_package(GranitGPU CONFIG REQUIRED COMPONENTS standard)
+target_link_libraries(app PRIVATE granit::standard)
+```
+
+从旧布局迁移时，请使用干净的安装前缀。标准材质改为包含
+`<granit/standard/material/surface.h>`，Forward 配方改为
+`<granit/standard/forward/forward.h>`，着色器包含路径改用 `granit/standard/hlsl/`。
+通用头路径和 C++ 命名空间保持不变。具体目录见[目标布局](../design/architecture.md#目标目录与实际依赖)。
 
 ### 验证无窗口设备
 

@@ -9,7 +9,8 @@
 #include <cmath>
 #include <cstdio>
 #include <granit/integrations/imgui/renderer.h>
-#include <granit/rendering/forward.h>
+#include <granit/standard/forward/forward.h>
+#include <granit/standard/material/surface.h>
 #include <source_location>
 #include <stdexcept>
 #include <string>

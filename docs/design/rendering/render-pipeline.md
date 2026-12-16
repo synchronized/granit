@@ -160,8 +160,8 @@ lux，点光和聚光用轴向光强 candela。局部光距离以米计，照度
 参考 [Filament 材质模型](https://google.github.io/filament/Filament.html)。
 
 使用示例可参照[计算点光照的入口](../../../tests/shader_tools/lit.hlsl)，包含
-[直接光照函数](../../../include/granit/rendering/hlsl/pbr.hlsli)后传入表面的世界位置与法线。
-[光源声明](../../../include/granit/rendering/hlsl/lighting.hlsli)与材质声明可分别复用。
+[直接光照函数](../../../include/granit/standard/hlsl/pbr.hlsli)后传入表面的世界位置与法线。
+[光源声明](../../../include/granit/standard/hlsl/lighting.hlsli)与材质声明可分别复用。
 片元制品须保留三个标准材质成员和第二个 Uniform 的 rows 数组反射。
 
 ```cpp
@@ -457,7 +457,7 @@ if (result && result->ok()) {
 ## 172 标准 Forward PBR 配方
 
 按 GRP07–10、22–23、30、34–37，宿主在设备线程推进场景、阴影与后处理请求。
-准备完成后把同一视图的结果交给 [forward_recipe](../../../include/granit/rendering/forward.h)。
+准备完成后把同一视图的结果交给 [forward_recipe](../../../include/granit/standard/forward/forward.h)。
 场景通过 `opaque_request` 准备，可包含直接光照、IBL 和透明队列，天空用 `with_sky` 合成。
 配方自动登记该场景引用的阴影特性，使用原有黑板键和图访问声明。无需重复登记阴影。
 

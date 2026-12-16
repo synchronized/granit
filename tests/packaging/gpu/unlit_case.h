@@ -7,13 +7,14 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <granit/rendering/canvas.h>
-#include <granit/rendering/debug_draw.h>
-#include <granit/rendering/forward.h>
-#include <granit/rendering/picking.h>
-#include <granit/rendering/post.h>
-#include <granit/rendering/text.h>
-#include <granit/rendering/unlit.h>
+#include <granit/standard/canvas/canvas.h>
+#include <granit/standard/debug/debug_draw.h>
+#include <granit/standard/forward/forward.h>
+#include <granit/standard/forward/unlit.h>
+#include <granit/standard/material/surface.h>
+#include <granit/standard/picking/picking.h>
+#include <granit/standard/post/post.h>
+#include <granit/standard/text/text.h>
 #include <numbers>
 
 namespace unlit_test {

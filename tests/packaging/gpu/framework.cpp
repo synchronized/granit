@@ -1,0 +1,17 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Granit contributors
+
+#include <granit/rendering/draw.h>
+#include <granit/rendering/pipeline.h>
+
+int main() {
+  namespace rd = granit::rendering;
+  rd::scene scene(1);
+  if (scene.replace({1, 0}, {}).failed())
+    return 1;
+  auto material = rd::material_template::create("", {}, "", "", 0, {});
+  return scene.publish().ok() && material.failed() &&
+                 material.error() == rd::material_issue::invalid_definition
+             ? 0
+             : 1;
+}

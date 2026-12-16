@@ -8,6 +8,9 @@
 #include <vector>
 
 namespace granit::rendering {
+namespace detail {
+struct draw_access;
+}
 using float2 = std::array<float, 2>;
 using float3 = std::array<float, 3>;
 using float4 = std::array<float, 4>;
@@ -32,10 +35,16 @@ enum class material_issue {
 };
 template <class T> using material_result = caors::result<T, material_issue>;
 
+/** 以两个 float4 参数的第四分量分别提供透明度和裁剪阈值。 */
+struct alpha_parameters {
+  parameter_id opacity, cutoff;
+};
+
 /** 单个片元接口的不可变参数模板，副本共享着色器库和布局。 */
 class material_template {
   friend class draw_pipeline_request;
-  friend struct standard_surface;
+  friend struct detail::draw_access;
+
   struct data;
   std::shared_ptr<const data> data_;
   explicit material_template(std::shared_ptr<const data> data) : data_(std::move(data)) {}
@@ -47,18 +56,11 @@ public:
   /** 深复制声明并检查目标入口、Uniform 绑定和反射布局，无需设备。 */
   [[nodiscard]] static material_result<material_template>
   create(std::string_view family, gpu::shader_library library, std::string_view shader,
-         std::string_view entry, std::uint32_t binding, std::span<const parameter_desc> parameters);
+         std::string_view entry, std::uint32_t binding, std::span<const parameter_desc> parameters,
+         std::optional<alpha_parameters> alpha = {});
   [[nodiscard]] std::string_view family() const noexcept;
   /** 借用至最后一份模板释放。 */
   [[nodiscard]] std::span<const parameter_desc> parameters() const noexcept;
-};
-/** 标准颜色材质。逻辑 ID 与 HLSL 成员偏移独立，供标准或用户片元入口使用。 */
-struct standard_surface {
-  static constexpr parameter_id base_color = 1, emission_metallic = 2, surface_factors = 3;
-  [[nodiscard]] static bool matches(const material_template&) noexcept;
-  /** 校验目标对应的完整入口反射。失败不发起设备请求。 */
-  [[nodiscard]] static material_result<material_template>
-  create(gpu::shader_library library, std::string_view shader, std::string_view entry = "main");
 };
 enum class migration_policy { preserve_all, drop_incompatible };
 struct migration_report {
@@ -70,11 +72,11 @@ struct material_resources {
   std::uint32_t binding;
   std::variant<gpu::texture_view_ref, gpu::sampler_ref> resource;
 };
-/** 标准网格的覆盖方式。混合材质参与透明排序，不投射阴影。 */
+/** 网格的覆盖方式。混合材质参与透明排序，不投射阴影。 */
 enum class alpha_mode { opaque, mask, blend };
 /** 已发布快照，持有原定义、布局和绑定，公开引用随快照或设备失效。 */
 class material {
-  friend class opaque_request;
+  friend struct detail::draw_access;
   gpu::buffer_ref parameters() const noexcept;
   struct data;
   std::shared_ptr<const data> data_;
@@ -118,7 +120,7 @@ public:
   material_instance(material_instance&&) noexcept = default;
   material_instance& operator=(material_instance&&) noexcept = default;
   [[nodiscard]] std::uint64_t revision() const noexcept { return revision_; }
-  /** 仅适用于标准材质。成功修改撤回未发布的准备请求。 */
+  /** 仅适用于声明了透明度参数的模板。成功修改撤回未发布的准备请求。 */
   [[nodiscard]] material_result<void> set_alpha_mode(alpha_mode);
   /** 未知、类型不符或非有限值不改变修订。 */
   [[nodiscard]] material_result<void> set(parameter_id, parameter_value);
@@ -138,16 +140,7 @@ public:
 };
 /** 使用设备管线服务解析无顶点流的三角列表。宿主线程调用，释放请求即取消观察。 */
 class draw_pipeline_request {
-  friend class canvas_request;
-  friend class debug_request;
-  friend class pick_request;
-  friend class post_request;
-  friend class opaque_request;
-  static material_result<draw_pipeline_request>
-  prepare(const gpu::device&, std::optional<material>, const gpu::shader_library&,
-          std::string_view vertex, std::string_view entry, gpu::texture_format, gpu::depth_state,
-          gpu::bind_group_layout_ref, const gpu::shader_artifact&, const gpu::reflected_entry&,
-          gpu::vertex_layout = {}, gpu::blend_mode = {});
+  friend struct detail::draw_access;
   struct state;
   std::unique_ptr<state> state_;
   explicit draw_pipeline_request(std::unique_ptr<state>);

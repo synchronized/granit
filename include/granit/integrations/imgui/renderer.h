@@ -7,7 +7,7 @@
 #include <array>
 #include <cmath>
 #include <functional>
-#include <granit/rendering/canvas.h>
+#include <granit/standard/canvas/canvas.h>
 #include <imgui.h>
 #include <limits>
 #include <map>
