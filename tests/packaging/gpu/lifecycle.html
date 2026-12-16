@@ -52,7 +52,29 @@
     };
   }
   const statusLine = document.getElementById("status");
+  let releaseWindow;
   function report(message) {
+    if (message === "hold-window-progress") {
+      // 只延迟末帧的交付，底层队列仍然真实执行。后续不得依靠新提交来排空。
+      const completed = GPUQueue.prototype.onSubmittedWorkDone;
+      GPUQueue.prototype.onSubmittedWorkDone = function() {
+        GPUQueue.prototype.onSubmittedWorkDone = completed;
+        const queue = this;
+        const submit = GPUQueue.prototype.submit;
+        GPUQueue.prototype.submit = function(...commands) {
+          if (this === queue) throw new Error("末帧后出现额外队列提交");
+          return submit.apply(this, commands);
+        };
+        return completed.call(queue).then(() => new Promise(resolve => {
+          releaseWindow = resolve;
+          setTimeout(() => {
+            report("window-host-event");
+            Module["windowEvent"] = true;
+          }, 0);
+        }));
+      };
+    }
+    if (message === "release-window-progress") releaseWindow();
     if (message === "window-draw-ok") {
       // 在交回事件循环前复制实际画布，检查三角形内部和清除区域。
       const target = document.querySelector("#right");

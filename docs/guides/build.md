@@ -175,7 +175,10 @@ target_link_libraries(app PRIVATE granit::standard)
   `lifecycle.html?buffer-error` 仅在浏览器后端将首个缓冲区用途改成零，需看到
   `buffer-rejected` 后再看到 `gpu-live-ok`，验证相邻有效请求仍成功。
   `lifecycle.html?surfaces` 检查双 Canvas 共享设备、跨事件过期和局部退出，依次看到
-  `multi-window-ok`、`swapchain-ok`、`window-draw-ok`、`surface-pair-ok` 和 `gpu-live-ok`。
+  `multi-window-ok`、`swapchain-ok`。最后一次提交前输出 `hold-window-progress`，
+  随后依次为 `window-draw-ok`、`window-host-event`、`release-window-progress`、
+  `surface-pair-ok` 和 `gpu-live-ok`。测试页延迟交付末帧队列通知，检查暂停与恢复期间
+  未向同一队列追加提交。
   用 `consumer-check/parent` 可复查父工程。页面中止或一直等待都不算通过。
 
 设备消费者验证多设备隔离。静态提交程序通过内部入口生成最小工作。

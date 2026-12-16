@@ -1505,6 +1505,9 @@ struct session {
   }
   bool startup{};
   bool external_event{};
+#ifdef __EMSCRIPTEN__
+  bool holding_window{};
+#endif
   void exit_during_startup() {
     startup = true;
     root.poll();
@@ -1534,6 +1537,11 @@ struct session {
   }
 
   bool tick() {
+#ifdef __EMSCRIPTEN__
+    // 末帧后暂停库推进，等待独立宿主事件。真实队列完成通知此时仍被测试页保留。
+    if (holding_window && !EM_ASM_INT({ return Module["windowEvent"] ? 1 : 0; }))
+      return false;
+#endif
     if (startup && !external_event)
       return false;
     root.poll();
@@ -2035,6 +2043,10 @@ struct session {
         CHECK_STEP(encoder.draw(pipeline, 3, pipelines.tint_offset).ok());
         CHECK_STEP(encoder.end_pass().ok());
         auto commands = std::move(encoder).finish().value();
+#ifdef __EMSCRIPTEN__
+        holding_window = true;
+        std::puts("hold-window-progress");
+#endif
         auto submitted = borrowed.submit(commands);
         CHECK_STEP(submitted.observer);
         auto result = chain.present(image, submitted.observer->point());
@@ -2060,6 +2072,14 @@ struct session {
     }
     case phase::returning:
       CHECK_STEP(!first->close_status().drained());
+#ifdef __EMSCRIPTEN__
+      if (holding_window) {
+        CHECK_STEP(!windows.chain->close_status().drained());
+        holding_window = false;
+        std::puts("release-window-progress");
+        return false;
+      }
+#endif
       if (first->close_status().blocked_on() != gpu::close_blocker::recording)
         return false;
 #ifndef __EMSCRIPTEN__
