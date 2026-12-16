@@ -28,8 +28,9 @@ auto inspect(const fs::path& path) {
   return reflect_portable(words);
 }
 void compare(const fs::path& root) {
-  for (auto name : {"triangle", "mesh", "forward", "cast", "shadowed", "distant", "sample", "unlit",
-                    "lit", "custom", "empty", "strides", "unsupported", "dynamic"}) {
+  for (auto name : {"triangle", "mesh", "forward", "cast", "sky_vertex", "sky", "ibl", "shadow_ibl",
+                    "shadowed", "distant", "sample", "unlit", "lit", "custom", "empty", "strides",
+                    "unsupported", "dynamic"}) {
     auto a = inspect(root / (std::string(name) + ".spv"));
     auto b = inspect(root / (std::string(name) + ".rt.spv"));
     if (std::string_view(name) == "unsupported") {
@@ -43,18 +44,25 @@ void compare(const fs::path& root) {
     if (b.failed())
       throw std::runtime_error(b.error().message);
     auto& info = a.value();
-    if ((std::string_view(name) == "lit" ||
-         (std::string_view(name) == "forward" || std::string_view(name) == "shadowed")) ||
-        std::string_view(name) == "unlit" || std::string_view(name) == "custom") {
-      std::vector<resource_layout> expected = {
-          {0, 0, resource_kind::uniform, {{0, 16, 1, 0}, {16, 16, 1, 0}, {32, 16, 1, 0}}}};
-      if ((std::string_view(name) == "lit" ||
-           (std::string_view(name) == "forward" || std::string_view(name) == "shadowed")))
+    std::string_view id = name;
+    bool ibl = id == "ibl" || id == "shadow_ibl";
+    bool shadow = id == "shadowed" || id == "shadow_ibl";
+    bool lit = ibl || shadow || id == "lit" || id == "forward";
+    if (lit || id == "unlit" || id == "custom" || id == "sky") {
+      std::vector<resource_layout> expected;
+      if (id != "sky")
+        expected.push_back(
+            {0, 0, resource_kind::uniform, {{0, 16, 1, 0}, {16, 16, 1, 0}, {32, 16, 1, 0}}});
+      if (lit)
         expected.push_back({0, 1, resource_kind::uniform, {{0, 1040, 65, 16}}});
-      if (std::string_view(name) == "shadowed") {
+      if (shadow) {
         expected.push_back({0, 2, resource_kind::uniform, {{0, 320, 20, 16}}});
         for (unsigned i = 3; i <= 6; ++i)
           expected.push_back({0, i, resource_kind::texture_2d, {}});
+      }
+      if (ibl || id == "sky") {
+        expected.push_back({0, 7, resource_kind::uniform, {{0, 96, 6, 16}}});
+        expected.push_back({0, 8, resource_kind::texture_2d, {}});
       }
       check(info.target == stage::fragment && info.resources == expected, "标准材质的布局不匹配");
       // Tint 回译把三个连续向量表示为同一 48 字节块。只接受已核对的等距布局。
@@ -139,7 +147,11 @@ int main(int argc, char** argv) try {
   int calls = 0;
   auto resolve = [&](std::string_view name) -> std::optional<std::string> {
     ++calls;
-    if (name == "granit/rendering/hlsl/surface.hlsli" ||
+
+    if (name == "granit/rendering/hlsl/environment.hlsli" ||
+        name == "granit/rendering/hlsl/shadow_filter.hlsli" ||
+        name == "granit/rendering/hlsl/ibl.hlsli" ||
+        name == "granit/rendering/hlsl/surface.hlsli" ||
         name == "granit/rendering/hlsl/lighting.hlsli" || name == "granit/rendering/hlsl/pbr.hlsli")
       return read(headers / name);
     if (name != "color.hlsli")
@@ -153,6 +165,10 @@ int main(int argc, char** argv) try {
                               {"mesh", stage::vertex},
                               {"forward", stage::fragment},
                               {"cast", stage::fragment},
+                              {"sky_vertex", stage::vertex},
+                              {"sky", stage::fragment},
+                              {"ibl", stage::fragment},
+                              {"shadow_ibl", stage::fragment},
                               {"shadowed", stage::fragment},
                               {"lit", stage::fragment},
                               {"custom", stage::fragment},
@@ -161,21 +177,29 @@ int main(int argc, char** argv) try {
                               {"unsupported", stage::compute},
                               {"dynamic", stage::compute}}) {
     auto file = std::string(name) + ".hlsl";
-    auto text = read(file == "cast.hlsl" || file == "shadowed.hlsl" || file == "mesh.hlsl" ||
-                             file == "forward.hlsl" || file == "unlit.hlsl"
-                         ? headers / "granit/rendering/hlsl" / file
-                         : root / file);
+    auto text =
+        read(file == "sky_vertex.hlsl" || file == "sky.hlsl" || file == "ibl.hlsl" ||
+                     file == "shadow_ibl.hlsl" || file == "cast.hlsl" || file == "shadowed.hlsl" ||
+                     file == "mesh.hlsl" || file == "forward.hlsl" || file == "unlit.hlsl"
+                 ? headers / "granit/rendering/hlsl" / file
+                 : root / file);
     auto result = compile_hlsl({file, text, target}, resolve);
     if (result.failed())
       throw std::runtime_error(result.error().message);
     auto& output = result.value();
     check(output.includes.size() ==
-              (file == "shadowed.hlsl" || file == "lit.hlsl" || file == "forward.hlsl"
-                   ? 3u
-                   : ((target == stage::vertex && file != "mesh.hlsl") || file == "unlit.hlsl" ||
-                              file == "custom.hlsl"
-                          ? 1u
-                          : 0u)),
+              (file == "sky_vertex.hlsl"   ? 0u
+               : file == "sky.hlsl"        ? 1u
+               : file == "shadow_ibl.hlsl" ? 6u
+               : file == "ibl.hlsl"        ? 5u
+               : file == "shadowed.hlsl"
+                   ? 4u
+                   : (file == "lit.hlsl" || file == "forward.hlsl"
+                          ? 3u
+                          : ((target == stage::vertex && file != "mesh.hlsl") ||
+                                     file == "unlit.hlsl" || file == "custom.hlsl"
+                                 ? 1u
+                                 : 0u))),
           "依赖数量错误");
     if (argc == 3) {
       std::ofstream f(fs::path(argv[2]) / (std::string(name) + ".spv"), std::ios::binary);
@@ -185,7 +209,7 @@ int main(int argc, char** argv) try {
       check(f.good(), "写入失败");
     }
   }
-  check(calls == 13, "重复查询或访问未启用的依赖");
+  check(calls == 26, "重复查询或访问未启用的依赖");
   return 0;
 } catch (const std::exception& e) {
   std::cerr << e.what() << '\n';

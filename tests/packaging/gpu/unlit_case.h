@@ -49,7 +49,24 @@ inline gpu::shader_library library() {
       members[0], members[1], members[2], lit_fields[3], {"rows", 0, 2, 0, 16, 16, 16, 20}};
   gpu::reflected_entry shadow_entry[] = {{"main", stage, extended, fields}},
                        cast_entry[] = {{"main", stage}};
+  auto env_info = [&](bool mesh_input, bool shadow) {
+    std::vector<gpu::shader_binding> bs;
+    std::vector<gpu::shader_member> ms;
+    if (mesh_input) {
+      bs.assign(extended, extended + (shadow ? 7 : 2));
+      ms.assign(fields, fields + (shadow ? 5 : 4));
+    }
+    bs.push_back({0, 7, gpu::binding_kind::uniform_buffer, stage, 96});
+    bs.push_back({0, 8, gpu::binding_kind::texture_2d, stage});
+    ms.push_back({"rows", 0, 7, 0, 16, 16, 16, 6});
+    gpu::reflected_entry e[] = {{"main", stage, bs, ms}};
+    return gpu::shader_reflection::create(e).value();
+  };
 #ifdef __EMSCRIPTEN__
+  auto sky_vertex = gpu::shader_code::wgsl(portable::sky_vertex_text);
+  auto sky = gpu::shader_code::wgsl(portable::sky_text);
+  auto ibl = gpu::shader_code::wgsl(portable::ibl_text);
+  auto shadow_ibl = gpu::shader_code::wgsl(portable::shadow_ibl_text);
   auto cast = gpu::shader_code::wgsl(portable::cast_text);
   auto shadowed = gpu::shader_code::wgsl(portable::shadowed_text);
   auto distant = gpu::shader_code::wgsl(portable::distant_text);
@@ -60,6 +77,10 @@ inline gpu::shader_library library() {
   auto base = gpu::shader_code::wgsl(portable::unlit_text);
   auto custom = gpu::shader_code::wgsl(portable::custom_text);
 #else
+  auto sky_vertex = gpu::shader_code::validated_spirv(portable::sky_vertex_words);
+  auto sky = gpu::shader_code::validated_spirv(portable::sky_words);
+  auto ibl = gpu::shader_code::validated_spirv(portable::ibl_words);
+  auto shadow_ibl = gpu::shader_code::validated_spirv(portable::shadow_ibl_words);
   auto cast = gpu::shader_code::validated_spirv(portable::cast_words);
   auto shadowed = gpu::shader_code::validated_spirv(portable::shadowed_words);
   auto distant = gpu::shader_code::validated_spirv(portable::distant_words);
@@ -74,6 +95,10 @@ inline gpu::shader_library library() {
       {"triangle", vs, gpu::shader_reflection::create(vertex).value()},
       {"distant", distant, gpu::shader_reflection::create(vertex).value()},
       {"mesh", mesh, gpu::shader_reflection::create(vertex).value()},
+      {"sky_vertex", sky_vertex, gpu::shader_reflection::create(vertex).value()},
+      {"sky", sky, env_info(false, false)},
+      {"ibl", ibl, env_info(true, false)},
+      {"shadow_ibl", shadow_ibl, env_info(true, true)},
       {"forward", forward, lit_info},
       {"cast", cast, gpu::shader_reflection::create(cast_entry).value()},
       {"shadowed", shadowed, gpu::shader_reflection::create(shadow_entry).value()},
@@ -148,7 +173,42 @@ class scenario {
   std::optional<rd::shadow_plan> plan_;
   std::optional<gpu::shader_library> shaders_;
   rd::draw_list receivers_;
+  std::optional<rd::environment_request> upload_env_;
+  std::optional<rd::environment_light> env_;
+  std::optional<rd::opaque_request> sky_request_;
+  std::optional<rd::forward_opaque> sky_;
   bool prepare_mesh(gpu::device& device) {
+    if (round_ >= 22 && !env_) {
+      if (!upload_env_) {
+        std::vector<rd::float3> pixels(96, {0.5f, 0.5f, 0.5f});
+        if (round_ == 24) {
+          std::fill_n(pixels.begin(), 16, rd::float3{0, 1, 1});
+          std::fill_n(pixels.begin() + 16, 16, rd::float3{1, 0, 0});
+        }
+        auto baked = rd::environment_asset::bake(4, pixels, 64).value();
+        upload_env_.emplace(device, rd::environment_asset::load(baked.bytes()).value());
+      }
+      auto ready = upload_env_->try_take(device);
+      if (!ready)
+        return false;
+      UNLIT_CHECK(ready->ok());
+      env_ = rd::environment_light{ready->value(), 1, round_ == 23 ? 0.5f : 1.f,
+                                   round_ == 24 ? std::numbers::pi_v<float> / 2 : 0};
+      upload_env_.reset();
+      caors::math::mat4_t<float> inv{1.f};
+      auto bad = *env_;
+      bad.lux = -1;
+      UNLIT_CHECK(rd::opaque_request::begin_sky(device, format, inv, library(), bad).failed());
+      sky_request_ = rd::opaque_request::begin_sky(device, format, inv, library(), *env_).value();
+    }
+    if (sky_request_) {
+      auto sky = sky_request_->try_take(device);
+      if (!sky)
+        return false;
+      UNLIT_CHECK(sky->ok());
+      sky_ = std::move(*sky).value();
+      sky_request_.reset();
+    }
     auto sources = illumination(5).lights;
     rd::spot_light lamp{{{-0.5f, 0, 3}, 20, 5, {1, 0, 0}}, {0, 0, -1}, 0.45f, 0.65f};
     if (round_ == 20)
@@ -165,9 +225,14 @@ class scenario {
       UNLIT_CHECK(rd::opaque_request::begin_shadowed_scene(device, receivers_, format, light, vp,
                                                            *shaders_, maps->value(), 1)
                       .failed());
-      opaque_ = rd::opaque_request::begin_shadowed_scene(device, receivers_, format, light, vp,
-                                                         *shaders_, maps->value(), 0)
-                    .value();
+      if (env_)
+        opaque_ = rd::opaque_request::begin_environment_scene(device, receivers_, format, light, vp,
+                                                              *shaders_, *env_, &maps->value())
+                      .value();
+      else
+        opaque_ = rd::opaque_request::begin_shadowed_scene(device, receivers_, format, light, vp,
+                                                           *shaders_, maps->value(), 0)
+                      .value();
       if (round_ == 20) {
         auto& source = *plan_->layers().front().casters.source();
         auto resized = rd::shadow_plan::spot(source, {0, 0, 3}, lamp, {64, 1}).value();
@@ -231,7 +296,7 @@ class scenario {
       obj.materials.push_back(surfaces_.front());
       obj.levels = {{0, mesh}};
     }
-    if (round_ >= 19) {
+    if (round_ >= 19 && round_ != 25) {
       auto blocker = objects.front();
       blocker.world[3][2] = 2;
       if (round_ == 21)
@@ -247,7 +312,7 @@ class scenario {
     UNLIT_CHECK(camera.consume(scene.publish().value(), clip, {0, 0, 100}).ok());
     auto list = rd::draw_list::collect(device, camera).value();
     UNLIT_CHECK(list.batches(2).value().size() == 1);
-    if (round_ >= 19) {
+    if (round_ >= 19 && round_ != 25) {
       UNLIT_CHECK(list.packets().size() == 2);
       receivers_ = std::move(list);
       shaders_ = library();
@@ -270,13 +335,19 @@ class scenario {
     UNLIT_CHECK(rd::opaque_request::begin_scene(device, list, format, lights, vp, library(), "mesh",
                                                 "forward", 255)
                     .failed());
-    opaque_ = rd::opaque_request::begin_scene(device, list, format, lights, vp, library()).value();
+    if (round_ == 25)
+      opaque_ = rd::opaque_request::begin_environment_scene(device, list, format, lights, vp,
+                                                            library(), *env_)
+                    .value();
+    else
+      opaque_ =
+          rd::opaque_request::begin_scene(device, list, format, lights, vp, library()).value();
     return true;
   }
 
 public:
   bool advance(gpu::device& device) {
-    if (round_ == 22)
+    if (round_ == 26)
       return true;
     if (result_) {
       auto bytes = result_->status();
@@ -286,7 +357,26 @@ public:
       auto data = bytes->value().bytes.view();
       UNLIT_CHECK(data.size() == 32 * 16 * 4);
       auto pixel = data.subspan((32 * 12 + 8) * 4, 4);
-      if (round_ >= 16) {
+      if (round_ >= 22) {
+        int bg = std::to_integer<int>(data[0]);
+        UNLIT_CHECK(std::abs(bg - (round_ == 24 ? 162 : round_ == 23 ? 41 : 81)) <= 2);
+        UNLIT_CHECK(data[3] == std::byte{255});
+        if (round_ == 24)
+          UNLIT_CHECK(data[1] == std::byte{0});
+        int left = std::to_integer<int>(data[(32 * 8 + 8) * 4]);
+        int right = std::to_integer<int>(data[(32 * 8 + 24) * 4]);
+        // 标准材质遮蔽为 128/255。1 lux 的均匀环境贡献约 40，无遮挡时另有 198 直接光。
+        if (round_ == 25)
+          UNLIT_CHECK(std::abs(left - 238) <= 2);
+        else if (round_ != 24)
+          UNLIT_CHECK(std::abs(left - (round_ == 23 ? 20 : 40)) <= 2);
+        if (round_ == 24)
+          UNLIT_CHECK(left > 50 && right == 255);
+        else
+          UNLIT_CHECK(std::abs(right - (round_ == 23 ? 218 : 238)) <= 3);
+        env_.reset();
+        sky_.reset();
+      } else if (round_ >= 16) {
         for (unsigned x : {8u, 24u}) {
           auto hit = data.subspan((32 * 8 + x) * 4, 4);
           int value = std::to_integer<int>(hit[0]);
@@ -316,7 +406,8 @@ public:
         }
         UNLIT_CHECK(pixel[2] == std::byte{64} && pixel[3] == std::byte{255});
       }
-      UNLIT_CHECK(data[3] == std::byte{0});
+      if (round_ < 22)
+        UNLIT_CHECK(data[3] == std::byte{0});
       result_.reset();
       if (round_ == 19) {
         UNLIT_CHECK(shadows_.begin(device, *plan_, *shaders_).value());
@@ -331,9 +422,9 @@ public:
         receivers_ = {};
       }
       ++round_;
-      if (round_ == 22)
+      if (round_ == 26)
         surfaces_.clear();
-      return round_ == 22;
+      return round_ == 26;
     }
     if (execution_) {
       auto ready = execution_->poll(device);
@@ -359,10 +450,10 @@ public:
       UNLIT_CHECK(runtime.build(device, frame).error().reason == rd::readiness::unavailable);
       frame.format = format;
       auto built = runtime.build(device, frame).value();
-      auto count = round_ < 19 || reuse_ ? 0u : round_ == 20 ? 1u : 2u;
+      auto count = round_ < 19 || round_ == 25 || reuse_ ? 0u : round_ == 20 ? 1u : 2u;
       auto order = built.plan.order();
       UNLIT_CHECK(order.size() == 2 + count);
-      if (round_ >= 19) {
+      if (round_ >= 19 && round_ != 25) {
         UNLIT_CHECK(order[count] == "opaque");
         for (unsigned i = 0; i < count; ++i)
           UNLIT_CHECK(order[i].starts_with("shadow."));
@@ -397,7 +488,11 @@ public:
       if (!done)
         return false;
       UNLIT_CHECK(done->ok());
-      execute(done->value(), done->value().color());
+      if (sky_) {
+        auto combined = done->value().with_sky(device, *sky_).value();
+        execute(combined, combined.color());
+      } else
+        execute(done->value(), done->value().color());
       opaque_.reset();
       return false;
     }

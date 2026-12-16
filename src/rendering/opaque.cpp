@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Granit contributors
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <granit/rendering/opaque.h>
 #include <string>
@@ -12,6 +13,9 @@ struct forward_opaque::data {
   gpu::texture_format format{};
   key<rg::version> color, depth;
   std::optional<shadow_maps> shadows;
+  std::optional<environment_light> environment;
+  bool sky{};
+  std::shared_ptr<const data> foreground, background;
   std::vector<material> materials;
   std::vector<geometry> meshes;
   gpu::buffer instances;
@@ -34,9 +38,13 @@ constexpr gpu::binding_layout shadow_layout[] = {
     {4, gpu::binding_kind::texture_2d, fragment_stage},
     {5, gpu::binding_kind::texture_2d, fragment_stage},
     {6, gpu::binding_kind::texture_2d, fragment_stage}};
+constexpr gpu::binding_layout env_layout[] = {
+    {7, gpu::binding_kind::uniform_buffer, fragment_stage, 96},
+    {8, gpu::binding_kind::texture_2d, fragment_stage}};
 bool compatible(const gpu::reflected_entry& entry, std::span<const gpu::binding_layout> layout) {
-  if (entry.bindings.size() != layout.size() ||
-      entry.members.size() != (layout.size() == 2 ? 4u : 5u))
+  if (entry.bindings.size() != layout.size() || entry.members.size() != (layout.size() == 2   ? 4u
+                                                                         : layout.size() == 9 ? 6u
+                                                                                              : 5u))
     return false;
   for (auto& expected : layout) {
     auto b = std::ranges::find(entry.bindings, expected.binding, &gpu::shader_binding::binding);
@@ -47,8 +55,11 @@ bool compatible(const gpu::reflected_entry& entry, std::span<const gpu::binding_
   for (auto& m : entry.members) {
     if (m.size != 16 || m.alignment != 16 || m.group)
       return false;
-    if (m.binding == 2) {
-      if (layout.size() == 2 || m.offset || m.count != 20 || m.stride != 16)
+    if (m.binding == 7) {
+      if ((layout.size() != 4 && layout.size() != 9) || m.offset || m.count != 6 || m.stride != 16)
+        return false;
+    } else if (m.binding == 2) {
+      if (layout.size() < 7 || m.offset || m.count != 20 || m.stride != 16)
         return false;
     } else if (m.binding == 1) {
       if (m.offset || m.count != forward_lighting::rows || m.stride != 16)
@@ -80,6 +91,9 @@ struct opaque_request::lighting_job {
   std::array<float4, 20> constants{};
   gpu::buffer_request shadow_request;
   gpu::buffer shadow_buffer;
+  std::array<float4, 6> environment_rows{};
+  gpu::buffer_request env_request;
+  gpu::buffer env_buffer;
   gpu::shader_library library;
   const gpu::shader_artifact* shader;
   const gpu::reflected_entry* entry;
@@ -94,10 +108,11 @@ struct opaque_request::lighting_job {
                std::span<const gpu::binding_layout> bindings, const shadow_maps* images,
                std::uint32_t index)
       : library(std::move(lib)), shader(fs), entry(info) {
+    if (!bindings.empty())
+      layout_request = d.request_bind_group_layout(bindings);
     if (!l)
       return;
     lights = *l;
-    layout_request = d.request_bind_group_layout(bindings);
     auto usage = gpu::buffer_usage::uniform | gpu::buffer_usage::copy_dst;
     buffer_request = d.request_buffer({light_bytes, usage});
     if (images) {
@@ -119,7 +134,8 @@ material_result<opaque_request>
 opaque_request::start(const gpu::device& d, std::span<const opaque_item> items,
                       gpu::texture_format format, const forward_lighting* lights,
                       gpu::shader_library library, std::string_view fragment,
-                      std::string_view entry, const shadow_maps* images, std::uint32_t index) {
+                      std::string_view entry, const shadow_maps* images, std::uint32_t index,
+                      const environment_light* env) {
   if (images) {
     if (!images->data_ || !lights || index >= forward_lighting::capacity ||
         float(index) >= lights->values()[0][3])
@@ -133,17 +149,45 @@ opaque_request::start(const gpu::device& d, std::span<const opaque_item> items,
       if (!d.contains(image.ref()))
         return caors::unexpected{material_issue::device_mismatch};
   }
-  std::span<const gpu::binding_layout> bindings =
-      images ? std::span<const gpu::binding_layout>(shadow_layout)
-             : std::span<const gpu::binding_layout>(lit_layout);
+  bool sky = env && !lights;
+  std::vector<gpu::binding_layout> layout;
+  if (images)
+    layout.assign(std::begin(shadow_layout), std::end(shadow_layout));
+  else if (lights)
+    layout.assign(std::begin(lit_layout), std::end(lit_layout));
+  if (env) {
+    if (!env->map.view_ || !d.contains(env->map.view_->ref()))
+      return caors::unexpected{material_issue::device_mismatch};
+    if (!(env->lux >= 0 && env->multiplier >= 0) || !std::isfinite(env->rotation_radians) ||
+        !std::isfinite(env->lux * env->multiplier) || env->lux * env->multiplier > 1e20f)
+      return caors::unexpected{material_issue::invalid_parameter};
+    layout.insert(layout.end(), std::begin(env_layout), std::end(env_layout));
+  }
+  std::span<const gpu::binding_layout> bindings = layout;
+
   auto* shader = library.find(fragment, gpu::target_shader_format());
   auto* info = shader ? shader->reflection.find(entry, fragment_stage) : nullptr;
-  if (!info || (lights ? (!compatible(*info, bindings) ||
-                          d.binding_limits().max_uniform_binding_size < light_bytes)
-                       : (!info->bindings.empty() || !info->members.empty())))
+  if (!info)
+    return caors::unexpected{material_issue::incompatible};
+  if (sky) {
+    if (info->bindings.size() != 2 || info->members.size() != 1)
+      return caors::unexpected{material_issue::incompatible};
+    auto& m = info->members.front();
+    if (m.group || m.binding != 7 || m.offset || m.size != 16 || m.alignment != 16 ||
+        m.count != 6 || m.stride != 16)
+      return caors::unexpected{material_issue::incompatible};
+    for (auto& field : env_layout) {
+      auto it = std::ranges::find(info->bindings, field.binding, &gpu::shader_binding::binding);
+      if (it == info->bindings.end() || it->group || it->min_size != field.min_size ||
+          it->kind != field.kind || it->visibility != field.visibility)
+        return caors::unexpected{material_issue::incompatible};
+    }
+  } else if (lights ? (!compatible(*info, bindings) ||
+                       d.binding_limits().max_uniform_binding_size < light_bytes)
+                    : (!info->bindings.empty() || !info->members.empty()))
     return caors::unexpected{material_issue::incompatible};
   auto result = begin(d, {}, format);
-  if (result.failed() || items.empty())
+  if (result.failed() || (items.empty() && !sky))
     return result;
   auto& out = result.value();
   auto& data = *out.data_;
@@ -158,6 +202,21 @@ opaque_request::start(const gpu::device& d, std::span<const opaque_item> items,
   }
   out.lighting_ = std::make_shared<lighting_job>(d, lights, std::move(library), shader, info,
                                                  bindings, images, index);
+  if (env) {
+    data.environment = *env;
+    data.sky = sky;
+    auto& job = *out.lighting_;
+    auto n = env->map.edge_;
+    job.environment_rows[0] = {float(n), env->lux * env->multiplier,
+                               std::cos(env->rotation_radians), std::sin(env->rotation_radians)};
+    job.environment_rows[1][0] = float(std::bit_width(n) - 1);
+    job.env_request = d.request_buffer(
+        {sizeof(job.environment_rows), gpu::buffer_usage::uniform | gpu::buffer_usage::copy_dst});
+    if (sky) {
+      job.vertices.push_back({job.library, "sky_vertex", "main"});
+      data.draws.push_back({{}, {}, 3});
+    }
+  }
   for (auto& item : items) {
     out.lighting_->vertices.push_back(
         {item.library, std::string(item.vertex), std::string(item.entry)});
@@ -181,12 +240,38 @@ material_result<opaque_request> opaque_request::begin_shadowed_scene(
   return scene_impl(d, list, format, &lights, vp, std::move(library), "mesh", "shadowed", budget,
                     &maps, index);
 }
+material_result<opaque_request> opaque_request::begin_environment_scene(
+    const gpu::device& d, const draw_list& list, gpu::texture_format format,
+    const forward_lighting& lights, const caors::math::mat4_t<float>& vp,
+    gpu::shader_library library, const environment_light& env, const shadow_maps* images,
+    std::uint32_t index, std::size_t budget) {
+  return scene_impl(d, list, format, &lights, vp, std::move(library), "mesh",
+                    images ? "shadow_ibl" : "ibl", budget, images, index, &env);
+}
+material_result<opaque_request> opaque_request::begin_sky(const gpu::device& d,
+                                                          gpu::texture_format format,
+                                                          const caors::math::mat4_t<float>& vp,
+                                                          gpu::shader_library library,
+                                                          const environment_light& env) {
+  caors::math::mat4_t<float> inv{0.f};
+  if (!caors::math::try_inverse(vp, inv))
+    return caors::unexpected{material_issue::invalid_parameter};
+  auto result = start(d, {}, format, nullptr, std::move(library), "sky", "main", nullptr, 0, &env);
+  if (result.ok())
+    for (int c = 0; c < 4; ++c) {
+      auto v = inv[c];
+      if (!std::isfinite(v.x) || !std::isfinite(v.y) || !std::isfinite(v.z) || !std::isfinite(v.w))
+        return caors::unexpected{material_issue::invalid_parameter};
+      result.value().lighting_->environment_rows[2 + std::size_t(c)] = {v.x, v.y, v.z, v.w};
+    }
+  return result;
+}
 material_result<opaque_request>
 opaque_request::scene_impl(const gpu::device& d, const draw_list& list, gpu::texture_format format,
                            const forward_lighting* lights, const caors::math::mat4_t<float>& vp,
                            gpu::shader_library library, std::string_view vertex,
                            std::string_view fragment, std::size_t budget, const shadow_maps* images,
-                           std::uint32_t index) {
+                           std::uint32_t index, const environment_light* env) {
   constexpr std::uint32_t stride = 128;
   auto packets = list.packets();
   if (packets.size() > budget / stride)
@@ -213,7 +298,7 @@ opaque_request::scene_impl(const gpu::device& d, const draw_list& list, gpu::tex
       return caors::unexpected{material_issue::incompatible};
     items.push_back({packet.binding, library, vertex, "main", packet.part.count});
   }
-  auto result = start(d, items, format, lights, library, fragment, "main", images, index);
+  auto result = start(d, items, format, lights, library, fragment, "main", images, index, env);
   if (result.failed() || packets.empty())
     return result;
   auto& out = result.value();
@@ -264,7 +349,7 @@ opaque_request::scene_impl(const gpu::device& d, const draw_list& list, gpu::tex
 }
 material_result<bool> opaque_request::prepare_lighting(const gpu::device& d) {
   auto& job = *lighting_;
-  if (job.lights && job.layout.empty()) {
+  if ((job.lights || data_->sky) && job.layout.empty()) {
     auto result = job.layout_request.try_take();
     if (!result)
       return false;
@@ -288,6 +373,14 @@ material_result<bool> opaque_request::prepare_lighting(const gpu::device& d) {
       return caors::unexpected{material_issue::allocation_failed};
     job.shadow_buffer = std::move(*ready).value();
   }
+  if (data_->environment && job.env_buffer.empty()) {
+    auto result = job.env_request.try_take();
+    if (!result)
+      return false;
+    if (result->failed())
+      return caors::unexpected{material_issue::allocation_failed};
+    job.env_buffer = std::move(*result).value();
+  }
   if (job.instance_request) {
     auto result = job.instance_request->try_take();
     if (!result)
@@ -310,6 +403,11 @@ material_result<bool> opaque_request::prepare_lighting(const gpu::device& d) {
              .upload_buffer(job.shadow_buffer.ref(), 0, std::as_bytes(std::span(job.constants)))
              .failed()))
       return caors::unexpected{material_issue::upload_failed};
+    if (data_->environment &&
+        encoder.value()
+            .upload_buffer(job.env_buffer.ref(), 0, std::as_bytes(std::span(job.environment_rows)))
+            .failed())
+      return caors::unexpected{material_issue::upload_failed};
     if (!job.transforms.empty() &&
         encoder.value()
             .upload_buffer(data_->instances.ref(), 0, std::as_bytes(std::span(job.transforms)))
@@ -327,22 +425,30 @@ material_result<bool> opaque_request::prepare_lighting(const gpu::device& d) {
     job.upload = sent.observer;
     // 各绘制共享同一份光照上传，已发布材质不因相机或灯光变化重新打包。
     for (std::size_t i = 0; i < job.vertices.size(); ++i) {
-      auto& m = data_->materials[i];
+      std::optional<material> m;
+      if (!data_->sky)
+        m = data_->materials[i];
       auto& vs = job.vertices[i];
-      if (job.lights) {
-        std::vector<gpu::binding> entries = {{0, m.parameters(), 0, 48},
-                                             {1, job.buffer.ref(), 0, light_bytes}};
+      if (job.lights || data_->sky) {
+        std::vector<gpu::binding> entries;
+        if (job.lights)
+          entries = {{0, m->parameters(), 0, 48}, {1, job.buffer.ref(), 0, light_bytes}};
         if (job.maps) {
           entries.emplace_back(2, job.shadow_buffer.ref(), 0, sizeof(job.constants));
           auto& views = job.maps->data_->views;
           for (unsigned j = 0; j < 4; ++j)
             entries.emplace_back(3 + j, views[j < views.size() ? j : 0].ref());
         }
+        if (data_->environment) {
+          entries.emplace_back(7, job.env_buffer.ref(), 0, sizeof(job.environment_rows));
+          entries.emplace_back(8, data_->environment->map.view_->ref());
+        }
         job.groups.push_back(d.request_bind_group(job.layout.ref(), entries));
       }
-      auto request = draw_pipeline_request::prepare(
-          d, m, vs.library, vs.vertex, vs.entry, data_->format, {gpu::compare_mode::less, true},
-          job.layout.ref(), *job.shader, *job.entry, {vs.streams, vs.fields});
+      auto request =
+          draw_pipeline_request::prepare(d, m, vs.library, vs.vertex, vs.entry, data_->format,
+                                         {gpu::compare_mode::less, !data_->sky}, job.layout.ref(),
+                                         *job.shader, *job.entry, {vs.streams, vs.fields});
       if (request.failed())
         return caors::unexpected{request.error()};
       requests_.push_back(std::move(request).value());
@@ -428,6 +534,31 @@ std::optional<material_result<forward_opaque>> opaque_request::try_take(const gp
   }
   requests_.clear();
   return forward_opaque(std::move(data_));
+}
+material_result<forward_opaque> forward_opaque::with_sky(const gpu::device& d,
+                                                         const forward_opaque& sky) const {
+  if (!data_ || !sky.data_ || data_->sky || data_->background || !sky.data_->sky ||
+      data_->format != sky.data_->format)
+    return caors::unexpected{material_issue::incompatible};
+  if (data_->queue.check(d, gpu::queue_operation::graphics).failed() ||
+      sky.data_->queue.check(d, gpu::queue_operation::graphics).failed())
+    return caors::unexpected{material_issue::device_mismatch};
+  if (data_->environment) {
+    auto& a = *data_->environment;
+    auto& b = *sky.data_->environment;
+    if (a.map.view_ != b.map.view_ || a.lux != b.lux || a.multiplier != b.multiplier ||
+        a.rotation_radians != b.rotation_radians)
+      return caors::unexpected{material_issue::incompatible};
+  }
+  auto result = std::make_shared<data>();
+  result->queue = data_->queue;
+  result->format = data_->format;
+  result->foreground = data_;
+  result->background = sky.data_;
+  result->shadows = data_->shadows;
+  result->draws = sky.data_->draws;
+  result->draws.insert(result->draws.end(), data_->draws.begin(), data_->draws.end());
+  return forward_opaque(std::move(result));
 }
 key<rg::version> forward_opaque::color() const noexcept { return data_->color; }
 key<rg::version> forward_opaque::depth() const noexcept { return data_->depth; }

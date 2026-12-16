@@ -371,7 +371,7 @@ material_result<void> material_instance::publish(const gpu::device& d,
   return {};
 }
 struct draw_pipeline_request::state {
-  material snapshot;
+  std::optional<material> snapshot;
   std::string vertex_entry, fragment_entry;
   std::vector<gpu::vertex_stream_layout> streams;
   std::vector<gpu::vertex_attribute> attributes;
@@ -382,7 +382,7 @@ struct draw_pipeline_request::state {
   gpu::pipeline_layout owner;
   gpu::shader_module vertex, fragment;
   std::optional<gpu::graphics_pipeline_request> pipeline;
-  state(material m, std::string_view name, gpu::texture_format color)
+  state(std::optional<material> m, std::string_view name, gpu::texture_format color)
       : snapshot(std::move(m)), vertex_entry(name), format(color) {}
 };
 draw_pipeline_request::draw_pipeline_request(std::unique_ptr<state> s) : state_(std::move(s)) {}
@@ -398,11 +398,11 @@ draw_pipeline_request::begin(const gpu::device& d, material m, gpu::shader_libra
                  *fragment.entry);
 }
 material_result<draw_pipeline_request> draw_pipeline_request::prepare(
-    const gpu::device& d, material m, const gpu::shader_library& library, std::string_view vertex,
-    std::string_view entry, gpu::texture_format format, gpu::depth_state depth,
-    gpu::bind_group_layout_ref layout, const gpu::shader_artifact& fragment,
+    const gpu::device& d, std::optional<material> m, const gpu::shader_library& library,
+    std::string_view vertex, std::string_view entry, gpu::texture_format format,
+    gpu::depth_state depth, gpu::bind_group_layout_ref layout, const gpu::shader_artifact& fragment,
     const gpu::reflected_entry& fs, gpu::vertex_layout vertices) {
-  if (!d.contains(m.group()))
+  if (m && !d.contains(m->group()))
     return caors::unexpected{device_mismatch};
   auto* shader = library.find(vertex, gpu::target_shader_format());
   if (!shader || format > gpu::texture_format::bgra8_unorm)
@@ -431,7 +431,7 @@ draw_pipeline_request::try_take(const gpu::device& d) {
   if (!state_)
     return fail(stale);
   auto& s = *state_;
-  if (!d.contains(s.snapshot.group()))
+  if (s.snapshot && !d.contains(s.snapshot->group()))
     return fail(device_mismatch);
   if (!s.pipeline) {
     bool waiting = false;

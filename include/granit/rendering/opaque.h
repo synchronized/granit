@@ -3,6 +3,7 @@
 
 #pragma once
 #include <granit/rendering/draw.h>
+#include <granit/rendering/environment.h>
 #include <granit/rendering/pipeline.h>
 #include <granit/rendering/shadow.h>
 namespace granit::rendering {
@@ -26,6 +27,9 @@ class forward_opaque {
   explicit forward_opaque(std::shared_ptr<const data> data) : data_(std::move(data)) {}
 
 public:
+  /** 组合相同设备和格式的天空背景。若启用 IBL，环境和参数必须相同。 */
+  [[nodiscard]] material_result<forward_opaque> with_sky(const gpu::device&,
+                                                         const forward_opaque&) const;
   [[nodiscard]] key<render_graph::version> color() const noexcept;
   [[nodiscard]] key<render_graph::version> depth() const noexcept;
   [[nodiscard]] readiness prepare(const feature_input&) const noexcept;
@@ -43,11 +47,13 @@ class opaque_request {
   static material_result<opaque_request> start(const gpu::device&, std::span<const opaque_item>,
                                                gpu::texture_format, const forward_lighting*,
                                                gpu::shader_library, std::string_view,
-                                               std::string_view, const shadow_maps*, std::uint32_t);
+                                               std::string_view, const shadow_maps*, std::uint32_t,
+                                               const environment_light* = nullptr);
   static material_result<opaque_request>
   scene_impl(const gpu::device&, const draw_list&, gpu::texture_format, const forward_lighting*,
              const caors::math::mat4_t<float>&, gpu::shader_library, std::string_view,
-             std::string_view, std::size_t, const shadow_maps*, std::uint32_t);
+             std::string_view, std::size_t, const shadow_maps*, std::uint32_t,
+             const environment_light* = nullptr);
 
 public:
   [[nodiscard]] static material_result<opaque_request>
@@ -69,6 +75,17 @@ public:
                        const forward_lighting&, const caors::math::mat4_t<float>&,
                        gpu::shader_library, const shadow_maps&, std::uint32_t light_index,
                        std::size_t instance_budget = SIZE_MAX);
+  /** 使用同一线性环境照明各批次，可同时指定投影光源。 */
+  [[nodiscard]] static material_result<opaque_request>
+  begin_environment_scene(const gpu::device&, const draw_list&, gpu::texture_format,
+                          const forward_lighting&, const caors::math::mat4_t<float>&,
+                          gpu::shader_library, const environment_light&,
+                          const shadow_maps* shadows = nullptr, std::uint32_t light_index = 0,
+                          std::size_t instance_budget = SIZE_MAX);
+  /** 按零到一正向深度的视图投影矩阵还原天空方向，忽略相机平移。 */
+  [[nodiscard]] static material_result<opaque_request>
+  begin_sky(const gpu::device&, gpu::texture_format, const caors::math::mat4_t<float>&,
+            gpu::shader_library, const environment_light&);
   /** 空表示等待。终态后仅可销毁或重新赋值。 */
   [[nodiscard]] std::optional<material_result<forward_opaque>> try_take(const gpu::device&);
 };
