@@ -94,3 +94,35 @@ Surface/Swapchain 归 gpu/。可选 SDL3 Surface Adapter 归 integrations/。宿
 4. 在原生使用、宿主借用、回调和必要销毁均结束或有合法接手者后，释放对应设施。若仍有未完成的外部访问，不销毁其上下文。超时只报告未满足条件。
 
 示例：第 1 次推进请求关闭并停止普通帧，第 2 次仍未收到 GPU 通知，立即返回。晚到回调只触发原记录结算。下一次推进检查呈现和清理条件，满足后才结束。次数仅为示意。参考 [Emscripten 浏览器执行模型](https://emscripten.org/docs/porting/emscripten-runtime-environment.html)。后端条件见[提交与退休](../gpu/submission-retirement.md)与[取得与呈现](../gpu/frame-presentation.md)。
+
+## 171 ImGui 渲染适配公共 API 草案
+
+本节为候选接口。GWP38–40 与 [ADR-001](../../decisions/ADR-001-debug-text-boundary.md)
+已确定宿主管理 Context、平台后端、窗口、事件、输入和帧循环。适配器只处理绘制和 GPU
+资源。可选目标复用宿主的 ImGui 版本与编译配置，关闭时核心不查找、不链接 ImGui。
+
+[旧适配器](../../../legacy/include/granit/integrations/imgui/renderer.hpp) 接收绘制数据和
+纹理解析函数。仓库[锁定版本](../../../legacy/cmake/granit_dependency_catalog.cmake)为
+ImGui 1.92.9（MIT）。该版[渲染后端契约](https://github.com/ocornut/imgui/blob/01380c579715e62fb9a8d6ec0502c4ea83bfde6e/docs/BACKENDS.md)
+允许通过 `RendererHasTextures` 处理字体等内部纹理的创建、局部更新及销毁。
+
+### 宿主调用示意
+
+```cpp
+// 方案 A。宿主调用 ImGui::Render() 后，仍控制下一帧何时开始。
+auto pending = renderer.capture(device, *ImGui::GetDrawData(), resolve_image);
+// 在设备线程推进请求。就绪的 Canvas 图层可接在世界调试图元之后、显示编码之前。
+```
+
+- `capture` 返回前复制顶点、索引、裁剪及必要像素，异步阶段不持有绘制列表裸指针。
+  按 `DisplayPos` 和 `DisplaySize` 建立 [Canvas 逻辑视口](../rendering/render-pipeline.md#167-canvas-逻辑视口)，
+  不二次应用帧缓冲缩放。支持非零顶点与索引偏移，保留绘制顺序。跳过重置渲染状态标记，
+  拒绝未支持的自定义绘制回调及越界数据，不发布残缺帧。
+- **A（建议）** 使用设备级适配器处理 ImGui 发出的纹理请求。仅管理其创建的 GPU 副本。
+  宿主仍决定字体、字号及排版，业务图片通过 `resolve_image` 借用，适配器不销毁它们。
+  状态写回应在宿主允许访问 ImGui 的同步调用内完成。设备线程与 UI 线程分离时，
+  需要在后续同步点核验纹理身份，再提交完成状态。销毁不能提前释放在途绘制资源。
+- **B** 仅转换绘制数据，沿用外部解析函数，字体纹理上传、更新、回收及状态写回
+  全由宿主实现。转换器自身不声明支持 `RendererHasTextures`。
+- 选择影响 GPU 纹理的所有权和调用步骤。两种路径都不接管平台后端，也不要求把
+  ImGui 字体图集接入 Granit Text 的字形缓存。
