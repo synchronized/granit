@@ -59,7 +59,23 @@ TEST_CASE("创建失败不发布记录，不影响已存在的资源", "[resourc
 #if CAORS_HAS_EXCEPTIONS && !CAORS_PLATFORM_WEB
 TEST_CASE("表分配失败释放已取得的底层记录", "[resource]") {
   int releases = 0;
-  table device(std::pmr::null_memory_resource());
+  // MSVC 调试容器在构造时就会分配迭代器代理。只对发布阶段注入分配失败。
+  struct test_resource final : std::pmr::memory_resource {
+    bool fail{};
+    void* do_allocate(std::size_t bytes, std::size_t alignment) override {
+      if (fail)
+        throw std::bad_alloc{};
+      return std::pmr::new_delete_resource()->allocate(bytes, alignment);
+    }
+    void do_deallocate(void* ptr, std::size_t bytes, std::size_t alignment) override {
+      std::pmr::new_delete_resource()->deallocate(ptr, bytes, alignment);
+    }
+    bool do_is_equal(const std::pmr::memory_resource& other) const noexcept override {
+      return this == &other;
+    }
+  } memory;
+  table device(&memory);
+  memory.fail = true;
   CHECK_THROWS_AS(static_cast<void>(device.publish(std::make_shared<resource>(releases))),
                   std::bad_alloc);
   CHECK(releases == 1);
