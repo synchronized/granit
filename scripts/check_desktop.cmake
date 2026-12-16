@@ -24,6 +24,7 @@ file(COPY "${root}/examples/model_viewer" "${root}/examples/common" DESTINATION 
 foreach(module IN ITEMS caors_build catalog integrations)
   file(COPY "${root}/cmake/dependencies/${module}.cmake" DESTINATION "${sample}/cmake/dependencies")
 endforeach()
+option(offline "只使用已缓存的桌面依赖" OFF)
 set(options -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=clang++
   "-DCMAKE_PREFIX_PATH=${sdk}" -DCMAKE_FIND_USE_PACKAGE_REGISTRY=OFF
   -DCMAKE_FIND_USE_SYSTEM_PACKAGE_REGISTRY=OFF -DGRANIT_GPU_TEST_LIVE=ON
