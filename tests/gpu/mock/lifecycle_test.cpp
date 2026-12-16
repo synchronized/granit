@@ -1831,6 +1831,85 @@ TEST_CASE("缓冲区校验失败、取消和设备排空不会交付旧资源", 
 }
 
 namespace {
+TEST_CASE("诊断只复制实际持有路径，完成不等于安全退休", "[diagnostics]") {
+  auto root = create_instance().value();
+  auto gpu = open_ready(root);
+  auto peer = open_ready(root);
+  texture_desc desc{4, 4, 1, 1, {}, texture_usage::render_attachment};
+  auto pending = gpu.request_texture(desc);
+  root.poll();
+  auto image = std::move(*pending.try_take()).value();
+  auto id = image.ref();
+  resource_info rows[3]{};
+  CHECK(gpu.inspect(id, {}).value().truncated);
+  CHECK(peer.inspect(id, rows).failed());
+  CHECK(gpu.inspect(texture_ref{}, rows).failed());
+  REQUIRE(gpu.inspect(id, rows).value().written == 1);
+  auto saved = rows[0];
+  CHECK(saved.id != 0);
+  CHECK(saved.public_ids == 1);
+  CHECK(saved.logical_bytes == 64);
+  CHECK(saved.backing_bytes == 64);
+  auto request = gpu.request_texture_view(id);
+  root.poll();
+  auto view = std::move(*request.try_take()).value();
+  auto short_read = gpu.inspect(view.ref(), std::span(rows).first(1)).value();
+  CHECK(short_read.written == 1);
+  CHECK(short_read.truncated);
+  CHECK(rows[1].id == 0);
+  auto view_id = rows[0].id;
+  CHECK(view_id != saved.id);
+  auto encoder = gpu.create_command_encoder().value();
+  REQUIRE(encoder.begin_render_pass(view.ref()).ok());
+  REQUIRE(encoder.end_pass().ok());
+  auto command = std::move(encoder).finish().value();
+  image.reset();
+  view.reset();
+  auto replacement = gpu.request_texture(desc);
+  root.poll();
+  auto next = std::move(*replacement.try_take()).value();
+  REQUIRE(gpu.inspect(next.ref(), rows).value().written == 1);
+  CHECK(rows[0].id != saved.id);
+  CHECK(gpu.inspect(id, rows).failed());
+  next.reset();
+  auto snapshot = command.inspect(std::span(rows).first(2)).value();
+  REQUIRE(snapshot.written == 2);
+  CHECK_FALSE(snapshot.truncated);
+  CHECK(rows[0].id == view_id);
+  CHECK(rows[0].kind == request_stage::texture_view);
+  CHECK_FALSE(rows[0].retained_by);
+  CHECK(rows[1].retained_by == 0);
+  CHECK(rows[1].id == saved.id);
+  CHECK(rows[1].kind == request_stage::texture);
+  CHECK(rows[0].public_ids == 0);
+  CHECK(rows[1].public_ids == 0);
+  auto queue = gpu.default_queue();
+  auto submitted = queue.submit(command);
+  REQUIRE(submitted.observer);
+  CHECK(command.inspect(rows).failed());
+  auto point = submitted.observer->point();
+  CHECK(peer.default_queue().inspect(point, rows).failed());
+  auto* work = impl::latest_commands;
+  work->mapping = true;
+  root.poll();
+  REQUIRE(submitted.observer->status()->ok());
+  REQUIRE(queue.inspect(point, rows).value().written == 2);
+  CHECK(rows[1].id == saved.id);
+  CHECK(gpu.memory_usage().value().resources.backing == 64);
+  work->mapping = false;
+  work->safe = true;
+  root.poll();
+  CHECK(queue.inspect(point, rows).value().written == 0);
+  CHECK(gpu.memory_usage().value().resources.backing == 0);
+  root.request_close();
+  for (unsigned i = 0; i < 8; ++i)
+    root.poll();
+  CHECK(root.close_status().drained());
+  CHECK(queue.inspect(point, rows).failed());
+  CHECK(saved.public_ids == 1);
+  CHECK(rows[1].id == saved.id);
+}
+
 TEST_CASE("视图在请求时保活纹理，最后一份视图释放才回收", "[lifecycle]") {
   auto root = create_instance().value();
   auto gpu = open_ready(root);
@@ -2463,6 +2542,11 @@ TEST_CASE("布局按完整内容复用，公开身份独立，组号按输入顺
   auto second = std::move(*b.try_take()).value();
   auto foreign = std::move(*c.try_take()).value();
   auto plain = std::move(*changed.try_take()).value();
+  resource_info aliases[2];
+  REQUIRE(gpu.inspect(first.ref(), std::span(aliases).first(1)).value().written == 1);
+  REQUIRE(gpu.inspect(second.ref(), std::span(aliases).last(1)).value().written == 1);
+  CHECK(aliases[0].id == aliases[1].id);
+  CHECK(aliases[0].public_ids == 2);
   CHECK(first.ref() != second.ref());
   first.reset();
   CHECK(gpu.contains(second.ref()));
@@ -2546,6 +2630,19 @@ TEST_CASE("绑定范围、用途和类型在取得保活时校验，绑定组独
   root.poll();
   auto group = std::move(*group_request.try_take()).value();
   CHECK(impl::textures == 1);
+  resource_info path[5]{};
+  auto tree = gpu.inspect(group.ref(), path).value();
+  REQUIRE(tree.written == 5);
+  CHECK_FALSE(tree.truncated);
+  CHECK(path[0].kind == request_stage::bind_group);
+  CHECK(path[1].kind == request_stage::bind_group_layout);
+  CHECK(path[2].kind == request_stage::buffer);
+  CHECK(path[3].kind == request_stage::texture_view);
+  CHECK(path[4].kind == request_stage::texture);
+  for (std::size_t i = 1; i < 5; ++i) {
+    CHECK(path[i].retained_by == (i == 4 ? 3u : 0u));
+    CHECK(path[i].public_ids == 0);
+  }
   group.reset();
   CHECK(impl::textures == 0);
   root.request_close();

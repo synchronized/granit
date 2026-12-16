@@ -5,6 +5,7 @@
 #include "command/recording.h"
 #include "command/timeline.h"
 #include "core/resource_owner.h"
+#include "diagnostics/inspection.h"
 #include "memory/buffer_validation.h"
 #include "pipeline/pipeline_cache.h"
 #include <algorithm>
@@ -915,12 +916,19 @@ resource_id link::identity() const noexcept {
   return ptr_ && !ptr_->owned.empty() ? std::bit_cast<resource_id>(ptr_->owned.ref())
                                       : resource_id{};
 }
+namespace {
+retained lookup(const state* device, resource_id ref, request_stage kind) noexcept {
+  if (!device || device->closing || !device->table)
+    return {};
+  auto item = device->table->retain(std::bit_cast<resources::ref>(ref));
+  if (!item || item->kind != kind ||
+      (item->chain && (item->expired.load() || !item->chain->current())))
+    return {};
+  return item;
+}
+}
 bool link::contains(resource_id ref, request_stage kind) const noexcept {
-  if (!ptr_ || ptr_->closing || !ptr_->table)
-    return false;
-  auto retained = ptr_->table->retain(std::bit_cast<resources::ref>(ref));
-  return retained && retained->kind == kind &&
-         (!retained->chain || (!retained->expired.load() && retained->chain->current()));
+  return lookup(ptr_, ref, kind) != nullptr;
 }
 link link::map(resource_id id, map_access access, std::uint64_t offset,
                std::uint64_t size) const noexcept {
@@ -1163,18 +1171,6 @@ caors::errc link::check(const link& owner, queue_operation op) const noexcept {
 
 namespace granit::gpu::detail {
 namespace {
-// 默认队列与设备一同创建和失效。全库分配唯一代，耗尽后不复用。
-std::uint64_t next_domain() noexcept {
-  static std::atomic<std::uint64_t> last{};
-  auto value = last.load(std::memory_order_relaxed);
-  while (value != UINT64_MAX) {
-    if (last.compare_exchange_weak(value, value + 1, std::memory_order_relaxed))
-      return value + 1;
-  }
-  return 0;
-}
-}
-namespace {
 caors::errc start_recording(state* owner, recording*& out) noexcept {
   using caors::errc;
   if (!owner || owner->closing)
@@ -1202,6 +1198,31 @@ caors::errc start_recording(state* owner, recording*& out) noexcept {
   out = &op;
   return errc::success;
 }
+}
+
+caors::result<inspection> link::inspect(resource_id id, request_stage kind,
+                                        std::span<resource_info> output) const noexcept {
+  auto object = lookup(ptr_, id, kind);
+  if (!object)
+    return caors::unexpected{caors::error{caors::errc::invalid_argument}};
+  inspection_writer writer{output};
+  writer.append(object);
+  return writer.finish();
+}
+
+caors::result<inspection> link::inspect_submission(completion_point point,
+                                                   std::span<resource_info> output) const noexcept {
+  if (!ptr_ || !ptr_->line || ptr_->line->domain != point.domain_ || !point.serial_ ||
+      point.serial_ > ptr_->line->issued)
+    return caors::unexpected{caors::error{caors::errc::invalid_argument}};
+  for (const auto& slot : ptr_->line->entries) {
+    if (slot.work && slot.result && slot.result->point() == point) {
+      if (auto* work = (*slot.work)->recorded())
+        return inspection_writer{output}.commands(*work);
+      break;
+    }
+  }
+  return inspection{};
 }
 
 caors::errc link::begin_recording(recording*& out) const noexcept {
@@ -1292,7 +1313,8 @@ receipt timeline::submit(const queue& target, batch& command) noexcept {
     node->line.reset(new (std::nothrow) timeline);
     if (!node->line)
       return {{admission::rejected, false}, {}, submit_issue::allocation_failed};
-    node->line->domain = next_domain();
+    static std::atomic<std::uint64_t> last_domain{};
+    node->line->domain = next_serial(last_domain);
     node->line->capacity = node->desc.submission_capacity;
   }
   auto receipt = node->line->admit(*node->task, command);
@@ -1315,3 +1337,11 @@ caors::errc link::reached(std::uint64_t domain, std::uint64_t serial, bool& done
   return caors::errc::success;
 }
 } // namespace granit::gpu::detail
+
+namespace granit::gpu {
+caors::result<inspection> command_buffer::inspect(std::span<resource_info> output) const noexcept {
+  if (!ptr_ || !ptr_->work)
+    return caors::unexpected{caors::error{caors::errc::invalid_argument}};
+  return detail::inspection_writer{output}.commands(ptr_->commands());
+}
+} // namespace granit::gpu

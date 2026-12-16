@@ -222,7 +222,25 @@ enum class request_stage : std::uint8_t {
   swapchain,
   mapping
 };
+/** 一条实际保活路径中的资源。纯值副本，不延长 GPU 寿命。
+ * id 仅供同一运行库内关联，不能用于操作资源。同一记录可经不同路径重复出现。
+ * retained_by 是本次输出中直接持有者的下标，空值表示查询根直接持有。
+ * public_ids 只计表内身份。字节为本记录在资源预算中的直接计费，不包含依赖。
+ */
+struct resource_info {
+  std::uint64_t id{};
+  request_stage kind{};
+  std::optional<std::size_t> retained_by;
+  std::size_t public_ids{};
+  std::uint64_t logical_bytes{}, backing_bytes{};
+};
+/** 写入调用方数组的前 written 项。truncated 表示仍有路径未输出。 */
+struct inspection {
+  std::size_t written{};
+  bool truncated{};
+};
 namespace detail {
+class link;
 struct binding_access;
 struct resource_id {
   std::uint64_t data[2]{};
@@ -468,6 +486,7 @@ public:
 
 private:
   friend class queue;
+  friend class detail::link;
   friend class submission;
   completion_point(std::uint64_t domain, std::uint64_t serial) noexcept
       : domain_(domain), serial_(serial) {}
@@ -611,6 +630,10 @@ public:
   link allocate(request_stage, const resource_params&) const noexcept;
   resource_id identity() const noexcept;
   bool contains(resource_id, request_stage) const noexcept;
+  caors::result<inspection> inspect(resource_id, request_stage,
+                                    std::span<resource_info>) const noexcept;
+  caors::result<inspection> inspect_submission(completion_point,
+                                               std::span<resource_info>) const noexcept;
   caors::result<buffer_desc> describe_buffer(resource_id) const noexcept;
   caors::result<texture_desc> describe_texture(resource_id) const noexcept;
   caors::result<buffer_access> access(resource_id) const noexcept;
@@ -836,6 +859,9 @@ public:
     return *this;
   }
   ~command_buffer() { reset(); }
+  /** 宿主线程检查已录制资源及依赖，与提交、重置互斥。空命令失败。 */
+  [[nodiscard]] GRANIT_GPU_API caors::result<inspection>
+  inspect(std::span<resource_info> output) const noexcept;
   void reset() noexcept { detail::abandon(std::exchange(ptr_, nullptr)); }
   [[nodiscard]] bool empty() const noexcept { return !ptr_; }
 
@@ -1108,6 +1134,11 @@ public:
   queue() noexcept = default;
   /** 宿主线程提交。仅本地拒绝保留有效的原命令。 */
   [[nodiscard]] GRANIT_GPU_API submit_receipt submit(command_buffer& commands) const noexcept;
+  /** 宿主线程检查已接纳工作仍持有的资源。退休后为空，外域或已排空队列失败。 */
+  [[nodiscard]] caors::result<inspection> inspect(completion_point point,
+                                                  std::span<resource_info> output) const noexcept {
+    return link_.inspect_submission(point, output);
+  }
   /** 仅连续成功才返回真。失效、跨队列或前缀已无法完成时返回错误。 */
   [[nodiscard]] caors::result<bool> reached(completion_point point) const noexcept {
     bool done{};
@@ -1269,6 +1300,12 @@ public:
   /** 设备实际采用的上限。空值表示未设置额外上限。 */
   [[nodiscard]] caors::result<memory_limits> effective_budget() const noexcept {
     return link_.budget();
+  }
+  /** 宿主线程按实际保活路径深度优先复制资源及依赖。不推进设备，失效或外域身份失败。 */
+  template <request_stage Kind>
+  [[nodiscard]] caors::result<inspection> inspect(resource_ref<Kind> ref,
+                                                  std::span<resource_info> output) const noexcept {
+    return link_.inspect(ref.id_, Kind, output);
   }
   /** 宿主线程读取瞬时字节计数，不推进设备，也不预留容量。 */
   [[nodiscard]] caors::result<memory_stats> memory_usage() const noexcept { return link_.usage(); }

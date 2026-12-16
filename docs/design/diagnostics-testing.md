@@ -118,6 +118,38 @@ T0 CPU、T1 Mock、T2 实际 backend、T3 图像回归（容差）、T4 性能/�
 
 每组记录固定修订、后端与绑定版本、设备能力、输入序列、接纳结果、设备与队列代、图像代、实际释放依据和残留对象。适用时记录宿主推进耗时与超时原因。按现有 EVD 集中留证，T1 不替代 T2，Node 不替代浏览器，缺测单列。
 
+## 200–201 资源与保活路径
+
+宿主线程可从有效资源、未提交命令或已接纳的队列完成点查询。同一次查询仅借用调用方
+提供的输出空间，无额外 GPU 工作，不轮询也不等待。以下三种入口分别用于相应阶段，
+命令提交后改用回执中的完成点。
+
+```cpp
+std::array<granit::gpu::resource_info, 64> rows{};
+auto before = device.inspect(texture.ref(), rows);
+auto recorded = commands.inspect(rows);
+auto receipt = queue.submit(commands);
+if (receipt.observer) {
+  auto live = queue.inspect(receipt.observer->point(), rows);
+  if (live.ok()) {
+    auto path = std::span(rows).first(live.value().written);
+    // 消费 path，truncated 为真时可用更大数组重查。
+  }
+}
+```
+
+- 每次只覆盖 `written` 个元素，容量为零也可探测是否有输出。`truncated` 表示还有未复制的路径，
+  不承诺跨查询状态不变。失败时忽略整个输出。需要保留历史时复制有效元素。
+- 按持有方向深度优先展开。`retained_by` 指向本次输出中直接持有者的行号，根行为空。
+  视图指向父纹理，绑定组指向布局与实际绑定，绘制还包括顶点流、索引和附件。
+  同一记录经多条路径出现时 `id` 相同，统计预算前须按该编号去重。
+- `id` 仅在当前运行库内关联记录，不能转回句柄。`public_ids` 统计该记录仍在表内的身份，
+  缓存复用时可大于一，公开身份全部撤销后仍可能由命令保活。字节字段只计该记录的
+  资源预算，不含暂存池、回读池或未计费的驱动内存。
+- 失效或异设备资源、空命令、异队列完成点均失败。队列仍存在时，已退休的提交返回空结果。
+  提交结果可先于退休发布。诊断数据不拥有资源，不能作为释放、同步或可访问性的依据。
+  入口只追踪选定根的依赖，未提供全设备枚举或从资源反查所有持有者。
+
 ## 诊断协作
 
 CPU Trace 与 Metrics 继承 [Granit 接入](caors-integration.md)。

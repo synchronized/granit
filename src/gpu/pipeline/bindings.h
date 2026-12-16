@@ -61,7 +61,9 @@ struct binding_data {
 struct initialized_range {
   std::uint64_t begin, end;
 };
-struct resource_record {
+struct resource_record : publication_count {
+  // 仅宿主线程查询时分配诊断号。多个公开身份可共享这一条记录。
+  std::uint64_t diagnostic_id{};
   // 取得视图持有期间，所属代不会退休。录制线程只读资格，完成点由宿主串行设置。
   native_chain* chain{};
   std::atomic<bool> expired{}, mapping{};

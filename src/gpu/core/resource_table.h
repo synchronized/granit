@@ -7,9 +7,15 @@
 
 #include <memory>
 #include <mutex>
+#include <type_traits>
 #include <utility>
 
 namespace granit::gpu::detail {
+
+// 同一底层记录可由多个公开身份共享，表锁内只统计成功发布且尚未撤销的身份。
+struct publication_count {
+  std::size_t public_ids{};
+};
 
 // 每个设备代、每种记录类型各持有一张表。句柄只在当前 Caors Runtime 内有效。
 template <class Record> class resource_table {
@@ -26,7 +32,12 @@ public:
       return {};
     }
     std::lock_guard lock(mutex_);
-    return slots_.emplace(std::move(record));
+    auto id = slots_.emplace(std::move(record));
+    if constexpr (std::is_base_of_v<publication_count, Record>) {
+      if (auto* published = slots_.get(id))
+        ++(*published)->public_ids;
+    }
+    return id;
   }
 
   // 校验和取得保活在同一临界区内完成，不能把稠密存储中的元素地址带出锁。
@@ -53,6 +64,8 @@ public:
         return false;
       }
       retired = std::move(*record);
+      if constexpr (std::is_base_of_v<publication_count, Record>)
+        --retired->public_ids;
       slots_.erase(id);
     }
     // 析构可能触发依赖项的释放，不在表锁内执行。

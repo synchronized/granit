@@ -1744,10 +1744,21 @@ struct session {
                 .ok());
         CHECK_STEP(encoder.read_buffer(index.buffer.ref(), index.offset, sizeof indices).ok());
         auto command = std::move(encoder).finish().value();
+        gpu::resource_info path[2]{};
+        CHECK_STEP(first->inspect(id, path).value().written == 1);
+        auto record = path[0].id;
+        CHECK_STEP(record && path[0].public_ids == 1 && second->inspect(id, path).failed());
         model = {};
-        CHECK_STEP(!first->contains(id));
+        CHECK_STEP(!first->contains(id) && first->inspect(id, path).failed());
+        auto recorded = command.inspect(path).value();
+        CHECK_STEP(recorded.written == 2 && !recorded.truncated);
+        CHECK_STEP(path[0].id == record && path[1].id == record && !path[0].public_ids);
         auto submitted = borrowed.submit(command);
         CHECK_STEP(submitted.status == gpu::submit_status::accepted && submitted.download);
+        CHECK_STEP(submitted.observer && command.inspect(path).failed());
+        auto held = borrowed.inspect(submitted.observer->point(), path).value();
+        CHECK_STEP(held.written == 2 && path[1].id == record && !path[1].public_ids);
+        std::puts("resource-inspection-ok");
         geometry_bytes = submitted.download;
         return false;
       }

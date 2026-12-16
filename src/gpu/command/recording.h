@@ -46,13 +46,19 @@ struct command_use {
       for (const auto& dep : object->bindings->dependencies)
         track(dep, entering);
   }
+  template <class F> bool visit_resources(F visit) const noexcept {
+    if (!visit(source) || !visit(target) || !visit(depth))
+      return false;
+    for (const auto& s : streams)
+      if (!visit(s.buffer))
+        return false;
+    return visit(indices.buffer);
+  }
   void flight(bool entering) noexcept {
-    track(source, entering);
-    track(target, entering);
-    track(depth, entering);
-    for (auto& s : streams)
-      track(s.buffer, entering);
-    track(indices.buffer, entering);
+    visit_resources([&](const retained& r) {
+      track(r, entering);
+      return true;
+    });
     if (staging)
       staging->charge.flight(entering);
     if (slice)
@@ -88,6 +94,7 @@ struct command_use {
   std::uint64_t offset{}, size{};
 };
 struct recorded_work : execution {
+  const recorded_work* recorded() const noexcept override { return this; }
   memory_pool* memory{};
   caors::errc stage_error{};
   transfer_issue rejection{transfer_issue::failed};

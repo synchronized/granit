@@ -30,7 +30,9 @@ struct frame_slot {
   unsigned submitted{};
   bool open{};
 };
+struct recorded_work;
 struct execution {
+  virtual const recorded_work* recorded() const noexcept { return nullptr; }
   std::shared_ptr<frame_slot> frame;
   bool submitted{};
   bool streaming{};
