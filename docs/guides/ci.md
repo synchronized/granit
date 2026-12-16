@@ -33,6 +33,31 @@ cmake -Dpreset=windows-clang-release -Disolated=ON -P scripts/check_core.cmake
 安装消费成功不代表驱动可用。Node、模拟后端及桌面离屏回读不能代替浏览器或真实窗口测试。
 交付矩阵见[验收记录](../records/acceptance.md)。
 
+## 桌面安装消费者
+
+[Linux](../../.github/workflows/linux.yml) 的 `validation=desktop` 单独运行 Clang 共享 Release
+与桌面消费者，`native` 也覆盖该项。PR 快速检查不启动 Weston。作业使用
+[独立检出](../../.github/workflows/core.yml)，无需旧版着色器工具链。
+
+在仓库的 Linux CI 镜像中可以按以下步骤复验。使用镜像内的 Weston 和 Mesa 软件驱动，
+需要 Vulkan 1.3 及可用的 Wayland WSI。脚本创建单独的运行目录并在退出时停止 Weston。
+
+```sh
+cmake -Dpreset=linux-clang-release -P scripts/check_core.cmake
+bash scripts/check_wayland.sh
+```
+
+[桌面脚本](../../scripts/check_desktop.cmake)要求根工程通过源码依赖构建 Caors。
+它合并安装并迁移 Granit 和 Caors，检查两个消费工程实际解析的三个包路径。
+[查看器](model-viewer.md)只复制示例及三个依赖模块。ImGui 独立消费者检查绘制转换、
+错误处理和真实离屏像素。Windows Clang 共享 Release 构建完成后使用
+`cmake -Dpreset=windows-clang-release -P scripts/check_desktop.cmake`。缓存完整时
+可在 `-P` 前加 `-Doffline=ON`。
+
+Linux 的 `viewer.present` 必须单独运行并输出 `viewer-dual-present-ok`。
+`imgui.live` 检查 `imgui-pixels-ok`、`forward-pixels-ok` 与 `gpu-live-ok`。
+软件驱动上的窗口测试不能证明硬件设备丢失或增强呈现 Fence 行为。
+
 ## 整幅图像回归
 
 按[实机步骤](build.md#验证无窗口设备)运行安装消费者的 `lifecycle --live` 或浏览器

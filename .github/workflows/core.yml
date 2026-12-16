@@ -6,6 +6,10 @@ name: Granit Core
 on:
   workflow_dispatch:
     inputs:
+      desktop:
+        description: Linux Clang 共享配置附加 Wayland 和 ImGui 实机测试
+        type: boolean
+        default: true
       preset:
         description: 独立验证新版构建与安装消费
         required: true
@@ -20,6 +24,9 @@ on:
           - emscripten-release
   workflow_call:
     inputs:
+      desktop:
+        type: boolean
+        default: false
       preset:
         required: true
         type: string
@@ -51,6 +58,11 @@ jobs:
             /*
             !/legacy/
       - run: cmake "-Dpreset=$PRESET" -Disolated=ON -P scripts/check_core.cmake
+
+      - name: 在 Weston 和 Lavapipe 上验证独立桌面消费者
+        if: inputs.preset == 'linux-clang-release' && inputs.desktop
+        shell: bash
+        run: bash scripts/check_wayland.sh
 
   windows:
     if: startsWith(inputs.preset, 'windows-')

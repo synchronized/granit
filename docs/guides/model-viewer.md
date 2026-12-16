@@ -55,7 +55,11 @@ ctest --test-dir build/viewer --output-on-failure
 不同相机和独立阴影缓存。左窗暂停时右窗呈现，恢复左窗并再呈现一次，排空左侧
 Surface 并销毁左窗后再向右窗呈现。测试还拒绝错误尺寸、已取消图像和重复提交。
 Windows 打开 `GRANIT_GPU_TEST_LIVE` 后可用 `ctest --preset windows-clang-debug -R viewer`
-运行。该测试检查提交和呈现结果，不捕获桌面像素。
+运行。Linux 在可用的 Wayland 桌面下同时配置 `-DGRANIT_GPU_TEST_LIVE=ON` 和
+`-DGRANIT_VIEWER_TEST_WAYLAND=ON`，再运行
+`ctest --test-dir build/viewer -R '^viewer[.]present$' --no-tests=error -V`。
+该用例强制 SDL3 选择 Wayland，需要真正取得并呈现两张窗口表面的图像。
+[无桌面的复验方式](ci.md#桌面安装消费者)使用 Weston。该测试不捕获桌面像素。
 
 `--check` 检查默认资产。`--smoke` 保留隐藏窗口的离屏回读路径，
 在工作目录写入 `viewer.png` 和 `viewer-pitch.png`，依次验证俯仰、水平旋转、平移、

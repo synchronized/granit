@@ -676,6 +676,12 @@ Windows 共享的导入表中宿主、插件和 Granit 引用同名 Caors DLL，
 按旧预设定位到 `build/legacy/<preset>/`。改动涉及的六个工作流通过 actionlint，
 未运行远端作业或发行打包。063 与 174 尚未完整验收，旧版维护入口和文档仍保留。
 
+本地另以 `git bundle create build/legacy-5416b6d2.bundle archive/legacy` 导出完整历史。
+`git bundle verify` 通过。从该文件克隆空白裸仓库后，`git fsck --full` 通过，
+旧版树对象与当前工作分支一致。构建目录内的副本会随清理丢失，仍需持久归档。
+旧线仍负责原有发行脚本、兼容性检查、着色器工具链打包与版本文档。
+退役时需同时迁移这些入口，并复核旧版资产下载脚本和历史链接。
+
 ### 215 独立示例
 
 Windows Clang Debug 根工程的模型、相机测试通过。另按[查看器指南](../guides/model-viewer.md)
@@ -688,3 +694,27 @@ Windows Clang Debug 根工程的模型、相机测试通过。另按[查看器�
 PATH 仅含 System32。缺少资产时 `--check` 返回 1，补入 `assets/` 后返回 0，
 `--smoke` 输出 `viewer-pixels-ok`。本轮未验证其他桌面平台或真实 Gneiss 进程。
 只读核对时，Gneiss 与 Granit 的 Caors 锁定版本均为 0.16.0，源码摘要一致。
+
+使用 `ad6c4a35` 的 Windows Clang Release 产物复验[桌面安装消费者](../guides/ci.md#桌面安装消费者)。
+两个消费者都从同一个迁移前缀解析 GranitGPU、caors 和 CaorsBuild。离线构建后查看器
+5 项、ImGui 3 项通过。Linux 入口已接入，尚无本轮运行结果。
+
+### 216 交接预审
+
+本轮只审核 `ad6c4a35` 的 Windows x64 Vulkan 共享开发包样本。Clang 23.1.7
+使用 MSVC 19.41 ABI，CMake 4.5.1 与 Ninja 构建 Release。联合安装包含
+GranitGPU、Caors 和 CaorsBuild，运行目录有两个 DLL，链接目录含导入库和各层静态库。
+
+- 校验锁定源码归档的 SHA256。Caors、CaorsBuild、GLM、Vulkan-Headers、Volk、
+  SPIRV-Headers、SPIRV-Reflect 和测试或示例使用的 Catch2、SDL3、ImGui、cgltf 共 11 项匹配。
+- 安装目录 9 份许可文件的字节与项目或对应源码归档匹配。CaorsBuild 与 Caors 的
+  LICENSE 相同。检查上述归档中的 NOTICE 文件名未发现独立条目。此项不涵盖其他目标
+  或单独分发示例时的再分发审查。
+- 本地生成外部清单，对 837 个安装文件逐一计算 SHA256，重新打开 ZIP 后逐项比对通过。
+  该次本地 ZIP 的 SHA256 为
+  `8cae302b2043aebb0362d03791730ad09f13cf671857d10436e1bc493335449b`。
+  未验证重复构建的字节一致性。
+
+未签发交接。仍需补齐 063、174、202、211–215 的前置证据，固定正式版本和候选提交，
+按实际分发范围对静态、共享、Web 和宿主工具分别复核依赖、许可、运行闭包和归档。
+未修改 Gneiss，真实宿主集成由消费方验证。

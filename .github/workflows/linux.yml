@@ -7,10 +7,10 @@ on:
   workflow_dispatch:
     inputs:
       validation:
-        description: 原生 Linux 验收或跨平台兼容矩阵
+        description: 完整原生验收、独立桌面验收或兼容矩阵
         type: choice
         default: native
-        options: [native, compatibility]
+        options: [native, desktop, compatibility]
       suite:
         description: 兼容矩阵范围；原生 Linux 验收忽略此项
         type: choice
@@ -29,7 +29,7 @@ env:
 
 jobs:
   core:
-    if: inputs.validation != 'compatibility'
+    if: inputs.validation == 'native'
     strategy:
       fail-fast: false
       matrix:
@@ -41,6 +41,14 @@ jobs:
     uses: ./.github/workflows/core.yml
     with:
       preset: ${{ matrix.preset }}
+      desktop: true
+
+  desktop:
+    if: inputs.validation == 'desktop'
+    uses: ./.github/workflows/core.yml
+    with:
+      preset: linux-clang-release
+      desktop: true
 
   compatibility:
     if: github.event_name == 'workflow_dispatch' && inputs.validation == 'compatibility'
@@ -49,7 +57,7 @@ jobs:
       suite: ${{ inputs.suite }}
 
   restore-shader-toolchain:
-    if: inputs.validation != 'compatibility'
+    if: inputs.validation == 'native'
     runs-on: ubuntu-24.04
     container:
       image: >-
@@ -229,7 +237,7 @@ jobs:
         run: ccache --show-stats
 
   lavapipe-resource-table:
-    if: inputs.validation != 'compatibility'
+    if: inputs.validation == 'native'
     runs-on: ubuntu-24.04
     container:
       image: >-
@@ -281,7 +289,7 @@ jobs:
             -R '^(granit\.tutorial\.12_resource_table_scene|granit\.backend\.vulkan|granit\.renderer\.resources|granit\.smoke\.gpu_offscreen)$'
 
   integration-runtime:
-    if: inputs.validation != 'compatibility'
+    if: inputs.validation == 'native'
     runs-on: ubuntu-24.04
     container:
       image: >-
