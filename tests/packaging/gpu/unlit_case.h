@@ -940,7 +940,9 @@ public:
                      [shadow = *feature_](const auto&) { return shadow; });
           feature_.reset();
         }
-        recipe.add(rd::requirement::required, [pass](const auto&) { return pass; });
+        // 第 1 轮允许略过不兼容的 Unlit，但回读仍要求它的颜色输出。
+        recipe.add(round_ == 1 ? rd::requirement::optional : rd::requirement::required,
+                   [pass](const auto&) { return pass; });
       } else if constexpr (requires { pass.depth(); }) {
         rd::manual_exposure exposure{2, round_ == 31 || round_ == 35 ? 2.f : 3.f};
         UNLIT_CHECK(rd::forward_recipe::compose(pass, *mapper_, {1000, 0}).failed());
@@ -976,12 +978,37 @@ public:
           recipe.add(rd::requirement::required, [debug](const auto&) { return debug; });
         }
       }
+      if (round_ == 0) {
+        // 注入尚未就绪的可选绘制，主视图仍须执行 Unlit 和像素回读。
+        struct pending_draw {
+          rd::readiness prepare(const rd::feature_input&) const { return rd::readiness::pending; }
+          bool build(const rd::feature_input&, rd::blackboard&, rg::builder&) const {
+            UNLIT_CHECK(false);
+            return false;
+          }
+        };
+        recipe.add(rd::requirement::optional, [](const auto&) { return pending_draw{}; });
+      }
       recipe.add(rd::requirement::required, [key](const auto&) { return download{key}; });
       auto runtime = recipe.instantiate(device).value();
       rd::frame frame{1, 1, 1, 32, 16, gpu::texture_format::bgra8_unorm};
-      UNLIT_CHECK(runtime.build(device, frame).error().reason == rd::readiness::unavailable);
+      auto denied = runtime.build(device, frame);
+      UNLIT_CHECK(denied.failed() && denied.error().code == rd::pipeline_issue::required_feature);
+      if (round_ == 1) {
+        UNLIT_CHECK(denied.error().index == 1 &&
+                    denied.error().reason == rd::readiness::missing_input);
+      } else {
+        UNLIT_CHECK(denied.error().reason == rd::readiness::unavailable);
+      }
+      // 修正格式后可用原序号重试，随后必须实际执行并回读。
       frame.format = target_format;
       auto built = runtime.build(device, frame).value();
+      if (round_ == 0) {
+        UNLIT_CHECK(built.skipped.size() == 1 && built.skipped.front().index == 1 &&
+                    built.skipped.front().reason == rd::readiness::pending);
+      } else if (round_ == 1) {
+        UNLIT_CHECK(built.skipped.empty());
+      }
       if (round_ == 34) {
         auto other = recipe.instantiate(device).value();
         auto smaller = frame;

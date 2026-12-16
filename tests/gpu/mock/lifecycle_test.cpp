@@ -2414,6 +2414,65 @@ TEST_CASE("顶点输入按真实范围验证布局、初始化、跨设备与退
     root.poll();
   CHECK(root.close_status().drained());
 }
+TEST_CASE("双视图共享图形创建，撤回等待与异格式延迟互不影响", "[lifecycle]") {
+  auto root = create_instance().value();
+  auto d = open_ready(root);
+  auto resolve = [&](auto request) {
+    root.poll();
+    auto result = request.try_take();
+    REQUIRE(result);
+    REQUIRE(result->ok());
+    return std::move(*result).value();
+  };
+  auto layout = resolve(d.request_pipeline_layout({}));
+  auto vertex = resolve(d.request_shader_module(shader_code::validated_spirv(vert_words)));
+  auto fragment = resolve(d.request_shader_module(shader_code::validated_spirv(frag_words)));
+  graphics_pipeline_desc desc{layout.ref(), {vertex.ref(), "main"}, {fragment.ref(), "main"}};
+  const auto count = impl::pipeline_creations;
+  auto game = d.request_graphics_pipeline(desc);
+  auto* shared = impl::last_pipeline;
+  shared->pending = 1;
+  auto debug = d.request_graphics_pipeline(desc);
+  REQUIRE(impl::pipeline_creations == count + 1);
+  debug.cancel();
+  // 单采样基线下，非法组合必须在查找共享对象之前拒绝。
+  desc.samples = 4;
+  auto rejected = d.request_graphics_pipeline(desc).try_take();
+  REQUIRE(rejected);
+  REQUIRE(rejected->failed());
+  CHECK(rejected->error().reason.code() == caors::make_error_code(caors::errc::unsupported));
+  CHECK(impl::pipeline_creations == count + 1);
+  desc.samples = 1;
+  desc.color = texture_format::bgra8_unorm;
+  auto preview = d.request_graphics_pipeline(desc);
+  auto* delayed = impl::last_pipeline;
+  REQUIRE(delayed != shared);
+  delayed->pending = 1;
+  for (unsigned i = 0; i < 3; ++i) {
+    root.poll();
+    CHECK_FALSE(game.try_take());
+    CHECK_FALSE(preview.try_take());
+    CHECK(impl::pipeline_creations == count + 2);
+  }
+  shared->pending = 0;
+  root.poll();
+  auto ready = game.try_take();
+  REQUIRE(ready);
+  REQUIRE(ready->ok());
+  CHECK_FALSE(preview.try_take());
+  delayed->pending = 0;
+  root.poll();
+  auto other = preview.try_take();
+  REQUIRE(other);
+  REQUIRE(other->ok());
+  CHECK(d.contains(ready->value().ref()));
+  CHECK(impl::pipeline_creations == count + 2);
+  root.request_close();
+  for (int i = 0; i < 6; ++i)
+    root.poll();
+  CHECK(root.close_status().drained());
+}
+
 TEST_CASE("管线按代码与入口合并，观察者独立取消、交付和重试", "[lifecycle]") {
   auto root = create_instance().value();
   auto gpu = open_ready(root);

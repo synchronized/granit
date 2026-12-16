@@ -31,3 +31,20 @@ target_link_libraries(app PRIVATE granit::standard)
 - SDL3 和 ImGui 由宿主选择。复用宿主已有目标的步骤见[第三方依赖](../guides/third-party-dependencies.md)。
 - [独立消费者工程](../../tests/packaging/gpu/CMakeLists.txt)同时演示安装包和源码接入。
   当前源码处于 0.x 开发期，更新后应使用配套头文件、库和依赖重新构建。
+
+## 正式桌面示例
+
+[模型查看器](../../examples/model_viewer/CMakeLists.txt)是当前独立桌面示例。
+按[构建与运行指南](../guides/model-viewer.md)构建 `granit_model_viewer`。
+[主循环](../../examples/model_viewer/main.cpp)展示从设备初始化、场景准备到呈现和关闭的调用顺序。
+`examples/common/` 存放示例共享代码。
+
+查看器取得 `standard` 组件后，若尚无适配器，就调用
+[`granit_add_imgui_renderer`](../../cmake/granit_imgui.cmake) 绑定宿主 ImGui 目标。
+生成的 `granit::imgui` 接口目标传递 `granit::standard` 和同一个 ImGui 目标。
+查看器另行链接 SDL3。适配器的公共入口为
+[renderer.h](../../include/granit/integrations/imgui/renderer.h)。
+
+[GPU 消费者](../../tests/packaging/gpu/lifecycle.cpp)和
+[ImGui 消费者](../../tests/packaging/imgui/CMakeLists.txt)用于验证安装与集成，
+不作为独立示例分发。

@@ -514,7 +514,19 @@ Windows Clang 共享 Release 根工程 10 项通过。使用该次迁移后的�
 Debug 查看器另跑模型、相机、离屏、取消和双窗呈现，得到 `viewer-pixels-ok`
 与 `viewer-dual-present-ok`。各效果的拒绝路径仍按本节分项记录。上述结果没有证明
 ImGui 在交换链上的逐像素输出。Linux 后续已复验独立查看器和 ImGui 消费者。
-174 仍需按组合矩阵逐项核对多视图等待、可选绘制跳过及必需输出拒绝。
+
+按[组合矩阵](../design/diagnostics-testing.md)补验等待与失败路径。
+
+- Windows Clang Debug 的 [Mock 生命周期测试](../../tests/gpu/mock/lifecycle_test.cpp)
+  中，同键双请求只创建一次，撤回一个后另一个仍能交付。单采样基线拒绝四采样请求，
+  后端创建次数不变。用 BGRA8 与 RGBA8 验证两个合法键独立延迟和交付，最后排空。
+  这覆盖异格式等待，未验证多采样管线创建。
+- [标准绘制消费者](../../tests/packaging/gpu/unlit_case.h)第 0 轮注入等待中的可选绘制，
+  核对跳过索引和原因，主视图继续绘制和回读。第 1 轮使用不兼容格式，可选 Unlit
+  被跳过，必需回读因缺少输入拒绝构帧。修正格式后用原帧号重试，未跳过任何特性。
+- Windows Debug 单元测试 8 项、Windows Vulkan 共享安装包 ImGui 消费者 3 项通过。
+  Chrome WebGPU 另以 Emscripten Release 父工程运行双 Canvas，得到
+  `image-regression-ok`、`forward-pixels-ok`、`surface-pair-ok` 和 `gpu-live-ok`。
 
 ## M8 独立消费者 · GSI/GSC/GRP
 
@@ -555,7 +567,7 @@ GPU 改动后重新构建两端 SDK 和独立消费者，正常绘制场景均�
 Windows Clang Debug 共享和静态构建均通过安装与父工程消费检查。Chrome WebGPU
 使用 Emscripten Release 静态安装包。三种配置均在索引上传与回读间检查实际保活记录。
 
-202–203 的分层证据如下，整体验收还依赖 174。
+202–203 的分层证据如下。标准效果组合见 [174](#174-标准效果与窗口组合)。
 
 | 层次 | 本次核对 | 证据边界 |
 |---|---|---|
@@ -592,7 +604,7 @@ Emscripten Release 静态库，两端均输出 `image-regression-ok` 和 `gpu-li
 [比较器测试](../../tests/standard/image_regression_test.cpp)覆盖容差边界、单像素超差、
 Alpha 偏差、透明背景残色和阴影边缘缺失。
 
-本轮未测 Linux Vulkan。五个固定离屏场景仅覆盖部分标准效果，174 的完整验收仍待补齐。
+五个固定离屏场景仅覆盖部分标准效果。Linux Vulkan 后续结果见[桌面复验](#linux-桌面复验)。
 
 ### 206 离屏压力与满载关闭
 
@@ -609,7 +621,6 @@ Alpha 偏差、透明背景残色和阴影边缘缺失。
 各配置输出 `stress-close in-flight=8`、`stress-drained` 和 `gpu-live-ok`。
 资源和回读底层字节的采样峰值分别为 4096、73728。测量限于小纹理离屏清屏与回读，
 无法推断驱动物理显存、进程内存或完整场景长期驻留。未跑 Linux Vulkan 或浏览器长测。
-174 的整体验收仍待补齐。
 
 ### 207–210 原生模块基准
 
@@ -704,6 +715,10 @@ Windows 共享的导入表中宿主、插件和 Granit 引用同名 Caors DLL，
 
 ### 215 独立示例
 
+[公共入口清单](../reference/modules.md)已核对四个运行时目标、宿主着色器工具和
+由宿主绑定的 ImGui 适配器。[正式桌面示例](../reference/modules.md#正式桌面示例)
+使用安装包或源码目标。测试消费者单独列出。
+
 Windows Clang Debug 根工程的模型、相机测试通过。另按[查看器指南](../guides/model-viewer.md)
 仅复制示例、公共示例代码和三个依赖模块，使用 211–213 的共享 Release 安装前缀，
 指定离线缓存，用 Ninja 构建。通过 `find_package` 取得 standard 组件，
@@ -757,6 +772,6 @@ GranitGPU、Caors 和 CaorsBuild，运行目录有两个 DLL，链接目录含�
   `8cae302b2043aebb0362d03791730ad09f13cf671857d10436e1bc493335449b`。
   未验证重复构建的字节一致性。
 
-未签发交接。仍需补齐 174、202、211–215 的前置证据，固定正式版本和候选提交，
+未签发交接。仍需补齐 202、211–214 的前置证据，固定正式版本和候选提交，
 按实际分发范围对静态、共享、Web 和宿主工具分别复核依赖、许可、运行闭包和归档。
 未修改 Gneiss，真实宿主集成由消费方验证。
