@@ -59,3 +59,35 @@ RGBA8 离屏图，原点在左上角。两端共用参考值，逐像素比较�
 每 256 批输出已核对的提交数和资源、回读的底层字节采样峰值，统计范围限于 Granit 记账。
 最后另提交八条，放弃回读和未接纳命令，在满载时请求关闭。确认输出依次包含
 `stress-close in-flight=8`、`stress-drained` 和 `gpu-live-ok`。退出批次不计入已核对的提交数。
+
+## 原生模块基准
+
+[独立消费者](../../tests/packaging/gpu/benchmarks.cpp)使用安装包的公共接口。仅显式打开
+`GPU_TEST_BENCHMARKS` 时构建、注册四项串行测试。以下 PowerShell 命令使用默认源码依赖，
+将 Granit、Caors 和 CaorsBuild 安装到同一前缀。使用外部 SDK 时可直接指定其安装前缀。
+
+```powershell
+cmake --preset windows-clang-release
+cmake --build --preset windows-clang-release --target granit_standard
+cmake --install build/windows-clang-release --prefix build/bench-sdk
+cmake --install build/windows-clang-release/_deps/caors-build --prefix build/bench-sdk
+cmake -S tests/packaging/gpu -B build/bench -G Ninja -DCMAKE_CXX_COMPILER=clang++ `
+  -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON -DGPU_TEST_BENCHMARKS=ON `
+  "-DCMAKE_PREFIX_PATH=$PWD/build/bench-sdk"
+cmake --build build/bench --target granit_benchmarks
+ctest --test-dir build/bench -L benchmark -V
+```
+
+可用 `-R '^benchmark[.]graph$'` 单测一项。每组预热 8 次，随后采 101 次，按升序报告第 51、
+96 个样本（P50、P95），单位微秒。使用宿主单调时钟，等待过程包含宿主推进与让出线程。
+不把端到端耗时解释为 GPU 时间。比较时保持构建类型、链接方式、驱动和机器负载一致。
+
+| 模块 | 固定输入及计时范围 |
+|---|---|
+| graph | 冻结定义后重复编译。16 个 4 KiB 缓冲，清零、15 次复制、回读共 17 个 Pass。热执行检查资源复用，分别测准备与录制、提交调用、提交开始到回读可用。 |
+| material | 交替修改标准无光照材质的基色。测准备调用、准备开始到就绪、发布。另测相同材质和着色器的管线请求到就绪，允许缓存命中。 |
+| scene | CPU 场景含 1024 个无驻留网格的对象，每轮更新 64 个，发布完整快照，单视图产生 512 条 LOD 需求。记录应用、快照、视图、释放前持有时间和快照字节峰值。 |
+| transfer | 4 KiB 和 1 MiB 各做串行上传与回读，逐字节校验。上传从录制到完成，回读从录制到数据可用。MiB/s 用单次有效载荷除以中位耗时。暂存与回读预算各 2 MiB，在末次预热的提交后、推进前分别采样。 |
+
+准备、录制等子区间与端到端区间有重叠，不相加。测试检查工作量、结果和关闭状态，
+不设跨机器耗时阈值。原生同步轮询不可用于浏览器。
