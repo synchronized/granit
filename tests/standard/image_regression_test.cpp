@@ -45,4 +45,33 @@ TEST_CASE("整图比较拒绝透明背景残色和阴影边缘缺失", "[lifecyc
   CHECK(edge->expected == 22);
   CHECK(edge->actual == 0);
 }
+
+TEST_CASE("两层半透明叠加只接受一致的整幅量化结果", "[lifecycle]") {
+  const auto& blend = baselines[3];
+  REQUIRE(blend.round == 26);
+  std::array<std::byte, bytes> image{};
+  for (int alpha : {191, 192}) {
+    constexpr unsigned inset[] = {3, 2, 1, 1, 0};
+    for (unsigned row = 0; row < 5; ++row) {
+      for (unsigned x = 4 + inset[row]; x < 12 - inset[row]; ++x) {
+        auto offset = ((row + 6) * width + x) * 4;
+        for (unsigned c = 0; c < 4; ++c) {
+          image[offset + c] = std::byte(c == 3 ? alpha : blend.left[0][c]);
+          image[offset + 16 * 4 + c] = std::byte(blend.right[c]);
+        }
+      }
+    }
+    REQUIRE_FALSE(compare(blend, image));
+    auto& last = image[(10 * width + 11) * 4 + 3];
+    for (int wrong : {190, 383 - alpha, 193}) {
+      last = std::byte(wrong);
+      auto error = compare(blend, image);
+      REQUIRE(error);
+      CHECK(error->x == 11);
+      CHECK(error->y == 10);
+      CHECK(error->expected == alpha);
+      CHECK(error->tolerance == 0);
+    }
+  }
+}
 } // namespace unlit_test::regression
