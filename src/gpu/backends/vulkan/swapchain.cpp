@@ -4,7 +4,7 @@
 #include "swapchain.h"
 #include "pipeline/bindings.h"
 #include "resources.h"
-#include "surface.h"
+#include "window_chain.h"
 
 namespace granit::gpu::detail {
 
@@ -84,129 +84,84 @@ caors::result<surface_caps> probe(selection& gpu, const surface_target& t, probe
                             has(VK_PRESENT_MODE_IMMEDIATE_KHR));
 }
 bool presentation_busy(native_task& task) noexcept { return task.waiting_queue; }
-namespace {
-struct window_chain final : native_chain {
-  native_task& task;
-  probe_surface surface;
-  VkSwapchainKHR handle{};
-  std::thread worker;
-  std::atomic<bool> done{};
-  struct slot {
-    VkImage image{};
-    VkSemaphore rendered{};
-    VkFence presented{};
-    bool pending{};
-  };
-  std::vector<slot> images;
-  VkFence available{};
-  std::uint32_t index{};
-  bool held{}, suboptimal{}, queued{}, unknown{};
-  std::thread idle;
-  std::atomic<bool> finished{};
-  VkResult idle_result{};
-  acquire_error acquire(resource_record&) noexcept override;
-  present_receipt present() noexcept override;
-  bool retire() noexcept override;
-  explicit window_chain(native_task& owner) : task(owner), surface{*owner.selected} {}
-  ~window_chain() override {
+caors::errc window_chain::open(const surface_target& t) {
+  using caors::errc;
+  VkSurfaceCapabilitiesKHR limits{};
+  auto caps = probe(*task.selected, t, &surface, &limits);
+  if (!caps.ok() || !supports(caps.value(), actual))
+    return errc::unsupported;
+  auto& pixels = actual.pixels;
+  if (!pixels.width || !pixels.height)
+    return errc::success;
+  if (limits.currentExtent.width != UINT32_MAX) {
+    pixels = {limits.currentExtent.width, limits.currentExtent.height};
+  } else {
+    pixels.width =
+        std::clamp(pixels.width, limits.minImageExtent.width, limits.maxImageExtent.width);
+    pixels.height =
+        std::clamp(pixels.height, limits.minImageExtent.height, limits.maxImageExtent.height);
+  }
+  if (!pixels.width || !pixels.height)
+    return errc::success;
+  VkSwapchainCreateInfoKHR info{};
+  info.sType = VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR;
+  info.surface = surface.handle;
+  info.minImageCount = limits.minImageCount;
+  if (!limits.maxImageCount || limits.maxImageCount > info.minImageCount)
+    ++info.minImageCount;
+  info.imageFormat = color_format(actual.color.format);
+  info.imageColorSpace = VK_COLOR_SPACE_SRGB_NONLINEAR_KHR;
+  info.imageExtent = {pixels.width, pixels.height};
+  info.imageArrayLayers = 1;
+  info.imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+  info.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
+  info.preTransform = limits.currentTransform;
+  info.compositeAlpha = static_cast<VkCompositeAlphaFlagBitsKHR>(
+      limits.supportedCompositeAlpha & (0u - limits.supportedCompositeAlpha));
+  info.presentMode = actual.mode == present_mode::mailbox     ? VK_PRESENT_MODE_MAILBOX_KHR
+                     : actual.mode == present_mode::immediate ? VK_PRESENT_MODE_IMMEDIATE_KHR
+                                                              : VK_PRESENT_MODE_FIFO_KHR;
+  info.clipped = VK_TRUE;
+  VkSwapchainKHR created{};
+  auto status = task.functions.vkCreateSwapchainKHR(task.device, &info, nullptr, &created);
+  if (status == VK_SUCCESS) {
+    handle = created;
     auto& api = task.functions;
-    for (auto& entry : images) {
-      if (entry.rendered)
-        api.vkDestroySemaphore(task.device, entry.rendered, nullptr);
-      if (entry.presented)
-        api.vkDestroyFence(task.device, entry.presented, nullptr);
-    }
-    if (available)
-      api.vkDestroyFence(task.device, available, nullptr);
-    if (handle)
-      task.functions.vkDestroySwapchainKHR(task.device, handle, nullptr);
-  }
-  bool complete() noexcept override {
-    if (!done.load(std::memory_order_acquire))
-      return false;
-    if (worker.joinable())
-      worker.join();
-    return true;
-  }
-  caors::errc open(const surface_target& t) {
-    using caors::errc;
-    VkSurfaceCapabilitiesKHR limits{};
-    auto caps = probe(*task.selected, t, &surface, &limits);
-    if (!caps.ok() || !supports(caps.value(), actual))
-      return errc::unsupported;
-    auto& pixels = actual.pixels;
-    if (!pixels.width || !pixels.height)
-      return errc::success;
-    if (limits.currentExtent.width != UINT32_MAX) {
-      pixels = {limits.currentExtent.width, limits.currentExtent.height};
-    } else {
-      pixels.width =
-          std::clamp(pixels.width, limits.minImageExtent.width, limits.maxImageExtent.width);
-      pixels.height =
-          std::clamp(pixels.height, limits.minImageExtent.height, limits.maxImageExtent.height);
-    }
-    if (!pixels.width || !pixels.height)
-      return errc::success;
-    VkSwapchainCreateInfoKHR info{};
-    info.sType = VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR;
-    info.surface = surface.handle;
-    info.minImageCount = limits.minImageCount;
-    if (!limits.maxImageCount || limits.maxImageCount > info.minImageCount)
-      ++info.minImageCount;
-    info.imageFormat = color_format(actual.color.format);
-    info.imageColorSpace = VK_COLOR_SPACE_SRGB_NONLINEAR_KHR;
-    info.imageExtent = {pixels.width, pixels.height};
-    info.imageArrayLayers = 1;
-    info.imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
-    info.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
-    info.preTransform = limits.currentTransform;
-    info.compositeAlpha = static_cast<VkCompositeAlphaFlagBitsKHR>(
-        limits.supportedCompositeAlpha & (0u - limits.supportedCompositeAlpha));
-    info.presentMode = actual.mode == present_mode::mailbox     ? VK_PRESENT_MODE_MAILBOX_KHR
-                       : actual.mode == present_mode::immediate ? VK_PRESENT_MODE_IMMEDIATE_KHR
-                                                                : VK_PRESENT_MODE_FIFO_KHR;
-    info.clipped = VK_TRUE;
-    VkSwapchainKHR created{};
-    auto status = task.functions.vkCreateSwapchainKHR(task.device, &info, nullptr, &created);
-    if (status == VK_SUCCESS) {
-      handle = created;
-      auto& api = task.functions;
-      std::uint32_t count{};
-      if (api.vkGetSwapchainImagesKHR(task.device, handle, &count, nullptr) != VK_SUCCESS || !count)
+    std::uint32_t count{};
+    if (api.vkGetSwapchainImagesKHR(task.device, handle, &count, nullptr) != VK_SUCCESS || !count)
+      return errc::backend_failure;
+    std::vector<VkImage> native(count);
+    if (api.vkGetSwapchainImagesKHR(task.device, handle, &count, native.data()) != VK_SUCCESS)
+      return errc::backend_failure;
+    images.resize(count);
+    VkFenceCreateInfo fence{};
+    fence.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
+    VkSemaphoreCreateInfo sem{};
+    sem.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
+    VkFence acquired{};
+    if (api.vkCreateFence(task.device, &fence, nullptr, &acquired) != VK_SUCCESS)
+      return errc::backend_failure;
+    available = acquired;
+    for (std::uint32_t i = 0; i < count; ++i) {
+      images[i].image = native[i];
+      VkSemaphore signal{};
+      if (api.vkCreateSemaphore(task.device, &sem, nullptr, &signal) != VK_SUCCESS)
         return errc::backend_failure;
-      std::vector<VkImage> native(count);
-      if (api.vkGetSwapchainImagesKHR(task.device, handle, &count, native.data()) != VK_SUCCESS)
-        return errc::backend_failure;
-      images.resize(count);
-      VkFenceCreateInfo fence{};
-      fence.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
-      VkSemaphoreCreateInfo sem{};
-      sem.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
-      VkFence acquired{};
-      if (api.vkCreateFence(task.device, &fence, nullptr, &acquired) != VK_SUCCESS)
-        return errc::backend_failure;
-      available = acquired;
-      for (std::uint32_t i = 0; i < count; ++i) {
-        images[i].image = native[i];
-        VkSemaphore signal{};
-        if (api.vkCreateSemaphore(task.device, &sem, nullptr, &signal) != VK_SUCCESS)
+      images[i].rendered = signal;
+      if (task.maintenance) {
+        VkFence proof{};
+        if (api.vkCreateFence(task.device, &fence, nullptr, &proof) != VK_SUCCESS)
           return errc::backend_failure;
-        images[i].rendered = signal;
-        if (task.maintenance) {
-          VkFence proof{};
-          if (api.vkCreateFence(task.device, &fence, nullptr, &proof) != VK_SUCCESS)
-            return errc::backend_failure;
-          images[i].presented = proof;
-        }
+        images[i].presented = proof;
       }
-      return errc::success;
     }
-    lost = status == VK_ERROR_DEVICE_LOST;
-    if (status == VK_ERROR_OUT_OF_HOST_MEMORY || status == VK_ERROR_OUT_OF_DEVICE_MEMORY)
-      return errc::out_of_memory;
-    return errc::backend_failure;
+    return errc::success;
   }
-};
+  lost = status == VK_ERROR_DEVICE_LOST;
+  if (status == VK_ERROR_OUT_OF_HOST_MEMORY || status == VK_ERROR_OUT_OF_DEVICE_MEMORY)
+    return errc::out_of_memory;
+  return errc::backend_failure;
+}
 // 零超时取得。返回前须观察取得 Fence，才可复用同一图像的呈现等待信号量。
 acquire_error window_chain::acquire(resource_record& view) noexcept {
   using caors::errc;
@@ -384,7 +339,6 @@ bool window_chain::retire() noexcept {
   }
 #endif
   return false;
-}
 }
 const VkSemaphore* render_signal(native_chain& target) noexcept {
   auto& chain = static_cast<window_chain&>(target);

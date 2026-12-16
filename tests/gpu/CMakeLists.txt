@@ -29,17 +29,21 @@ add_executable(granit_gpu_contract
   ${gpu_common_sources}
 )
 target_include_directories(granit_gpu_contract PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
-target_compile_definitions(granit_gpu_contract PRIVATE GRANIT_GPU_STATIC_DEFINE)
-target_include_directories(granit_gpu_contract PRIVATE "${root}/include" "${generated}")
-target_include_directories(granit_gpu_contract PRIVATE "${root}/src/gpu")
-target_link_libraries(granit_gpu_contract PRIVATE granit_test_catch2_with_main
-  caors::core caors::containers caors::diagnostics caors::platform caors::math)
-if(gpu_target_SYSTEM STREQUAL "Windows" AND caors_linkage STREQUAL "SHARED_LIBRARY")
-  add_custom_command(TARGET granit_gpu_contract POST_BUILD COMMAND "${CMAKE_COMMAND}" -E
-    copy_if_different "$<TARGET_FILE:${granit_caors_runtime}>" "$<TARGET_FILE_DIR:granit_gpu_contract>")
-endif()
-target_compile_features(granit_gpu_contract PRIVATE cxx_std_20)
-caors_target_warnings(granit_gpu_contract LEVEL STRICT WARNINGS_AS_ERRORS ON)
+function(granit_configure_gpu_test target)
+  target_compile_definitions(${target} PRIVATE GRANIT_GPU_STATIC_DEFINE)
+  target_include_directories(${target} PRIVATE "${root}/include" "${generated}" "${root}/src/gpu")
+  target_link_libraries(${target} PRIVATE granit_test_catch2_with_main
+    caors::core caors::containers caors::platform)
+  if(gpu_target_SYSTEM STREQUAL "Windows" AND caors_linkage STREQUAL "SHARED_LIBRARY")
+    add_custom_command(TARGET ${target} POST_BUILD COMMAND "${CMAKE_COMMAND}" -E
+      copy_if_different "$<TARGET_FILE:${granit_caors_runtime}>" "$<TARGET_FILE_DIR:${target}>")
+  endif()
+  target_compile_features(${target} PRIVATE cxx_std_20)
+  caors_target_warnings(${target} LEVEL STRICT WARNINGS_AS_ERRORS ON)
+endfunction()
+
+granit_configure_gpu_test(granit_gpu_contract)
+target_link_libraries(granit_gpu_contract PRIVATE caors::diagnostics caors::math)
 add_test(NAME granit.gpu.submission COMMAND granit_gpu_contract "~[mock]~[fault]~[diagnostics]~[resource]~[lifecycle]~[graph]")
 add_test(NAME granit.render_graph.definition COMMAND granit_gpu_contract "[graph]")
 add_test(NAME granit.gpu.mock COMMAND granit_gpu_contract "[mock]")
@@ -51,6 +55,19 @@ add_test(NAME granit.gpu.lifecycle COMMAND granit_gpu_contract "[lifecycle]")
 set_tests_properties(granit.gpu.submission granit.render_graph.definition granit.gpu.mock
   granit.gpu.fault granit.gpu.diagnostics granit.gpu.resource granit.gpu.lifecycle
   PROPERTIES LABELS unit)
+
+# 与模拟设备分开链接，只替换 Vulkan 函数表，复用生产交换链和视图实现。
+if(backend STREQUAL "VULKAN")
+  add_executable(granit_vulkan_retirement backends/vulkan_retirement.cpp
+    "${root}/src/gpu/backends/vulkan/swapchain.cpp"
+    "${root}/src/gpu/backends/vulkan/resources.cpp")
+  granit_configure_gpu_test(granit_vulkan_retirement)
+  target_include_directories(granit_vulkan_retirement SYSTEM PRIVATE "${volk}")
+  target_include_directories(granit_vulkan_retirement PRIVATE "${vulkan_headers}/include")
+  target_link_libraries(granit_vulkan_retirement PRIVATE Threads::Threads)
+  add_test(NAME granit.gpu.vulkan.retirement COMMAND granit_vulkan_retirement)
+  set_tests_properties(granit.gpu.vulkan.retirement PROPERTIES LABELS unit TIMEOUT 20)
+endif()
 
 # 内部生产者仅在静态验证程序中使用，不向动态库增加测试导出。
 if(linkage STREQUAL "STATIC")

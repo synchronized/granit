@@ -27,6 +27,7 @@ struct native_task {
   bool ready{};
   bool busy{};
   unsigned delay{}, retire_calls{}, submits{}, presents{};
+  bool lose_on_retire{};
   bool quiet{};
   bool failed{};
 };
@@ -142,6 +143,7 @@ native_chain* configure_target(native_task& owner, const surface_target&,
     explicit test_chain(native_task& source) : task(source) {}
     bool retire() noexcept override {
       ++task.retire_calls;
+      lost |= task.lose_on_retire;
       if (!task.delay)
         return true;
       task.busy = --task.delay != 0;
@@ -1449,6 +1451,30 @@ TEST_CASE("左窗延迟退休时右窗仅重试未完成的操作", "[lifecycle]
   }
 }
 
+TEST_CASE("退休中发现设备丢失应立即传播，其他使用仍须等到安全", "[lifecycle]") {
+  surface_kind kinds[] = {surface_kind::canvas};
+  auto root = create_instance({kinds}).value();
+  auto d = open_ready(root);
+  auto target = root.create_surface(from_canvas("#retire")).value();
+  auto desc = d.query_surface(target.ref()).value().recommend({64, 32}).value();
+  auto opening = d.request_swapchain(target.ref(), desc);
+  root.poll();
+  auto chain = std::move(*opening.try_take()).value();
+  latest->delay = 3;
+  latest->lose_on_retire = true;
+  chain.request_close();
+  root.poll();
+  CHECK(d.close_status().device_lost());
+  CHECK(root.close_status().device_lost());
+  CHECK_FALSE(chain.close_status().drained());
+  CHECK_FALSE(d.close_status().drained());
+  root.request_close();
+  for (unsigned i = 0; i < 8; ++i)
+    root.poll();
+  CHECK(chain.close_status().drained());
+  CHECK(root.close_status().drained());
+  CHECK(root.close_status().first_fault() == close_fault::device_lost);
+}
 TEST_CASE("取得资格绑定目标和一次提交，未释放录制阻止退休", "[lifecycle]") {
   surface_kind kinds[] = {surface_kind::canvas};
   auto root = create_instance({kinds}).value();

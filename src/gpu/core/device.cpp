@@ -222,22 +222,25 @@ bool pump_chain(state& device, state& item) noexcept {
     item.phase = target_state::reconfiguring;
     item.replace_generation = true;
   }
+  bool retired = true;
   if ((item.closing || item.replace_generation) && item.generation) {
     if (!item.previous.expired()) {
       item.blocker = close_blocker::recording;
       return false;
     }
-    if (!item.generation->retire()) {
-      item.blocker = close_blocker::safety;
-      if (item.generation->code != caors::errc::success && item.fault == caors::errc::success)
-        item.report(close_fault::backend_failure);
-      return false;
-    }
+    retired = item.generation->retire();
   }
+  // 某一张图像已报告设备丢失时立即停止接纳，其他图像仍须逐项取得安全证明。
   if (item.generation && item.generation->lost) {
     device.report(close_fault::device_lost);
     device.stop();
     item.stop();
+  }
+  if (!retired) {
+    item.blocker = close_blocker::safety;
+    if (item.generation->code != caors::errc::success && item.fault == caors::errc::success)
+      item.report(close_fault::backend_failure);
+    return false;
   }
   if (!item.closing && item.phase == target_state::reconfiguring) {
     if (item.replace_generation) {

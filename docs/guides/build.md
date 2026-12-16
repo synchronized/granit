@@ -147,6 +147,10 @@ target_link_libraries(app PRIVATE granit::standard)
 正常的真实设备路径需要动态渲染（Vulkan）和计算支持，覆盖[离屏绘制与计算](../implementation.md#048-无窗口验收)。
 启动退出和丢失注入路径单独检查清理，不执行完整的内容比较。
 
+- Vulkan 构建可用 `ctest --test-dir build/gpu -R "granit.gpu.(vulkan.retirement|lifecycle)$" --output-on-failure`
+  检查交换链退休与故障传播。前者通过[可控函数表](../../tests/gpu/backends/vulkan_retirement.cpp)
+  运行实际取得、呈现和退休代码，后者检查设备与实例的关闭状态。两者均不需要窗口或驱动。
+  实机结果须另列驱动支持的路径，基础交换链通过不能证明增强路径可用。
 - 普通 `granit.gpu.packaging` 执行不依赖 GPU 的取消与关闭。Node 只验证这部分生命周期。
 - 原生使用已有 Vulkan 1.3 基线和支持图形、计算的通用队列。配置 GPU Core 时加
   `-DGRANIT_GPU_TEST_LIVE=ON` 后构建，再运行
