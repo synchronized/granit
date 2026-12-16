@@ -346,3 +346,32 @@ auto pending = rd::canvas_request::begin(device, library, format, viewport, list
 只接受图外已发布资源，调用方保活至请求就绪。输入列表在 begin 返回后可重用。
 每个图层有独立颜色键，`over` 派生新键，输入与输出使用同一附件的相邻版本。
 独立空列表产生透明黑，空叠加保留原图。设备线程异步准备和上传，图录制不等待。
+
+### 168 Text 公共 API 草案（待评审）
+
+按 [ADR-002](../../decisions/ADR-002-text-input-boundary.md)，宿主提交已排版的字形和
+单通道覆盖率，Granit 管理设备图集、上传和 Canvas 批次。沿用
+[旧版字形约定](../../reference/text-draw-list.md)的基线方向和缓存键。以下接口尚未提供。
+
+```cpp
+// 宿主以每逻辑单位 2 个位图像素栅格化，bearing 与宽高均使用位图像素。
+rd::glyph_key key{font_key, glyph_id};
+rd::glyph_bitmap bitmap{key, width, height, bearing_x, bearing_y, row_bytes, coverage};
+auto upload = atlas.upload(device, std::span{&bitmap, 1});
+// 设备线程轮询上传请求，成功发布后才可引用新增字形。
+rd::positioned_glyph glyph{key, {32, 48}, {1, 1, 1, 1}, 2.f};
+auto added = atlas.append_to(list, std::span{&glyph, 1}, clip);
+```
+
+- `font_key` 非零，包含字号、字体和栅格化参数。允许字形编号 0。上传返回前复制数据，
+  行距为零表示紧密排列。宽高均为零的空白字形只登记键。
+- 基线和裁剪均为 Canvas 逻辑坐标。每个字形显式给出正且有限的位图密度，默认 1。
+  左上角为基线加 `(bearing_x, -bearing_y) / density`，逻辑尺寸为位图尺寸除以密度。
+  更换目标尺寸只改变几何映射，不重新栅格化。
+- 页面按需分配，页数有上限。已发布位置不移动，超出预算报告失败。缺字返回首个缺失键，
+  整批不追加。保持跨页顺序，只合并相邻同状态绘制。调用方保活图集至 Canvas 请求就绪。
+- 待决定同键更新的可见性。建议同键只接受相同内容，改变覆盖率时换用新 `font_key`，
+  旧图层仍显示原字形。另一种方案沿用旧版同尺寸、同 bearing 的原位更新，旧图层在更新
+  完成后重绘也会变更。两者都需要对在途读取和后续写入进行同步。
+- 验收覆盖半透明覆盖率、负 bearing、双倍密度、跨页往返、空白与缺字、预算耗尽、
+  上传失败和更新前后复用旧图层的输出。
