@@ -470,7 +470,9 @@ struct pipeline_case {
       CHECK_STEP(encoder.draw(graphics.ref(), 3).failed());
       auto i = view == target ? 0 : 1;
       CHECK_STEP(encoder.begin_render_pass(view, load, sampling[1 - i].ref()).failed());
+      CHECK_STEP(encoder.insert_debug_marker("prepare").ok());
       CHECK_STEP(encoder.begin_render_pass(view, load, sampling[i].ref()).ok());
+      CHECK_STEP(encoder.insert_debug_marker("draw").ok());
       CHECK_STEP(encoder.begin_compute_pass().failed());
       CHECK_STEP(encoder.clear_buffer(storage.ref(), 0, 16).failed());
       CHECK_STEP(encoder.dispatch(kernel.ref(), binding.ref(), 1).failed());
@@ -525,6 +527,7 @@ struct pipeline_case {
     CHECK_STEP(pixels && !pixels->status());
     auto encoder = d.create_command_encoder().value();
     CHECK_STEP(encoder.begin_compute_pass().ok());
+    CHECK_STEP(encoder.insert_debug_marker("dispatch").ok());
     CHECK_STEP(encoder.begin_compute_pass().failed());
     auto caps = d.pipeline_limits();
     CHECK_STEP(caps.graphics && caps.max_bind_groups == 1 && caps.dynamic_offsets);

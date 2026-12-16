@@ -527,3 +527,18 @@ Windows Clang Debug 共享和静态构建均通过安装与父工程消费检查
 | 模拟 | [故障注入](../../tests/gpu/mock/fault_test.cpp)、[日志失败](../../tests/gpu/mock/diagnostics_test.cpp)与生命周期测试 | 接纳不明后发生设备丢失，首错不变，另记丢失，安全与回调分别排空 |
 | Windows Vulkan | [安装消费者](../../tests/packaging/gpu/lifecycle.cpp)实际上传和回读索引 | 模型释放后公开身份失效，命令和在途提交仍指向同一记录。未强制触发驱动丢失 |
 | WebGPU | Chrome 的常规、双 Canvas 和缓冲区拒绝场景均输出 `resource-inspection-ok` | 两种丢失顺序使用注入。Node 只验证非浏览器入口 |
+
+### 204 命令调试标记
+
+[命令标记契约](../design/diagnostics-testing.md#204-命令调试标记)通过
+[模拟录制器](../../tests/gpu/mock/lifecycle_test.cpp)检查标签长度、非法 UTF-8、非终止子串、
+通道切换、失败和消耗后的拒绝，以及仅含标记不能完成录制。
+[安装消费者](../../tests/packaging/gpu/lifecycle.cpp)使用 Caors 0.16.0，在通道外、绘制前、
+派发前分别插入 `prepare`、`draw`、`dispatch`。
+
+- Windows Clang Debug 共享与静态安装消费者运行 `lifecycle.exe --live` 均输出
+  `gpu-live-ok`。共享配置分别启用 Vulkan API Dump 和验证层。前者在
+  `vkCmdInsertDebugUtilsLabelEXT` 中记录到三个标签，后者未报告验证错误。
+- Emscripten Release 静态安装消费者在 Chrome 运行。临时包装三种 WebGPU 编码器的
+  `insertDebugMarker` 并转调原方法，分别观察到对应标签、`forward-pixels-ok` 和 `gpu-live-ok`。
+- 未在缺少调试扩展的 Vulkan 驱动上实测降级，未验证外部工具的帧捕获或显示。

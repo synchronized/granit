@@ -50,6 +50,15 @@ struct command_execution final : recorded_work {
   bool pass(pass_action, const command_use*, std::uint32_t, std::uint32_t,
             std::uint32_t) noexcept override;
   void encode(const command_use&, std::uint64_t) noexcept override;
+  void marker(std::string_view label) noexcept override {
+    WGPUStringView text{label.data(), label.size()};
+    if (render)
+      wgpuRenderPassEncoderInsertDebugMarker(render, text);
+    else if (compute)
+      wgpuComputePassEncoderInsertDebugMarker(compute, text);
+    else
+      wgpuCommandEncoderInsertDebugMarker(encoder, text);
+  }
   bool finish() noexcept override {
     if (!encoder || failed)
       return false;

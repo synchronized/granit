@@ -40,6 +40,15 @@ struct simulated_commands final : recorded_work {
   submission_evidence decision{submission_evidence::accepted};
   bool safe{};
   bool fail_pass{};
+  unsigned markers{};
+  pass_kind marked_pass{};
+  char text[256]{};
+  void marker(std::string_view label) noexcept override {
+    ++markers;
+    marked_pass = active;
+    label.copy(text, sizeof(text) - 1);
+    text[label.size()] = 0;
+  }
   bool mapping{};
   bool lost{};
   bool invalid{};
@@ -2798,6 +2807,38 @@ TEST_CASE("公开提交区分可重试拒绝、已消费拒绝和接纳不明", 
 }
 
 namespace {
+TEST_CASE("调试标记同步传入当前通道，不产生可提交工作", "[lifecycle][marker]") {
+  auto root = create_instance().value();
+  auto gpu = open_ready(root);
+  {
+    auto encoder = gpu.create_command_encoder().value();
+    auto& trace = *impl::latest_commands;
+    CHECK(encoder.insert_debug_marker({}).failed());
+    CHECK(encoder.insert_debug_marker(std::string_view{"a\0b", 3}).failed());
+    CHECK(encoder.insert_debug_marker("\xc0\x80").failed());
+    CHECK(encoder.insert_debug_marker("\xed\xa0\x80").failed());
+    CHECK(encoder.insert_debug_marker("\xf4\x90\x80\x80").failed());
+    CHECK(encoder.insert_debug_marker("\xe2\x82").failed());
+    CHECK(encoder.insert_debug_marker(std::string(256, 'x')).failed());
+    CHECK(trace.markers == 0);
+    REQUIRE(encoder.insert_debug_marker(std::string(255, 'x')).ok());
+    CHECK(trace.marked_pass == impl::pass_kind::outside);
+    CHECK(std::string_view(trace.text).size() == 255);
+    REQUIRE(encoder.begin_compute_pass().ok());
+    REQUIRE(encoder.insert_debug_marker(std::string_view{"\xe5\x85\x89!", 3}).ok());
+    CHECK(trace.markers == 2);
+    CHECK(trace.marked_pass == impl::pass_kind::compute);
+    CHECK(std::string_view(trace.text) == "\xe5\x85\x89");
+    REQUIRE(encoder.end_pass().ok());
+    CHECK(std::move(encoder).finish().failed());
+    CHECK(encoder.insert_debug_marker("late").failed());
+  }
+  root.request_close();
+  for (unsigned i = 0; i < 6; ++i)
+    root.poll();
+  CHECK(root.close_status().drained());
+}
+
 TEST_CASE("拒绝整条命令时不发布局部写入，保留前一次接纳的内容", "[lifecycle]") {
   auto root = create_instance().value();
   auto gpu = open_ready(root);
@@ -2817,6 +2858,7 @@ TEST_CASE("拒绝整条命令时不发布局部写入，保留前一次接纳的
   REQUIRE(broken.clear_buffer(a.ref(), 0, 32).ok());
   impl::latest_commands->fail_pass = true;
   CHECK(broken.begin_compute_pass().failed());
+  CHECK(broken.insert_debug_marker("failed").failed());
   CHECK(std::move(broken).finish().failed());
   auto mixed = begin();
   REQUIRE(mixed.clear_buffer(a.ref(), 0, 32).ok());

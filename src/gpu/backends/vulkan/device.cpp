@@ -50,7 +50,14 @@ progress choose(selection& out, device_desc desc, presentation requested) {
   VkInstanceCreateInfo info{};
   info.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
   info.pApplicationInfo = &app;
-  const char* extensions[7]{};
+  const char* extensions[8]{};
+  std::vector<VkExtensionProperties> list;
+  std::uint32_t n{};
+  if (vkEnumerateInstanceExtensionProperties(nullptr, &n, nullptr) == VK_SUCCESS && n) {
+    list.resize(n);
+    if (vkEnumerateInstanceExtensionProperties(nullptr, &n, list.data()) != VK_SUCCESS)
+      list.clear();
+  }
   if (requested.kinds) {
     extensions[info.enabledExtensionCount++] = VK_KHR_SURFACE_EXTENSION_NAME;
     if (requested.kinds & bit(surface_kind::win32))
@@ -59,24 +66,27 @@ progress choose(selection& out, device_desc desc, presentation requested) {
       extensions[info.enabledExtensionCount++] = "VK_KHR_xcb_surface";
     if (requested.kinds & bit(surface_kind::wayland))
       extensions[info.enabledExtensionCount++] = "VK_KHR_wayland_surface";
-    std::uint32_t n{};
-    if (vkEnumerateInstanceExtensionProperties(nullptr, &n, nullptr) == VK_SUCCESS && n) {
-      std::vector<VkExtensionProperties> list(n);
-      if (vkEnumerateInstanceExtensionProperties(nullptr, &n, list.data()) == VK_SUCCESS &&
-          offers(list, VK_KHR_GET_SURFACE_CAPABILITIES_2_EXTENSION_NAME)) {
-        extensions[info.enabledExtensionCount++] = VK_KHR_GET_SURFACE_CAPABILITIES_2_EXTENSION_NAME;
-        out.khr_surface = offers(list, VK_KHR_SURFACE_MAINTENANCE_1_EXTENSION_NAME);
-        out.ext_surface = offers(list, VK_EXT_SURFACE_MAINTENANCE_1_EXTENSION_NAME);
-        if (out.khr_surface)
-          extensions[info.enabledExtensionCount++] = VK_KHR_SURFACE_MAINTENANCE_1_EXTENSION_NAME;
-        if (out.ext_surface)
-          extensions[info.enabledExtensionCount++] = VK_EXT_SURFACE_MAINTENANCE_1_EXTENSION_NAME;
-      }
+    if (offers(list, VK_KHR_GET_SURFACE_CAPABILITIES_2_EXTENSION_NAME)) {
+      extensions[info.enabledExtensionCount++] = VK_KHR_GET_SURFACE_CAPABILITIES_2_EXTENSION_NAME;
+      out.khr_surface = offers(list, VK_KHR_SURFACE_MAINTENANCE_1_EXTENSION_NAME);
+      out.ext_surface = offers(list, VK_EXT_SURFACE_MAINTENANCE_1_EXTENSION_NAME);
+      if (out.khr_surface)
+        extensions[info.enabledExtensionCount++] = VK_KHR_SURFACE_MAINTENANCE_1_EXTENSION_NAME;
+      if (out.ext_surface)
+        extensions[info.enabledExtensionCount++] = VK_EXT_SURFACE_MAINTENANCE_1_EXTENSION_NAME;
     }
-    info.ppEnabledExtensionNames = extensions;
   }
+  bool debug = offers(list, VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
+  if (debug)
+    extensions[info.enabledExtensionCount++] = VK_EXT_DEBUG_UTILS_EXTENSION_NAME;
+  info.ppEnabledExtensionNames = extensions;
   VkInstance instance{};
   auto created = vkCreateInstance(&info, nullptr, &instance);
+  if (created == VK_ERROR_EXTENSION_NOT_PRESENT && debug) {
+    debug = false;
+    --info.enabledExtensionCount;
+    created = vkCreateInstance(&info, nullptr, &instance);
+  }
   if (created == VK_ERROR_EXTENSION_NOT_PRESENT && requested.kinds) {
     if (!requested.targets.empty())
       return {{}, caors::errc::unsupported, request_stage::instance};
@@ -93,6 +103,8 @@ progress choose(selection& out, device_desc desc, presentation requested) {
     std::lock_guard guard(dispatch_lock);
     volkLoadInstanceTable(&api, instance);
   }
+  if (!debug)
+    api.vkCmdInsertDebugUtilsLabelEXT = nullptr;
   out.instance = instance;
   std::uint32_t count{};
   if (api.vkEnumeratePhysicalDevices(instance, &count, nullptr) != VK_SUCCESS)

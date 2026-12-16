@@ -568,6 +568,7 @@ GRANIT_GPU_API caors::errc transfer(recording*, const resource_id*, std::uint64_
                                     std::uint64_t, std::uint64_t) noexcept;
 GRANIT_GPU_API caors::errc stage_bytes(recording*, resource_id, std::uint64_t, std::uint64_t,
                                        const std::byte*, bool) noexcept;
+GRANIT_GPU_API caors::errc record_marker(recording*, std::string_view) noexcept;
 enum class pass_action : std::uint8_t { clear, load, compute, draw, dispatch, end };
 GRANIT_GPU_API caors::errc record_pass(recording*, pass_action, resource_id = {}, resource_id = {},
                                        std::uint32_t = 1, std::uint32_t = 1, std::uint32_t = 1,
@@ -977,6 +978,11 @@ class command_encoder {
 public:
   command_encoder(command_encoder&&) noexcept = default;
   command_encoder& operator=(command_encoder&&) noexcept = default;
+  /** 在当前位置插入调试标记，通道内外均可。标签只借用至返回，须为 1–255 字节的
+   * 无 NUL UTF-8。无调试支持时忽略标记。标记本身不能作为可提交的工作。 */
+  [[nodiscard]] caors::result<void> insert_debug_marker(std::string_view label) noexcept {
+    return checked(detail::record_marker(work_.ptr_, label));
+  }
   /** 返回前复制输入，字节偏移和非零长度须四字节对齐。 */
   [[nodiscard]] caors::result<void> upload_buffer(buffer_ref dst, std::uint64_t offset,
                                                   std::span<const std::byte> bytes) noexcept {

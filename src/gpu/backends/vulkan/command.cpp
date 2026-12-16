@@ -24,6 +24,18 @@ struct command_execution final : recorded_work {
   void render_barrier(bool entering) noexcept;
   VkImage presenting{};
   void encode(const command_use&, std::uint64_t) noexcept override;
+  void marker(std::string_view label) noexcept override {
+    auto insert = owner->selected->functions.vkCmdInsertDebugUtilsLabelEXT;
+    if (!insert)
+      return;
+    char text[256];
+    std::memcpy(text, label.data(), label.size());
+    text[label.size()] = 0;
+    VkDebugUtilsLabelEXT tag{};
+    tag.sType = VK_STRUCTURE_TYPE_DEBUG_UTILS_LABEL_EXT;
+    tag.pLabelName = text;
+    insert(commands, &tag);
+  }
   bool finish() noexcept override {
     for (const auto& use : uses) {
       if (!use.target || !use.target->native || use.target->native->direct != map_access::read)

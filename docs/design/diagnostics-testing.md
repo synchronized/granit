@@ -150,6 +150,17 @@ if (receipt.observer) {
   提交结果可先于退休发布。诊断数据不拥有资源，不能作为释放、同步或可访问性的依据。
   入口只追踪选定根的依赖，未提供全设备枚举或从资源反查所有持有者。
 
+## 204 命令调试标记
+
+调用方在录制点使用 `command_encoder::insert_debug_marker(std::string_view)`。
+通道外、渲染通道和计算通道都可调用。标签须为 1–255 字节的 UTF-8，禁止内嵌 NUL。
+调用返回后可立即释放原文。无效输入返回 `invalid_argument`，不改变录制状态。
+已停止的录制器返回 `cancelled`，已消耗或通道录制失败的录制器拒绝写入。
+
+标记不产生资源访问、同步或额外提交。只有标记的录制器仍不能完成命令。
+Vulkan 在实例支持时启用 `VK_EXT_debug_utils`，缺少扩展或入口时忽略合法标记。
+WebGPU 按当前通道选择相应的编码器。成功只表示调用被接纳，外部工具捕获和显示属于可选集成。
+
 ## 诊断协作
 
 CPU Trace 与 Metrics 继承 [Granit 接入](caors-integration.md)。

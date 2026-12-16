@@ -116,6 +116,7 @@ struct recorded_work : execution {
   virtual bool pass(pass_action, const command_use*, std::uint32_t, std::uint32_t,
                     std::uint32_t) noexcept = 0;
   virtual void encode(const command_use&, std::uint64_t) noexcept = 0;
+  virtual void marker(std::string_view label) noexcept = 0;
   virtual bool finish() noexcept = 0;
   virtual bool quiet() const noexcept { return true; }
 };

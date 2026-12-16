@@ -370,6 +370,46 @@ bool capture(recording& op, command_use& use, pass_action action, resource_id fi
   });
 }
 }
+namespace {
+bool valid_marker(std::string_view label) noexcept {
+  if (label.empty() || label.size() > 255)
+    return false;
+  while (!label.empty()) {
+    auto first = static_cast<unsigned char>(label.front());
+    label.remove_prefix(1);
+    if (!first)
+      return false;
+    if (first < 0x80)
+      continue;
+    if (first < 0xc2 || first > 0xf4 || label.empty())
+      return false;
+    // 排除过长编码、代理项和超过 U+10FFFF 的码点。
+    auto second = static_cast<unsigned char>(label.front());
+    if ((first == 0xe0 && second < 0xa0) || (first == 0xed && second >= 0xa0) ||
+        (first == 0xf0 && second < 0x90) || (first == 0xf4 && second >= 0x90))
+      return false;
+    for (int n = first < 0xe0 ? 1 : first < 0xf0 ? 2 : 3; n; --n) {
+      if (label.empty() || (label.front() & 0xc0) != 0x80)
+        return false;
+      label.remove_prefix(1);
+    }
+  }
+  return true;
+}
+}
+
+caors::errc record_marker(recording* op, std::string_view label) noexcept {
+  if (!op)
+    return errc::invalid_argument;
+  if (op->stopped.load())
+    return errc::cancelled;
+  auto& work = op->commands();
+  if (work.active == pass_kind::failed || !valid_marker(label))
+    return errc::invalid_argument;
+  work.marker(label);
+  return errc::success;
+}
+
 caors::errc record_pass(recording* op, pass_action action, resource_id first, resource_id second,
                         std::uint32_t x, std::uint32_t y, std::uint32_t z,
                         std::span<const std::uint32_t> offsets, resource_id depth,
