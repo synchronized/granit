@@ -19,8 +19,34 @@ function(granit_resolve_sdl3 output)
   endif()
   if(NOT TARGET SDL3::SDL3 AND arg_ALLOW_SOURCE)
     granit_declare_sdl3()
+    set(sdl_clang_windows OFF)
+    if(CMAKE_C_COMPILER_ID STREQUAL "Clang" AND CMAKE_C_SIMULATE_ID STREQUAL "MSVC"
+        AND CMAKE_C_COMPILER_FRONTEND_VARIANT STREQUAL "GNU")
+      set(sdl_clang_windows ON)
+      # lld-link 忽略这些 ELF 选项仍返回成功，导致 SDL 误判为支持。
+      set(HAVE_WL_VERSION_SCRIPT OFF)
+      set(LINKER_SUPPORTS_WL_NO_UNDEFINED OFF)
+    endif()
     caors_add_dependency(SDL3 OPTIONS SDL_TEST_LIBRARY OFF SDL_TESTS OFF SDL_EXAMPLES OFF
       SDL_INSTALL OFF)
+    if(sdl_clang_windows)
+      include(CheckCCompilerFlag)
+      check_c_compiler_flag("-Wunused-but-set-global" GRANIT_HAS_UNUSED_BUT_SET_GLOBAL)
+      foreach(lib IN ITEMS SDL3-shared SDL3-static)
+        if(TARGET ${lib})
+          # clang.exe 使用 MSVC 运行库时，SDL 3.4.10 的 MSVC 分支不会设置 CRT 宏。
+          target_compile_definitions(${lib} PRIVATE
+            _CRT_SECURE_NO_WARNINGS _CRT_NONSTDC_NO_WARNINGS)
+          if(GRANIT_HAS_UNUSED_BUT_SET_GLOBAL)
+            get_target_property(sdl_dir ${lib} SOURCE_DIR)
+            # 仅处理 SDL 内部的事件计数器和 Vulkan 函数表。
+            set_property(SOURCE "${sdl_dir}/src/events/SDL_events.c"
+              "${sdl_dir}/src/render/vulkan/SDL_render_vulkan.c" TARGET_DIRECTORY ${lib}
+              APPEND PROPERTY COMPILE_OPTIONS -Wno-unused-but-set-global)
+          endif()
+        endif()
+      endforeach()
+    endif()
   endif()
   if(NOT TARGET SDL3::SDL3)
     message(FATAL_ERROR "需要 SDL3::SDL3 或显式指定宿主目标")
