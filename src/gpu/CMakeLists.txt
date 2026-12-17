@@ -48,6 +48,10 @@ set(gpu_common_sources
   "${CMAKE_CURRENT_SOURCE_DIR}/command/recording.cpp"
 )
 add_library(granit_gpu ${linkage} core/runtime.cpp ${gpu_common_sources})
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND linkage STREQUAL "SHARED")
+  # 主程序的 RUNPATH 不传递给间接依赖。部署时从本库所在目录查找 Caors。
+  set_property(TARGET granit_gpu APPEND PROPERTY INSTALL_RPATH "$ORIGIN")
+endif()
 target_include_directories(granit_gpu PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(granit_gpu PUBLIC caors::base caors::core PRIVATE caors::platform caors::containers)
 # 与 Caors C++ 探测独立核对。只传给库本身，不改动宿主工具链或下游定义。

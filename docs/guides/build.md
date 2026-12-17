@@ -76,6 +76,10 @@ ctest --test-dir build/gpu -R "^granit\.gpu\.(submission|mock|fault|diagnostics|
 用 `caors_declare_dependency` 锁定源码并提供 `caors::caors`，再调用
 `add_subdirectory(path/to/granit gpu)`。Granit 复用已有工具和组件，只提供目录默认值。
 宿主和插件应共用一个共享 Caors，Windows 应将同一份 DLL 部署到宿主程序目录。
+Linux 共享版安装的 Granit GPU 使用 `$ORIGIN` 查找同目录的 Caors。
+宿主和插件也需配置各自的运行库搜索路径。若两个 SDK 分开安装，启动时可仅为该进程
+将 Caors 的共享库目录加入 `LD_LIBRARY_PATH`。同目录部署示例见
+[独立消费者](../../tests/packaging/gpu/CMakeLists.txt)。
 
 独立构建精确使用 Caors 0.16.0。可通过 `caors_DIR` 指定安装包目录。
 未找到 SDK 时从[锁定的发布附件](../../cmake/dependencies/caors_pin.cmake)构建。

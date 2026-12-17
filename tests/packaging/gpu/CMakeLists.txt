@@ -221,6 +221,12 @@ if(runtime_type STREQUAL "SHARED_LIBRARY")
   target_link_libraries(host PRIVATE caors::base plugin)
   add_dependencies(host consumer)
   add_test(NAME gpu.shared_runtime COMMAND host)
+  if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT DEFINED GPU_SOURCE)
+    # 两个 SDK 安装在不同前缀，消费测试只提供这次安装的 Caors 运行目录。
+    get_property(tests DIRECTORY PROPERTY TESTS)
+    set_tests_properties(${tests} PROPERTIES
+      ENVIRONMENT "LD_LIBRARY_PATH=$<TARGET_FILE_DIR:${runtime}>")
+  endif()
 endif()
 
 # 迁移安装用例只复制运行所需文件。宿主和插件从同一目录加载运行库。
@@ -232,6 +238,9 @@ if(NOT DEFINED GPU_SOURCE AND NOT GPU_TEST_SDL3)
     set(programs consumer lifecycle)
     if(TARGET host)
       list(APPEND programs host plugin)
+    endif()
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+      set_target_properties(${programs} PROPERTIES INSTALL_RPATH "$ORIGIN")
     endif()
     install(TARGETS ${programs} RUNTIME DESTINATION . LIBRARY DESTINATION .)
     foreach(dep IN ITEMS granit::gpu ${runtime})
