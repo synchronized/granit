@@ -2207,7 +2207,13 @@ struct session {
         return false;
       CHECK_STEP(root.close_status().error().failed() == (loss_order != 0));
       CHECK_STEP(root.close_status().device_lost() == (loss_order != 0));
+      char report[128];
+      auto text = root.close_status().format_fault(report);
+      CHECK_STEP(text.empty() == (loss_order == 0));
       if (loss_order) {
+        CHECK_STEP(text.starts_with("first=device_lost "));
+        CHECK_STEP(text.ends_with("device_lost=true blocked_on=none drained=true"));
+        std::puts("fault-report-ok");
         CHECK_STEP(first->close_status().first_fault() == gpu::close_fault::device_lost);
         CHECK_STEP(first->close_status().drained());
         CHECK_STEP(first->error().failed());

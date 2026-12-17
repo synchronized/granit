@@ -171,7 +171,9 @@ target_link_libraries(app PRIVATE granit::standard)
   `http://127.0.0.1:8000/lifecycle.html`。只有 `gpu-live-ok` 表示真实设备用例通过。
   在 `lifecycle.html` 或静态测试目录 `contract-tests/progress.html` 的地址后追加
   `?loss=close-first` 或 `?loss=poll-first`，分别复核注入后先关闭或先推进。
-  测试页用 Promise 模拟丢失通知，未触发硬件故障。在途程序还会延迟交付队列完成通知，
+  测试页用 Promise 模拟丢失通知，未触发硬件故障。安装消费者应依次输出
+  `inject-loss`、`fault-report-ok` 和 `gpu-live-ok`，核对[关闭报告](../design/diagnostics-testing.md#203-从关闭快照生成故障报告)。
+  在途程序还会延迟交付队列完成通知，
   输出 `inject-loss`、`release-progress`、`retired-and-drained` 和 `gpu-live-ok` 才算通过。
   正常 `progress.html` 的前两项为 `hold-progress`、`host-event`。
   `lifecycle.html?startup` 测首次启动后立即退出，依次输出 `host-event`、

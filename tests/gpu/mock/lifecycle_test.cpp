@@ -17,6 +17,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <new>
 #include <thread>
 #include <type_traits>
@@ -1843,6 +1844,69 @@ TEST_CASE("耗尽前拒绝且不消费命令", "[lifecycle]") {
   CHECK(input.calls == 33);
 }
 
+TEST_CASE("报告空间不足不影响首错、迟到丢失和关闭排空", "[fault][diagnostics]") {
+  for (bool close_first : {false, true}) {
+    CAPTURE(close_first);
+    signal failed;
+    auto root = create_instance().value();
+    auto owner = open_ready(root);
+    char storage[128]{'!'};
+    CHECK(owner.close_status().format_fault(storage).empty());
+    CHECK(storage[0] == '!');
+    auto command = record(failed);
+    auto queue = owner.default_queue();
+    auto observed = impl::timeline::submit(queue, command).observer;
+    REQUIRE(observed);
+    if (close_first)
+      root.request_close();
+    failed.update = {caors::errc::backend_failure, false, false, false};
+    root.poll();
+    const auto initial = owner.close_status();
+    REQUIRE(initial.first_fault() == close_fault::completion_failed);
+    REQUIRE(initial.error().failed());
+    REQUIRE_FALSE(initial.device_lost());
+    REQUIRE(observed->status());
+    CHECK(observed->status()->failed());
+    CHECK(initial.format_fault({}).empty());
+    auto text = initial.format_fault(storage);
+    REQUIRE(text.starts_with("first=completion_failed code="));
+    REQUIRE(text.ends_with("device_lost=false blocked_on=safety drained=false"));
+    char limited[128]{};
+    const auto size = text.size();
+    CHECK(initial.format_fault({limited, size - 1}).empty());
+    CHECK(std::ranges::all_of(limited, [](char c) { return c == 0; }));
+    CHECK(initial.format_fault({limited, size}) == text);
+    root.request_close();
+    failed.update.lost = true;
+    root.poll();
+    const auto loss = owner.close_status();
+    CHECK(loss.first_fault() == close_fault::completion_failed);
+    CHECK(loss.device_lost());
+    CHECK(loss.blocked_on() == close_blocker::safety);
+    CHECK(failed.retired == 0);
+    CHECK(loss.format_fault({limited, 1}).empty());
+    CHECK(root.close_status().device_lost());
+    failed.update.safe = true;
+    root.poll();
+    CHECK(failed.retired == 1);
+    CHECK(failed.destroyed == 0);
+    CHECK(owner.close_status().blocked_on() == close_blocker::callback);
+    CHECK_FALSE(root.close_status().drained());
+    failed.update.quiet = true;
+    for (int i = 0; i < 4; ++i)
+      root.poll();
+    CHECK(failed.destroyed == 1);
+    CHECK(failed.retired == 1);
+    CHECK(observed->status()->failed());
+    const auto final = root.close_status();
+    CHECK(final.drained());
+    CHECK(final.first_fault() == close_fault::completion_failed);
+    CHECK(final.error().code() == initial.error().code());
+    CHECK(final.format_fault(limited).ends_with("device_lost=true blocked_on=none drained=true"));
+    CHECK(initial.format_fault(limited) == text);
+  }
+}
+
 TEST_CASE("接纳不明只关闭本设备，迟到丢失不能替代使用结束证据", "[lifecycle]") {
   signal known, unknown;
   auto root = create_instance().value();
@@ -1861,6 +1925,8 @@ TEST_CASE("接纳不明只关闭本设备，迟到丢失不能替代使用结束
   CHECK_FALSE(cmd);
   CHECK(owner.close_status().first_fault() == close_fault::admission_unknown);
   CHECK_FALSE(owner.close_status().device_lost());
+  char report[128];
+  CHECK(owner.close_status().format_fault({report, 1}).empty());
   CHECK(root.close_status().error().failed());
   CHECK(owner.close_status().blocked_on() == close_blocker::safety);
   auto retry = record(unknown);
@@ -1886,6 +1952,9 @@ TEST_CASE("接纳不明只关闭本设备，迟到丢失不能替代使用结束
   root.poll();
   CHECK(unknown.retired == 1);
   CHECK(unknown.destroyed == 0);
+  auto text = owner.close_status().format_fault(report);
+  CHECK(text.starts_with("first=admission_unknown "));
+  CHECK(text.ends_with("device_lost=true blocked_on=callback drained=false"));
   CHECK(owner.close_status().blocked_on() == close_blocker::callback);
   CHECK_FALSE(owner.close_status().drained());
   unknown.update.quiet = true;

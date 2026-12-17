@@ -589,6 +589,22 @@ Windows Clang Debug 共享和静态构建均通过安装与父工程消费检查
 | Windows Vulkan | [安装消费者](../../tests/packaging/gpu/lifecycle.cpp)实际上传和回读索引 | 模型释放后公开身份失效，命令和在途提交仍指向同一记录。未强制触发驱动丢失 |
 | WebGPU | Chrome 的常规、双 Canvas 和缓冲区拒绝场景均输出 `resource-inspection-ok` | 两种丢失顺序使用注入。Node 只验证非浏览器入口 |
 
+### 203 无日志故障报告
+
+以 `c29e37a4` 加本轮[快照报告](../design/diagnostics-testing.md#203-从关闭快照生成故障报告)
+改动，Windows Clang Release 共享配置的故障、诊断及生命周期测试共 84 例、7514 条断言。
+[生产状态机与模拟后端](../../tests/gpu/mock/lifecycle_test.cpp)不安装日志接收器。
+分别先请求关闭或先报告完成失败，随后丢失设备。空缓冲区、差一个字节、恰好容纳、
+旧快照重读均按契约返回。接纳不明分支也保留首错，设备丢失后仍等待安全和回调证据，
+仅退休一次，其他设备继续接纳。日志禁用、关闭和满载另由模拟队列验证。
+
+- Windows Vulkan 共享 CTest 10/10。静态 Tracy Detailed 配置首次通过 10 项，
+  定向构建漏建 `granit_vulkan_retirement`，补建并重跑该项通过。两者均验证安装消费。
+- Emscripten Release CTest 9/9。Chrome WebGPU 在 `close-first` 与 `poll-first` 下
+  分别运行安装消费者和在途程序。
+  前者输出 `fault-report-ok`，后者等待释放通知后输出 `retired-and-drained`，
+  四次均输出 `gpu-live-ok`。注入使用测试页 Promise，未触发真实驱动丢失。
+
 ### 204 命令调试标记
 
 [命令标记契约](../design/diagnostics-testing.md#204-命令调试标记)通过

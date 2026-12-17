@@ -45,6 +45,7 @@ option(GRANIT_ENABLE_GPU_PROFILING "按需采集 GPU 时间戳" ON)
 configure_file(options.h.in "${generated}/granit/gpu/options.h")
 set(gpu_common_sources
   "${CMAKE_CURRENT_SOURCE_DIR}/core/device.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/diagnostics/fault.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/command/timeline.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/pipeline/bindings.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/pipeline/shader_library.cpp"

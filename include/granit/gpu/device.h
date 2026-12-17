@@ -471,6 +471,10 @@ public:
   constexpr close_progress(bool done, caors::errc code, close_blocker blocker,
                            close_fault first = close_fault::none, bool lost = false) noexcept
       : done_(done), code_(code), blocker_(blocker), first_(first), lost_(lost) {}
+  /** 将首错和当前关闭事实写入调用方缓冲区，不追加终止符。返回值借用缓冲区。
+   * 无首错或容量不足时不写入并返回空视图。独立快照可跨线程使用，无需设备或日志。 */
+  [[nodiscard]] GRANIT_GPU_API std::string_view
+  format_fault(std::span<char> storage) const noexcept;
   [[nodiscard]] close_fault first_fault() const noexcept { return first_; }
   /** 首个故障之后发生的设备丢失也保留。实例范围覆盖全部子设备。 */
   [[nodiscard]] bool device_lost() const noexcept { return lost_; }

@@ -232,7 +232,7 @@ M0–M2 的 43 项已有[分阶段记录](../records/acceptance.md)，M3–M9 �
 | GRANIT-200 | Resource Inspector | TST/CI/BM/PKG/AFR：有界资源检查及身份验证。 | 011, 007 | — |
 | GRANIT-201 | Retention Diagnostics | TST/CI/BM/PKG/AFR：实际保活关系与诊断寿命。 | 018, 020, 007 | — |
 | GRANIT-202 | Validation Matrix | TST/CI/BM/PKG/AFR：CPU/Mock/真实 Backend 分层验收。 | — | 025, 048, 063, 094, 118, 148, 174, 185 |
-| GRANIT-203 | Fault Report | TST/CI/BM/PKG/AFR：故障注入、Device Lost 及实际失败事实。 | 006, 022 | — |
+| GRANIT-203 | Fault Report | TST/CI/BM/PKG/AFR：故障注入、Device Lost 及[实际失败事实](../design/diagnostics-testing.md#203-从关闭快照生成故障报告)。 | 006, 022 | — |
 | GRANIT-204 | Capture | TST/CI/BM/PKG/AFR：Debug Marker 与可选 Capture。 | 039, 007 | — |
 | GRANIT-205 | Image Regression | TST/CI/BM/PKG/AFR：实际图像输出及明确容差。 | 045 | 174 |
 | GRANIT-206 | Stress | TST/CI/BM/PKG/AFR：长期压力、容量及资源释放。 | — | 185, 174 |
