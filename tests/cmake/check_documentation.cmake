@@ -11,10 +11,9 @@ set(
   granit_docs_files
   "${granit_docs_root}/README.md"
   "${granit_docs_root}/DOCUMENTATION_GUIDE.md"
-  "${granit_docs_root}/legacy/README.md"
   "${granit_docs_root}/CHANGELOG.md"
 )
-file(GLOB_RECURSE granit_docs_tree LIST_DIRECTORIES FALSE "${granit_docs_root}/docs/*.md" "${granit_docs_root}/legacy/docs/*.md")
+file(GLOB_RECURSE granit_docs_tree LIST_DIRECTORIES FALSE "${granit_docs_root}/docs/*.md")
 list(APPEND granit_docs_files ${granit_docs_tree})
 
 set(granit_docs_errors)
@@ -74,22 +73,6 @@ function(granit_require_document_text relative_path expected_text description)
 endfunction()
 
 set_property(GLOBAL PROPERTY GRANIT_DOCUMENTATION_COMMAND_ERRORS "")
-granit_require_document_text(
-  "legacy/README.md" "find_package(granit CONFIG REQUIRED)" "核心安装包 CMake 入口"
-)
-granit_require_document_text(
-  "legacy/README.md" "COMPONENTS RenderPipeline" "RenderPipeline component 入口"
-)
-granit_require_document_text(
-  "legacy/docs/guides/build.md"
-  "ctest --test-dir build/consumer --output-on-failure"
-  "独立安装 Consumer 执行命令"
-)
-granit_require_document_text(
-  "legacy/docs/tutorials/02-pbr-assets.md"
-  "granit_tutorial_02_pbr_assets"
-  "RenderPipeline 教程验证命令"
-)
 granit_require_document_text("README.md" "find_package(GranitGPU CONFIG REQUIRED)" "GPU 安装入口")
 granit_require_document_text("README.md" "granit::gpu" "GPU 链接目标")
 granit_require_document_text("docs/guides/build.md" "COMPONENTS standard" "标准组件入口")
@@ -221,31 +204,6 @@ function(granit_check_document_index directory index_file prefix)
   endforeach()
 endfunction()
 
-function(granit_check_guide_index directory main_index migration_index)
-  file(READ "${main_index}" granit_main_index_content)
-  file(READ "${migration_index}" granit_migration_index_content)
-  file(GLOB granit_guide_docs LIST_DIRECTORIES FALSE "${directory}/*.md")
-  foreach(granit_guide_doc IN LISTS granit_guide_docs)
-    get_filename_component(granit_guide_name "${granit_guide_doc}" NAME)
-    if(granit_guide_name MATCHES "^migrate-")
-      set(granit_expected_target "${granit_guide_name}")
-      set(granit_index_content "${granit_migration_index_content}")
-      set(granit_index_description "迁移指南索引")
-    else()
-      set(granit_expected_target "guides/${granit_guide_name}")
-      set(granit_index_content "${granit_main_index_content}")
-      set(granit_index_description "文档中心")
-    endif()
-    string(FIND "${granit_index_content}" "](${granit_expected_target})" granit_index_position)
-    if(granit_index_position EQUAL -1)
-      file(RELATIVE_PATH granit_unindexed_relative "${granit_docs_root}" "${granit_guide_doc}")
-      set_property(
-        GLOBAL APPEND PROPERTY GRANIT_DOCUMENTATION_INDEX_ERRORS
-        "${granit_unindexed_relative}: 未加入${granit_index_description}"
-      )
-    endif()
-  endforeach()
-endfunction()
 
 set_property(GLOBAL PROPERTY GRANIT_DOCUMENTATION_INDEX_ERRORS "")
 foreach(category IN ITEMS guides reference concepts tutorials plans records templates)
@@ -258,14 +216,6 @@ endforeach()
 granit_check_document_index(
   "${granit_docs_root}/docs/decisions" "${granit_docs_root}/docs/decisions/README.md" ""
 )
-set(archive "${granit_docs_root}/legacy/docs")
-granit_check_guide_index(
-  "${archive}/guides" "${archive}/README.md" "${archive}/guides/migrations.md"
-)
-foreach(category IN ITEMS reference concepts)
-  granit_check_document_index("${archive}/${category}" "${archive}/README.md" "${category}/")
-endforeach()
-granit_check_document_index("${archive}/versions" "${archive}/versions/README.md" "")
 file(GLOB current_versions "${granit_docs_root}/docs/versions/*.md")
 if(current_versions)
   granit_check_document_index(

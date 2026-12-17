@@ -3,24 +3,26 @@
 
 # 重建策略与模块处置
 
-[目标设计](README.md) · [切换前审计](../../legacy/docs/reconstruction-audit.md)
+[目标设计](README.md) · [切换前审计](https://github.com/synchronized/granit/blob/5416b6d21e10ec63f9804a3400130942998dc426/legacy/docs/reconstruction-audit.md)
 
 ## 一次性切换的边界
 
 PRC01–13 允许新架构调整 API、ABI、命名、目标和资产格式，不为旧引擎维持永久兼容层。
 原始素材、许可证和有价值的作者数据必须保护。测试资产可重新生成，必要的一次性转换须保持
 引用一致性并记录身份映射。新格式仍需版本、边界校验和不支持版本的拒绝路径。
-公开版本的破坏性调整须按[兼容策略](../../legacy/docs/reference/compatibility.md)另行收口。
+公开版本的破坏性调整须按[兼容策略](https://github.com/synchronized/granit/blob/5416b6d21e10ec63f9804a3400130942998dc426/legacy/docs/reference/compatibility.md)另行收口。
 
 PRC14–20 要求测试围绕新契约，基准保留有价值的场景，示例使用正式接口。
-隔离期间保留现行产品的独立构建。消费者验收和旧线退役分别取证，不能用一方通过代替另一方。
+消费者验收和旧线退役分别取证，不能用一方通过代替另一方。
 
 ## 隔离与目录
 
 - 隔离前的可恢复提交为 [ae45d32f](https://github.com/synchronized/granit/tree/ae45d32f036c4c639391607e769e64c737094662)。
-  历史产品已集中到 [legacy](../../legacy/CMakeLists.txt)。根项目默认构建新架构，
-  历史产品独立配置，见[归档](../../legacy/docs/README.md)。
-  当前文档在根目录维护，历史说明随对应源码归档。
+  旧版 SDK 停止常规发布，源码与历史文档保存在
+  [归档分支](https://github.com/synchronized/granit/tree/archive/legacy)。
+  使用 `git fetch origin archive/legacy` 后执行
+  `git worktree add --detach ../granit-legacy 5416b6d2` 可独立查阅。
+  需要维护时从归档另建分支，保持归档引用不变。
 - 新公共头和源码按 gpu、render_graph、rendering、standard、shader_tools、asset_tools、
   integrations 组织。传输和回收归 gpu 内部，逻辑层次不决定物理库数量。
 - 新 C++ 接口采用 .h 与 .cpp，公共头独立编译。按需提供领域聚合头。库内直接包含依赖。

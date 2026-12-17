@@ -4,11 +4,12 @@
 # 变更记录
 
 本文件记录面向使用者的公共接口、行为、构建和兼容性变化。项目当前仍处于 0.x；版本兼容规则见
-[版本与兼容策略](legacy/docs/reference/compatibility.md)。
+[版本与兼容策略](https://github.com/synchronized/granit/blob/5416b6d21e10ec63f9804a3400130942998dc426/legacy/docs/reference/compatibility.md)。
 
 ## Unreleased
 
-暂无计划中的变更。
+旧版 SDK 停止常规发布。源码、历史版本文档和旧工具保存在 `archive/legacy`。
+当前根项目使用 GranitGPU 包，迁移时请按[公共入口](docs/reference/modules.md)重新接入和构建。
 
 ## 0.74.1 - 2026-11-21
 
@@ -24,7 +25,7 @@
 - 修复 object constants 片元阶段绑定可见性，确保对象 ID 从 GPU uniform 正确传递到 picking attachment。
 - 补充对象 ID 生命周期、无输出回归和真实 GPU 像素回读测试；详见
   [S-119 计划](https://github.com/synchronized/granit/blob/2b9a6fd55a21ca07dc1b0bd7d3ba97cc6853647a/docs/plans/S-119-0.74.0-object-picking.md)和
-  [v0.74.0 验收记录](legacy/docs/versions/v0.74.0-acceptance.md)。
+  [v0.74.0 验收记录](https://github.com/synchronized/granit/blob/5416b6d21e10ec63f9804a3400130942998dc426/legacy/docs/versions/v0.74.0-acceptance.md)。
 
 ## 0.73.2 - 2026-11-20
 
@@ -58,7 +59,7 @@
 
 - Window C API 的窗口标志宏统一为 `GRANIT_WINDOW_FLAG_*`；原
   `GRANIT_WINDOW_*_BIT` 名称已移除，迁移方式见
-  [Window API 迁移指南](legacy/docs/guides/migrate-window-api.md)；
+  [Window API 迁移指南](https://github.com/synchronized/granit/blob/5416b6d21e10ec63f9804a3400130942998dc426/legacy/docs/guides/migrate-window-api.md)；
 - 新增带后端标签的 `granit_window_get_native` 及对应 C++ 包装，统一读取原生窗口快照。
 - C++ 原生窗口快照改为带默认构造函数的包装类型，自动初始化 `struct_size`，避免误用 C 初始化宏。
 - 移除 Window 对 Renderer 的直接依赖；调用方使用 Window native 快照和
@@ -80,7 +81,7 @@
 - 修复 MSVC 严格警告下的测试变量遮蔽，并消除 Unlit 像素测试对 UNORM 舍入边界的依赖。
 
 v0.69.0 发布范围已收口，验收与已知环境限制见
-[版本文档](legacy/docs/versions/v0.69.0.md)。Linux 真实 GPU 与扩展长测未覆盖项单独跟踪，
+[版本文档](https://github.com/synchronized/granit/blob/5416b6d21e10ec63f9804a3400130942998dc426/legacy/docs/versions/v0.69.0.md)。Linux 真实 GPU 与扩展长测未覆盖项单独跟踪，
 不将 Arch 软件驱动的泄漏诊断记为通过。
 
 ## 0.68.1 - 2026-10-20
@@ -504,7 +505,7 @@ v0.69.0 发布范围已收口，验收与已知环境限制见
 ### 移除
 
 - 实验性的 AssetTools component 删除 0.33.0 中 Material、Texture、Environment 的十个分散结果
-  getter。迁移方式见[0.33 到 0.34 迁移指南](legacy/docs/guides/migrate-0.33-to-0.34.md)。
+  getter。迁移方式见[0.33 到 0.34 迁移指南](https://github.com/synchronized/granit/blob/5416b6d21e10ec63f9804a3400130942998dc426/legacy/docs/guides/migrate-0.33-to-0.34.md)。
 
 ## 0.33.0 - 2026-09-25
 
@@ -618,7 +619,7 @@ v0.69.0 发布范围已收口，验收与已知环境限制见
 
 - `.grshlib` 已升级到 schema 2，旧归档需要重新生成；按内容 ID 创建 Shader 的旧入口、Shader
   索引 API、`--index` 与 `--shader-index` 参数已经删除或改名。完整步骤见
-  [从 0.28 迁移到 0.29](legacy/docs/guides/migrate-0.28-to-0.29.md)。
+  [从 0.28 迁移到 0.29](https://github.com/synchronized/granit/blob/5416b6d21e10ec63f9804a3400130942998dc426/legacy/docs/guides/migrate-0.28-to-0.29.md)。
 
 ## 0.28.1 - 2026-09-23
 
@@ -689,7 +690,7 @@ v0.69.0 发布范围已收口，验收与已知环境限制见
 
 - 删除独立 `Input` component、运行时和旧公共头；`surface_types` 改为
   `presentation_mode`，SDL3 `query_surface_type` 入口也已删除。使用者需重新配置、编译，
-  并按[0.24 到 0.25 迁移指南](legacy/docs/guides/migrate-0.24-to-0.25.md)更新事件循环和呈现创建。
+  并按[0.24 到 0.25 迁移指南](https://github.com/synchronized/granit/blob/5416b6d21e10ec63f9804a3400130942998dc426/legacy/docs/guides/migrate-0.24-to-0.25.md)更新事件循环和呈现创建。
 - 当前版本仍处于 0.x，不承诺 Core、RenderPipeline、Window 与 AssetTools 的稳定 ABI。
 
 ## 0.24.0 - 2026-09-15
@@ -752,7 +753,7 @@ v0.69.0 发布范围已收口，验收与已知环境限制见
 ### 兼容性与迁移
 
 - 0.21 Consumer 必须重新编译并更新工具目标、符号和命令名。完整步骤见
-  [从 0.21 迁移到 0.22](legacy/docs/guides/migrate-0.21-to-0.22.md)。
+  [从 0.21 迁移到 0.22](https://github.com/synchronized/granit/blob/5416b6d21e10ec63f9804a3400130942998dc426/legacy/docs/guides/migrate-0.21-to-0.22.md)。
 
 ## 0.21.0 - 2026-09-13
 
@@ -793,7 +794,7 @@ v0.69.0 发布范围已收口，验收与已知环境限制见
 
 - Core 新增五个 Shader Library 相关 C ABI 导出，Material 创建描述的保留字段改为 Library 句柄。
   0.20 Consumer 必须重新编译并重建 `.grmat` 和 Shader 资产；完整步骤见
-  [从 0.20 迁移到 0.21](legacy/docs/guides/migrate-0.20-to-0.21.md)。
+  [从 0.20 迁移到 0.21](https://github.com/synchronized/granit/blob/5416b6d21e10ec63f9804a3400130942998dc426/legacy/docs/guides/migrate-0.20-to-0.21.md)。
 
 ## 0.20.0 - 2026-09-10
 
@@ -823,7 +824,7 @@ v0.69.0 发布范围已收口，验收与已知环境限制见
 
 - Frame 信息查询统一为 `granit_frame_get_info(renderer, frame, info)`，不再要求 Swapchain 句柄；
   删除 `granit_frame_get_slot_info` 导出。0.19 Consumer 必须改用新签名并重新编译；完整说明见
-  [从 0.19 迁移到 0.20](legacy/docs/guides/migrate-0.19-to-0.20.md)。
+  [从 0.19 迁移到 0.20](https://github.com/synchronized/granit/blob/5416b6d21e10ec63f9804a3400130942998dc426/legacy/docs/guides/migrate-0.19-to-0.20.md)。
 
 ## 0.19.0 - 2026-09-07
 
@@ -890,7 +891,7 @@ v0.69.0 发布范围已收口，验收与已知环境限制见
 ### 兼容性与迁移
 
 - 0.16 Consumer 可以继续使用原有 Pipeline Warmup API；使用材质变体入口或 WebGPU 原生异步
-  预热时按[从 0.16 迁移到 0.17](legacy/docs/guides/migrate-0.16-to-0.17.md)处理事件推进和资源生命周期。
+  预热时按[从 0.16 迁移到 0.17](https://github.com/synchronized/granit/blob/5416b6d21e10ec63f9804a3400130942998dc426/legacy/docs/guides/migrate-0.16-to-0.17.md)处理事件推进和资源生命周期。
 
 ## 0.16.0 - 2026-09-06
 
@@ -907,7 +908,7 @@ v0.69.0 发布范围已收口，验收与已知环境限制见
 
 - 本版本不新增 C ABI 符号和结构字段，只收紧既有异步 API 的非阻塞行为。调用方应把
   `NOT_READY` 视为背压并在推进 Renderer 事件后重试。完整说明见
-  [从 0.15 迁移到 0.16](legacy/docs/guides/migrate-0.15-to-0.16.md)。
+  [从 0.15 迁移到 0.16](https://github.com/synchronized/granit/blob/5416b6d21e10ec63f9804a3400130942998dc426/legacy/docs/guides/migrate-0.15-to-0.16.md)。
 
 ## 0.15.0 - 2026-09-06
 
@@ -930,7 +931,7 @@ v0.69.0 发布范围已收口，验收与已知环境限制见
 ### 兼容性与迁移
 
 - Core 新增 C ABI 导出、资源类型和 Renderer 能力位；资源统计结构尾部追加字段。0.x Consumer 应
-  重新编译。完整步骤见[从 0.14 迁移到 0.15](legacy/docs/guides/migrate-0.14-to-0.15.md)。
+  重新编译。完整步骤见[从 0.14 迁移到 0.15](https://github.com/synchronized/granit/blob/5416b6d21e10ec63f9804a3400130942998dc426/legacy/docs/guides/migrate-0.14-to-0.15.md)。
 
 ## 0.14.0 - 2026-09-06
 
@@ -956,7 +957,7 @@ v0.69.0 发布范围已收口，验收与已知环境限制见
 
 - Core 新增两个 C ABI 导出，并在 Upload Batch 描述尾部追加可选容量字段。0.x Consumer 应重新
   编译并将 CMake 请求版本更新为 0.14。完整步骤见
-  [从 0.13 迁移到 0.14](legacy/docs/guides/migrate-0.13-to-0.14.md)。
+  [从 0.13 迁移到 0.14](https://github.com/synchronized/granit/blob/5416b6d21e10ec63f9804a3400130942998dc426/legacy/docs/guides/migrate-0.13-to-0.14.md)。
 
 ## 0.13.0 - 2026-09-06
 
@@ -982,7 +983,7 @@ v0.69.0 发布范围已收口，验收与已知环境限制见
 
 - Core 新增 C ABI 导出及异步操作资源类型，既有持久化资产格式不变。0.x Consumer 应重新编译并
   将 CMake 请求版本更新为 0.13。完整步骤见
-  [从 0.12 迁移到 0.13](legacy/docs/guides/migrate-0.12-to-0.13.md)。
+  [从 0.12 迁移到 0.13](https://github.com/synchronized/granit/blob/5416b6d21e10ec63f9804a3400130942998dc426/legacy/docs/guides/migrate-0.12-to-0.13.md)。
 
 ## 0.12.0 - 2026-09-06
 
@@ -1004,7 +1005,7 @@ v0.69.0 发布范围已收口，验收与已知环境限制见
 
 - Core 与 RenderPipeline 新增 C ABI 导出和公共头文件，既有函数语义及持久化格式不变。0.x
   Consumer 应重新编译并将 CMake 请求版本更新为 0.12。完整步骤见
-  [从 0.11 迁移到 0.12](legacy/docs/guides/migrate-0.11-to-0.12.md)。
+  [从 0.11 迁移到 0.12](https://github.com/synchronized/granit/blob/5416b6d21e10ec63f9804a3400130942998dc426/legacy/docs/guides/migrate-0.11-to-0.12.md)。
 
 ## 0.11.0 - 2026-09-06
 
@@ -1025,7 +1026,7 @@ v0.69.0 发布范围已收口，验收与已知环境限制见
 ### 兼容性与迁移
 
 - `granit_renderer_limits` 追加 `supported_features`。Granit 仍处于 0.x，Consumer 应重新编译并将
-  CMake 请求版本更新为 0.11。完整步骤见[从 0.10 迁移到 0.11](legacy/docs/guides/migrate-0.10-to-0.11.md)。
+  CMake 请求版本更新为 0.11。完整步骤见[从 0.10 迁移到 0.11](https://github.com/synchronized/granit/blob/5416b6d21e10ec63f9804a3400130942998dc426/legacy/docs/guides/migrate-0.10-to-0.11.md)。
 
 ## 0.10.0 - 2026-09-05
 
@@ -1046,7 +1047,7 @@ v0.69.0 发布范围已收口，验收与已知环境限制见
 ### 兼容性与迁移
 
 - RenderPipeline C ABI 兼容新增 Environment Map 导出；GRENV v2 不再受支持，环境资产必须重新生成
-  为带 SHA-256 的 v3。完整步骤见[从 0.9 迁移到 0.10](legacy/docs/guides/migrate-0.9-to-0.10.md)。
+  为带 SHA-256 的 v3。完整步骤见[从 0.9 迁移到 0.10](https://github.com/synchronized/granit/blob/5416b6d21e10ec63f9804a3400130942998dc426/legacy/docs/guides/migrate-0.9-to-0.10.md)。
 
 ## 0.9.0 - 2026-09-05
 
@@ -1065,7 +1066,7 @@ v0.69.0 发布范围已收口，验收与已知环境限制见
 ### 兼容性与迁移
 
 - 公共 C/C++ API 和 Shader/材质持久化格式相对 0.8.0 没有变化；0.x Consumer 仍应重新编译并把
-  CMake 请求版本更新为 0.9。完整步骤见[从 0.8 迁移到 0.9](legacy/docs/guides/migrate-0.8-to-0.9.md)。
+  CMake 请求版本更新为 0.9。完整步骤见[从 0.8 迁移到 0.9](https://github.com/synchronized/granit/blob/5416b6d21e10ec63f9804a3400130942998dc426/legacy/docs/guides/migrate-0.8-to-0.9.md)。
 
 ## 0.8.0 - 2026-09-05
 
@@ -1086,7 +1087,7 @@ v0.69.0 发布范围已收口，验收与已知环境限制见
 ### 兼容性与迁移
 
 - 本版本修改公共 C ABI 和持久化 Shader/材质格式；0.7 Consumer 必须重新编译，旧资产必须重新
-  打包。完整步骤见[从 0.7 迁移到 0.8](legacy/docs/guides/migrate-0.7-to-0.8.md)。
+  打包。完整步骤见[从 0.7 迁移到 0.8](https://github.com/synchronized/granit/blob/5416b6d21e10ec63f9804a3400130942998dc426/legacy/docs/guides/migrate-0.7-to-0.8.md)。
 
 ## 0.7.0 - 2026-09-05
 
@@ -1104,7 +1105,7 @@ v0.69.0 发布范围已收口，验收与已知环境限制见
 - 公共 C ABI、C++ API 和持久化 Shader/材质格式相对 0.6.0 没有变化，仍要求重新编译 0.x
   Consumer。
 - 0.6 Consumer 必须将 CMake 请求版本更新为 0.7；完整步骤见
-  [从 0.6 迁移到 0.7](legacy/docs/guides/migrate-0.6-to-0.7.md)。
+  [从 0.6 迁移到 0.7](https://github.com/synchronized/granit/blob/5416b6d21e10ec63f9804a3400130942998dc426/legacy/docs/guides/migrate-0.6-to-0.7.md)。
 
 ## 0.6.0 - 2026-09-05
 
@@ -1134,7 +1135,7 @@ v0.69.0 发布范围已收口，验收与已知环境限制见
 
 - Shader 资产格式不再兼容 0.5.0 的单文件内嵌载荷，必须使用 0.6.0 ShaderTools 重新生成。
 - Core C ABI 仅兼容新增 Shader 能力查询和变体选择接口，既有导出未删除或改名。
-- 完整迁移步骤见[从 0.5 迁移到 0.6](legacy/docs/guides/migrate-0.5-to-0.6.md)。
+- 完整迁移步骤见[从 0.5 迁移到 0.6](https://github.com/synchronized/granit/blob/5416b6d21e10ec63f9804a3400130942998dc426/legacy/docs/guides/migrate-0.5-to-0.6.md)。
 
 ## 0.5.0 - 2026-09-05
 
@@ -1158,7 +1159,7 @@ v0.69.0 发布范围已收口，验收与已知环境限制见
 
 - 0.5.0 功能范围、完整平台发布矩阵和版本发布均已完成。
 - C++ Result、描述结构大小宏和桌面 WebGPU 配置存在源码迁移要求，详见
-  [从 0.4 迁移到 0.5](legacy/docs/guides/migrate-0.4-to-0.5.md)。
+  [从 0.4 迁移到 0.5](https://github.com/synchronized/granit/blob/5416b6d21e10ec63f9804a3400130942998dc426/legacy/docs/guides/migrate-0.4-to-0.5.md)。
 
 ## 0.4.0 - 2026-09-03
 
@@ -1189,7 +1190,7 @@ v0.69.0 发布范围已收口，验收与已知环境限制见
 
 - `granit_command_recorder_bind_graphics_groups` 和
   `granit_command_recorder_bind_compute_groups` 改为接收 `granit_bind_groups_desc`；旧参数需要迁移
-  到初始化后的描述结构。详见[从 0.3 迁移到 0.4](legacy/docs/guides/migrate-0.3-to-0.4.md)。
+  到初始化后的描述结构。详见[从 0.3 迁移到 0.4](https://github.com/synchronized/granit/blob/5416b6d21e10ec63f9804a3400130942998dc426/legacy/docs/guides/migrate-0.3-to-0.4.md)。
 - 项目开发版本已提升到 0.4.0；0.3.0 使用者必须重新编译，不承诺二进制兼容。
 - 新增的 WebGPU、Model Viewer、材质资产与示例环境包仍属于 0.x 实验性范围；不承诺原生 WebGPU
   互操作、glTF 公共 SDK、浏览器多线程渲染或 Android 平台支持。
@@ -1235,7 +1236,7 @@ v0.69.0 发布范围已收口，验收与已知环境限制见
   不应手写结构大小或复用 0.2.0 二进制描述布局。
 - 空父资源、失效句柄和跨对象归属错误现在统一返回 `GRANIT_ERROR_INVALID_HANDLE`；只比较
   `GRANIT_ERROR_INVALID_ARGUMENT` 的旧错误分支需要同步接受新分类。
-- 完整迁移步骤见[从 0.2 迁移到 0.3](legacy/docs/guides/migrate-0.2-to-0.3.md)。0.3.0 仍不承诺稳定
+- 完整迁移步骤见[从 0.2 迁移到 0.3](https://github.com/synchronized/granit/blob/5416b6d21e10ec63f9804a3400130942998dc426/legacy/docs/guides/migrate-0.2-to-0.3.md)。0.3.0 仍不承诺稳定
   C ABI 或 C++ 二进制 ABI。
 
 ## 0.2.0 - 2026-08-24

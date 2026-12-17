@@ -38,7 +38,7 @@ GPU Core 提供设备、队列、资源和命令。上传、回读、帧资源�
 
 `examples/` 保存宿主和示例资产处理代码，`examples/common/` 共享由 HLSL 生成的
 示例制品，均不安装。跨领域使用路径由 `tests/packaging/` 验证，构建逻辑由
-`cmake/` 管理。旧实现和第三方副本分别留在 `legacy/` 与 `3rd/`。
+`cmake/` 管理。旧实现和第三方副本见[归档](reconstruction.md)。
 
 ### GPU Core 源码布局
 

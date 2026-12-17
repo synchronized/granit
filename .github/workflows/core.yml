@@ -52,13 +52,8 @@ jobs:
         password: ${{ secrets.GITHUB_TOKEN }}
     steps:
       - uses: actions/checkout@v5
-        with:
-          sparse-checkout-cone-mode: false
-          sparse-checkout: |
-            /*
-            !/legacy/
       - run: >-
-          cmake "-Dpreset=$PRESET" -Disolated=ON
+          cmake "-Dpreset=$PRESET"
           -Dtrace_retirement=${{ inputs.preset == 'linux-clang-release' && inputs.desktop && 'ON' || 'OFF' }}
           -P scripts/check_core.cmake
 
@@ -72,13 +67,8 @@ jobs:
     runs-on: windows-2022
     steps:
       - uses: actions/checkout@v5
-        with:
-          sparse-checkout-cone-mode: false
-          sparse-checkout: |
-            /*
-            !/legacy/
       - uses: ./.github/actions/setup-msvc
-      - run: cmake "-Dpreset=$env:PRESET" -Disolated=ON -P scripts/check_core.cmake
+      - run: cmake "-Dpreset=$env:PRESET" -P scripts/check_core.cmake
 
   web:
     if: startsWith(inputs.preset, 'emscripten-')
@@ -88,11 +78,6 @@ jobs:
       EMSDK_DIR: ${{ github.workspace }}/build/emsdk-5.0.6
     steps:
       - uses: actions/checkout@v5
-        with:
-          sparse-checkout-cone-mode: false
-          sparse-checkout: |
-            /*
-            !/legacy/
       - name: 恢复 Emscripten 工具链与 Port 缓存
         uses: actions/cache@v5
         with:
@@ -111,4 +96,4 @@ jobs:
       - shell: bash
         run: |
           source "$EMSDK_DIR/emsdk_env.sh"
-          cmake "-Dpreset=$PRESET" -Disolated=ON -P scripts/check_core.cmake
+          cmake "-Dpreset=$PRESET" -P scripts/check_core.cmake

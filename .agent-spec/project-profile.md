@@ -31,7 +31,5 @@ Granit 是面向桌面 Vulkan 和浏览器 WebGPU 的 C++20 渲染库，服务�
 - GPU、渲染图、通用渲染和标准效果各自维护边界。后端实现集中在 `src/gpu/backends/`，
   公共头和链接接口不得泄漏 Vulkan 或 WebGPU 原生类型、头文件、宏和依赖。
   HLSL 是着色器源码入口。宿主工具和目标运行库分离。
-- 旧版 SDK 集中在 `legacy/`。维护该目录时另遵守 `legacy/docs/engineering.md`
-  与对应版本契约。不得沿用旧模块状态、所有权或公共调用模型来实现当前工程。
-  复用与数据保护范围见 `docs/design/reconstruction.md`。本次文档归档不授权删除源码、
-  撤销发行承诺、跨仓修改或发布。
+- 旧版 SDK 停止常规发布，历史源码和文档由 `archive/legacy` 保留。
+  复用与数据保护范围见 `docs/design/reconstruction.md`。不得沿用旧版所有权或公共调用模型。

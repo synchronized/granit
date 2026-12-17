@@ -191,10 +191,8 @@ Granit 是面向桌面 Vulkan 和浏览器 WebGPU 的 C++20 渲染库，服务�
 - GPU、渲染图、通用渲染和标准效果各自维护边界。后端实现集中在 `src/gpu/backends/`，
   公共头和链接接口不得泄漏 Vulkan 或 WebGPU 原生类型、头文件、宏和依赖。
   HLSL 是着色器源码入口。宿主工具和目标运行库分离。
-- 旧版 SDK 集中在 `legacy/`。维护该目录时另遵守 `legacy/docs/engineering.md`
-  与对应版本契约。不得沿用旧模块状态、所有权或公共调用模型来实现当前工程。
-  复用与数据保护范围见 `docs/design/reconstruction.md`。本次文档归档不授权删除源码、
-  撤销发行承诺、跨仓修改或发布。
+- 旧版 SDK 停止常规发布，历史源码和文档由 `archive/legacy` 保留。
+  复用与数据保护范围见 `docs/design/reconstruction.md`。不得沿用旧版所有权或公共调用模型。
 
 # 项目工程约束
 
@@ -346,6 +344,6 @@ ctest --preset linux-clang-debug
   CHANGELOG 的最终收口，并将该提交合入 main。
 - 版本页不得仍为“规划中/实施中”，实施计划须标明已完成，验收记录必须包含“发布状态”章节，
   Changelog 对应版本章节不得为空。
-- scripts/publish.ps1 和 scripts/publish.sh 会重复执行上述门禁；门禁失败时不得绕过脚本手工创建
+- 新版发布入口必须执行 scripts/check_release_docs.cmake，门禁失败时不得手工创建
   tag 或 Release。
 - 正式发布后只记录公开制品复核和外部链接；不得把版本状态修正作为常规的 post-release 收口步骤。

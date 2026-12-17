@@ -262,6 +262,6 @@ README.md
   导出目标和消费者为准。[设计索引](docs/design/README.md)与[架构决策](docs/decisions/README.md)
   维护目标契约和决策背景。候选设计不得冒充已交付能力。
 - [路线图](docs/roadmap.md)记录优先级，[实施计划](docs/plans/implementation.md)维护任务与前置，
-  [验收记录](docs/records/acceptance.md)保存实际覆盖。历史版本和迁移材料留在[归档](legacy/docs/README.md)。
+  [验收记录](docs/records/acceptance.md)保存实际覆盖。历史版本和迁移材料留在[归档](https://github.com/synchronized/granit/blob/5416b6d21e10ec63f9804a3400130942998dc426/legacy/docs/README.md)。
 - `tests/cmake/check_documentation.cmake` 检查两套文件链接、分类索引、入口命令、版本与
   Changelog。标题锚点和示例行为单独复核。发布门禁见[发布流程](docs/guides/release.md)。

@@ -4,9 +4,6 @@
 cmake_minimum_required(VERSION 3.23)
 
 get_filename_component(repo "${CMAKE_CURRENT_LIST_DIR}/.." ABSOLUTE)
-if(isolated AND EXISTS "${repo}/legacy")
-  message(FATAL_ERROR "独立验证要求检出时排除 legacy/，请检查 sparse-checkout 配置")
-endif()
 if(NOT preset MATCHES "^(windows-(msvc|clang)|linux-(clang|gcc))(-static)?-release$"
    AND NOT preset STREQUAL "emscripten-release")
   message(FATAL_ERROR "需要支持的 Release preset")

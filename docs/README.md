@@ -25,4 +25,4 @@
 - [验收记录](records/acceptance.md)列出实际环境、结果和缺口。
 - [发布流程](guides/release.md) · [版本验收模板](templates/version-acceptance.md) · [变更记录](../CHANGELOG.md)
 
-使用已发布 SDK 时请查阅[历史版本文档](../legacy/docs/README.md)。
+使用已发布 SDK 时请查阅[历史版本文档](https://github.com/synchronized/granit/blob/5416b6d21e10ec63f9804a3400130942998dc426/legacy/docs/README.md)。

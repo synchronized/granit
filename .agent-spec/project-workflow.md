@@ -146,6 +146,6 @@ ctest --preset linux-clang-debug
   CHANGELOG 的最终收口，并将该提交合入 main。
 - 版本页不得仍为“规划中/实施中”，实施计划须标明已完成，验收记录必须包含“发布状态”章节，
   Changelog 对应版本章节不得为空。
-- scripts/publish.ps1 和 scripts/publish.sh 会重复执行上述门禁；门禁失败时不得绕过脚本手工创建
+- 新版发布入口必须执行 scripts/check_release_docs.cmake，门禁失败时不得手工创建
   tag 或 Release。
 - 正式发布后只记录公开制品复核和外部链接；不得把版本状态修正作为常规的 post-release 收口步骤。

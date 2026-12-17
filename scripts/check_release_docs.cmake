@@ -10,12 +10,6 @@ endif()
 set(page "docs/versions/v${GRANIT_VERSION}.md")
 set(record "docs/versions/v${GRANIT_VERSION}-acceptance.md")
 
-# 已归档的发行线按原版本成对读取。禁止跨目录拼接证据或掩盖新版本缺页。
-if(GRANIT_VERSION VERSION_LESS_EQUAL "0.74.1" AND NOT EXISTS "${page}" AND NOT EXISTS "${record}")
-  set(page "legacy/${page}")
-  set(record "legacy/${record}")
-endif()
-
 function(read_section path heading output)
   file(READ "${path}" content)
   string(FIND "\n${content}" "\n## ${heading}\n" start)
