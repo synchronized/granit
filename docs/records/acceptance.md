@@ -375,6 +375,19 @@ Vulkan 另测映射写入、GPU 复制、冲突拒绝与映射读取。WebGPU �
 最终保留接纳不明故障。此项只验证故障处理，未在真实驱动制造接纳不明。
 直接呈现的图输出目前只在 Windows 的 Viewer 验证。
 
+### 115 与 118 图诊断复验
+
+[编译测试](../../tests/render_graph/compile_test.cpp)覆盖七种保留和裁剪原因。
+[模拟测试](../../tests/gpu/mock/lifecycle_test.cpp)对照跟踪开关，两组 GPU backing
+均从 64 字节回落到零。另覆盖图预算不足、设备分配拒绝、在途与退休后复用、
+跨设备重试和接纳不明。完成失败后原设备拒绝新工作，切换设备后重新分配，
+诊断保留前批失败原因。故障由模拟后端注入。
+
+[安装消费者](../../tests/packaging/gpu/graph_case.h)在 Windows Vulkan 与 Chrome WebGPU
+检查导入重绑、预算拒绝、放弃和复用，输出 `graph-decisions-ok`。
+同一清除计划分别关闭、开启跟踪，4 × 2 纹理回读均为 32 个零字节。
+此处只核对声明资源与 GPU 占用，未测量诊断数组的 CPU 内存开销。
+
 ## M6 材质、几何与保留场景 · GSC/GMS/GRP
 
 120–122 已接入[几何与网格](../design/rendering/render-scene.md#120122-几何与网格)。

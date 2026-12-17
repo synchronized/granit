@@ -23,6 +23,9 @@ target_link_libraries(app PRIVATE granit::standard)
 `granit::rendering`。查看[材质消费者](../../tests/packaging/gpu/material_case.h)
 和[标准绘制消费者](../../tests/packaging/gpu/unlit_case.h)可对照调用。
 
+图编译后可通过 `compiled_plan::pass_decisions()` 查看保留与裁剪原因。
+构造执行对象时按需开启分配跟踪，见[图诊断](../design/rendering/render-graph.md#115-从调用方解释图执行)。
+
 ## 宿主工具与可选集成
 
 - [Shader Tools](../../src/shader_tools/CMakeLists.txt)使用独立的 `GranitShaderTools` 包与

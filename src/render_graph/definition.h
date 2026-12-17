@@ -75,6 +75,7 @@ struct plan {
   std::shared_ptr<const definition> source;
   std::vector<std::size_t> schedule;
   std::vector<std::string_view> order, culled;
+  std::vector<pass_decision> decisions;
   std::vector<lifetime> lifetimes;
   std::vector<dependency> edges;
 };

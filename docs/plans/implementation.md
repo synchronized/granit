@@ -145,7 +145,7 @@ M0–M2 的 43 项已有[分阶段记录](../records/acceptance.md)，M3–M9 �
 | GRANIT-112 | Allocation | GRG：临时分配预算及失败回滚。 | 110, 071 | — |
 | GRANIT-113 | RHI Access | GRG：统一 RHI Access Tracking，不建立第二套 Barrier 权威。按实际队列顺序衔接录制摘要，逻辑版本不代替物理同步。 | 105, 043 | — |
 | GRANIT-114 | Recording Submission | GRG：统一提交，已接纳工作不回滚。 | 111, 113, 041 | — |
-| GRANIT-115 | Inspector | GRG：检查图依赖、裁剪及资源寿命。 | 110 | — |
+| GRANIT-115 | Inspector | GRG：检查图依赖、裁剪及资源寿命，核对[裁剪和分配原因](../design/rendering/render-graph.md#115-从调用方解释图执行)。 | 110 | — |
 | GRANIT-116 | Plan Reuse | GRG：复用前验证拓扑及绑定兼容。 | 114 | — |
 | GRANIT-117 | Pooling | GRG：安全池化，复用不等于实际释放。 | 112, 020 | — |
 | GRANIT-118 | M5 验收 | GRG：综合验收图依赖、真实执行及失败路径。 | — | 114, 115, 116, 117 |

@@ -6,6 +6,9 @@
 #include <caors/core/unique_function.h>
 #include <granit/gpu/device.h>
 #include <memory>
+#include <optional>
+#include <span>
+#include <string_view>
 #include <variant>
 #include <vector>
 
@@ -171,6 +174,50 @@ public:
     return last_ ? *last_ : std::nullopt;
   }
 };
+/** 最终输出与显式副作用优先于间接数据依赖。后三项表示被裁剪。 */
+enum class pass_reason {
+  output,
+  side_effect,
+  output_and_side_effect,
+  data_dependency,
+  unused,
+  ordering_only,
+  consumers_culled
+};
+struct pass_decision {
+  std::string_view name;
+  pass_reason reason;
+};
+enum class allocation_tracking { disabled, enabled };
+/** 仅描述图声明的资源。allocated 不保证整批准备或提交成功。 */
+enum class allocation_status {
+  unused,
+  imported,
+  not_requested,
+  budget_exceeded,
+  pending,
+  allocated,
+  reused,
+  failed,
+  abandoned
+};
+/** 仅当尝试准备临时资源时记录整批复用判断。 */
+enum class reuse_reason {
+  not_checked,
+  no_previous,
+  incompatible_device,
+  in_flight,
+  previous_failed,
+  previous_succeeded
+};
+struct allocation_decision {
+  std::string_view name;
+  allocation_status status{};
+  reuse_reason reuse{};
+  gpu::request_issue failure{};
+  /** 逻辑预算超限或设备返回预算错误时的字节数。 */
+  std::uint64_t required{}, available{};
+};
 /** 不可变计划，资源和 Pass 的检查结果仅借用至计划释放。 */
 class compiled_plan {
   friend class graph;
@@ -184,6 +231,8 @@ public:
   [[nodiscard]] std::span<const std::string_view> culled() const noexcept;
   [[nodiscard]] std::span<const lifetime> lifetimes() const noexcept;
   [[nodiscard]] std::span<const dependency> dependencies() const noexcept;
+  /** 按定义顺序列出全部通道及保留或裁剪原因。 */
+  [[nodiscard]] std::span<const pass_decision> pass_decisions() const noexcept;
   /** 独立检查实际回调声明，执行时仍会重新录制。 */
   [[nodiscard]] caors::result<void, issue> validate_recording() const;
 };
@@ -210,9 +259,14 @@ class execution {
                                                         const gpu::acquired_image*);
   compiled_plan plan_;
   std::unique_ptr<state> state_;
+  std::optional<std::vector<allocation_decision>> decisions_;
+  void abandon() noexcept;
 
 public:
-  explicit execution(compiled_plan);
+  explicit execution(compiled_plan, allocation_tracking = allocation_tracking::disabled);
+  /** 设备线程按声明顺序读取最近通过导入和队列预检的批次。失败保留，reset 清空。
+   * 数组借用至下次修改，名称借用自计划。未开启时返回空数组。 */
+  [[nodiscard]] std::span<const allocation_decision> allocations() const noexcept;
   execution(execution&&) noexcept;
   execution& operator=(execution&&) noexcept;
   ~execution();

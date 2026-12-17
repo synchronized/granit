@@ -11,7 +11,7 @@ namespace {
 struct edges {
   std::map<std::size_t, bool> incoming;
   std::vector<std::size_t> outgoing;
-  bool live{};
+  bool live{}, output{}, feeds_data{};
 };
 using dag = std::vector<edges>;
 
@@ -58,14 +58,27 @@ void dependencies(const detail::definition& d, dag& nodes) {
       auto& a = d.passes[w.pass_index].accesses[w.access_index];
       if (!detail::intersects(needed, a.ranges))
         continue;
-      nodes[w.pass_index].live = true;
+      nodes[w.pass_index].output = nodes[w.pass_index].live = true;
       if (a.extent == coverage::full || a.mode == write_mode::discard)
         detail::subtract(needed, a.ranges);
     }
   }
   for (std::size_t i = 0; i < nodes.size(); ++i)
-    for (auto& edge : nodes[i].incoming)
-      nodes[edge.first].outgoing.push_back(i);
+    for (auto [prior, data] : nodes[i].incoming) {
+      nodes[prior].outgoing.push_back(i);
+      nodes[prior].feeds_data |= data;
+    }
+}
+pass_reason explain(const edges& node, bool side_effect) noexcept {
+  if (node.output)
+    return side_effect ? pass_reason::output_and_side_effect : pass_reason::output;
+  if (side_effect)
+    return pass_reason::side_effect;
+  if (node.live)
+    return pass_reason::data_dependency;
+  if (node.feeds_data)
+    return pass_reason::consumers_culled;
+  return node.outgoing.empty() ? pass_reason::unused : pass_reason::ordering_only;
 }
 std::vector<std::size_t> sort_nodes(const dag& nodes, bool live_only) {
   std::vector<std::size_t> degree(nodes.size()), order;
@@ -106,9 +119,13 @@ caors::result<compiled_plan, issue> graph::compile() const {
   auto out = std::make_shared<detail::plan>();
   out->source = data_;
   out->schedule = sort_nodes(nodes, true);
-  for (std::size_t i = 0; i < nodes.size(); ++i)
+  out->decisions.reserve(nodes.size());
+  for (std::size_t i = 0; i < nodes.size(); ++i) {
+    auto& pass = data_->passes[i];
+    out->decisions.push_back({pass.name, explain(nodes[i], pass.side_effect)});
     if (!nodes[i].live)
-      out->culled.push_back(data_->passes[i].name);
+      out->culled.push_back(pass.name);
+  }
   std::vector<std::optional<std::size_t>> slots(data_->resources.size());
   for (auto i : out->schedule) {
     auto& pass = data_->passes[i];
@@ -130,6 +147,9 @@ caors::result<compiled_plan, issue> graph::compile() const {
 }
 std::span<const std::string_view> compiled_plan::order() const noexcept { return data_->order; }
 std::span<const std::string_view> compiled_plan::culled() const noexcept { return data_->culled; }
+std::span<const pass_decision> compiled_plan::pass_decisions() const noexcept {
+  return data_->decisions;
+}
 std::span<const lifetime> compiled_plan::lifetimes() const noexcept { return data_->lifetimes; }
 std::span<const dependency> compiled_plan::dependencies() const noexcept { return data_->edges; }
 } // namespace granit::render_graph

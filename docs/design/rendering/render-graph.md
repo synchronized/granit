@@ -112,6 +112,37 @@ auto receipt = std::move(submitted).value();
 - 首批录制支持缓冲区清零、复制和回读，以及单层单级颜色附件清除和回读。
   持久输出写入导入资源。当前不提供临时资源所有权移交或任意原生录制入口。
 
+## 115 从调用方解释图执行
+
+```cpp
+// plan 为编译成功的计划。show_pass 与 show_resource 由宿主提供。
+for (const auto& pass : plan.pass_decisions())
+  show_pass(pass.name, pass.reason);
+rg::execution run(plan, rg::allocation_tracking::enabled);
+auto started = run.begin(device, imports, budget);
+for (const auto& item : run.allocations())
+  show_resource(item.name, item.status, item.reuse);
+// 启动成功后仍按原协议推进、poll 和提交。每次 poll 后重新查询，包括失败时。
+```
+
+| 场景 | 预期 |
+|---|---|
+| 写最终输出、显式副作用、两者兼有 | 分别标明根原因。其他活通道由数据依赖保留 |
+| 没有使用者、只有顺序边、数据使用者均被裁剪 | 分别标为 unused、ordering_only、consumers_culled |
+| 不在最终调度中的资源、实际使用的导入 | unused、imported，不为它们请求临时分配 |
+| 前批仍在途、设备变化 | 本批重新请求，记录无法复用的原因 |
+| 前批完成失败 | 原设备停止接纳，切换设备后优先报告 previous_failed |
+| 同设备前批成功 | reused，复用数量与 reused() 一致 |
+| 图预算不足 | 超限资源记录需要量与剩余额度，其他临时资源尚未请求 |
+| 设备拒绝 | poll 返回 allocation_failed，失败资源记录请求原因，未取回的请求标为放弃 |
+
+计划结果按定义顺序借用至计划释放。执行诊断默认关闭，仅跟踪图声明资源，
+不包含附件视图、内部常量和绑定组。内部常量超限由 begin 报告，不能归因给图纹理。
+同一设备线程读取，返回的数组借用至执行对象下次修改，名称借用自计划。长期保存须复制名称。
+通过导入和队列预检后开始新记录。预检失败保留上一轮，显式 reset 清空。
+完成分配只说明已取得资源，后续录制或提交仍可能失败。失败清理保留本轮分配事实，
+未取回的请求不推断为设备拒绝。结果不持有 GPU 对象。
+
 ## 定义与资源
 
 - GRG01：Definition、Compiled Plan、Execution 分离

@@ -8,6 +8,10 @@
 
 ## Unreleased
 
+- 渲染图新增 `compiled_plan::pass_decisions()` 与 `execution::allocations()`，
+  可核对通道裁剪、临时资源预算、异步分配和复用原因。执行跟踪默认关闭。
+  `execution` 的构造签名和对象布局变化，使用方需要重编。
+
 ## 0.76.0 - 2026-12-17（预发布）
 
 - GPU Core 支持异步采集 Render 和 Compute 通道耗时，按设备能力降级。
