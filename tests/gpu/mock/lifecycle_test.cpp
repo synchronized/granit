@@ -3075,12 +3075,15 @@ TEST_CASE("反序提交、回读交接与丢失不能提前发布或串代", "[p
 #endif
 TEST_CASE("时间戳有效位、零值和多次回绕", "[lifecycle][profile]") {
   using namespace std::chrono_literals;
-  CHECK(impl::elapsed_ticks(7, 7, 64, 1, 0ns) == 0ns);
-  CHECK(impl::elapsed_ticks(254, 2, 8, 2, 20ns) == 8ns);
-  CHECK_FALSE(impl::elapsed_ticks(254, 2, 8, 2, 512ns));
-  CHECK_FALSE(impl::elapsed_ticks(13, 5, 64, 1, 30ns));
-  CHECK_FALSE(impl::elapsed_ticks(0, 12, 0, 1, 30ns));
-  CHECK_FALSE(impl::elapsed_ticks(0, 255, 8, 1, 1ns));
+  impl::measurements a, b;
+  CHECK_FALSE(impl::elapsed_ticks({&a, 7}, {&b, 8}, 64, 1, 10ns));
+  CHECK_FALSE(impl::elapsed_ticks({nullptr, 7}, {nullptr, 8}, 64, 1, 10ns));
+  CHECK(impl::elapsed_ticks({&a, 7}, {&a, 7}, 64, 1, 0ns) == 0ns);
+  CHECK(impl::elapsed_ticks({&a, 254}, {&a, 2}, 8, 2, 20ns) == 8ns);
+  CHECK_FALSE(impl::elapsed_ticks({&a, 254}, {&a, 2}, 8, 2, 512ns));
+  CHECK_FALSE(impl::elapsed_ticks({&a, 13}, {&a, 5}, 64, 1, 30ns));
+  CHECK_FALSE(impl::elapsed_ticks({&a, 0}, {&a, 12}, 0, 1, 30ns));
+  CHECK_FALSE(impl::elapsed_ticks({&a, 0}, {&a, 255}, 8, 1, 1ns));
 }
 TEST_CASE("采集消费不重复，满队列、饱和与放弃分别结算", "[lifecycle][profile]") {
   impl::profile_state p;

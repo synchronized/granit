@@ -14,12 +14,23 @@ namespace granit::gpu::detail {
 struct native_task;
 profile_capabilities timestamp_caps(native_task&) noexcept;
 
+// 一次录制独占查询池。只在回读期间借用来源，禁止跨池拼接时间戳。
+struct measurements;
+struct timestamp_reading {
+  const measurements* source;
+  std::uint64_t ticks;
+};
+
 // 窄计数器只有在提交至完成观察的上界短于一次回绕时才可解释。
 inline std::optional<std::chrono::nanoseconds>
-elapsed_ticks(std::uint64_t begin, std::uint64_t end, unsigned bits, double period,
+elapsed_ticks(timestamp_reading start, timestamp_reading finish, unsigned bits, double period,
               std::chrono::nanoseconds upper) noexcept {
   if (!bits || bits > 64 || !std::isfinite(period) || period <= 0 || upper.count() < 0)
     return {};
+  if (!start.source || start.source != finish.source)
+    return {};
+  auto begin = start.ticks;
+  auto end = finish.ticks;
   auto ticks = end - begin;
   if (bits < 64) {
     auto range = std::uint64_t{1} << bits;

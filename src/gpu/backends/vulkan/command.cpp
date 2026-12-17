@@ -93,8 +93,8 @@ struct command_execution final : recorded_work {
       if (owner->functions.vkGetQueryPoolResults(owner->device, queries, i * 2, 2,
                                                  2 * sizeof(*pair), pair, sizeof(*pair),
                                                  VK_QUERY_RESULT_64_BIT) == VK_SUCCESS)
-        samples.data[i].duration =
-            elapsed_ticks(pair[0], pair[1], gpu.timestamp_bits, gpu.timestamp_period, upper);
+        samples.data[i].duration = elapsed_ticks({&samples, pair[0]}, {&samples, pair[1]},
+                                                 gpu.timestamp_bits, gpu.timestamp_period, upper);
     }
   }
 #endif

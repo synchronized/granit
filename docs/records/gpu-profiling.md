@@ -10,7 +10,9 @@ Windows Clang 23.1.7 Release，Intel UHD Graphics 630，图形队列 36 位，
 周期约 83.333 ns。Chrome 158.0.8127.108，WebGPU，Emscripten Release 静态。
 [宿主接入](../guides/gpu-profiling.md) · [设计](../design/diagnostics-testing.md#gpu-性能分析专题-v012)。
 
-**专题未完成**。可以试用通道耗时和 CPU 曲线。原生时间线有明确反例。
+**原始专题未全部完成。** 0.76.0 交付通道耗时、完成样本曲线和 CPU 区间。
+原生时间线有明确反例，按决策暂缓。图合并、物理别名切换随对应执行器能力复验。
+补测使用 Windows Clang Release，8 项单元测试通过，实机 101 条样本无丢失。
 表中路径相对本机 `build/`，日志和二进制捕获不入库。除另注外成功命令退出 0。
 早期安装、抓帧和性能测量在同一分支实施期间取得，后续补充了自定义区间查询准备、
 图资源名称和边界测试，不能将早期数据视为对最终提交的逐字节验收。
@@ -36,7 +38,7 @@ Windows Clang 23.1.7 Release，Intel UHD Graphics 630，图形队列 36 位，
 |---|---|---|
 | V1 | NONE 共享 10/10，双关闭 8/8。TRACY DETAILED 共享 15/15，静态安装和生命周期 2/2。共享进程枚举到一个 TracyClient.dll，静态基准无该 DLL。 | 无 profiling 目标的父工程编译通过，原生平台限 Windows。 |
 | V2 | Vulkan 4 Render、1 Compute、3 自定义。Chrome 4 Render、1 Compute，主动禁用报告 unsupported 且图像与双窗口通过。无窗口 Vulkan 基准独立执行。 | 主动禁用验证降级，未换用真实无特性适配器。 |
-| V3 | 8 位 254→2、零值、跨整周期、倒退和无有效位测试通过。Web 实测过合法 0 ns。 | 每对数据取自同一录制器的同一查询池，跨设备 stop 被拒绝。未直接注入跨时钟数据对。 |
+| V3 | 8 位 254→2、零值、跨整周期、倒退和无有效位测试通过。Web 实测过合法 0 ns。 | 每对数据取自同一录制器的同一查询池，跨设备 stop 被拒绝。追加注入跨录制块与空来源数据对，均拒绝换算。 |
 | V4 | 反序提交、放弃、嵌套、映射未结束时丢失、图部分接纳与未知提交，检查在途和终态。 | 使用 Mock 注入异常，未破坏真实设备。 |
 | V5 | A 停止后 B 开始，A 迟到，重复停止 A 失败。32 块占满跳过，1025 条无人收集丢弃 1 条且块已归还。 | 无。 |
 | V6 | 500 条按身份验证 256 + 244，零长度不消费，空批次仍有在途。 | 无。 |
@@ -81,7 +83,8 @@ Windows Clang 23.1.7 Release，Intel UHD Graphics 630，图形队列 36 位，
   `gt-1797485371886272800.tracy` 实测 render.pass.record 398、
   render.graph.record 55、gpu.submit 197，GPU Render 6333、11083、10167、10750 ns，
   GPU Compute 20917 ns。静态 `gt-1797486404234829300.tracy` 导出 101 点。
-  使用 CSV 复核，未进行 GUI 逐帧确认。
+  另用 Tracy Profiler 0.15.0 打开共享捕获，主线程区间、4 个 Render 点和
+  1 个 Compute 点与 CSV 一致。此复核仅针对完成样本曲线。
 
 ## V8 固定负载
 

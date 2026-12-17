@@ -137,7 +137,8 @@ struct command_execution final : recorded_work {
         if (raw)
           for (unsigned i = 0; i < batch_times.used; ++i)
             batch_times.data[i].duration =
-                elapsed_ticks(raw[2 * i], raw[2 * i + 1], 64, 1, std::chrono::nanoseconds::max());
+                elapsed_ticks({&batch_times, raw[2 * i]}, {&batch_times, raw[2 * i + 1]}, 64, 1,
+                              std::chrono::nanoseconds::max());
         wgpuBufferUnmap(work.read_times);
       }
       work.read_done = true;
