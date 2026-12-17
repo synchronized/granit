@@ -40,6 +40,9 @@ include(GNUInstallDirs)
 include(GenerateExportHeader)
 get_filename_component(root "${CMAKE_CURRENT_SOURCE_DIR}/../.." ABSOLUTE)
 set(generated "${CMAKE_CURRENT_BINARY_DIR}/include")
+option(GRANIT_ENABLE_GPU_DEBUG_LABELS "原生调试标记与对象名称" ON)
+option(GRANIT_ENABLE_GPU_PROFILING "按需采集 GPU 时间戳" ON)
+configure_file(options.h.in "${generated}/granit/gpu/options.h")
 set(gpu_common_sources
   "${CMAKE_CURRENT_SOURCE_DIR}/core/device.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/command/timeline.cpp"
@@ -64,6 +67,21 @@ if(gpu_cxx_ID MATCHES "^(GNU|Clang|MSVC|AppleClang)$")
   target_compile_definitions(granit_gpu PRIVATE GRANIT_GPU_FRONTEND=${compiler_${gpu_cxx_ID}})
 endif()
 target_compile_definitions(granit_gpu PRIVATE GRANIT_CAORS_VERSION="${granit_caors_version}")
+# 仅启用采集的构建引入 CPU 客户端。静态图实现也要解析同一客户端。
+set(granit_cpu_trace OFF)
+if(NOT backend STREQUAL "WEBGPU" AND TARGET caors::profiling)
+  get_target_property(profile_defs caors::profiling INTERFACE_COMPILE_DEFINITIONS)
+  if("CAORS_PROFILE_TRACY" IN_LIST profile_defs)
+    if(linkage STREQUAL "SHARED")
+      get_target_property(client_type Tracy::TracyClient TYPE)
+      if(NOT client_type STREQUAL "SHARED_LIBRARY")
+        message(FATAL_ERROR "共享 Granit 与宿主需共用 Tracy Client，请配置 TRACY_STATIC=OFF")
+      endif()
+    endif()
+    set(granit_cpu_trace ON)
+    target_link_libraries(granit_gpu PRIVATE caors::profiling)
+  endif()
+endif()
 add_library(granit::gpu ALIAS granit_gpu)
 set_target_properties(granit_gpu PROPERTIES EXPORT_NAME gpu CXX_VISIBILITY_PRESET hidden)
 target_compile_features(granit_gpu PUBLIC cxx_std_20)
@@ -75,7 +93,8 @@ generate_export_header(granit_gpu
 )
 target_sources(granit_gpu PUBLIC FILE_SET HEADERS
   BASE_DIRS "${root}/include" "${generated}"
-  FILES "${root}/include/granit/integrations/sdl3/gpu_surface.h"
+  FILES "${generated}/granit/gpu/options.h"
+    "${root}/include/granit/integrations/sdl3/gpu_surface.h"
     "${root}/include/granit/gpu/surface_source.h"
     "${root}/include/granit/gpu/shader_library.h"
     "${root}/include/granit/gpu/device.h" "${root}/include/granit/gpu/backend.h" "${generated}/granit/gpu/export.h"

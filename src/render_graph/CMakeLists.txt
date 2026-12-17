@@ -5,6 +5,9 @@ add_library(granit_render_graph STATIC graph.cpp ranges.cpp compile.cpp recordin
 add_library(granit::render_graph ALIAS granit_render_graph)
 set_target_properties(granit_render_graph PROPERTIES EXPORT_NAME render_graph POSITION_INDEPENDENT_CODE ON)
 target_link_libraries(granit_render_graph PUBLIC granit::gpu)
+if(granit_cpu_trace)
+  target_link_libraries(granit_render_graph PRIVATE caors::profiling)
+endif()
 caors_target_warnings(granit_render_graph LEVEL STRICT WARNINGS_AS_ERRORS ON)
 target_sources(granit_render_graph PUBLIC FILE_SET HEADERS BASE_DIRS "${root}/include"
   FILES "${root}/include/granit/render_graph/graph.h")

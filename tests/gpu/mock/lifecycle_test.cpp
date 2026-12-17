@@ -18,11 +18,16 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <new>
+#include <thread>
 #include <type_traits>
 
 namespace granit::gpu::detail {
 
 // 仅测试目标链接此实现。生产状态机使用相同的后端边界。
+void name_object(native_task&, resource_record&, const char*) noexcept {}
+profile_capabilities timestamp_caps(native_task&) noexcept {
+  return {true, true, true, true, true};
+}
 struct native_task {
   bool ready{};
   bool busy{};
@@ -43,6 +48,11 @@ struct simulated_commands final : recorded_work {
   unsigned markers{};
   pass_kind marked_pass{};
   char text[256]{};
+  bool timestamps(profile_kind) noexcept override { return true; }
+  void stamp(unsigned id, bool start_point) noexcept override {
+    if (!start_point)
+      samples.data[id - 1].duration = std::chrono::nanoseconds{42};
+  }
   void marker(std::string_view label) noexcept override {
     ++markers;
     marked_pass = active;
@@ -881,6 +891,9 @@ TEST_CASE("后续图提交接纳不明不覆盖已接纳点，两批临时资源
     REQUIRE(impl::latest_commands->uses.size() == 1);
     return impl::latest_commands;
   };
+#if GRANIT_ENABLE_GPU_PROFILING
+  auto capture = d.start_profiling().value();
+#endif
   auto* first = prepare();
   std::weak_ptr<impl::resource_record> first_use = first->uses.front().target;
   auto accepted = exec.submit(d).value();
@@ -901,6 +914,10 @@ TEST_CASE("后续图提交接纳不明不覆盖已接纳点，两批临时资源
   CHECK_FALSE(root.close_status().drained());
   CHECK_FALSE(first_use.expired());
   CHECK_FALSE(second_use.expired());
+#if GRANIT_ENABLE_GPU_PROFILING
+  CHECK(d.profiling_statistics().pending_scopes == 2);
+  CHECK_FALSE(d.capturing());
+#endif
   first->safe = true;
   root.poll();
   CHECK(first_use.expired());
@@ -910,6 +927,17 @@ TEST_CASE("后续图提交接纳不明不覆盖已接纳点，两批临时资源
   for (unsigned i = 0; i < 8; ++i)
     root.poll();
   CHECK(second_use.expired());
+#if GRANIT_ENABLE_GPU_PROFILING
+  profile_sample batch[2];
+  REQUIRE(d.collect_profiles(batch).count == 2);
+  CHECK(batch[0].capture == capture);
+  CHECK(batch[0].submission == accepted.observer->point());
+  CHECK(batch[0].execution != batch[1].execution);
+  CHECK(batch[0].duration == std::chrono::nanoseconds{42});
+  CHECK_FALSE(batch[1].submission);
+  CHECK_FALSE(batch[1].duration);
+  CHECK(d.profiling_statistics().pending_scopes == 0);
+#endif
   CHECK(root.close_status().drained());
   CHECK(d.close_status().first_fault() == close_fault::admission_unknown);
 }
@@ -1870,7 +1898,9 @@ TEST_CASE("诊断只复制实际持有路径，完成不等于安全退休", "[d
   auto gpu = open_ready(root);
   auto peer = open_ready(root);
   texture_desc desc{4, 4, 1, 1, {}, texture_usage::render_attachment};
-  auto pending = gpu.request_texture(desc);
+  std::string label = "临时纹理";
+  auto pending = gpu.request_texture(desc, label);
+  label.assign("changed");
   root.poll();
   auto image = std::move(*pending.try_take()).value();
   auto id = image.ref();
@@ -1880,6 +1910,11 @@ TEST_CASE("诊断只复制实际持有路径，完成不等于安全退休", "[d
   CHECK(gpu.inspect(texture_ref{}, rows).failed());
   REQUIRE(gpu.inspect(id, rows).value().written == 1);
   auto saved = rows[0];
+#if GRANIT_ENABLE_GPU_DEBUG_LABELS || GRANIT_ENABLE_GPU_PROFILING
+  CHECK(std::string_view(saved.debug_name.data()) == "临时纹理");
+#else
+  CHECK(!saved.debug_name[0]);
+#endif
   CHECK(saved.id != 0);
   CHECK(saved.public_ids == 1);
   CHECK(saved.logical_bytes == 64);
@@ -2891,6 +2926,256 @@ TEST_CASE("公开提交区分可重试拒绝、已消费拒绝和接纳不明", 
 }
 
 namespace {
+#if GRANIT_ENABLE_GPU_PROFILING
+TEST_CASE("图裁剪与复用不受采集影响，每次物理通道只记一次", "[profile][graph]") {
+  namespace rg = granit::render_graph;
+  auto root = create_instance().value();
+  auto d = open_ready(root);
+  rg::builder graph;
+  for (auto keep : {false, true}) {
+    auto name = keep ? "visible" : "culled";
+    auto pass = graph.add_pass(name).value();
+    auto texture = graph
+                       .create_texture(name, {4, 4, 1, 1, texture_format::rgba8_unorm,
+                                              texture_usage::render_attachment})
+                       .value();
+    auto out = graph
+                   .write(pass, texture, rg::write_mode::discard, texture_view_desc{0, 1, 0, 1},
+                          rg::coverage::full)
+                   .value();
+    REQUIRE(
+        graph.record(pass, out, [](const rg::version& v, rg::recorder& r) { r.clear_texture(v); })
+            .ok());
+    if (keep)
+      REQUIRE(graph.side_effect(pass).ok());
+  }
+  rg::execution run(std::move(graph).finish().value().compile().value());
+  std::uint64_t previous{};
+  for (unsigned i = 0; i < 3; ++i) {
+    if (i == 1)
+      REQUIRE(d.start_profiling({true, false, false}).ok());
+    REQUIRE(run.begin(d).ok());
+    CHECK(run.reused() == (i ? 1 : 0));
+    bool ready = false;
+    for (int n = 0; n < 8 && !ready; ++n) {
+      root.poll();
+      auto step = run.poll(d);
+      REQUIRE(step.ok());
+      ready = step.value();
+    }
+    REQUIRE(ready);
+    auto receipt = run.submit(d).value();
+    REQUIRE(receipt.observer);
+    impl::latest_commands->safe = true;
+    root.poll();
+    REQUIRE(receipt.observer->status()->ok());
+    profile_sample sample[2];
+    REQUIRE(d.collect_profiles(sample).count == (i ? 1 : 0));
+    if (i) {
+      CHECK(sample[0].kind == profile_kind::render);
+      CHECK(std::string_view(sample[0].name.data()) == "visible");
+      CHECK(sample[0].execution > previous);
+      CHECK(sample[0].submission == receipt.observer->point());
+      previous = sample[0].execution;
+    }
+  }
+  run.reset();
+  root.request_close();
+  for (int i = 0; i < 8; ++i)
+    root.poll();
+  CHECK(root.close_status().drained());
+}
+
+TEST_CASE("满池停止后，交付与扣减间不能读到半更新统计", "[profile][lifecycle]") {
+  impl::profile_state p;
+  p.enabled = true;
+  p.stats.capturing = true;
+  p.ready = std::make_unique<profile_sample[]>(p.ready_limit);
+  std::array<impl::measurements, impl::profile_state::block_limit + 1> work{};
+  for (auto& w : work)
+    w.owner = &p;
+  for (unsigned i = 0; i < p.block_limit; ++i)
+    REQUIRE(work[i].reserve(profile_kind::compute, "busy", true) == 1);
+  REQUIRE_FALSE(work.back().reserve(profile_kind::compute, "skip", true));
+  p.stop();
+  CHECK(p.stats.skipped_scopes == 1);
+  CHECK(p.stats.pending_scopes == p.block_limit);
+  CHECK_FALSE(p.collect({}).has_more);
+  work.front().publish({}, [&] {
+    CHECK(p.stats.ready_samples == 1);
+    CHECK(p.stats.pending_scopes == p.block_limit);
+    // 单线程 Web 只能检查同一交付点的计数，线程竞争由原生契约测试覆盖。
+#if !defined(__EMSCRIPTEN__) || defined(__EMSCRIPTEN_PTHREADS__)
+    bool acquired = true;
+    std::thread([&] {
+      acquired = p.mutex.try_lock();
+      if (acquired)
+        p.mutex.unlock();
+    }).join();
+    CHECK_FALSE(acquired);
+#endif
+  });
+  for (auto& w : work)
+    w.publish({});
+  CHECK(p.stats.pending_scopes == 0);
+  CHECK(p.stats.ready_samples == p.block_limit);
+  CHECK(p.blocks == 0);
+}
+
+TEST_CASE("反序提交、回读交接与丢失不能提前发布或串代", "[profile][lifecycle]") {
+  auto root = create_instance().value();
+  auto gpu = open_ready(root);
+  auto q = gpu.default_queue();
+  auto pending = gpu.request_buffer({256, buffer_usage::copy_dst});
+  root.poll();
+  auto target = std::move(*pending.try_take()).value();
+  auto record = [&](std::string_view label) {
+    auto e = gpu.create_command_encoder().value();
+    {
+      auto group = e.debug_scope(label);
+      REQUIRE(e.clear_buffer(target.ref(), 0, 256).ok());
+    }
+    return std::move(e).finish().value();
+  };
+  auto a = gpu.start_profiling().value();
+  auto older = record("old");
+  auto* first = impl::latest_commands;
+  REQUIRE(gpu.stop_profiling(a));
+  auto b = gpu.start_profiling().value();
+  auto newer = record("new");
+  auto* second = impl::latest_commands;
+  auto submitted = q.submit(newer);
+  REQUIRE(submitted.observer);
+  REQUIRE(q.submit(older).observer);
+  CHECK(gpu.stop_profiling(b));
+  second->safe = true;
+  first->mapping = true;
+  root.poll();
+  profile_sample batch[2];
+  REQUIRE(gpu.collect_profiles(batch).count == 1);
+  CHECK(batch[0].capture == b);
+  CHECK(batch[0].submission == submitted.observer->point());
+  CHECK(gpu.profiling_statistics().pending_scopes == 1);
+  first->lost = true;
+  root.poll();
+  CHECK(gpu.profiling_statistics().pending_scopes == 1);
+  first->mapping = false;
+  first->safe = true;
+  root.poll();
+  REQUIRE(gpu.collect_profiles(batch).count == 1);
+  CHECK(batch[0].capture == a);
+  CHECK_FALSE(batch[0].duration);
+  CHECK(gpu.profiling_statistics().invalid_samples == 1);
+  target.reset();
+  root.request_close();
+  for (unsigned i = 0; i < 8; ++i)
+    root.poll();
+  CHECK(root.close_status().drained());
+}
+#endif
+TEST_CASE("时间戳有效位、零值和多次回绕", "[lifecycle][profile]") {
+  using namespace std::chrono_literals;
+  impl::measurements a, b;
+  CHECK_FALSE(impl::elapsed_ticks({&a, 7}, {&b, 8}, 64, 1, 10ns));
+  CHECK_FALSE(impl::elapsed_ticks({nullptr, 7}, {nullptr, 8}, 64, 1, 10ns));
+  CHECK(impl::elapsed_ticks({&a, 7}, {&a, 7}, 64, 1, 0ns) == 0ns);
+  CHECK(impl::elapsed_ticks({&a, 254}, {&a, 2}, 8, 2, 20ns) == 8ns);
+  CHECK_FALSE(impl::elapsed_ticks({&a, 254}, {&a, 2}, 8, 2, 512ns));
+  CHECK_FALSE(impl::elapsed_ticks({&a, 13}, {&a, 5}, 64, 1, 30ns));
+  CHECK_FALSE(impl::elapsed_ticks({&a, 0}, {&a, 12}, 0, 1, 30ns));
+  CHECK_FALSE(impl::elapsed_ticks({&a, 0}, {&a, 255}, 8, 1, 1ns));
+}
+TEST_CASE("采集消费不重复，满队列、饱和与放弃分别结算", "[lifecycle][profile]") {
+  impl::profile_state p;
+  p.enabled = true;
+  p.stats.capturing = true;
+  p.id = {1, 2};
+  p.ready = std::make_unique<profile_sample[]>(p.ready_limit);
+  auto push = [&](unsigned n) {
+    while (n--) {
+      impl::measurements m;
+      m.owner = &p;
+      REQUIRE(m.reserve(profile_kind::compute, "once", true) == 1);
+      REQUIRE(p.stats.pending_scopes == 1);
+    }
+  };
+  push(500);
+  CHECK(p.stats.pending_scopes == 0);
+  CHECK(p.stats.invalid_samples == 500);
+  CHECK(p.collect({}).has_more);
+  std::vector<profile_sample> out(256);
+  auto first = p.collect(out);
+  CHECK(first.count == 256);
+  CHECK(first.has_more);
+  for (unsigned i = 0; i < 256; ++i)
+    CHECK(out[i].scope == i + 1);
+  auto last = p.collect(out);
+  CHECK(last.count == 244);
+  CHECK_FALSE(last.has_more);
+  for (unsigned i = 0; i < 244; ++i)
+    CHECK(out[i].scope == 257 + i);
+  push(p.ready_limit + 1);
+  CHECK(p.stats.discarded_samples == 1);
+  CHECK(p.stats.ready_samples == p.ready_limit);
+  CHECK(p.blocks == 0);
+  p.stats.accepted_scopes = UINT64_MAX;
+  push(1);
+  CHECK(p.stats.saturated);
+}
+TEST_CASE("调试区间嵌套、提前结束以及旧代迟到", "[lifecycle][profile]") {
+  static_assert(!std::is_move_constructible_v<debug_region>);
+  static_assert(!std::is_copy_constructible_v<debug_region>);
+  auto root = create_instance().value();
+  auto gpu = open_ready(root);
+  auto encoder = gpu.create_command_encoder().value();
+  CHECK_FALSE(encoder.debug_scope("").active());
+  {
+    auto outer = encoder.debug_scope("outer");
+    REQUIRE(outer.active());
+    REQUIRE(encoder.begin_compute_pass().ok());
+    {
+      auto inner = encoder.debug_scope("inner");
+      CHECK(encoder.end_pass().failed());
+    }
+    CHECK(encoder.end_pass().ok());
+    CHECK(std::move(encoder).finish().failed());
+    root.poll();
+    CHECK_FALSE(outer.active());
+  }
+  auto op = gpu.create_command_encoder().value();
+  int calls{};
+  GRANIT_GPU_MARKER(op, (++calls, "marker"));
+  {
+    GRANIT_GPU_SCOPE(op, (++calls, "scope"));
+  }
+  CHECK(calls == GRANIT_ENABLE_GPU_DEBUG_LABELS +
+                     (GRANIT_ENABLE_GPU_DEBUG_LABELS || GRANIT_ENABLE_GPU_PROFILING));
+#if GRANIT_ENABLE_GPU_PROFILING
+  auto a = gpu.start_profiling().value();
+  {
+    auto entered = op.debug_scope("late");
+    REQUIRE(gpu.stop_profiling(a));
+    auto b = gpu.start_profiling().value();
+    CHECK_FALSE(gpu.stop_profiling(a));
+    REQUIRE(gpu.stop_profiling(b));
+  }
+  CHECK(gpu.profiling_statistics().pending_scopes == 1);
+  CHECK(std::move(op).finish().failed());
+  root.poll();
+  profile_sample out;
+  CHECK(gpu.collect_profiles({&out, 1}).count == 1);
+  CHECK(out.capture == a);
+  CHECK_FALSE(out.duration);
+#else
+  CHECK(gpu.start_profiling().failed());
+  CHECK(std::move(op).finish().failed());
+#endif
+  root.request_close();
+  for (unsigned i = 0; i < 6; ++i)
+    root.poll();
+  CHECK(root.close_status().drained());
+}
+
 TEST_CASE("调试标记同步传入当前通道，不产生可提交工作", "[lifecycle][marker]") {
   auto root = create_instance().value();
   auto gpu = open_ready(root);

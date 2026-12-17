@@ -8,6 +8,10 @@
 
 namespace granit::gpu::detail {
 
+profile_capabilities timestamp_caps(native_task& task) noexcept {
+  bool ok = task.selected->timestamp_bits && task.selected->timestamp_period > 0;
+  return {true, ok, ok, ok, ok};
+}
 namespace {
 struct command_execution final : recorded_work {
   ~command_execution() override { retire(); }
@@ -24,6 +28,76 @@ struct command_execution final : recorded_work {
   void render_barrier(bool entering) noexcept;
   VkImage presenting{};
   void encode(const command_use&, std::uint64_t) noexcept override;
+  void name(std::string_view label, bool) noexcept override {
+    char text[256]{};
+    std::copy(label.begin(), label.end(), text);
+    debug_object(*owner, commands, VK_OBJECT_TYPE_COMMAND_BUFFER, text);
+  }
+  void group(std::string_view label, bool entering) noexcept override {
+    auto& api = owner->selected->functions;
+    if (!api.vkCmdBeginDebugUtilsLabelEXT || !api.vkCmdEndDebugUtilsLabelEXT)
+      return;
+    if (!entering) {
+      api.vkCmdEndDebugUtilsLabelEXT(commands);
+      return;
+    }
+    char text[256]{};
+    std::copy(label.begin(), label.end(), text);
+    VkDebugUtilsLabelEXT tag{};
+    tag.sType = VK_STRUCTURE_TYPE_DEBUG_UTILS_LABEL_EXT;
+    tag.pLabelName = text;
+    api.vkCmdBeginDebugUtilsLabelEXT(commands, &tag);
+  }
+#if GRANIT_ENABLE_GPU_PROFILING
+  VkQueryPool queries{};
+  std::chrono::steady_clock::time_point submitted_at{};
+  bool timestamps(profile_kind) noexcept override {
+    return owner->desc.request_timestamps && owner->selected->timestamp_bits &&
+           (queries || active == pass_kind::outside);
+  }
+  void prepare_custom() noexcept override {
+    if (!queries && samples.prepare_custom())
+      create_queries();
+  }
+  void create_queries() noexcept {
+    auto& api = owner->functions;
+    VkQueryPoolCreateInfo info{};
+    info.sType = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO;
+    info.queryType = VK_QUERY_TYPE_TIMESTAMP;
+    info.queryCount = profile_state::per_block * 2;
+    VkQueryPool created{};
+    if (api.vkCreateQueryPool(owner->device, &info, nullptr, &created) != VK_SUCCESS)
+      return;
+    queries = created;
+    api.vkCmdResetQueryPool(commands, queries, 0, info.queryCount);
+  }
+  void stamp(unsigned id, bool start_point) noexcept override {
+    if (!queries && start_point && active == pass_kind::outside)
+      create_queries();
+    if (!queries)
+      return;
+    owner->functions.vkCmdWriteTimestamp(commands,
+                                         start_point ? VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT
+                                                     : VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,
+                                         queries, (id - 1) * 2 + (start_point ? 0 : 1));
+  }
+  void read_times() noexcept {
+    if (!queries || samples.settled)
+      return;
+    std::uint64_t values[profile_state::per_block * 2]{};
+    auto upper = std::chrono::duration_cast<std::chrono::nanoseconds>(
+        std::chrono::steady_clock::now() - submitted_at);
+    auto& gpu = *owner->selected;
+    for (unsigned i = 0; i < samples.used; ++i) {
+      auto* pair = values + 2 * i;
+      if (owner->functions.vkGetQueryPoolResults(owner->device, queries, i * 2, 2,
+                                                 2 * sizeof(*pair), pair, sizeof(*pair),
+                                                 VK_QUERY_RESULT_64_BIT) == VK_SUCCESS)
+        samples.data[i].duration = elapsed_ticks({&samples, pair[0]}, {&samples, pair[1]},
+                                                 gpu.timestamp_bits, gpu.timestamp_period, upper);
+    }
+  }
+#endif
   void marker(std::string_view label) noexcept override {
     auto insert = owner->selected->functions.vkCmdInsertDebugUtilsLabelEXT;
     if (!insert)
@@ -83,6 +157,10 @@ struct command_execution final : recorded_work {
     if (!owner && (!begin(task) || !finish()))
       return submission_evidence::rejected_consumed;
     auto& api = task.functions;
+#if GRANIT_ENABLE_GPU_PROFILING
+    if (queries)
+      submitted_at = std::chrono::steady_clock::now();
+#endif
     VkSubmitInfo info{};
     info.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
     info.commandBufferCount = 1;
@@ -106,6 +184,9 @@ struct command_execution final : recorded_work {
     if (result == VK_TIMEOUT)
       return {};
     if (result == VK_SUCCESS) {
+#if GRANIT_ENABLE_GPU_PROFILING
+      read_times();
+#endif
       if (download_memory && !output->abandoned) {
         auto& api = owner->functions;
         void* data{};
@@ -131,6 +212,11 @@ struct command_execution final : recorded_work {
     if (pool)
       owner->functions.vkDestroyCommandPool(owner->device, std::exchange(pool, VkCommandPool{}),
                                             nullptr);
+#if GRANIT_ENABLE_GPU_PROFILING
+    if (queries)
+      owner->functions.vkDestroyQueryPool(owner->device, std::exchange(queries, VkQueryPool{}),
+                                          nullptr);
+#endif
     uses.clear();
     if (fence)
       owner->functions.vkDestroyFence(owner->device, std::exchange(fence, VkFence{}), nullptr);

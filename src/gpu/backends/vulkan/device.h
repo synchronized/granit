@@ -43,7 +43,8 @@ struct selection {
   VkInstance instance{};
   VolkInstanceTable functions{};
   VkPhysicalDevice physical{};
-  std::uint32_t family{};
+  std::uint32_t family{}, timestamp_bits{};
+  double timestamp_period{};
   device_limits limits{};
   std::uint64_t atom{};
   bool swapchain{};
@@ -81,4 +82,19 @@ struct native_task {
   progress initialize();
 };
 
+template <class T>
+void debug_object(native_task& task, T handle, VkObjectType type, const char* label) noexcept {
+  auto apply = task.selected->functions.vkSetDebugUtilsObjectNameEXT;
+  if (!apply || !handle)
+    return;
+  VkDebugUtilsObjectNameInfoEXT info{};
+  info.sType = VK_STRUCTURE_TYPE_DEBUG_UTILS_OBJECT_NAME_INFO_EXT;
+  info.objectType = type;
+  if constexpr (std::is_pointer_v<T>)
+    info.objectHandle = reinterpret_cast<std::uintptr_t>(handle);
+  else
+    info.objectHandle = handle;
+  info.pObjectName = label;
+  apply(task.device, &info);
+}
 } // namespace granit::gpu::detail

@@ -40,6 +40,8 @@ struct inspection_writer {
     const auto index = result.written++;
     auto& row = output[index];
     row = {object->diagnostic_id, object->kind, parent, object->public_ids};
+    if (object->debug_name)
+      row.debug_name = *object->debug_name;
     if (object->native) {
       row.logical_bytes = object->native->charge.logical;
       row.backing_bytes = object->native->charge.bytes;

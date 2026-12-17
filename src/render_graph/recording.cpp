@@ -248,6 +248,7 @@ caors::result<void, issue> compiled_plan::record(std::vector<detail::command>& c
     auto& p = data_->source->passes[i];
     if (!p.record)
       return caors::unexpected{issue::invalid_pass};
+    auto first = commands.size();
     detail::recording state{*data_->source, p, commands, {}, {}, download, surface};
     for (auto& a : p.accesses)
       state.missing.push_back(a.mode && a.extent == coverage::full ? a.ranges : detail::region{});
@@ -261,6 +262,8 @@ caors::result<void, issue> compiled_plan::record(std::vector<detail::command>& c
       return caors::unexpected{issue::recording_failed};
     }
 #endif
+    for (auto j = first; j < commands.size(); ++j)
+      commands[j].label = p.name;
     if (state.error)
       return caors::unexpected{*state.error};
     for (auto& missing : state.missing)

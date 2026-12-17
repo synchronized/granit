@@ -11,6 +11,7 @@
 | 目标 | 阅读入口 |
 |---|---|
 | 编译库、使用预设、安装 SDK | [构建与安装](guides/build.md) |
+| 采集通道耗时、接入 Tracy | [GPU 性能分析](guides/gpu-profiling.md) |
 | 加载 glTF、操作相机、验证双窗口 | [桌面 Model Viewer](guides/model-viewer.md) |
 | 创建第一个设备，处理启动中退出 | [设备教程](tutorials/device.md) |
 | 选择链接目标、头文件与调用示例 | [组件参考](reference/modules.md) |
@@ -24,6 +25,7 @@
 - [路线图](roadmap.md)说明优先级。[实施计划](plans/implementation.md)记录任务与前置条件。
 - [CI 与发布优化方案](plans/release-ci.md)比较候选快进和合并后验收，列出启用条件。
 - [验收记录](records/acceptance.md)列出实际环境、结果和缺口。
+- [GPU 性能分析验收](records/gpu-profiling.md)包含跨后端测试、曲线基准和时间线探针。
 - [发布流程](guides/release.md) · [版本验收模板](templates/version-acceptance.md) · [变更记录](../CHANGELOG.md)
 - [版本与验收](versions/README.md)
 

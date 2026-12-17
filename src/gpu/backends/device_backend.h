@@ -15,6 +15,7 @@ caors::errc bind_target(surface_target&, std::string_view) noexcept;
 void unbind_target(surface_target&) noexcept;
 caors::result<surface_caps> inspect_target(native_task&, const surface_target&) noexcept;
 struct native_resource {
+  bool named{};
   map_access direct{};
   virtual caors::errc begin_map(std::byte*&) noexcept { return caors::errc::unsupported; }
   virtual caors::errc end_map(bool) noexcept { return caors::errc::unsupported; }
@@ -39,6 +40,7 @@ struct native_resource {
 };
 // 一代配置的原生对象。回调或工作线程退出后才可销毁。
 struct resource_record;
+void name_object(native_task&, resource_record&, const char*) noexcept;
 bool presentation_busy(native_task&) noexcept;
 struct native_chain : native_resource {
   swapchain_desc actual{};

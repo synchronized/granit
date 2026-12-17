@@ -69,6 +69,7 @@ struct command {
   gpu::bind_group_layout_ref layout{};
   std::array<float, 4> constants{};
   bool surface{};
+  std::string_view label{};
 };
 struct plan {
   std::shared_ptr<const definition> source;

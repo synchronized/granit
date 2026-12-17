@@ -5,6 +5,13 @@
 
 [路线图](../roadmap.md) · [验收记录](../records/acceptance.md) · [目标契约](../design/README.md)
 
+## Tracy 专题 v0.1.2
+
+[调用方契约](../design/diagnostics-testing.md#gpu-性能分析专题-v012)以 v0.75.0 为起点。
+GT01–06 依次覆盖 Caors CPU 部署、204 调试区间、092 双端时间戳、093 采集交付、
+物理通道与图关联、V1–V10 和曲线基准。GT07-A 必须实测，GT07-B 待探针通过且另获批准。
+GT-RD 按外部捕获环境核验。[专题验收](../records/gpu-profiling.md)列出缺口。下表的可选分类保留原始路线图口径。
+
 ## Gneiss 交付缺口核对
 
 核对基线为 Granit `dc895c0e`、Gneiss `d4cb62f0` 与 v0.269 的 F03、GIP。
@@ -49,7 +56,8 @@ M0–M2 范围内，108 项属于正在收口的 M3–M7，23 项属于 M8–M9�
 | 215 | 已验证 | [独立示例](../records/acceptance.md#215-独立示例)已用 Windows 和 [Linux 共享 SDK](../records/acceptance.md#linux-桌面复验) 重建。见[公共目标与示例](../reference/modules.md)。 |
 | 216 | 未达到交接条件 | [Windows 联合 SDK 预审](../records/acceptance.md#216-交接预审)已核对源码摘要与文件清单。仍需完整矩阵和正式候选制品。 |
 | 060 | 可选，部分验证 | SDL3 适配器已有 Win32 消费证据，不要求 GPU Core 链接 SDL3。 |
-| 091–093 | 可选，未找到完整公共实现 | 内部资源槽不等同于公开资源表。时间戳和分析器启用时另验。 |
+| 091 | 可选，未找到完整公共实现 | 内部资源槽不等同于公开资源表。 |
+| 092–093 | 专题内必需 | 已有[通道计时与采集](../guides/gpu-profiling.md)，专题单独验收。 |
 
 ### 优先核对的使用路径
 

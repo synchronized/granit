@@ -3,6 +3,7 @@
 
 #pragma once
 #include "../../resource_shape.h"
+#include "command/profiling.h"
 #include "command/timeline.h"
 #include "memory/staging.h"
 #include "pipeline/bindings.h"
@@ -103,6 +104,21 @@ struct recorded_work : execution {
     for (auto& use : uses)
       use.flight(true);
   }
+  measurements samples;
+  void settle(std::optional<completion_point> point) noexcept override { samples.publish(point); }
+  virtual void name(std::string_view, bool) noexcept {}
+  virtual void group(std::string_view, bool) noexcept {}
+  virtual bool timestamps(profile_kind) noexcept { return false; }
+  virtual void prepare_custom() noexcept {}
+  virtual void stamp(unsigned, bool) noexcept {}
+  unsigned start_sample(profile_kind kind, std::string_view label) noexcept {
+    if (!samples.owner || !samples.owner->enabled.load())
+      return 0;
+    auto id = samples.reserve(kind, label, timestamps(kind));
+    if (id)
+      stamp(id, true);
+    return id;
+  }
   pass_kind active{};
   // 由开始通道时的访问记录保活，后续绘制不得重新从公开身份查找。
   const resource_record* render_inputs{};
@@ -123,7 +139,24 @@ struct recorded_work : execution {
 std::unique_ptr<recorded_work> begin_commands(native_task&) noexcept;
 
 // 宿主持有节点，工作线程只发布归还信号，避免在工作线程释放原生依赖。
+bool valid_label(std::string_view) noexcept;
 struct recording {
+  debug_region* top{};
+  bool inside_scope() const noexcept { return top && top->inside_; }
+  unsigned outer_sample() noexcept {
+    auto* scope = top;
+    while (scope && !scope->sample_)
+      scope = scope->previous_;
+    if (commands().samples.pass && (!scope || !scope->inside_))
+      return commands().samples.pass;
+    return scope ? scope->sample_ : 0;
+  }
+  void detach() noexcept {
+    while (top) {
+      top->owner_ = nullptr;
+      top = top->previous_;
+    }
+  }
   resources* table{};
   std::atomic<bool> stopped{}, returned{};
   batch work;

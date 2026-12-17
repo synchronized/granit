@@ -318,4 +318,26 @@ native_resource* create_pipeline(native_task& task, const resource_record& recor
   return finish(out.release(), result);
 }
 
+void name_object(native_task& task, resource_record& r, const char* label) noexcept {
+  switch (r.kind) {
+  case request_stage::buffer:
+    return debug_object(task, static_cast<allocation&>(*r.native).handle, VK_OBJECT_TYPE_BUFFER,
+                        label);
+  case request_stage::texture:
+    return debug_object(task, static_cast<image_allocation&>(*r.native).handle,
+                        VK_OBJECT_TYPE_IMAGE, label);
+  case request_stage::texture_view:
+    return debug_object(task, static_cast<view_allocation&>(*r.native).handle,
+                        VK_OBJECT_TYPE_IMAGE_VIEW, label);
+  case request_stage::shader_module:
+    return debug_object(task, static_cast<module_allocation&>(*r.native).handle,
+                        VK_OBJECT_TYPE_SHADER_MODULE, label);
+  case request_stage::graphics_pipeline:
+  case request_stage::compute_pipeline:
+    return debug_object(task, static_cast<pipeline_allocation&>(*r.native).handle,
+                        VK_OBJECT_TYPE_PIPELINE, label);
+  default:
+    return;
+  }
+}
 } // namespace granit::gpu::detail
