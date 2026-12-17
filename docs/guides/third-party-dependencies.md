@@ -90,3 +90,18 @@ Volk、Vulkan-Headers、SPIRV-Headers 和 SPIRV-Reflect 的许可文件。随源
 在自己的前缀提供 `doc/caors/LICENSE` 和 `licenses/caors/glm/copying.txt`。
 [部署检查](ci.md#安装迁移和运行目录)检查这些文件。发布时另按实际制品核对引入的工具链、
 Web Port、可选组件、NOTICE 和许可证清单。
+
+[候选 SDK](release.md#单个-sdk-离线复核)额外随 Caors 前缀提供
+`share/licenses/caors-build/LICENSE`，Vulkan 包在 SPIRV-Reflect 许可旁提供
+`COPYRIGHT`。候选打包对照固定源码中的许可原文，遇到新增根目录 NOTICE 需先复核。
+
+| 清单依赖 | 交付方式与范围 |
+|---|---|
+| caors | 与 GPU 同为静态或共享，使用同一运行库 |
+| caors-build、glm | 随 Caors 分发 CMake 模块和头文件 |
+| volk、SPIRV-Reflect | 编入 Vulkan 后端 |
+| Vulkan-Headers、SPIRV-Headers | 编译时使用，保留许可材料 |
+| emdawnwebgpu | Web 应用最终链接时由工具链提供，按 Port 声明记录版本与 SHA-512 |
+
+测试框架、桌面示例依赖和宿主着色器工具不随这七个运行库 SDK 分发。
+离线构建 Web 应用仍需预置匹配的 Emscripten 和 Port。

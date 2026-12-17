@@ -42,6 +42,30 @@
 另核实同提交的 Chrome、宿主工具、故障、许可和适用专项，记录审批和运行链接。
 任一必需项缺失均停止。禁止从不受信任的分支运行带发布凭据的代码。
 
+## 单个 SDK 离线复核
+
+含 `sdk.json` 的候选包支持单包校验。准备受信任的同版本
+[release_assets.py](../../scripts/release_assets.py)、Python 3.11 以上、选定的归档和
+`release-manifest.json`。从验收记录单独取清单摘要，先核实记录中的提交和运行。
+在没有源码、CMake 和网络的目录中执行以下命令，替换版本与摘要变量。
+
+```bash
+preset=windows-msvc-release
+python -I -S release_assets.py verify-sdk "granit-$version-$preset.tar.gz" \
+  release-manifest.json "$preset" "$digest"
+```
+
+成功只说明这一包通过复核。发布仍需 `verify` 对照同轮七包、完整附件集合和
+`SHA256SUMS`。v0.76.0 公开附件沿用原有整批验证，不能用单包命令补造构建记录。
+
+- 包根的 `sdk.json` 记录提交、运行尝试、配置、工具链、ABI 和依赖来源。
+  `files` 覆盖两个前缀内普通文件的相对路径、字节数和 SHA-256，符号链接记录相对目标。
+  打包前和迁移解包后对照，再以解包结果运行消费者。清单自身由归档摘要覆盖。
+- 外部清单各归档条目的 `sdk` 列出组件、构建记录和[依赖分发方式](third-party-dependencies.md#sdk-许可文件)。
+  汇总、草稿和公开下载复核均从归档重新计算。单包复核不解包或执行包内代码。
+- 候选使用锁定源码与自举的 CaorsBuild，关闭 Tracy。没有可追溯来源的本地覆盖和
+  额外运行库不进入该发布矩阵。非 Actions 试包使用 `local` 和编号 0，无法作为发布输入。
+
 ## 只读核对与发布
 
 在已审查且干净的验收提交根目录使用 Python 3.11 以上和已登录的 GitHub CLI。

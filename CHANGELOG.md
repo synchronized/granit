@@ -8,6 +8,9 @@
 
 ## Unreleased
 
+- SDK 候选包记录构建来源和逐文件摘要。发布工具支持单包离线复核，
+  继续提供七个归档、外部清单和校验文件。
+
 - 渲染图新增 `compiled_plan::pass_decisions()` 与 `execution::allocations()`，
   可核对通道裁剪、临时资源预算、异步分配和复用原因。执行跟踪默认关闭。
   `execution` 的构造签名和对象布局变化，使用方需要重编。
