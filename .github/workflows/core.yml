@@ -24,6 +24,12 @@ on:
           - emscripten-release
   workflow_call:
     inputs:
+      unit:
+        type: boolean
+        default: false
+      candidate:
+        type: boolean
+        default: false
       desktop:
         type: boolean
         default: false
@@ -36,6 +42,7 @@ permissions:
 
 env:
   PRESET: ${{ inputs.preset }}
+  GRANIT_CANDIDATE: ${{ inputs.candidate && 'ON' || 'OFF' }}
 
 jobs:
   linux:
@@ -52,8 +59,12 @@ jobs:
         password: ${{ secrets.GITHUB_TOKEN }}
     steps:
       - uses: actions/checkout@v5
+      - name: 核对实际检出提交
+        shell: bash
+        run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
       - run: >-
           cmake "-Dpreset=$PRESET"
+          -Dunit_only=${{ inputs.unit && 'ON' || 'OFF' }}
           -Dtrace_retirement=${{ inputs.preset == 'linux-clang-release' && inputs.desktop && 'ON' || 'OFF' }}
           -P scripts/check_core.cmake
 
@@ -61,14 +72,31 @@ jobs:
         if: inputs.preset == 'linux-clang-release' && inputs.desktop
         shell: bash
         run: bash scripts/check_wayland.sh
+      - uses: actions/upload-artifact@v6
+        if: inputs.candidate
+        with:
+          name: sdk-${{ inputs.preset }}-${{ github.run_attempt }}
+          path: build/${{ inputs.preset }}/granit-${{ inputs.preset }}.tar.gz*
+          if-no-files-found: error
+          compression-level: 0
 
   windows:
     if: startsWith(inputs.preset, 'windows-')
     runs-on: windows-2022
     steps:
       - uses: actions/checkout@v5
+      - name: 核对实际检出提交
+        shell: bash
+        run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
       - uses: ./.github/actions/setup-msvc
       - run: cmake "-Dpreset=$env:PRESET" -P scripts/check_core.cmake
+      - uses: actions/upload-artifact@v6
+        if: inputs.candidate
+        with:
+          name: sdk-${{ inputs.preset }}-${{ github.run_attempt }}
+          path: build/${{ inputs.preset }}/granit-${{ inputs.preset }}.tar.gz*
+          if-no-files-found: error
+          compression-level: 0
 
   web:
     if: startsWith(inputs.preset, 'emscripten-')
@@ -78,6 +106,9 @@ jobs:
       EMSDK_DIR: ${{ github.workspace }}/build/emsdk-5.0.6
     steps:
       - uses: actions/checkout@v5
+      - name: 核对实际检出提交
+        shell: bash
+        run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
       - name: 恢复 Emscripten 工具链与 Port 缓存
         uses: actions/cache@v5
         with:
@@ -97,3 +128,10 @@ jobs:
         run: |
           source "$EMSDK_DIR/emsdk_env.sh"
           cmake "-Dpreset=$PRESET" -P scripts/check_core.cmake
+      - uses: actions/upload-artifact@v6
+        if: inputs.candidate
+        with:
+          name: sdk-${{ inputs.preset }}-${{ github.run_attempt }}
+          path: build/${{ inputs.preset }}/granit-${{ inputs.preset }}.tar.gz*
+          if-no-files-found: error
+          compression-level: 0

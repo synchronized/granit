@@ -6,7 +6,10 @@ if(NOT GRANIT_VERSION MATCHES "^[0-9]+[.][0-9]+[.][0-9]+$")
   message(FATAL_ERROR "请指定 GRANIT_VERSION，格式为 x.y.z")
 endif()
 
-# 两个发布入口均从仓库根目录运行，精确匹配版本以免误取其他补丁或专项记录。
+include("${CMAKE_CURRENT_LIST_DIR}/../cmake/granit_version.cmake")
+if(NOT GRANIT_VERSION STREQUAL GRANIT_PROJECT_VERSION)
+  message(FATAL_ERROR "请求的版本与工程版本不符")
+endif()
 set(page "docs/versions/v${GRANIT_VERSION}.md")
 set(record "docs/versions/v${GRANIT_VERSION}-acceptance.md")
 

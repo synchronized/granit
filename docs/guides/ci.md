@@ -20,6 +20,24 @@ cmake -DGRANIT_SOURCE_DIR=. -P tests/cmake/check_documentation.cmake
 ```
 
 [Quick Check](../../.github/workflows/quick-check.yml)在 PR 和手动运行时按改动范围选择检查。
+同一 PR 更新时取消过时的快速检查。所有 PR 运行差异、文档、规范锁文件和交付脚本测试。
+[分类脚本](../../scripts/ci_scope.py)按目标与来源提交的共同祖先计算累计差异，
+重命名检查新旧路径，混合变更取并集。固定汇总作业 `required` 核对所选作业的结果。
+配置分支保护前应先核实该汇总检查实际运行和失败传播。
+
+| 改动 | 自动增加的检查 |
+|---|---|
+| 普通实现和测试 | Linux Clang 共享构建与单元测试，GPU 共用代码追加 Web |
+| WebGPU 后端 | Emscripten 完整单配置 |
+| 公共头、依赖、安装和主要 CI 脚本 | Linux Clang 动静态、Windows MSVC 共享和 Emscripten 安装消费 |
+| 桌面示例和 ImGui 消费者 | Linux 共享完整测试、独立查看器和 ImGui |
+| 未归类路径 | Linux 共享和 Emscripten 完整单配置 |
+
+手动 `headers` 走跨平台消费，`core` 走 Linux 共享完整配置。纯文档无需另外派发
+Documentation。含 Shader Tools 的变更还需按[宿主工具指南](build.md#宿主着色器工具)
+独立验收，普通运行库构建不启用该目标。PR 作业默认检出临时合并提交。
+发布验收按[候选流程](release.md)单独核实 SHA。
+
 [Granit Core](../../.github/workflows/core.yml)可手动选择单个 Release 预设，也由快速检查和
 平台工作流复用。各平台在独立作业中运行
 [核心构建脚本](../../scripts/check_core.cmake)。本地可用以下命令复验。

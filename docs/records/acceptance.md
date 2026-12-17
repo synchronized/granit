@@ -781,6 +781,21 @@ Clang 共享版另通过查看器 5 项和 ImGui 3 项。Lavapipe 下得到
 
 ### 216 交接预审
 
+#### 候选流程本地演练
+
+使用[候选打包入口](../../tests/packaging/check_gpu_core.cmake)先打包再解包，
+Windows Clang 共享 Release、静态 Debug 的安装及父工程消费通过。增加归档摘要后，
+共享 Release 复验通过。Windows 快速过滤选中 8 项单元测试，全部通过。
+修复旧版退役后 WebGPU 的 Port 配置引用，Emscripten Release 9 项通过。
+Chrome 从解包安装树的独立消费者运行双 Canvas，得到 `surface-pair-ok`、
+`forward-pixels-ok`、`image-regression-ok` 和 `gpu-live-ok`。
+
+[交付脚本测试](../../tests/ci/test_delivery.py)使用隔离 Git 仓库和模拟制品，
+验证提交变化、混合改动、失败汇总、版本门禁和文件篡改。三个相关工作流通过 actionlint。
+未执行远端候选矩阵、真实主线更新、打标、草稿或公开下载。以上演练不作为正式版本验收。
+
+#### Windows 联合 SDK
+
 本轮只审核 `ad6c4a35` 的 Windows x64 Vulkan 共享开发包样本。Clang 23.1.7
 使用 MSVC 19.41 ABI，CMake 4.5.1 与 Ninja 构建 Release。联合安装包含
 GranitGPU、Caors 和 CaorsBuild，运行目录有两个 DLL，链接目录含导入库和各层静态库。

@@ -23,44 +23,31 @@ permissions:
   contents: read
   packages: read
 
+concurrency:
+  group: quick-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   classify:
     runs-on: ubuntu-24.04
     outputs:
-      suite: ${{ steps.scope.outputs.suite }}
+      plan: ${{ steps.scope.outputs.plan }}
+      base: ${{ steps.scope.outputs.base }}
     steps:
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0
-      - name: 选择快速检查范围
-        id: scope
-        shell: bash
+      - id: scope
         env:
-          REQUESTED_SUITE: ${{ inputs.suite }}
+          BASE: ${{ github.event.pull_request.base.sha || 'origin/main' }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          SUITE: ${{ inputs.suite || 'auto' }}
         run: |
-          set -euo pipefail
-          suite="${REQUESTED_SUITE:-auto}"
-          if [[ "$suite" == auto ]]; then
-            web_paths='^(src/gpu/backends/webgpu/|\.github/workflows/emscripten\.yml$)'
-            git fetch --no-tags origin main
-            mapfile -t files < <(git diff --name-only "$(git merge-base HEAD origin/main)" HEAD)
-            if [[ "${#files[@]}" -eq 0 ]]; then
-              suite=core
-            elif printf '%s\n' "${files[@]}" | grep -qE \
-              "$web_paths"; then
-              suite=webgpu
-            elif ! printf '%s\n' "${files[@]}" | grep -qEv \
-              '^(docs/|README\.md$|DOCUMENTATION_GUIDE\.md$|CHANGELOG\.md$)'; then
-              suite=documentation
-            elif printf '%s\n' "${files[@]}" | grep -qE \
-              '^(include/|cmake/|CMakeLists\.txt$)'; then
-              suite=headers
-            else
-              suite=core
-            fi
-          fi
-          echo "suite=$suite" >> "$GITHUB_OUTPUT"
-          echo "选择快速检查范围：$suite"
+          base=$(git merge-base "$BASE" "$HEAD_SHA")
+          plan=$(python3 scripts/ci_scope.py select "$base" "$HEAD_SHA" "$SUITE")
+          echo "base=$base" >> "$GITHUB_OUTPUT"
+          echo "plan=$plan" | tee -a "$GITHUB_OUTPUT"
+          git rev-parse HEAD
 
   documentation:
     needs: classify
@@ -69,23 +56,48 @@ jobs:
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0
-      - name: 检查差异与文档
-        shell: bash
-        run: |
-          git fetch --no-tags origin main
-          git diff --check "$(git merge-base HEAD origin/main)" HEAD
-          cmake -DGRANIT_SOURCE_DIR="$PWD" -P tests/cmake/check_documentation.cmake
+      - run: git diff --check "${{ needs.classify.outputs.base }}" HEAD
+      - run: cmake -DGRANIT_SOURCE_DIR=. -P tests/cmake/check_documentation.cmake
+      - run: python3 scripts/ci_scope.py policy
+      - run: python3 -m unittest discover -s tests/ci
 
   native:
-    if: needs.classify.outputs.suite != 'documentation' && needs.classify.outputs.suite != 'webgpu'
     needs: classify
+    if: fromJSON(needs.classify.outputs.plan).native
     uses: ./.github/workflows/core.yml
     with:
       preset: linux-clang-release
+      unit: ${{ fromJSON(needs.classify.outputs.plan).unit }}
+      desktop: ${{ fromJSON(needs.classify.outputs.plan).desktop }}
+
+  static:
+    needs: classify
+    if: fromJSON(needs.classify.outputs.plan).static
+    uses: ./.github/workflows/core.yml
+    with:
+      preset: linux-clang-static-release
+
+  windows:
+    needs: classify
+    if: fromJSON(needs.classify.outputs.plan).windows
+    uses: ./.github/workflows/core.yml
+    with:
+      preset: windows-msvc-release
 
   webgpu-compile:
-    if: needs.classify.outputs.suite == 'webgpu'
     needs: classify
+    if: fromJSON(needs.classify.outputs.plan).webgpu
     uses: ./.github/workflows/core.yml
     with:
       preset: emscripten-release
+
+  required:
+    needs: [classify, documentation, native, static, windows, webgpu-compile]
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - run: python3 scripts/ci_scope.py verify
+        env:
+          PLAN: ${{ needs.classify.outputs.plan }}
+          RESULTS: ${{ toJSON(needs) }}
