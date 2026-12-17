@@ -909,7 +909,7 @@ public:
     auto code = detail::end_recording(work.ptr_);
     if (code != caors::errc::success)
       return caors::unexpected{failure(code)};
-    return std::move(work);
+    return work;
   }
 
 private:
@@ -1072,7 +1072,7 @@ public:
     auto code = detail::end_recording(work.ptr_);
     if (code != caors::errc::success)
       return caors::unexpected{caors::error{code}};
-    return std::move(work);
+    return work;
   }
 
 private:
