@@ -25,5 +25,6 @@
 - [CI 与发布优化方案](plans/release-ci.md)比较候选快进和合并后验收，列出启用条件。
 - [验收记录](records/acceptance.md)列出实际环境、结果和缺口。
 - [发布流程](guides/release.md) · [版本验收模板](templates/version-acceptance.md) · [变更记录](../CHANGELOG.md)
+- [版本与验收](versions/README.md)
 
-使用已发布 SDK 时请查阅[历史版本文档](https://github.com/synchronized/granit/blob/5416b6d21e10ec63f9804a3400130942998dc426/legacy/docs/README.md)。
+使用 0.74.1 及更早版本 SDK 时请查阅[历史版本文档](https://github.com/synchronized/granit/blob/5416b6d21e10ec63f9804a3400130942998dc426/legacy/docs/README.md)。

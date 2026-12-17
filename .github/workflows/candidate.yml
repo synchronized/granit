@@ -73,7 +73,8 @@ jobs:
           VERSION: ${{ inputs.version }}
         run: |
           python3 scripts/release_assets.py collect inputs dist "$VERSION" "$GITHUB_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
-          sha256sum dist/release-manifest.json >> "$GITHUB_STEP_SUMMARY"
+          set -o pipefail
+          sha256sum dist/release-manifest.json | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v6
         with:
           name: accepted-${{ github.sha }}-${{ github.run_attempt }}

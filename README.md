@@ -39,5 +39,7 @@ target_link_libraries(app PRIVATE granit::gpu)
 
 ## 已发布的 SDK
 
-> **最新发布版本：0.74.1。** [Granit 0.74.1 Release](https://github.com/synchronized/granit/releases/tag/v0.74.1)
+**最新发布版本：0.75.0（预发布，公开状态以发布页为准）。** [接入说明](docs/versions/v0.75.0.md) · [下载与校验](https://github.com/synchronized/granit/releases/tag/v0.75.0)
+
+> **最新正式版本：0.74.1。** [Granit 0.74.1 Release](https://github.com/synchronized/granit/releases/tag/v0.74.1)
 > 使用[独立版本文档](https://github.com/synchronized/granit/blob/5416b6d21e10ec63f9804a3400130942998dc426/legacy/docs/README.md)。本页构建和接入说明适用于当前源码。
