@@ -27,6 +27,9 @@ on:
       unit:
         type: boolean
         default: false
+      source_sha256:
+        type: string
+        default: ''
       candidate:
         type: boolean
         default: false
@@ -41,6 +44,7 @@ permissions:
   contents: read
 
 env:
+  GRANIT_SOURCE_SHA256: ${{ inputs.source_sha256 }}
   PRESET: ${{ inputs.preset }}
   GRANIT_CANDIDATE: ${{ inputs.candidate && 'ON' || 'OFF' }}
 
@@ -59,6 +63,11 @@ jobs:
         password: ${{ secrets.GITHUB_TOKEN }}
     steps:
       - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v7
+        if: inputs.candidate
+        with:
+          name: source-${{ github.run_attempt }}
+          path: build/candidate
       - name: 核对实际检出提交
         shell: bash
         # 容器与宿主 UID 不同，信任范围仅限这条命令和当前挂载目录。
@@ -86,6 +95,11 @@ jobs:
     runs-on: windows-2022
     steps:
       - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v7
+        if: inputs.candidate
+        with:
+          name: source-${{ github.run_attempt }}
+          path: build/candidate
       - name: 核对实际检出提交
         shell: bash
         run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
@@ -109,6 +123,11 @@ jobs:
       EMSCRIPTEN_VERSION: "5.0.6"
     steps:
       - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v7
+        if: inputs.candidate
+        with:
+          name: source-${{ github.run_attempt }}
+          path: build/candidate
       - name: 核对实际检出提交
         shell: bash
         run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"

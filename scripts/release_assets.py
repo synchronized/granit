@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Granit contributors
 
-"""汇总已验收的安装归档。复核时必须从可信运行单独取得清单摘要。"""
+"""汇总七组内部验收，发布已消费的源码归档。复核时必须从可信运行单独取得清单摘要。"""
 import argparse
 import hashlib
 import json
@@ -117,7 +117,7 @@ def validate_build(build, preset, version):
     return modes
 
 
-def inspect_sdk(path, preset, info):
+def inspect_sdk(path, preset, info, source_sha):
     # 只读归档，不在校验机器上展开链接或运行包内代码。
     files, seen, record = {}, set(), None
     with tarfile.open(path, "r:gz") as archive:
@@ -144,9 +144,10 @@ def inspect_sdk(path, preset, info):
                     files[name] = dict(size=member.size,
                                        sha256=hashlib.file_digest(stream, "sha256").hexdigest())
     require(record and record.keys() == {"schema", "preset", "config", "commit", "run",
-                                         "attempt", "build", "files"}, "缺少或无效的 SDK 清单")
+                                         "attempt", "source_sha256", "build", "files"}, "缺少或无效的 SDK 清单")
     require(record["schema"] == 1 and record["preset"] == preset and record["config"] == "Release"
             and all(record[k] == info[k] for k in ("commit", "run", "attempt")), "构建身份不符")
+    require(record["source_sha256"] == source_sha, "SDK 未验收同一源码包")
     require(record["files"] == files, f"{preset} 包内文件集、大小或摘要不符")
     for name, item in files.items():
         if "link" in item:
@@ -162,32 +163,43 @@ def inspect_sdk(path, preset, info):
                 components=["gpu", "render_graph", "rendering", "standard", "caors", "CaorsBuild"])
 
 
+def source_name(info):
+    return f"granit-{info['version']}.tar.gz"
+
+
+def source_entry(path, info):
+    files = {}
+    with tarfile.open(path, "r:gz") as archive:
+        require(archive.pax_headers.get("comment") == info["commit"], "源码提交不符")
+        for member in archive:
+            name = member.name
+            require(re.fullmatch(r"granit(?:/[A-Za-z0-9_.+-]+)*", name)
+                    and not {".", ".."}.intersection(name.split("/")), f"非法源码路径 {name}")
+            if member.isdir():
+                continue
+            require(member.isfile() and name not in files and
+                    (name in ("granit/LICENSE", "granit/CMakeLists.txt") or
+                     name.startswith(("granit/include/", "granit/cmake/", "granit/src/"))),
+                    f"无效源码条目 {name}")
+            with archive.extractfile(member) as stream:
+                files[name] = dict(size=member.size,
+                                   sha256=hashlib.file_digest(stream, "sha256").hexdigest())
+    for required in ("CMakeLists.txt", "LICENSE", "cmake/granit_version.cmake",
+                     "include/granit/gpu/device.h", "src/gpu/CMakeLists.txt"):
+        require(files.get("granit/" + required, {}).get("size"), f"源码包缺少 {required}")
+    return dict(size=path.stat().st_size, sha256=digest(path), files=files)
+
+
 def verify_sdk(path, manifest_path, preset, trusted):
     require(digest(manifest_path) == trusted, "清单摘要与验收运行不符")
     manifest = json.loads(manifest_path.read_bytes())
     info = identity(*(manifest[key] for key in ("version", "commit", "run", "attempt")))
-    name = f"granit-{info['version']}-{preset}.tar.gz"
-    require(preset in PRESETS and path.name == name and not path.is_symlink(), "平台或文件名不符")
-    entry = manifest["artifacts"][name]
+    require(preset in PRESETS and path.name == f"granit-{preset}.tar.gz"
+            and not path.is_symlink(), "平台或文件名不符")
+    entry = manifest["validation"][preset]
     require(path.stat().st_size == entry["size"] and digest(path) == entry["sha256"], "归档摘要不符")
-    require("sdk" in entry, "此历史附件仅支持整批复核")
-    require(inspect_sdk(path, preset, info) == entry["sdk"], "SDK 信息不符")
-
-
-def inventory(directory, info, legacy=False):
-    result = {}
-    for preset in PRESETS:
-        name = f"granit-{info['version']}-{preset}.tar.gz"
-        path = directory / name
-        result[name] = {"size": path.stat().st_size, "sha256": digest(path)}
-        if not legacy:
-            result[name]["sdk"] = inspect_sdk(path, preset, info)
-    if not legacy:
-        pins = {}
-        for entry in result.values():
-            for name, pin in entry["sdk"]["build"]["dependencies"].items():
-                require(pins.setdefault(name, pin) == pin, f"{name} 跨平台来源不一致")
-    return result
+    sha = manifest["artifacts"][source_name(info)]["sha256"]
+    require(inspect_sdk(path, preset, info, sha) == entry["sdk"], "SDK 信息不符")
 
 
 def checksums(directory, manifest):
@@ -198,29 +210,56 @@ def checksums(directory, manifest):
 
 def collect(source, directory, info):
     names = {f"sdk-{preset}-{info['attempt']}": preset for preset in PRESETS}
-    require({p.name for p in source.iterdir()} == names.keys(), "运行尝试或平台集合不符")
-    directory.mkdir()
+    folder = source / f"source-{info['attempt']}"
+    require({p.name for p in source.iterdir()} == names.keys() | {folder.name}, "运行尝试或平台集合不符")
+    require(not folder.is_symlink(), "不允许链接的源码目录")
+    check_files(folder, {"granit-source.tar.gz"})
+    source_archive = folder / "granit-source.tar.gz"
+    entry = source_entry(source_archive, info)
+    validation, pins = {}, {}
     for folder, preset in names.items():
         name = f"granit-{preset}.tar.gz"
         require(not (source / folder).is_symlink(), "不允许链接的制品目录")
         check_files(source / folder, {name, name + ".sha256"})
         expected = (source / folder / (name + ".sha256")).read_text("ascii").strip()
-        target = directory / f"granit-{info['version']}-{preset}.tar.gz"
-        shutil.copyfile(source / folder / name, target)
-        require(digest(target) == expected, f"{preset} 与解包验收的归档不符")
-    manifest = dict(info, artifacts=inventory(directory, info))
+        path = source / folder / name
+        require(digest(path) == expected, f"{preset} 与解包验收的归档不符")
+        sdk = inspect_sdk(path, preset, info, entry["sha256"])
+        for dep, pin in sdk["build"]["dependencies"].items():
+            require(pins.setdefault(dep, pin) == pin, f"{dep} 跨平台来源不一致")
+        validation[preset] = dict(size=path.stat().st_size, sha256=expected, sdk=sdk)
+    directory.mkdir()
+    target = directory / source_name(info)
+    shutil.copyfile(source_archive, target)
+    manifest = dict(info, artifacts={target.name: entry}, validation=validation)
     (directory / MANIFEST).write_bytes((json.dumps(manifest, indent=2) + "\n").encode())
     (directory / "SHA256SUMS").write_bytes(checksums(directory, manifest))
     verify(directory, info, digest(directory / MANIFEST))
 
 
 def verify(directory, info, trusted):
-    names = {f"granit-{info['version']}-{preset}.tar.gz" for preset in PRESETS}
+    legacy = trusted == LEGACY_MANIFEST
+    names = ({f"granit-{info['version']}-{preset}.tar.gz" for preset in PRESETS}
+             if legacy else {source_name(info)})
     check_files(directory, names | {MANIFEST, "SHA256SUMS"})
     require(digest(directory / MANIFEST) == trusted, "清单摘要与验收运行不符")
     manifest = json.loads((directory / MANIFEST).read_bytes())
-    legacy = trusted == LEGACY_MANIFEST
-    require(manifest == dict(info, artifacts=inventory(directory, info, legacy)), "来源、大小或摘要不符")
+    if legacy:
+        entries = {n: dict(size=(directory / n).stat().st_size, sha256=digest(directory / n))
+                   for n in names}
+        expected = dict(info, artifacts=entries)
+    else:
+        validation = manifest.get("validation", {})
+        require(set(validation) == set(PRESETS), "缺少平台验收记录")
+        name = source_name(info)
+        # 先核对可信外部摘要，再解析下载归档。
+        entry = manifest["artifacts"][name]
+        path = directory / name
+        require(path.stat().st_size == entry["size"] and digest(path) == entry["sha256"],
+                "源码归档与验收摘要不符")
+        expected = dict(info, artifacts={name: source_entry(path, info)},
+                        validation=validation)
+    require(manifest == expected, "来源、文件集、大小或摘要不符")
     require((directory / "SHA256SUMS").read_bytes() == checksums(directory, manifest),
             "校验文件与原始清单不符")
 

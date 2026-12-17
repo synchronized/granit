@@ -27,44 +27,37 @@
 - 合并后路径按普通 PR 完成集成，冻结实际 main 提交。若候选发生变更、无法快进或
   合并产生新 SHA，须在最终提交重新完成全部适用验收。不得复用临时合并提交的结果。
 
-手动选择对应分支，输入完整 `commit` 与 `version`（不带 v）。工作流核对版本与检出，
-执行文档门禁、Linux 四种配置、Windows 两种配置和 Emscripten。各作业在安装后生成
-含 `granit/` 与 `caors/` 的归档，解包后运行独立消费与部署检查。Linux Clang 共享另跑桌面。
-普通平台工作流与 PR 不生成候选归档。不要为同一轮候选重复派发相同平台。
+手动选择对应分支，输入完整 `commit` 与 `version`（不带 v）。工作流先核对版本、
+检出和文档，随后通过 `git archive` 从冻结提交生成一份[精简源码包](build.md#使用发布源码包)。
+七组作业分别下载并核对它的 SHA-256，从解包目录运行父工程消费。Linux 四组、
+Windows 两组和 Emscripten 仍执行平台编译、安装、迁移、独立消费和部署检查。
+Linux Clang 共享另跑桌面。普通平台工作流与 PR 不生成候选归档。
 
-七个 SDK 同属一次运行尝试，重跑部分失败作业不能混入上次制品。汇总前校验各归档
-与解包时的摘要。保存工作流链接、完整 SHA、运行 ID、尝试编号、制品 ID 和
-**工作流摘要页中的清单 SHA-256**，在制品过期前独立保存这一批文件与验收记录。
-准备发布的目录只包含七个归档、`release-manifest.json` 和 `SHA256SUMS`。
-此清单仅覆盖运行库 SDK。若交付范围不同，先调整清单并验收最终字节。
+汇总作业核对同一次运行尝试的源码包和七个内部 SDK，包括构建身份、源码摘要、
+依赖、许可文件及包内文件集。部分重跑不能混用旧制品。只从 `accepted-<SHA>-<尝试>`
+取出以下三个发布附件，不重新压缩。
 
-候选工作流仅覆盖上述平台构建和消费。按[验收模板](../templates/version-acceptance.md)
-另核实同提交的 Chrome、宿主工具、故障、许可和适用专项，记录审批和运行链接。
-任一必需项缺失均停止。禁止从不受信任的分支运行带发布凭据的代码。
+- `granit-X.Y.Z.tar.gz` 是七组父工程实际消费的同一份源码。
+- `release-manifest.json` 的 `artifacts` 列出源码包及逐文件大小与摘要，
+  `validation` 记录各平台的内部 SDK 摘要、组件、ABI 和[依赖来源](third-party-dependencies.md#sdk-许可文件)。
+- `SHA256SUMS` 覆盖源码包和清单。清单自身的可信 SHA-256 单独取自工作流摘要页。
+
+保存运行链接、完整 SHA、运行 ID、尝试编号、制品 ID、清单摘要与验收记录。
+按[验收模板](../templates/version-acceptance.md)另核实同提交的 Chrome、宿主工具、
+故障、许可和适用专项。任一必需项缺失均停止。禁止从不受信任的分支运行带发布凭据的代码。
+v0.76.0 的九个历史附件继续使用原有清单整批复核。
 
 ## 单个 SDK 离线复核
 
-含 `sdk.json` 的候选包支持单包校验。准备受信任的同版本
-[release_assets.py](../../scripts/release_assets.py)、Python 3.11 以上、选定的归档和
-`release-manifest.json`。从验收记录单独取清单摘要，先核实记录中的提交和运行。
-在没有源码、CMake 和网络的目录中执行以下命令，替换版本与摘要变量。
+内部排查时从对应的 `sdk-<preset>-<尝试>` 取出归档，配合同轮外部清单、
+可信摘要和[校验脚本](../../scripts/release_assets.py)，用 Python 3.11 以上运行。
 
 ```bash
 preset=windows-msvc-release
-python -I -S release_assets.py verify-sdk "granit-$version-$preset.tar.gz" \
-  release-manifest.json "$preset" "$digest"
+python -I -S release_assets.py verify-sdk "granit-$preset.tar.gz" release-manifest.json "$preset" "$digest"
 ```
 
-成功只说明这一包通过复核。发布仍需 `verify` 对照同轮七包、完整附件集合和
-`SHA256SUMS`。v0.76.0 公开附件沿用原有整批验证，不能用单包命令补造构建记录。
-
-- 包根的 `sdk.json` 记录提交、运行尝试、配置、工具链、ABI 和依赖来源。
-  `files` 覆盖两个前缀内普通文件的相对路径、字节数和 SHA-256，符号链接记录相对目标。
-  打包前和迁移解包后对照，再以解包结果运行消费者。清单自身由归档摘要覆盖。
-- 外部清单各归档条目的 `sdk` 列出组件、构建记录和[依赖分发方式](third-party-dependencies.md#sdk-许可文件)。
-  汇总、草稿和公开下载复核均从归档重新计算。单包复核不解包或执行包内代码。
-- 候选使用锁定源码与自举的 CaorsBuild，关闭 Tracy。没有可追溯来源的本地覆盖和
-  额外运行库不进入该发布矩阵。非 Actions 试包使用 `local` 和编号 0，无法作为发布输入。
+该命令只读检查指定平台包。草稿与公开下载均按下节核对完整发布目录。
 
 ## 只读核对与发布
 

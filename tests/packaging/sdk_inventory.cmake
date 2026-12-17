@@ -91,6 +91,7 @@ function(record_sdk)
   string(CONFIGURE [=[{
   "schema":1, "preset":"@preset@", "config":"@config@",
   "commit":"@commit@", "run":"@run@", "attempt":"@attempt@",
+  "source_sha256":"@source_sha@",
   "build":@build@,
   "files":@files@
 }

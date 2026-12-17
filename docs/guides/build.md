@@ -11,6 +11,29 @@
 - 根工程通过 CaorsBuild 缓存 Vulkan-Headers 1.4.350 和 Volk 1.4.350，编译 Granit 不要求安装完整 Vulkan SDK。
 - 运行 Vulkan 后端仍需要操作系统中可用的 Vulkan loader 和显卡驱动。
 
+## 使用发布源码包
+
+从采用[源码发布流程](release.md)的版本下载 `granit-X.Y.Z.tar.gz`，按该版本清单
+核对摘要后解包。归档根目录 `granit/` 包含 CMake 工程、许可、公共头和源码。
+v0.76.0 仍使用[该版本的二进制包](../versions/v0.76.0.md)。
+
+父工程可直接消费解包目录，复用[宿主的 CaorsBuild 和 Caors](third-party-dependencies.md)。
+宿主与插件应链接同一共享运行库。
+
+```cmake
+add_subdirectory(granit)
+target_link_libraries(app PRIVATE granit::standard)
+```
+
+独立构建需关闭测试。预设、示例、测试与依赖缓存不随精简包分发，
+离线时需事先准备 CaorsBuild 和所选平台的依赖缓存。Web 仍需 Emscripten 和 Port。
+
+```sh
+cmake -S granit -B out -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
+cmake --build out
+cmake --install out --prefix sdk
+```
+
 ## 使用预设
 
 ```sh
