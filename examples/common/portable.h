@@ -3700,7 +3700,8 @@ fn main_inner(v_1 : vec3<f32>, v_2 : vec3<f32>) {
       let v_213 = textureLoad(granit_atlas, vec3<i32>(v_212.x, v_212.y, 0i).xy, 0i);
       let v_214 = (v_213.xyz * exp2((round((v_213.w * 255.0f)) - 128.0f)));
       let v_215 = (v_197 + v_202);
-      let v_216 = textureLoad(granit_atlas, vec3<i32>(v_215.x, v_215.y, 0i).xy, 0i);
+)wgsl"
+R"wgsl(      let v_216 = textureLoad(granit_atlas, vec3<i32>(v_215.x, v_215.y, 0i).xy, 0i);
       let v_217 = v_203.y;
       let v_218 = (mix(v_211, mix(v_214, (v_216.xyz * exp2((round((v_216.w * 255.0f)) - 128.0f))), v_210), vec3<f32>(v_217, v_217, v_217)) * v_120);
       let v_219 = fract(v_124);
@@ -4959,7 +4960,8 @@ fn main_inner(v_1 : vec3<f32>, v_2 : vec3<f32>) {
       let v_143 = f32(v_142);
       let v_144 = clamp(((((v_138 * 0.5f) + vec2<f32>(0.5f)) * f32(v_140)) - vec2<f32>(0.5f)), vec2<f32>(), vec2<f32>(v_143, v_143));
       let v_145 = vec2<i32>(v_144);
-      let v_146 = min((v_145 + vec2<i32>(1i)), vec2<i32>(v_142, v_142));
+)wgsl"
+R"wgsl(      let v_146 = min((v_145 + vec2<i32>(1i)), vec2<i32>(v_142, v_142));
       let v_147 = fract(v_144);
       let v_148 = (v_141 + v_145);
       let v_149 = textureLoad(granit_atlas, vec3<i32>(v_148.x, v_148.y, 0i).xy, 0i);
@@ -6632,7 +6634,8 @@ fn main_inner(v_1 : vec3<f32>, v_2 : vec3<f32>) {
       let v_214 = (v_213.xyz * exp2((round((v_213.w * 255.0f)) - 128.0f)));
       let v_215 = (v_197 + v_202);
       let v_216 = textureLoad(granit_atlas, vec3<i32>(v_215.x, v_215.y, 0i).xy, 0i);
-      let v_217 = v_203.y;
+)wgsl"
+R"wgsl(      let v_217 = v_203.y;
       let v_218 = (mix(v_211, mix(v_214, (v_216.xyz * exp2((round((v_216.w * 255.0f)) - 128.0f))), v_210), vec3<f32>(v_217, v_217, v_217)) * v_120);
       let v_219 = fract(v_124);
       let v_220 = mix(v_176, v_218, vec3<f32>(v_219, v_219, v_219));
@@ -7885,7 +7888,8 @@ fn main_inner(v_1 : vec3<f32>, v_2 : vec3<f32>) {
       let v_143 = f32(v_142);
       let v_144 = clamp(((((v_138 * 0.5f) + vec2<f32>(0.5f)) * f32(v_140)) - vec2<f32>(0.5f)), vec2<f32>(), vec2<f32>(v_143, v_143));
       let v_145 = vec2<i32>(v_144);
-      let v_146 = min((v_145 + vec2<i32>(1i)), vec2<i32>(v_142, v_142));
+)wgsl"
+R"wgsl(      let v_146 = min((v_145 + vec2<i32>(1i)), vec2<i32>(v_142, v_142));
       let v_147 = fract(v_144);
       let v_148 = (v_141 + v_145);
       let v_149 = textureLoad(granit_atlas, vec3<i32>(v_148.x, v_148.y, 0i).xy, 0i);

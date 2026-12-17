@@ -21,7 +21,7 @@ TEST_CASE("手动曝光的基准、相消和不可表示输入", "[lifecycle]") 
   }
 }
 TEST_CASE("光源采用米和传播方向，视图常量拥有数据并清零未用行", "[lifecycle]") {
-  light lights[] = {directional_light{{0, 0, -9}, 4, {1, 0.5f, 0}}, point_light{{1, 2, 3}, 12, 5},
+  light lights[] = {directional_light{{0, 0, -9}, 4, {1, 0.5f, 0}}, point_light{{1, 2, 3}, 12, 5.f},
                     spot_light{{{4, 5, 6}, 8, {}}, {0, -10, 0}, 0, 1}};
   auto block = forward_lighting::pack({1, 0, 3}, lights).value();
   lights[0] = point_light{};
@@ -47,7 +47,7 @@ TEST_CASE("光源输入拒绝非法范围和退化光锥，不截断超量灯", 
   CHECK(reject(point_light{{}, -1, {}}) == light_issue::invalid_intensity);
   CHECK(reject(point_light{{}, 1, {}, {1, -1, 1}}) == light_issue::invalid_color);
   CHECK(reject(point_light{{INFINITY, 0, 0}, 1, {}}) == light_issue::invalid_position);
-  CHECK(reject(point_light{{}, 1, 0}) == light_issue::invalid_range);
+  CHECK(reject(point_light{{}, 1, 0.f}) == light_issue::invalid_range);
   CHECK(reject(spot_light{{}, {1, 0, 0}, 1, 1}) == light_issue::invalid_cone);
   CHECK(reject(spot_light{{}, {1, 0, 0}, 0, 2}) == light_issue::invalid_cone);
   CHECK(forward_lighting::pack({NAN, 0, 0}, {}).error() == light_issue::invalid_eye);

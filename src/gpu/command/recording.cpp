@@ -76,12 +76,12 @@ caors::errc stage(recording* op, resource_id id, std::uint64_t offset, std::uint
       output->data.width = std::max(1u, obj->image.width >> obj->view.base_mip);
       output->data.height = std::max(1u, obj->image.height >> obj->view.base_mip);
       auto row = std::uint64_t(output->data.width) * texel_bytes(obj->image.format);
-      auto pitch = (row + 255) & ~std::uint64_t(255);
-      if (pitch > UINT32_MAX || pitch > SIZE_MAX / output->data.height)
+      const auto read_pitch = (row + 255) & ~std::uint64_t(255);
+      if (read_pitch > UINT32_MAX || read_pitch > SIZE_MAX / output->data.height)
         return false;
-      output->pitch = static_cast<std::size_t>(pitch);
+      output->pitch = static_cast<std::size_t>(read_pitch);
       output->row_bytes = static_cast<std::size_t>(row);
-      size = pitch * output->data.height;
+      size = read_pitch * output->data.height;
       use.kind = access_kind::read_texture;
     } else {
       auto usage = input ? buffer_usage::copy_dst : buffer_usage::copy_src;

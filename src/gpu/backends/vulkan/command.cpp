@@ -275,13 +275,13 @@ void command_execution::render_barrier(bool entering) noexcept {
   constexpr VkPipelineStageFlags shaders =
       VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
   if (entering) {
-    VkMemoryBarrier memory{};
-    memory.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
-    memory.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_SHADER_WRITE_BIT;
-    memory.dstAccessMask = VK_ACCESS_UNIFORM_READ_BIT | VK_ACCESS_SHADER_READ_BIT;
+    VkMemoryBarrier barrier{};
+    barrier.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+    barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_SHADER_WRITE_BIT;
+    barrier.dstAccessMask = VK_ACCESS_UNIFORM_READ_BIT | VK_ACCESS_SHADER_READ_BIT;
     api.vkCmdPipelineBarrier(commands,
                              VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-                             shaders, 0, 1, &memory, 0, nullptr, 0, nullptr);
+                             shaders, 0, 1, &barrier, 0, nullptr, 0, nullptr);
   }
   // 在动态渲染外完成采样转换，结束后恢复队列约定的颜色附件布局。
   auto& deps = render_inputs->bindings->dependencies;
@@ -439,7 +439,7 @@ bool command_execution::pass(pass_action action, const command_use* use, std::ui
   info.pColorAttachments = &color;
   VkRenderingAttachmentInfo depth{};
   if (use->depth) {
-    auto& z = *use->depth;
+    auto& depth_view = *use->depth;
     bool preserve = use->depth_load == attachment_load::load;
     // 深度读写可发生在早测或晚测阶段，清除也要等前一次使用结束。
     constexpr auto stages =
@@ -449,11 +449,12 @@ bool command_execution::pass(pass_action action, const command_use* use, std::ui
         VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
     image.newLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
     image.oldLayout = preserve ? image.newLayout : VK_IMAGE_LAYOUT_UNDEFINED;
-    image.image = static_cast<image_allocation&>(*z.parent->native).handle;
-    image.subresourceRange = {VK_IMAGE_ASPECT_DEPTH_BIT, z.view.base_mip, 1, z.view.base_layer, 1};
+    image.image = static_cast<image_allocation&>(*depth_view.parent->native).handle;
+    image.subresourceRange = {VK_IMAGE_ASPECT_DEPTH_BIT, depth_view.view.base_mip, 1,
+                              depth_view.view.base_layer, 1};
     api.vkCmdPipelineBarrier(commands, stages, stages, 0, 0, nullptr, 0, nullptr, 1, &image);
     depth.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
-    depth.imageView = static_cast<view_allocation&>(*z.native).handle;
+    depth.imageView = static_cast<view_allocation&>(*depth_view.native).handle;
     depth.imageLayout = image.newLayout;
     depth.loadOp = preserve ? VK_ATTACHMENT_LOAD_OP_LOAD : VK_ATTACHMENT_LOAD_OP_CLEAR;
     depth.storeOp = VK_ATTACHMENT_STORE_OP_STORE;

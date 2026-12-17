@@ -22,7 +22,19 @@ def emit(name, spv, wgsl):
     for start in range(0, len(words), 7):
         lines.append("  " + ", ".join(words[start:start + 7]) + ",")
     lines.append("};")
-    lines.append(f'inline constexpr char {name}_text[] = R"wgsl({wgsl.read_text("utf8")})wgsl";')
+    # MSVC 限制单个字符串字面量的长度。按 UTF-8 字节分段，保留原始换行。
+    chunks = []
+    chunk = ""
+    for line in wgsl.read_text("utf8").splitlines(keepends=True):
+        if len(line.encode()) > 16000:
+            raise ValueError(f"{name} 的 WGSL 单行过长")
+        if len((chunk + line).encode()) > 16000:
+            chunks.append(chunk)
+            chunk = ""
+        chunk += line
+    chunks.append(chunk)
+    literals = '\n'.join(f'R"wgsl({part})wgsl"' for part in chunks)
+    lines.append(f'inline constexpr char {name}_text[] = {literals};')
     return "\n".join(lines)
 
 

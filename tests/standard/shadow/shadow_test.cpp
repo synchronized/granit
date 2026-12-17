@@ -37,7 +37,7 @@ TEST_CASE("方向光分级稳定并独立收集相机背后的遮挡物", "[life
     CHECK(clip.z <= clip.w);
   }
   CHECK(edge == 150);
-  camera.orthographic_height = 4;
+  camera.orthographic_height = 4.f;
   camera.near_distance = 1;
   camera.far_distance = 11;
   auto ortho = shadow_plan::directional(source, camera, {{0, -1, 0}}, {512, 2}).value();
@@ -60,12 +60,12 @@ TEST_CASE("聚光阴影随光源位置和范围裁剪", "[lifecycle]") {
   auto source = world.publish().value();
   spot_light lamp;
   lamp.source.position = {20, 0, 0};
-  lamp.source.range = 5;
+  lamp.source.range = 5.f;
   auto a = shadow_plan::spot(source, {}, lamp).value();
   REQUIRE(a.layers().size() == 1);
   CHECK(a.layers()[0].far_distance == 5);
   CHECK(a.layers()[0].casters.visible().size() == 1);
-  lamp.source.range = 3;
+  lamp.source.range = 3.f;
   CHECK(shadow_plan::spot(source, {}, lamp).value().layers()[0].casters.visible().empty());
   lamp.outer = std::numbers::pi_v<float> / 2;
   CHECK(shadow_plan::spot(source, {}, lamp).failed());
