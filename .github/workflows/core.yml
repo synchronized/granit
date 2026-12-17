@@ -89,7 +89,10 @@ jobs:
       - name: 核对实际检出提交
         shell: bash
         run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-      - uses: ./.github/actions/setup-msvc
+      - uses: synchronized/caors-ci/actions/setup-msvc@dbec1077960e0b88f635217a708ad9dd69022ab8 # v0.1.0
+        with:
+          version: '14.41'
+          install-if-missing: 'true'
       - run: cmake "-Dpreset=$env:PRESET" -P scripts/check_core.cmake
       - uses: actions/upload-artifact@v6
         if: inputs.candidate
@@ -104,31 +107,16 @@ jobs:
     runs-on: ubuntu-24.04
     env:
       EMSCRIPTEN_VERSION: "5.0.6"
-      EMSDK_DIR: ${{ github.workspace }}/build/emsdk-5.0.6
     steps:
       - uses: actions/checkout@v5
       - name: 核对实际检出提交
         shell: bash
         run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-      - name: 恢复 Emscripten 工具链与 Port 缓存
-        uses: actions/cache@v5
+      - uses: synchronized/caors-ci/actions/setup-emscripten@dbec1077960e0b88f635217a708ad9dd69022ab8 # v0.1.0
         with:
-          path: ${{ env.EMSDK_DIR }}
-          key: emsdk-${{ runner.os }}-${{ env.EMSCRIPTEN_VERSION }}-v2
-      - name: 安装锁定 Emscripten 工具链
-        shell: bash
-        run: |
-          set -euo pipefail
-          if [[ ! -x "$EMSDK_DIR/upstream/emscripten/emcc" ]]; then
-            rm -rf "$EMSDK_DIR"
-            git clone --depth 1 https://github.com/emscripten-core/emsdk.git "$EMSDK_DIR"
-            "$EMSDK_DIR/emsdk" install "$EMSCRIPTEN_VERSION"
-          fi
-          "$EMSDK_DIR/emsdk" activate "$EMSCRIPTEN_VERSION"
+          version: ${{ env.EMSCRIPTEN_VERSION }}
       - shell: bash
-        run: |
-          source "$EMSDK_DIR/emsdk_env.sh"
-          cmake "-Dpreset=$PRESET" -P scripts/check_core.cmake
+        run: cmake "-Dpreset=$PRESET" -P scripts/check_core.cmake
       - uses: actions/upload-artifact@v6
         if: inputs.candidate
         with:

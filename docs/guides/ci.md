@@ -19,6 +19,15 @@ git diff --check
 cmake -DGRANIT_SOURCE_DIR=. -P tests/cmake/check_documentation.cmake
 ```
 
+Windows 和 Web 作业复用 [caors-ci v0.1.0](https://github.com/synchronized/caors-ci/tree/v0.1.0)
+的工具链 Action，按完整提交固定。升级时同步核对 [Core](../../.github/workflows/core.yml)
+与 [Shader 工具链](../../.github/workflows/package-shader-toolchain.yml) 的引用。
+
+- Windows SDK 使用 MSVC 14.41，运行器缺少时允许安装。Shader 工具链选用已安装的
+  最新 x64 工具集，按实际版本隔离 Tint 缓存。
+- Web 使用 Emscripten 5.0.6，Action 管理缓存和激活，预设读取导出的 `EMSDK`。
+- Linux SDK 保留包含 Vulkan、Mesa、Wayland 和 Xvfb 的固定镜像。
+
 [Quick Check](../../.github/workflows/quick-check.yml)在 PR 和手动运行时按改动范围选择检查。
 同一 PR 更新时取消过时的快速检查。所有 PR 运行差异、文档、规范锁文件和交付脚本测试。
 [分类脚本](../../scripts/ci_scope.py)按目标与来源提交的共同祖先计算累计差异，

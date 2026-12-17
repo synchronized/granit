@@ -40,7 +40,8 @@ jobs:
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v5
-      - uses: ./.github/actions/setup-msvc
+      - id: msvc
+        uses: synchronized/caors-ci/actions/setup-msvc@dbec1077960e0b88f635217a708ad9dd69022ab8 # v0.1.0
         with:
           arch: x64
       - name: 启用编译缓存
@@ -80,7 +81,7 @@ jobs:
         uses: actions/cache/restore@v5
         with:
           path: ${{ runner.temp }}/granit-tint-cache
-          key: shader-tint-v1-windows-x64-msvc2022-${{ env.TINT_REVISION }}
+          key: shader-tint-v2-windows-x64-msvc-${{ steps.msvc.outputs.version }}-${{ env.TINT_REVISION }}
       - name: 获取锁定的 Dawn 源码
         if: steps.tint-cache.outputs.cache-hit != 'true'
         shell: pwsh
@@ -140,7 +141,7 @@ jobs:
         uses: actions/cache/save@v5
         with:
           path: ${{ runner.temp }}/granit-tint-cache
-          key: shader-tint-v1-windows-x64-msvc2022-${{ env.TINT_REVISION }}
+          key: shader-tint-v2-windows-x64-msvc-${{ steps.msvc.outputs.version }}-${{ env.TINT_REVISION }}
       - name: 设置 Tint 产物路径
         shell: pwsh
         run: |
