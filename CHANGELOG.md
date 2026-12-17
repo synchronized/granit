@@ -8,6 +8,9 @@
 
 ## Unreleased
 
+- Caors 升级至 0.17.0。父工程需同步升级到 0.17.x 并重建宿主与插件。
+  桌面查看器支持[可选的 Tracy CPU 分析](docs/guides/model-viewer.md#cpu-分析)。
+
 旧版 SDK 停止常规发布。源码、历史版本文档和旧工具保存在 `archive/legacy`。
 当前根项目使用 GranitGPU 包，迁移时请按[公共入口](docs/reference/modules.md)重新接入和构建。
 

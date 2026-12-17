@@ -81,10 +81,10 @@ Linux 共享版安装的 Granit GPU 使用 `$ORIGIN` 查找同目录的 Caors。
 将 Caors 的共享库目录加入 `LD_LIBRARY_PATH`。同目录部署示例见
 [独立消费者](../../tests/packaging/gpu/CMakeLists.txt)。
 
-独立构建精确使用 Caors 0.16.0。可通过 `caors_DIR` 指定安装包目录。
+独立构建精确使用 Caors 0.17.0。可通过 `caors_DIR` 指定安装包目录。
 未找到 SDK 时从[锁定的发布附件](../../cmake/dependencies/caors_pin.cmake)构建。
 作为子工程时，父工程可直接提供目标，或只锁定 `caors` 让 Granit 引入。
-后者不会自动搜索系统 SDK。子工程接受 0.16.x，安装包要求与构建时的版本和链接模式一致。
+后者不会自动搜索系统 SDK。子工程接受 0.17.x，安装包要求与构建时的版本和链接模式一致。
 `GRANIT_CAORS_SOURCE_DIR` 可显式指定该运行库源码，优先于自动查包。
 安装 Granit 不会安装 Caors。根 CI 的 `scripts/check_core.cmake` 使用相同入口。
 

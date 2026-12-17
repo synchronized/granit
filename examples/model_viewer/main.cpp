@@ -7,6 +7,7 @@
 #include <SDL3/SDL.h>
 #include <algorithm>
 #include <caors/math/projection.h>
+#include <caors/profiling/profiling.h>
 #include <cmath>
 #include <cstdio>
 #include <granit/integrations/imgui/renderer.h>
@@ -335,6 +336,7 @@ void run(host& h, window_owner& window, const std::vector<viewer::part>& parts, 
       auto actual = get(out.chain.configuration());
       pixels = actual.pixels;
     }
+    CAORS_PROFILE_SCOPE("viewer.render");
     io.DisplaySize = {float(pixels.width), float(pixels.height)};
     auto now = SDL_GetTicks();
     io.DeltaTime = std::max(.001f, float(now - last) / 1000);
@@ -438,6 +440,7 @@ void run(host& h, window_owner& window, const std::vector<viewer::part>& parts, 
         check(out.chain.request_reconfigure(out.config).ok());
         continue;
       }
+      CAORS_PROFILE_FRAME_MARK();
       if (second) {
         auto& left = displays.front();
         if (frame == 1) {
@@ -473,6 +476,7 @@ void run(host& h, window_owner& window, const std::vector<viewer::part>& parts, 
     check(SDL_ConvertPixels(width, height, SDL_PIXELFORMAT_RGBA32, bytes.data(), width * 4,
                             surface->format, surface->pixels, surface->pitch));
     check(SDL_UpdateWindowSurface(window.get()));
+    CAORS_PROFILE_FRAME_MARK();
     if (smoke) {
       auto drag = [&](Uint8 button, float x, float y) {
         SDL_Event event{};

@@ -64,3 +64,21 @@ Windows 打开 `GRANIT_GPU_TEST_LIVE` 后可用 `ctest --preset windows-clang-de
 `--check` 检查默认资产。`--smoke` 保留隐藏窗口的离屏回读路径，
 在工作目录写入 `viewer.png` 和 `viewer-pitch.png`，依次验证俯仰、水平旋转、平移、
 缩放和复位后的模型区域像素。
+
+## CPU 分析
+
+默认 `CAORS_PROFILING_BACKEND=NONE`，无需 Tracy。使用独立原生构建目录启用采集。
+以下示例从源码构建 Caors。若已指定安装包，则要使用本身启用了 Tracy 的 Caors SDK。
+
+```powershell
+cmake --preset windows-clang-release -B build/profile -DGRANIT_BUILD_EXAMPLES=ON `
+  -DCAORS_PROFILING_BACKEND=TRACY -DCAORS_PROFILING_LEVEL=DETAILED -DTRACY_STATIC=OFF
+cmake --build build/profile --target granit_model_viewer
+.\build\profile\bin\granit_model_viewer.exe
+```
+
+用匹配版本的 Tracy 连接本机。查看器私有链接 `caors::profiling`，用 `viewer.render`
+记录 CPU 渲染区间，呈现或窗口像素更新成功后标记帧边界。区间包括同步等待，
+不能据此推断 GPU 执行时间。普通 GPU 消费者不继承分析宏。
+宿主、DLL 和插件须共用一个 Tracy Client，发布调试包时一并部署对应的动态库。
+Web 只支持 NONE。切换后端或升级 Caors 后重新构建宿主和插件。

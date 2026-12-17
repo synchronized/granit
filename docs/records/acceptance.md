@@ -781,6 +781,19 @@ Clang 共享版另通过查看器 5 项和 ImGui 3 项。Lavapipe 下得到
 
 ### 216 交接预审
 
+#### Caors 0.17.0 与可选 CPU 分析
+
+核对[发布归档](https://github.com/synchronized/caors-core/releases/tag/v0.17.0)
+与 `SHA256SUMS`、[锁文件](../../cmake/dependencies/caors_pin.cmake)一致后离线构建。
+默认 Windows Clang 共享 Release 10 项、静态 Debug 11 项通过。静态父工程双窗用例
+首次超过 45 秒，保留原限时单独复验通过，随后完整复跑通过。独立共享安装包查看器
+5 项通过，运行目录无需 Tracy。Emscripten Release 9 项和 Chrome 双 Canvas 通过。
+
+Windows Clang 共享 Release 开启 TRACY、DETAILED 和动态 Client 后通过 15 项，
+含安装、插件运行库、查看器离屏像素和双窗。使用 Tracy 0.15.0 本机采集
+`granit_model_viewer --smoke`，CSV 导出含 6 个 `viewer.render` 区间。
+该结果验证 CPU 区间可见性，不代表性能基准或 GPU 时间戳。
+
 #### 候选流程本地演练
 
 使用[候选打包入口](../../tests/packaging/check_gpu_core.cmake)先打包再解包，

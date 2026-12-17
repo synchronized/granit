@@ -3,6 +3,10 @@
 
 #include <granit/gpu/backend.h>
 
+#if defined(CAORS_PROFILE_TRACY) || defined(CAORS_PROFILE_DETAILED) || defined(TRACY_ENABLE)
+#error "仅链接 GPU 的消费者不得继承性能分析宏"
+#endif
+
 #if defined(GLM_FORCE_DEPTH_ZERO_TO_ONE) ||                                                        \
     defined(CAORS_STATIC_DEFINE) != defined(EXPECT_STATIC_CAORS)
 #error "GPU 消费者的 Caors 链接宏或数学配置不符合公开依赖"
