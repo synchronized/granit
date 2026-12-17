@@ -1315,7 +1315,7 @@ TEST_CASE("两个视图共用一帧，直到最后一份执行安全结束才复
     slow->safe = true;
     root.poll();
     CHECK(frames.try_begin().error().issue == frame_issue::busy);
-    CHECK(cpu->clear_buffer(target.ref(), 0, 16).ok());
+    CHECK(cpu.value().clear_buffer(target.ref(), 0, 16).ok());
     cpu.reset();
   }
   root.poll();
