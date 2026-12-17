@@ -5,6 +5,113 @@
 
 [目标设计](../README.md) · GRG。以下为重建契约，具体签名和实现以各任务验收为准。
 
+## 100–102 从导入资源开始
+
+从 `GranitGPU` 包链接静态目标 `granit::render_graph`，它公开依赖 `granit::gpu`。
+包含 `<granit/render_graph/graph.h>`。下例省略错误分支，
+两个外部缓冲区由宿主持有。声明读写只描述依赖，实际复制将在录制阶段指定。
+
+```cpp
+namespace rg = granit::render_graph;
+namespace gpu = granit::gpu;
+rg::builder b;
+auto src = b.import_buffer("src", 256, gpu::buffer_usage::copy_src).value();
+auto usage = gpu::buffer_usage::copy_dst | gpu::buffer_usage::copy_src;
+auto dst = b.import_buffer("dst", 256, usage).value();
+auto copy = b.add_pass("copy").value();
+if (b.read(copy, src.initial()).failed()) return;
+auto written = b.write(copy, dst.initial(), rg::write_mode::discard).value();
+auto consume = b.add_pass("consume").value();
+if (b.read(consume, written).failed()) return;
+auto definition = std::move(b).finish().value();
+
+rg::binding inputs[] = {{src, from.ref()}, {dst, to.ref()}};
+if (definition.validate_imports(device, inputs).failed()) return;
+```
+
+- builder 单线程构建，复制名字，槽和 Pass 分别要求非空、无内嵌零且名称唯一。
+  每个 Pass 至少有一次访问。成功冻结后只读，旧 builder 拒绝继续使用。
+  标识仅在所属定义中有效，不能借其他图中相同的位置访问资源。
+- 槽的初始版本代表外部输入。写必须从当前末版派生，保留写需要旧内容，
+  丢弃写不保证初始化。允许其他 Pass 读取旧版本，后续编译据此建立反依赖。
+  同一 Pass 对同一资源只声明一次，读改写使用 preserve。注册顺序不决定执行顺序。
+- 每次准备时传入完整绑定表，顺序任意。缓冲区至少满足字节数，纹理尺寸、层数、
+  mip 和格式精确匹配，用途可为超集。拒绝缺失、重复、跨图、跨设备、过期及别名。
+  检查仅在调用期借用，不能代替录制时重新解析和提交时的初始化校验。
+  宿主按设备线程约定保活资源，直至命令取得实际引用。预检不录制或提交工作。
+- 定义和导入校验错误通过 `caors::result<T, rg::issue>` 返回，失败不发布新版本。
+  构建阶段的标准容器分配沿用宿主异常配置。下节介绍编译计划与录制校验。
+
+## 103–110 临时资源与计划
+
+在导入目标缓冲区 `dst` 后，可先清零临时缓冲区，再复制到外部。为展示错误边界，
+下例只在声明成功后冻结图，省略创建失败的处理。
+
+```cpp
+auto both = gpu::buffer_usage::copy_src | gpu::buffer_usage::copy_dst;
+auto scratch = b.create_buffer("scratch", 256, both).value();
+auto clear = b.add_pass("clear").value();
+auto ready = b.write(clear, scratch, rg::write_mode::discard,
+                     rg::buffer_range{0, 256}, rg::coverage::full).value();
+if (b.record(clear, ready, [](const auto& v, rg::recorder& r) {
+      r.clear_buffer(v, {0, 256});
+    }).failed()) return;
+
+struct copy_data { rg::version src, dst; };
+auto copy = b.add_pass("copy").value();
+if (b.read(copy, ready).failed()) return;
+auto out = b.write(copy, dst.initial(), rg::write_mode::discard,
+                   rg::buffer_range{0, 256}, rg::coverage::full).value();
+if (b.record(copy, copy_data{ready, out}, [](const auto& d, rg::recorder& r) {
+      r.copy_buffer(d.src, {0, 256}, d.dst, 0);
+    }).failed()) return;
+if (b.output(out).failed()) return;
+auto plan = std::move(b).finish().value().compile().value();
+```
+
+- 临时资源初始无有效内容。缓冲区范围以字节计，纹理范围沿用 GPU 的 mip 和层约定。
+  省略范围表示全部。只有显式声明完整覆盖才建立有效区间，丢弃写使原范围失效，
+  范围外保留。保留写与读取要求输入覆盖整个声明范围。导入内容仍由实际提交校验。
+- 每个 Pass 可登记一次录制函数，图拥有移动后的数据和函数，计划共享其寿命。
+  数据按常量引用传入，外部借用及回调所在模块须保活。设备线程逐次串行录制，
+  回调不得重入、保存录制器或自行提交。声明范围之外的访问导致整次录制失败。
+- `output` 标记需要的末版，`side_effect` 保留有外部作用的 Pass。`after` 仅约束顺序。
+  编译检查循环，按数据依赖保留生产者，独立节点按声明序稳定排序。
+  计划中检查顺序、裁剪、依赖和首次至末次使用，不持有设备或实际分配。
+- `validate_recording()` 会实际调用保留的回调，验证清零、复制、回读或单层单级
+  附件清除是否越界，检查完整写入承诺后丢弃指令。重复校验会重复调用回调。
+  同一图的计划共享函数，重入或并发录制会失败。
+
+## 111–117 执行与复用
+
+执行对象绑定一份不可变计划，宿主保留对象和外部资源。在设备线程启动一次工作，
+在后续事件循环中轮询准备并统一提交。回执中的观察者和回读按 GPU Core 契约使用。
+
+```cpp
+rg::execution run(plan);
+rg::binding bindings[] = {{dst, target.ref()}};
+if (run.begin(device, bindings, 4096).failed()) return;
+
+// 每次宿主推进实例后调用，等待期间保留 run。
+auto ready = run.poll(device);
+if (ready.failed() || !ready.value()) return;
+auto submitted = run.submit(device);
+if (submitted.failed()) return;
+auto receipt = std::move(submitted).value();
+```
+
+- `begin` 复制借用标识，检查完整绑定、预估临时资源逻辑字节并录制符号操作。
+  预算覆盖计划中实际保留的临时资源，实际分配仍受设备预算限制。无保留操作不提交。
+- `poll` 不推进实例，不阻塞。它收取分配和视图请求，重查外部资源，
+  用同一 GPU Encoder 生成命令。提交前失败丢弃本次准备，可重新开始。
+- `submit` 使用启动设备的默认队列，再次核验借用。仅 `rejected_reusable`
+  保留待提交命令，允许修复后重试。接纳或接纳不明后不能重放。提交后的失败由观察者报告。
+- `reset()` 放弃未提交工作和池内所有者，不能撤销已提交工作。再次启动仅在上次提交
+  已成功完成、计划和设备相同时复用同一批临时资源。池内字节仍占用设备预算。
+  池化不继承上轮逻辑初始化状态。宿主关闭前释放执行对象或调用 `reset()`。
+- 首批录制支持缓冲区清零、复制和回读，以及单层单级颜色附件清除和回读。
+  持久输出写入导入资源。当前不提供临时资源所有权移交或任意原生录制入口。
+
 ## 定义与资源
 
 - GRG01：Definition、Compiled Plan、Execution 分离
@@ -76,3 +183,50 @@ Render Graph Execution 不强制绑定 Window、Swapchain 或 Presentation Frame
 | 提交 | GPU Core 按真实提交顺序衔接状态，由后端落实同步 | 图的拓扑不代表跨队列同步。首版按既定串行路径执行，涉及跨队列时须有真实同步依据，否则拒绝该路径。 |
 
 示例：Pass A 只写 mip 0，Pass B 读取 mip 1。若其余层无有效初始内容，应拒绝该读取，不能从 Discard 或整张纹理的身份推断全部初始化。若 A 已接纳而后续提交失败，保留 A 的记录，按[录制与状态](../gpu/command-recording.md)隔离未确定的写入，不能回滚 A 或发布无效结果。下次执行即使复用同一计划，也须依据本次导入内容与队列事实重新校验。
+
+## 颜色绘制
+
+`recorder::draw_color` 先清空已声明可写的单级单层附件，再绘制三角列表。
+管线和只读组由录制数据保活至编码完成，组内资源必须是图外不可变输入，
+禁止把图中管理的资源经绑定组传入而绕过访问声明。首个调用方只绑定已发布的材质常量。
+GPU 编码时复核归属、有效期、布局和附件格式。绘制失败时整批放弃。
+
+`draw_opaque(color, depth, draws)` 接收同尺寸的单层单级颜色与深度输出，均须声明写。
+复制绘制描述，管线和组的保活同上。组仅可引用图外不可变输入。空批次清除两份附件。
+
+### 固定导入与执行观察
+
+已冻结的采样组需要与图中的物理资源一致。`import_texture` 可指定共享的固定纹理，执行时
+与动态输入统一检查归属、描述及别名。图定义保活固定纹理。不能重绑固定槽。
+`pass_observer` 在设备线程观察登记 Pass 最近一次被接纳的提交。裁剪、仅录制或拒绝
+不会推进观察者，使用方仍需检查完成状态。观察者不增加依赖，也不保留无消费者的 Pass。
+
+### 全屏采样
+
+`recorder::draw_fullscreen` 读取单层单级的可采样颜色版本，写入同尺寸的另一颜色版本。
+组 0 的绑定 0 为图中输入，绑定 1 为复制的 16 字节常量。管线和布局由调用方保活到编码。
+执行准备时才根据实际分配创建视图和绑定组，常量随本次命令上传，跨视图不共享可变缓冲。
+
+### 输出到交换链
+
+[查看器](../../../examples/model_viewer/main.cpp)先按交换链的实际颜色格式准备
+`encode_srgb`，将 `post_filter::to_surface(input)` 作为最后一个特性加入定义。
+它声明采样读和副作用，通过 `recorder::draw_to_surface` 绘制。每次执行至多写入一个
+取得图像，图内不发布可供后续采样的版本。编译计划不持有窗口或取得资格。
+
+设备线程推进 `execution::poll` 至就绪后再调用 `swapchain::try_acquire`。
+取得成功时调用 `execution::submit(device, image)`。执行检查资格、设备和尺寸，
+编码时检查管线格式。未提供图像、尺寸不符或资格失效时不会提交。若已编码命令被
+本地拒绝且仍可重用，只能用同一有效图像重试；换图像须放弃该批命令并重新准备。
+提交接纳后，宿主用 `swapchain::present(image, receipt.observer->point())` 呈现。
+暂忙且资格保留时只重试呈现。放弃时由宿主取消图像。双视图分别建立执行对象。
+离屏图继续使用 `submit(device)`。
+
+### 颜色图层
+
+`draw_layer` 按批次顺序绘制无深度几何。首次加载取自图声明的 discard 或 preserve，
+后续批次保留已有颜色。逐绘制的像素裁剪必须为非空且在附件内，未指定时恢复整个附件。
+图层与已有版本的尺寸和格式必须一致，组中只允许图外不可变输入。
+
+可选深度附件要求两个版本均声明 preserve，尺寸一致，深度格式为 depth32_float。
+录制保留两个附件，空图层也不清屏。

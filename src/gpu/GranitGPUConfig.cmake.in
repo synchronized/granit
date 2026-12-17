@@ -1,0 +1,28 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Granit contributors
+
+include(CMakeFindDependencyMacro)
+if("@backend@" STREQUAL "VULKAN" AND "@linkage@" STREQUAL "STATIC")
+  find_dependency(Threads)
+endif()
+if(NOT TARGET caors::caors)
+  if("@linkage@" STREQUAL "STATIC")
+    find_dependency(caors @granit_caors_version@ EXACT CONFIG COMPONENTS base core platform containers)
+  else()
+    find_dependency(caors @granit_caors_version@ EXACT CONFIG COMPONENTS base core)
+  endif()
+endif()
+@granit_caors_consumer@
+include("${CMAKE_CURRENT_LIST_DIR}/GranitGPUTargets.cmake")
+if("rendering" IN_LIST GranitGPU_FIND_COMPONENTS OR "standard" IN_LIST GranitGPU_FIND_COMPONENTS)
+  if(NOT TARGET caors::math)
+    find_dependency(caors @granit_caors_version@ EXACT CONFIG COMPONENTS math containers)
+  endif()
+  include("${CMAKE_CURRENT_LIST_DIR}/GranitRenderingTargets.cmake")
+  set(GranitGPU_rendering_FOUND TRUE)
+endif()
+if("standard" IN_LIST GranitGPU_FIND_COMPONENTS)
+  include("${CMAKE_CURRENT_LIST_DIR}/GranitStandardTargets.cmake")
+  include("${CMAKE_CURRENT_LIST_DIR}/granit_imgui.cmake")
+  set(GranitGPU_standard_FOUND TRUE)
+endif()

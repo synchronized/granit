@@ -5,6 +5,85 @@
 
 [目标设计](../README.md) · GSC。以下为重建契约，具体签名和实现以各任务验收为准。
 
+## 120–122 几何与网格
+
+从 `GranitGPU` 的 `rendering` 组件链接静态目标 `granit::rendering`，包含
+`<granit/rendering/geometry.h>`。下例把宿主已经上传的顶点与 16 位索引放在同一个
+缓冲区中，创建时指定 `vertex | index | copy_dst`。示例省略创建错误处理。
+
+```cpp
+namespace rd = granit::rendering;
+auto data = rd::geometry_buffer::adopt(device, std::move(buffer)).value();
+rd::vertex_stream streams[] = {{data, 0, 12}};
+rd::vertex_attribute attrs[] = {{0, 0, 0, rd::vertex_format::float3}};
+rd::index_stream indices{data, 48, 6, rd::index_format::uint16};
+auto quad = rd::geometry::create(device, 4, streams, attrs, indices).value();
+rd::primitive parts[] = {{quad, 0, 3, 0}, {quad, 3, 3, 1}};
+auto mesh = rd::mesh::create(device, parts, 2).value();
+```
+
+- `adopt` 在设备线程核对归属和用途，成功才移交唯一 GPU Owner。多个几何可共享
+  一份存储的不同范围。复制几何或网格只共享不可变描述和资源所有者，不复制 GPU 数据。
+  最后一个持有者释放时撤销公开引用，已录制命令按 GPU 契约继续保活。
+- 顶点属性指定位置、流编号、流内字节偏移和格式。流起点与步长按四字节对齐。
+  范围按最后一个顶点的实际属性末端检查。索引按 16 或 32 位元素对齐。
+- Primitive 的起点和数量以索引元素计，无索引时以顶点计。材质槽为网格内从零
+  开始的编号。构建检查元素范围和槽位，实际索引值由上传方保证在顶点范围内。
+  网格不读取 GPU 内容，不冻结缓冲区字节。材质版本和绘制兼容性由后续绑定阶段检查。
+
+## 131–138 增量、快照与可见性
+
+安装包使用 `find_package(GranitGPU CONFIG REQUIRED COMPONENTS rendering)`，
+链接 `granit::rendering` 并包含 `<granit/rendering/scene.h>`。示例省略错误处理。
+`frustum` 为六个平面朝内的 Caors 视锥，包围体和视点都使用世界坐标。
+
+```cpp
+namespace rd = granit::rendering;
+rd::scene world(2); // 同时保留两份完整快照
+rd::object item;
+item.bounds = caors::math::sphere{{0, 0, -5}, 1};
+item.levels = {{0, std::nullopt}, {10, mesh}};
+item.materials = {surface};
+auto ids = world.replace({1, 0}, std::span(&item, 1)).value();
+auto first = world.publish().value();
+rd::view camera;
+if (camera.consume(first, frustum, {0, 0, 0}).failed()) return;
+item.levels[0].resident = mesh;
+rd::change updates[] = {{rd::operation::update, ids[0], item}};
+if (world.apply({1, 1}, updates).failed()) return;
+auto second = world.publish();
+```
+
+- 单控制线程安装新基线和增量。宿主提供 Epoch 和 Sequence，首份基线的 Epoch
+  非零。替换要求更大 Epoch，返回与输入同序的新身份。增量必须紧随已应用序号，
+  只返回新增身份。同批不能重复修改同一对象。失败保留原基线和已应用进度。
+- 快照按发布修订固定内容和依赖，不保留外部输入借用。容量按同时存活的完整版本计，
+  同一版本的多个读者共享计费。满时只重试发布，已接纳的增量不重放。统计为快照
+  自有的逻辑字节，几何、材质及 GPU 分配独立计费。
+- 每个 View 独立持有快照。视锥外剔除，触边保留。LOD 按到世界包围体中心的距离选择，
+  首级从零开始，阈值严格递增。优先选目标级或更粗的驻留级，再尝试更细级。
+  无可用级时只报告需求。宿主负责加载和提交下一次替换，绘制前仍需复核设备归属。
+
+## 139–141 绘制包、排序与实例数据
+
+包含 `<granit/rendering/draw.h>`。每个有可用驻留级的可见图元形成一个拥有型包，
+复制世界变换并保活几何和材质版本。调用方按本次绘制语义提供排序键。
+
+```cpp
+auto draws = rd::draw_list::collect(device, camera).value();
+std::vector<std::optional<std::uint64_t>> keys(draws.packets().size());
+// 只为允许重排的区间填写键，其余保持原位置。
+if (draws.sort(keys).failed()) return;
+auto groups = draws.batches(128).value();
+auto matrices = draws.pack_instances({64, 0, 1024 * 1024}).value();
+```
+
+相同键保持原顺序，空键隔断重排。分批不改变顺序，仅合并相邻且几何版本、
+绘制范围和实际材质绑定一致的图元。分批结果只适用于相同绘制条件，使用方仍须
+复核管线。实例布局按列写入四组 float4，步长和矩阵起点按 16 字节对齐。
+预算不足或布局越界时拒绝整批，未使用的填充字节清零。这里生成 CPU 数据，
+实际提交还需匹配顶点输入与着色器约定。
+
 ## 场景与几何
 
 - GSC01：Granit 不实现第二套通用游戏 ECS

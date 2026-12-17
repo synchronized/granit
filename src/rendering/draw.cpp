@@ -1,0 +1,96 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Granit contributors
+
+#include <algorithm>
+#include <cstring>
+#include <granit/rendering/draw.h>
+#include <numeric>
+
+namespace granit::rendering {
+scene_result<draw_list> draw_list::collect(const gpu::device& device, const view& camera) {
+  auto* source = camera.source();
+  if (!source)
+    return caors::unexpected{scene_issue::invalid_view};
+  draw_list result;
+  for (auto& hit : camera.visible()) {
+    if (!hit.resident)
+      continue;
+    auto& row = source->objects()[hit.index];
+    auto& model = *row.value.levels[*hit.resident].resident;
+    for (auto& part : model.primitives()) {
+      auto& binding = row.value.materials[part.material_slot];
+      if (!part.source.valid_for(device) || !device.contains(binding.group()))
+        return caors::unexpected{scene_issue::invalid_object};
+      if (binding.discarded())
+        continue;
+      auto& bounds = row.value.bounds;
+      auto* s = std::get_if<caors::math::sphere>(&bounds);
+      auto center = s ? s->center
+                      : std::get<caors::math::aabb>(bounds).min * 0.5f +
+                            std::get<caors::math::aabb>(bounds).max * 0.5f;
+      result.packets_.push_back({row.id, row.value.world, part, binding, center});
+    }
+  }
+  return result;
+}
+scene_result<void> draw_list::sort(std::span<const std::optional<std::uint64_t>> keys) {
+  if (keys.size() != packets_.size())
+    return caors::unexpected{scene_issue::invalid_object};
+  std::vector<std::size_t> order(keys.size());
+  std::iota(order.begin(), order.end(), std::size_t{});
+  for (auto it = order.begin(); it != order.end();) {
+    if (!keys[*it]) {
+      ++it;
+      continue;
+    }
+    auto end = std::find_if(it, order.end(), [&](auto i) { return !keys[i]; });
+    std::stable_sort(it, end, [&](auto a, auto b) { return *keys[a] < *keys[b]; });
+    it = end;
+  }
+  std::vector<draw_packet> next;
+  next.reserve(order.size());
+  for (auto i : order)
+    next.push_back(std::move(packets_[i]));
+  packets_.swap(next);
+  return {};
+}
+scene_result<std::vector<draw_batch>> draw_list::batches(std::uint32_t max_instances) const {
+  if (!max_instances)
+    return caors::unexpected{scene_issue::capacity};
+  std::vector<draw_batch> result;
+  for (std::size_t i = 0; i < packets_.size(); ++i) {
+    if (!result.empty() && result.back().count < max_instances) {
+      auto& a = packets_[result.back().first];
+      auto& b = packets_[i];
+      if (a.binding.group() == b.binding.group() && a.part.source == b.part.source &&
+          a.part.first == b.part.first && a.part.count == b.part.count) {
+        ++result.back().count;
+        continue;
+      }
+    }
+    result.push_back({i, 1});
+  }
+  return result;
+}
+scene_result<caors::shared_byte_buffer> draw_list::pack_instances(instance_layout layout) const {
+  if (layout.stride % 16 || layout.matrix_offset % 16 || layout.matrix_offset > layout.stride ||
+      layout.stride - layout.matrix_offset < 64)
+    return caors::unexpected{scene_issue::invalid_object};
+  if (packets_.size() > layout.budget / layout.stride)
+    return caors::unexpected{scene_issue::capacity};
+  caors::byte_buffer bytes;
+  auto size = packets_.size() * layout.stride;
+  if (!bytes.try_reserve(size))
+    return caors::unexpected{scene_issue::allocation_failed};
+  bytes.resize(size);
+  for (std::size_t i = 0; i < packets_.size(); ++i) {
+    auto* dst = bytes.data() + i * layout.stride + layout.matrix_offset;
+    for (int col = 0; col < 4; ++col)
+      std::memcpy(dst + 16 * col, &packets_[i].world[col][0], 16);
+  }
+  auto packed = std::move(bytes).freeze();
+  if (packed.failed())
+    return caors::unexpected{scene_issue::allocation_failed};
+  return std::move(packed).value();
+}
+} // namespace granit::rendering

@@ -6,17 +6,68 @@
 [目标设计](README.md) · 上游交付由 Caors 验收，Granit 负责核对实际消费结果。
 两者使用独立消费者，避免循环等待。
 
-## 候选基线
+## 公开 C++ 接口的已确认边界
 
-[Caors v0.13.0 验收记录](https://github.com/synchronized/caors-core/blob/06f7622a217ae150ea28468edef4379ab725cf74/docs/versions/v0.13.0-acceptance.md)
-对应发布提交 `c60a5ebbd61550476b8b583779e352d0682ce225`。
-[源码归档](https://github.com/synchronized/caors-core/releases/tag/v0.13.0) 的 SHA-256 为
-`e8b4e8c79cd0c42f54d21d5f6a7a9caf7445dab7d6f85ab5cf77fe1c3516d00e`。
+公共 C++ API 直接使用 Caors 类型。通用结果和错误沿用 `caors::result<T, E>`
+与 `caors::error`，GPU 领域定义自己的错误分类、操作信息和恢复条件。具体签名见
+[使用侧评审](public-api.md)。
 
-正式依赖尚未固定。先确认上游必需范围的验收和交接，再由 GRANIT-002 验证
-`cmake/CaorsBuild.cmake` 与独立安装组件。GRANIT-003 核实实际解析的版本、来源、配置、
-目标和 ABI。上游按组件暴露接口，但底层可共用一份运行库。分别核对源代码构建依赖、
-链接需求和最终运行闭包，不能只看 Target 名称判定隔离。
+- 由公开类型决定目标依赖。公开 Base 类型时，`granit::gpu` 应公开传递 `caors::base`
+  的头文件、编译要求和必要链接项。场景公开 Caors 数学类型与槽位身份，`granit::rendering`
+  传递 `caors::math` 和 `caors::containers`。仅消费 GPU Core 时不引入 GLM 配置。
+  内部使用容器、日志或模拟后端不会自动使这些组件成为公开依赖。
+- 应用只链接 `granit::gpu` 即可消费其签名，不必手工补 Caors 路径或宏。独立使用其他
+  Caors 能力的应用自行声明对应依赖。安装包仍须解析固定版本与匹配的链接方式。
+- 公共 C++ 类型涉及工具链、标准库、运行库和异常配置。错误值持有分类身份，
+  分类提供方需活过错误对象及取出的 `std::error_code`。跨插件卸载前须核对存活对象，
+  不能用数值相等推断错误同类。跨模块分配、销毁及异常边界仍需单独验证。
+
+### 设备接口的安装边界
+
+[GPU Core](../../src/gpu/CMakeLists.txt)公开链接 `caors::base` 和 `caors::core`。
+[传输接口](gpu/memory-transfer.md#基础上传与回读)使用 Core 的 `caors::shared_byte_buffer`。
+[包配置](../../src/gpu/GranitGPUConfig.cmake.in)解析固定版本和链接方式。
+[目标检查](../../tests/packaging/gpu/CMakeLists.txt)要求公开传递 Base 和 Core，
+拒绝聚合目标、无关组件、后端 SDK 和私有警告选项。
+GPU Core 私有链接 `caors::platform` 和 `caors::containers`。静态包通过
+`LINK_ONLY` 为最终链接解析这两个直接依赖，共享包不导出这两项直接依赖。
+[消费程序](../../tests/packaging/gpu/main.cpp)按 Caors 实际链接模式检查
+`CAORS_STATIC_DEFINE`，并检查没有无关的 GLM 配置。
+
+[设备消费者](../../tests/packaging/gpu/lifecycle.cpp)只链接 `granit::gpu`，
+验证公开头、移动成功值、失败的分类和值、队列失效与销毁。结果容器在调用方构造，
+内部状态在库内创建和释放。各平台实际覆盖见[实施清单](../plans/implementation.md)。
+
+### GPU Core 能力复用
+
+- **平台与编译器**。按[构建与平台设计](build-platform.md)，CaorsBuild 探测目标系统、
+  C++ 编译器并解析链接方式。[编译期检查](../../src/gpu/core/runtime.cpp)用 Caors C++ 的
+  `target_os` 和 `target_compiler` 核对系统与已映射的编译器。后端用 Caors 配置检查
+  后台线程和动态库等前提。窗口系统头文件、驱动与设备扩展仍需分别检查。
+- **容器与内存**。[资源表](../../src/gpu/core/resource_table.h)用 `caors::slot_map` 管理槽位和代数，
+  支持注入 `caors::memory_resource`。Granit 负责并发访问和在途资源保活。
+  [暂存空间](../../src/gpu/memory/staging.h)的对齐、预算和回收取决于 GPU 提交进度，
+  通用 CPU 分配器不能单独决定何时复用。
+- **诊断**。[模拟后端](../../tests/gpu/mock/mock_backend.h)通过
+  [诊断适配](../../src/gpu/diagnostics/diagnostics.h)验证 Caors 日志。生产路径尚未接入该日志接口，
+  未完成排空就销毁实例的警告仍写入标准错误。接入前需明确日志接收方的有效期和调用线程。
+
+## 上游交接基线
+
+[构建入口](../../cmake/dependencies/granit.cmake) 优先复用宿主运行库，独立构建锁定 Caors 0.17.0。
+独立的 CaorsBuild 0.1.0 按[发布包和摘要](../../cmake/dependencies/caors_pin.cmake)引入源码。
+安装包按构建时运行库版本与链接类型校验，
+无法仅凭版本证明来源。宿主和插件应共享同一动态库，测试比较两侧的错误域地址。
+
+GRANIT-000 核对了上游记录的 Linux、Windows、Emscripten、ASan/TSan 和独立消费者结果。
+GRANIT-002 验证了 CaorsBuild 源码与安装入口。GRANIT-003 从已核对摘要的源码包、
+预置的 GLM 缓存离线构建。003 阶段的 Core 私有链接 `caors::base`。静态消费者通过导出目标获得
+最终链接依赖。多个组件共用物理运行库，不能由接口隔离推断二进制不含 Jobs 或 Async。
+
+[包消费者](../../tests/packaging/gpu/main.cpp)核对编译后端和实际加载的运行库版本。
+[数学消费者](../../tests/packaging/gpu/math.cpp)单独请求 `caors::math`，检查紧凑布局、
+右手系、近远平面深度和错误分类。此处未验证 GPU 字节布局或着色器执行。
+版本相符也不能代替 ABI、插件卸载和运行库身份验证。
 
 ## 任务与能力
 

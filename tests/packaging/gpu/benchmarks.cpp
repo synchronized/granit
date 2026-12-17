@@ -1,0 +1,331 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Granit contributors
+
+#include "../../../examples/common/shaders.h"
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <granit/render_graph/graph.h>
+#include <granit/rendering/scene.h>
+#include <granit/standard/forward/unlit.h>
+#include <granit/standard/material/surface.h>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <thread>
+#include <utility>
+#include <vector>
+
+namespace {
+namespace gpu = granit::gpu;
+namespace rg = granit::render_graph;
+namespace rd = granit::rendering;
+using clock_type = std::chrono::steady_clock;
+using namespace std::chrono_literals;
+constexpr unsigned warmup = 8, count = 101;
+constexpr auto both = gpu::buffer_usage::copy_src | gpu::buffer_usage::copy_dst;
+
+#define VERIFY(expr)                                                                               \
+  do {                                                                                             \
+    if (!(expr)) {                                                                                 \
+      std::fprintf(stderr, "benchmark failed at %d: %s\n", __LINE__, #expr);                       \
+      std::abort();                                                                                \
+    }                                                                                              \
+  } while (false)
+
+// 固定样本数。计时区间外排序和输出，P95 取向上取整的样本秩。
+struct samples {
+  std::array<double, count> values{};
+  void add(unsigned i, clock_type::time_point start, clock_type::time_point end) {
+    if (i >= warmup)
+      values[i - warmup] = std::chrono::duration<double, std::micro>(end - start).count();
+  }
+  void report(const char* phase, unsigned bytes = 0) {
+    std::sort(values.begin(), values.end());
+    const auto median = values[count / 2];
+    constexpr auto p95 = (count * 95 + 99) / 100 - 1;
+    std::printf("%s n=%u p50_us=%.3f p95_us=%.3f", phase, count, median, values[p95]);
+    if (bytes) {
+      VERIFY(median > 0);
+      std::printf(" payload=%u MiB_s=%.2f", bytes, bytes * 1e6 / (1048576 * median));
+    }
+    std::puts("");
+  }
+};
+
+template <class F> void advance(gpu::instance& root, F ready) {
+  auto timeout = clock_type::now() + 10s;
+  while (!ready()) {
+    VERIFY(clock_type::now() < timeout);
+    root.poll();
+    std::this_thread::yield();
+  }
+}
+
+template <class T> T take(gpu::instance& root, gpu::request<T> request) {
+  std::optional<T> value;
+  advance(root, [&] {
+    auto result = request.try_take();
+    if (!result)
+      return false;
+    VERIFY(result->ok());
+    value.emplace(std::move(*result).value());
+    return true;
+  });
+  return std::move(*value);
+}
+
+void complete(gpu::instance& root, const gpu::submit_receipt& receipt) {
+  VERIFY(receipt.status == gpu::submit_status::accepted && receipt.observer);
+  advance(root, [&] {
+    auto state = receipt.observer->status();
+    if (state)
+      VERIFY(state->ok());
+    return state.has_value();
+  });
+}
+
+gpu::readback_data download(gpu::instance& root, const gpu::submit_receipt& receipt) {
+  complete(root, receipt);
+  VERIFY(receipt.download);
+  advance(root, [&] { return receipt.download->status().has_value(); });
+  return receipt.download->status()->value();
+}
+
+void graph(gpu::instance& root, gpu::device& device) {
+  rg::builder builder;
+  auto first = builder.create_buffer("buffer0", 4096, both).value();
+  auto clear = builder.add_pass("clear").value();
+  auto from = builder.write(clear, first, rg::write_mode::discard, {}, rg::coverage::full).value();
+  VERIFY(
+      builder
+          .record(clear, from, [](const auto& v, rg::recorder& r) { r.clear_buffer(v, {0, 4096}); })
+          .ok());
+  for (unsigned i = 1; i < 16; ++i) {
+    auto id = std::to_string(i);
+    auto dst = builder.create_buffer("buffer" + id, 4096, both).value();
+    auto pass = builder.add_pass("copy" + id).value();
+    VERIFY(builder.read(pass, from).ok());
+    auto to = builder.write(pass, dst, rg::write_mode::discard, {}, rg::coverage::full).value();
+    VERIFY(builder
+               .record(pass, std::pair{from, to},
+                       [](const auto& pair, rg::recorder& r) {
+                         r.copy_buffer(pair.first, {0, 4096}, pair.second, 0);
+                       })
+               .ok());
+    from = to;
+  }
+  auto read = builder.add_pass("download").value();
+  VERIFY(builder.read(read, from).ok() && builder.side_effect(read).ok());
+  VERIFY(
+      builder
+          .record(read, from, [](const auto& v, rg::recorder& r) { r.read_buffer(v, {0, 4096}); })
+          .ok());
+  auto definition = std::move(builder).finish().value();
+  samples compile, record, submit, ready;
+  // 编译与热执行分开。复用同一计划，避免把首轮分配算入稳态。
+  for (unsigned i = 0; i < warmup + count; ++i) {
+    auto t = clock_type::now();
+    auto plan = definition.compile().value();
+    compile.add(i, t, clock_type::now());
+    VERIFY(plan.order().size() == 17 && plan.order().back() == "download");
+  }
+  rg::execution run(definition.compile().value());
+  for (unsigned i = 0; i < warmup + count; ++i) {
+    auto t = clock_type::now();
+    VERIFY(run.begin(device).ok());
+    advance(root, [&] { return run.poll(device).value(); });
+    auto recorded = clock_type::now();
+    auto receipt = run.submit(device).value();
+    auto accepted = clock_type::now();
+    auto result = download(root, receipt);
+    auto done = clock_type::now();
+    record.add(i, t, recorded);
+    submit.add(i, recorded, accepted);
+    ready.add(i, recorded, done);
+    VERIFY(i == 0 || run.reused() == 16);
+    VERIFY(result.bytes.view().size() == 4096);
+    for (auto b : result.bytes.view())
+      VERIFY(b == std::byte{});
+  }
+  compile.report("graph.compile");
+  record.report("graph.prepare_record");
+  submit.report("graph.submit");
+  ready.report("graph.submit_to_readback");
+}
+
+void material(gpu::instance& root, gpu::device& device) {
+  using surface = rd::standard_surface;
+  rd::material_instance instance(surface::create(granit_examples::library(), "unlit").value());
+  samples prepare, ready, publish;
+  for (unsigned i = 0; i < warmup + count; ++i) {
+    VERIFY(instance.set(surface::base_color, rd::float4{float(i % 2), 0, 0, 1}).ok());
+    auto t = clock_type::now();
+    auto pending = instance.prepare(device).value();
+    auto requested = clock_type::now();
+    advance(root, [&] { return pending.poll(device).value(); });
+    auto available = clock_type::now();
+    VERIFY(instance.publish(device, std::move(pending)).ok());
+    auto end = clock_type::now();
+    prepare.add(i, t, requested);
+    ready.add(i, t, available);
+    publish.add(i, available, end);
+    VERIFY(instance.current(device).value().revision() == instance.revision());
+  }
+  prepare.report("material.prepare");
+  ready.report("material.prepare_to_ready");
+  publish.report("material.publish");
+
+  // 固定同一着色器和材质版本，独立记录管线请求到就绪的耗时。
+  samples pipeline;
+  auto shaders = granit_examples::library();
+  auto active = instance.current(device).value();
+  for (unsigned i = 0; i < warmup + count; ++i) {
+    auto t = clock_type::now();
+    auto request = rd::unlit_request::begin(device, active, shaders, "triangle", "main",
+                                            gpu::texture_format::rgba8_unorm)
+                       .value();
+    advance(root, [&] {
+      auto result = request.try_take(device);
+      if (!result)
+        return false;
+      VERIFY(result->ok());
+      pipeline.add(i, t, clock_type::now());
+      return true;
+    });
+  }
+  pipeline.report("material.pipeline_request_to_ready");
+}
+
+void scene() {
+  rd::scene world(1);
+  std::vector<rd::object> objects(1024);
+  for (unsigned i = 0; i < objects.size(); ++i) {
+    auto& obj = objects[i];
+    float x = i % 2 ? 2.f : 0.f;
+    obj.world[3][0] = x;
+    obj.bounds = caors::math::sphere{{x, 0, 0}, .25f};
+    obj.levels = {{0, {}}};
+  }
+  auto ids = world.replace({1, 0}, objects).value();
+  std::vector<rd::change> changes;
+  for (unsigned i = 0; i < 64; ++i)
+    changes.push_back({rd::operation::update, ids[i], objects[i]});
+  caors::math::frustum clip = {{{1, 0, 0}, 1},  {{-1, 0, 0}, 1}, {{0, 1, 0}, 1},
+                               {{0, -1, 0}, 1}, {{0, 0, 1}, 1},  {{0, 0, -1}, 1}};
+  samples update, snapshot, view, hold;
+  for (unsigned i = 0; i < warmup + count; ++i) {
+    float y = i % 2 ? .125f : -.125f;
+    for (auto& c : changes) {
+      c.value.world[3][1] = y;
+      std::get<caors::math::sphere>(c.value.bounds).center.y = y;
+    }
+    auto t = clock_type::now();
+    VERIFY(world.apply({1, i + 1}, changes).ok());
+    auto applied = clock_type::now();
+    {
+      auto frame = world.publish().value();
+      auto issued = clock_type::now();
+      rd::view camera;
+      VERIFY(camera.consume(frame, clip, {0, 0, 0}).ok());
+      auto consumed = clock_type::now();
+      update.add(i, t, applied);
+      snapshot.add(i, applied, issued);
+      view.add(i, issued, consumed);
+      VERIFY(frame.objects().size() == 1024 && frame.objects()[0].value.world[3][1] == y);
+      VERIFY(camera.visible().size() == 512 && camera.demands().size() == 512);
+      VERIFY(frame.holders() == 2);
+      hold.add(i, issued, clock_type::now());
+    }
+    VERIFY(world.stats().live == 0);
+  }
+  update.report("scene.apply64");
+  snapshot.report("scene.snapshot1024");
+  view.report("scene.view512");
+  hold.report("scene.hold_until_release");
+  std::printf("scene peak_snapshot_bytes=%zu\n", world.stats().peak_bytes);
+}
+
+void transfer(gpu::instance& root, gpu::device& device, unsigned size) {
+  auto buffer = take(root, device.request_buffer({size, both}));
+  std::vector<std::byte> data(size);
+  for (unsigned j = 0; j < size; ++j)
+    data[j] = std::byte(j % 251);
+  samples encode, upload, read;
+  const auto limits = device.effective_budget().value();
+  VERIFY(limits.staging == limits.readback && limits.staging == 2 * 1024 * 1024);
+  gpu::memory_stats writing{}, reading{};
+  for (unsigned i = 0; i < warmup + count; ++i) {
+    data[0] = std::byte(i);
+    auto start = clock_type::now();
+    auto writer = device.create_command_encoder().value();
+    VERIFY(writer.upload_buffer(buffer.ref(), 0, data).ok());
+    auto commands = std::move(writer).finish().value();
+    auto recorded = clock_type::now();
+    auto receipt = device.default_queue().submit(commands);
+    // 仅在末次预热、提交后尚未推进时采样，避免把查询开销算入正式样本。
+    if (i == warmup - 1)
+      writing = device.memory_usage().value();
+    complete(root, receipt);
+    auto uploaded = clock_type::now();
+    auto reader = device.create_command_encoder().value();
+    VERIFY(reader.read_buffer(buffer.ref(), 0, size).ok());
+    auto copy = std::move(reader).finish().value();
+    auto submitted = device.default_queue().submit(copy);
+    if (i == warmup - 1)
+      reading = device.memory_usage().value();
+    auto result = download(root, submitted);
+    auto end = clock_type::now();
+    encode.add(i, start, recorded);
+    upload.add(i, start, uploaded);
+    read.add(i, uploaded, end);
+    VERIFY(std::ranges::equal(result.bytes.view(), data));
+    advance(root, [&] {
+      auto stats = device.memory_usage().value();
+      return !stats.resources.in_flight && !stats.staging.in_flight && !stats.readback.backing;
+    });
+  }
+  encode.report("transfer.record", size);
+  upload.report("transfer.upload", size);
+  read.report("transfer.readback", size);
+  VERIFY(writing.staging.in_flight >= size && writing.staging.backing <= limits.staging.value());
+  VERIFY(reading.readback.in_flight >= size && reading.readback.backing <= limits.readback.value());
+  std::printf("transfer payload=%u staging_bytes=%llu readback_bytes=%llu budget_each=%llu\n", size,
+              static_cast<unsigned long long>(writing.staging.backing),
+              static_cast<unsigned long long>(reading.readback.backing),
+              static_cast<unsigned long long>(limits.staging.value()));
+}
+}
+
+int main(int argc, char** argv) {
+  std::string_view module = argc == 2 ? argv[1] : "";
+  if (module == "scene") {
+    scene();
+    return 0;
+  }
+  if (module != "graph" && module != "material" && module != "transfer") {
+    std::fprintf(stderr, "usage: granit_benchmarks graph|material|scene|transfer\n");
+    return 2;
+  }
+  auto root = gpu::create_instance().value();
+  gpu::device_desc desc{};
+  if (module == "transfer") {
+    desc.budget.staging = 2 * 1024 * 1024;
+    desc.budget.readback = 2 * 1024 * 1024;
+  }
+  auto device = take(root, root.request_device(desc));
+  if (module == "graph")
+    graph(root, device);
+  else if (module == "material")
+    material(root, device);
+  else {
+    transfer(root, device, 4096);
+    transfer(root, device, 1048576);
+  }
+  root.request_close();
+  advance(root, [&] { return root.close_status().drained(); });
+  VERIFY(root.close_status().error().ok() && device.close_status().drained());
+}

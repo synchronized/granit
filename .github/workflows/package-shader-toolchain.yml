@@ -172,12 +172,15 @@ jobs:
           & "$stage/bin/dxc.exe" --version
           & "$stage/bin/tint.exe" --version
           $validation = "$env:RUNNER_TEMP/shader-tools-validation"
-          cmake -S . -B $validation -G Ninja -DCMAKE_BUILD_TYPE=Release `
-            -DGRANIT_BUILD_EXAMPLES=OFF -DGRANIT_BUILD_TESTING=ON -DGRANIT_BUILD_TOOLS=ON `
-            -DGRANIT_SHADER_TOOLCHAIN_ROOT="$stage" -DGRANIT_SHADER_TOOLCHAIN_POLICY=locked `
-            -DGRANIT_TINT_REVISION="$env:TINT_REVISION"
-          cmake --build $validation --target granit_asset_tools_shader_hlsl_api_test
-          ctest --test-dir $validation -R "granit.asset_tools.shader.hlsl_api" --output-on-failure
+          $env:VULKAN_SDK = $env:VULKAN_SDK_ROOT
+          cmake -S src/shader_tools -B $validation -G Ninja -DCMAKE_BUILD_TYPE=Release `
+            -DBUILD_TESTING=ON -DGRANIT_SHADER_TOOLCHAIN_ROOT="$stage" `
+            -DGRANIT_SHADER_TOOLCHAIN_POLICY=locked -DGRANIT_TINT_REVISION="$env:TINT_REVISION"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cmake --build $validation --target host_contract
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ctest --test-dir $validation --no-tests=error --output-on-failure
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           Compress-Archive -Path $stage -DestinationPath "$name.zip"
           $hash = (Get-FileHash "$name.zip" -Algorithm SHA256).Hash.ToLowerInvariant()
           "$hash  $name.zip" | Set-Content -Encoding ascii "$name.zip.sha256"
@@ -318,18 +321,15 @@ jobs:
           [[ "$tint_help" == *"--input-format"* && "$tint_help" == *"spirv"* ]]
           export LD_LIBRARY_PATH="$stage/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
           validation="$RUNNER_TEMP/shader-tools-validation"
-          CC=clang CXX=clang++ cmake -S . -B "$validation" -G Ninja \
-            -DCMAKE_BUILD_TYPE=Release \
-            -DGRANIT_BUILD_EXAMPLES=OFF \
-            -DGRANIT_BUILD_TESTING=ON \
-            -DGRANIT_BUILD_TOOLS=ON \
-            -DGRANIT_SHADER_TOOLCHAIN_ROOT="$stage" \
-            -DGRANIT_SHADER_TOOLCHAIN_POLICY=locked \
+          export VULKAN_SDK="$VULKAN_SDK_ROOT"
+          export PATH="$VULKAN_SDK/bin:$PATH"
+          CC=clang CXX=clang++ cmake -S src/shader_tools -B "$validation" -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON \
+            -Ddxc_headers="$VULKAN_SDK/include/dxc" \
+            -DGRANIT_SHADER_TOOLCHAIN_ROOT="$stage" -DGRANIT_SHADER_TOOLCHAIN_POLICY=locked \
             -DGRANIT_TINT_REVISION="$TINT_REVISION"
-          cmake --build "$validation" --target \
-            granit_asset_tools_shader_hlsl_api_test
-          ctest --test-dir "$validation" -R 'granit.asset_tools.shader.hlsl_api' \
-            --output-on-failure
+          cmake --build "$validation" --target host_contract
+          ctest --test-dir "$validation" --no-tests=error --output-on-failure
           tar -C stage -czf "$name.tar.gz" "$name"
           sha256sum "$name.tar.gz" > "$name.tar.gz.sha256"
           echo "name=$name" >> "$GITHUB_OUTPUT"

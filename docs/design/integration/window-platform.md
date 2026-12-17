@@ -72,7 +72,8 @@ Native Runtime 双窗口分别管理 Surface/Swapchain，验证共享 Device 的
 
 ## A04.8 Window / Surface Shutdown
 
-Window Host 停止该窗口的新呈现请求后，Granit 按 Surface/Swapchain Generation 处理 Acquire 停止、Acquired Image 合法 Present/Cancel、GPU Completion 与 Presentation Release。满足 Backend 安全条件后释放 Swapchain，再释放 Surface，最后释放宿主 Window。顺序按后端能力推进，可异步交错，不要求阻塞等待 Device Idle。一个窗口关闭不关闭共享 GPU Device，也不阻止其他窗口。
+Window Host 停止该窗口的新呈现请求后，Granit 按 Surface/Swapchain Generation 处理 Acquire 停止、Acquired Image 合法 Present/Cancel、GPU Completion 与 Presentation Release。满足 Backend 安全条件后释放 Swapchain，再释放 Surface，最后释放宿主 Window。顺序按后端能力推进，可异步交错，不要求阻塞等待 Device Idle。一个窗口关闭不关闭共享 GPU Device。
+原生基础路径清理时，共享队列的其他窗口可能[暂缓提交或呈现](../gpu/presentation-api.md#共享队列暂忙)。
 
 Device Lost、Surface Lost 与普通窗口关闭是不同故障/生命周期路径。Device Lost 的 Native Resource 清理由 Granit Backend 决定。Surface Lost 不代表 GPU Submission 已完成。Headless 不创建 Window/Surface/Swapchain。
 
@@ -82,6 +83,9 @@ Surface/Swapchain 归 gpu/。可选 SDL3 Surface Adapter 归 integrations/。宿
 
 ## GWP 关闭推进与宿主责任
 
+初始化期间可能还没有设备或窗口。此时也要保留能驱动回调和清理的事件源，
+[设备启动与退出](../gpu/device-api.md)说明如何判定何时能撤销它。
+
 局部关闭先停止目标的新 Acquire。其他窗口或离屏任务若共用同一设备，仍由宿主推进。共享设备丢失时按设备范围处理。应用整体 Stop 时，先停普通业务帧，最后再撤销维持清理所需的宿主事件源。
 
 1. 停止普通接纳并与已经进入的 Submit、Acquire、Present 判定先后。将未提交录制、取得的图像和已接纳操作分别移交对应责任方。
@@ -90,3 +94,63 @@ Surface/Swapchain 归 gpu/。可选 SDL3 Surface Adapter 归 integrations/。宿
 4. 在原生使用、宿主借用、回调和必要销毁均结束或有合法接手者后，释放对应设施。若仍有未完成的外部访问，不销毁其上下文。超时只报告未满足条件。
 
 示例：第 1 次推进请求关闭并停止普通帧，第 2 次仍未收到 GPU 通知，立即返回。晚到回调只触发原记录结算。下一次推进检查呈现和清理条件，满足后才结束。次数仅为示意。参考 [Emscripten 浏览器执行模型](https://emscripten.org/docs/porting/emscripten-runtime-environment.html)。后端条件见[提交与退休](../gpu/submission-retirement.md)与[取得与呈现](../gpu/frame-presentation.md)。
+
+## 171 ImGui 渲染适配
+
+按 GWP38–40，宿主管理
+Context、平台后端、窗口、事件、字体配置和帧循环。[设备级适配器](../../../include/granit/integrations/imgui/renderer.h)
+采用方案 A，负责内部纹理的 GPU 副本和绘制数据转换。按 ImGui 1.92.9 的
+[纹理契约](https://github.com/ocornut/imgui/blob/01380c579715e62fb9a8d6ec0502c4ea83bfde6e/docs/BACKENDS.md)
+接入。适配器随宿主编译，复用宿主的 ImGui 分支、索引宽度和颜色打包配置。
+默认构建和安装消费不查找任何 ImGui 包。
+
+### 宿主调用
+
+已有宿主目标 `editor_imgui` 时，安装消费者按下列方式创建可选接口目标。
+源码消费者可在引入 Granit 后直接调用同一函数。
+
+```cmake
+find_package(GranitGPU CONFIG REQUIRED COMPONENTS standard)
+granit_add_imgui_renderer(editor_imgui)
+target_link_libraries(editor PRIVATE granit::imgui)
+```
+
+每台设备、每套纹理表各用一个实例。宿主在首次 NewFrame 前设置
+`ImGuiBackendFlags_RendererHasTextures` 和 `ImGuiBackendFlags_RendererHasVtxOffset`。
+以下示意省略错误处理，`library` 包含 Canvas 着色器，`format` 对应线性合成目标。
+
+```cpp
+namespace ui = granit::integration::imgui;
+ui::renderer renderer(library, format);
+// UI 线程在 ImGui::Render() 后采集。resolve_image 返回可选的 ui::image_binding。
+auto captured = renderer.capture(*ImGui::GetDrawData(), resolve_image,
+                                  ImGui::GetPlatformIO().DrawCallback_ResetRenderState);
+// 设备线程在每次推进设备后调用，成功且值为 true 才交回 UI 线程。
+auto ready = renderer.advance(device);
+// UI 线程在下一帧开始前确认当前纹理表。
+auto published = renderer.publish(ImGui::GetDrawData()->Textures);
+// 设备线程取走图层，用 layer.value().over(input) 接在显示编码之前。
+auto layer = renderer.take();
+```
+
+- 各步由宿主串行交接，不并发访问或重入。每个实例最多有一帧待处理。
+  `capture` 在返回前复制几何、裁剪及变更纹理的像素。宿主须保持纹理对象、身份及内容
+  不变直至发布或放弃。业务图片通过直接的 `ImTextureID` 解析，只借用视图和采样器至
+  就绪或取消。适配器生成的标识只用于内部纹理状态，绘制时应保留其 `ImTextureRef`。
+- `advance` 首次绑定设备。容量暂满时等待下一次推进。创建和更新都上传新版本，
+  支持 Alpha8、RGBA32。局部变化会重新上传整张图，代价是额外带宽和新旧版本同时驻留。
+  已发布图层通过绑定组保留实际资源，销毁或替换纹理后仍可重放。
+- `publish` 在 UI 同步点核对整批变更的对象身份、编号、原标识及请求状态，再写回。
+  冲突不写回，宿主可恢复正确纹理表并重试。采集失败不会发布半帧。推进失败或放弃时
+  由设备线程调用 `cancel()`，已接纳的上传仍正常退休。发布后取消只放弃图层。
+- 退出前先取走或取消待处理帧。UI 线程调用
+  `renderer.detach(&ImGui::GetPlatformIO().Textures)`，成功后清除上述标志，再销毁 Context。
+  设备线程释放适配器和图层后关闭设备。宿主自有图片始终由宿主回收。
+
+### 坐标与颜色
+
+按 `DisplayPos` 和正的 `DisplaySize` 建立
+[Canvas 逻辑视口](../rendering/render-pipeline.md#167-canvas-逻辑视口)，物理目标决定缩放。
+最小化且尺寸为零时跳过采集。顶点 RGB 按 sRGB 解码为线性值，Alpha 保持直通；
+内部 RGBA32 纹理按线性 UNORM 采样。支持非零顶点和索引偏移，保留绘制顺序。
+跳过渲染状态重置标记，拒绝其他绘制回调与越界索引。

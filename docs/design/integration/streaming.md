@@ -83,7 +83,8 @@ GPU Asset Manager 按 Device scope 管理资产派生表示。持续 handle 与�
 
 ## 验收
 
-验证 mip view 尺寸/LOD 语义、实际 completion、预算峰值、旧 binding 保活、过期 feedback、hot reload 与 device lost。未执行测试。
+验收包括视图尺寸与 LOD、上传完成、预算峰值、旧绑定保活、过期反馈、热更新与设备丢失。
+独立消费者覆盖范围见 [M8 验收](../../records/acceptance.md#m8-独立消费者--gsigscgrp)。
 
 ## A04.6 Streaming Binding 与 Submission Retention
 
@@ -92,3 +93,15 @@ GPU Asset Manager 按 Device scope 管理资产派生表示。持续 handle 与�
 - 多 View 的 Residency Demand 由 Gneiss 领域 Controller 聚合。GPU 资源实际使用与物理回收仍由 Granit 负责。某个 View 不再需要资源，不代表其他 View 或 Submission 已不再使用。
 - Texture Mip View 缩小不等于物理 Allocation 释放。只有表示替换且旧表示满足所有 CPU/GPU 使用边界后，才可能回收旧 Allocation。
 - Device Epoch 改变后，旧 GPU Representation 不得被新 Device 使用。CPU Asset Version 可按 AOM 契约继续保留，并根据持续需求重建 GPU 表示。
+
+## 147 视图反馈
+
+每个 View 持有独立的 `demand_source`，在接收侧保存从该来源取得的 `feedback_cursor`。
+`full(view)` 返回全部可见对象的期望 LOD，包括已驻留项。空集合撤销该来源全部贡献。
+`partial(view, ids)` 只替换指定对象，范围内缺项表示撤销。跳帧不发消息。
+`close()` 返回终结消息，允许跨版本撤销。每个来源单线程顺序生成，批次可独立传递。
+
+接收侧先按对象和场景版本复核资产映射，在即将更新贡献时调用 `accept(batch, scene)`。
+仅接受当前场景最新已发布且与已应用进度一致的反馈。局部更新要求序号连续且基线相同，
+丢包、换场景或换代后用完整集恢复。序号属于来源，关闭后永久拒绝迟到结果。
+批次只保留身份、版本和数值，释放 View 即可交还快照槽。跨来源聚合留给 Gneiss。

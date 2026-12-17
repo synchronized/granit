@@ -1,0 +1,206 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Granit contributors
+
+#include "../../rendering/draw_access.h"
+#include <algorithm>
+#include <granit/standard/forward/opaque.h>
+#include <string>
+
+namespace granit::rendering {
+namespace rg = render_graph;
+namespace {
+constexpr auto format = gpu::texture_format::rgba8_unorm;
+constexpr auto failed = caors::unexpected{material_issue::invalid_resource};
+bool same(const draw_list& a, const draw_list& b) {
+  return std::ranges::equal(
+      a.packets(), b.packets(), [](const draw_packet& x, const draw_packet& y) {
+        return x.id == y.id && x.world == y.world && x.part.source == y.part.source &&
+               x.part.first == y.part.first && x.part.count == y.part.count &&
+               x.binding.group() == y.binding.group();
+      });
+}
+}
+struct shadow_maps::prepared {
+  gpu::texture_desc desc;
+  struct layer {
+    gpu::texture target;
+    forward_opaque draw;
+    rg::pass_observer observer;
+    bool complete() const {
+      auto last = observer.latest();
+      if (!last)
+        return false;
+      auto done = last->status();
+      return done && done->ok();
+    }
+  };
+  std::vector<layer> layers;
+};
+readiness shadow_maps::prepare(const feature_input& ctx) const noexcept {
+  if (!data_)
+    return readiness::unavailable;
+  for (auto& v : data_->views)
+    if (!ctx.device.contains(v.ref()))
+      return readiness::unavailable;
+  return readiness::ready;
+}
+bool shadow_maps::build(const feature_input&, blackboard& board, rg::builder& graph) const {
+  auto& passes = *data_->passes;
+  std::vector<rg::version> outputs;
+  for (auto& layer : passes.layers) {
+    auto suffix = std::to_string(outputs.size());
+    auto slot =
+        graph.import_texture("shadow.map." + suffix, passes.desc,
+                             std::shared_ptr<const gpu::texture>(data_->passes, &layer.target));
+    if (slot.failed())
+      return false;
+    auto initial = slot.value().initial();
+    if (layer.complete()) {
+      outputs.push_back(initial);
+      continue;
+    }
+    auto pass = graph.add_pass("shadow." + suffix);
+    auto depth =
+        graph.create_texture("shadow.depth." + suffix, {passes.desc.width, passes.desc.height, 1, 1,
+                                                        gpu::texture_format::depth32_float,
+                                                        gpu::texture_usage::render_attachment});
+    if (pass.failed() || depth.failed())
+      return false;
+    auto write = [&](rg::version input) {
+      return graph.write(pass.value(), input, rg::write_mode::discard, {}, rg::coverage::full);
+    };
+    auto c = write(initial), z = write(depth.value());
+    if (c.failed() || z.failed() || !layer.draw.record(graph, pass.value(), c.value(), z.value()) ||
+        graph.observe(pass.value(), layer.observer).failed())
+      return false;
+    outputs.push_back(c.value());
+  }
+  return board.put(data_->output, std::move(outputs));
+}
+struct shadow_cache::state {
+  gpu::queue queue;
+  gpu::shader_library library;
+  gpu::texture_desc desc;
+  std::shared_ptr<shadow_maps::data> images = std::make_shared<shadow_maps::data>();
+  std::vector<draw_list> lists;
+  struct job {
+    opaque_request request;
+    gpu::texture_request texture;
+    gpu::texture target;
+    gpu::texture_view_request view;
+    std::optional<forward_opaque> draw;
+  };
+  std::vector<job> jobs;
+  std::size_t current{};
+};
+shadow_cache::shadow_cache() = default;
+shadow_cache::~shadow_cache() = default;
+shadow_cache::shadow_cache(shadow_cache&&) noexcept = default;
+shadow_cache& shadow_cache::operator=(shadow_cache&&) noexcept = default;
+void shadow_cache::invalidate() noexcept { state_.reset(); }
+material_result<bool> shadow_cache::begin(const gpu::device& d, const shadow_plan& plan,
+                                          gpu::shader_library library) {
+  auto next = std::make_unique<state>();
+  next->queue = d.default_queue();
+  if (next->queue.check(d, gpu::queue_operation::graphics).failed() || plan.layers().empty())
+    return caors::unexpected{material_issue::incompatible};
+  next->library = std::move(library);
+  auto size = plan.resolution();
+  next->desc = {size, size,   1,
+                1,    format, gpu::texture_usage::render_attachment | gpu::texture_usage::sampled};
+  auto& image = *next->images;
+  image.source = plan.source_;
+  image.direction = plan.direction_;
+  image.cone = plan.cone_;
+  image.rows[16] = plan.axis_;
+  image.rows[19] = {0, float(plan.layers().size()), plan.layers()[0].near_distance, float(size)};
+  for (auto& layer : plan.layers()) {
+    auto list = draw_list::collect(d, layer.casters);
+    if (list.failed())
+      return caors::unexpected{material_issue::device_mismatch};
+    std::erase_if(detail::draw_access::packets(list.value()),
+                  [](auto& p) { return p.binding.alpha() == alpha_mode::blend; });
+    auto i = next->lists.size();
+    next->lists.push_back(std::move(list).value());
+    image.rows[17][i] = layer.far_distance;
+    image.rows[18][i] = plan.depth_bias_;
+    for (int c = 0; c < 4; ++c) {
+      auto v = layer.view_projection[c];
+      image.rows[4 * i + std::size_t(c)] = {v.x, v.y, v.z, v.w};
+    }
+  }
+  // 比较完整绘制条件和不可变制品身份，不以场景局部序号或哈希判等。
+  auto matches = [&](std::string_view name) {
+    auto target = gpu::target_shader_format();
+    return state_->library.find(name, target) == next->library.find(name, target);
+  };
+  if (state_ && state_->queue.check(d, gpu::queue_operation::graphics).ok() &&
+      state_->images->rows == image.rows && state_->images->direction == image.direction &&
+      state_->images->source == image.source && state_->images->cone == image.cone &&
+      matches("mesh") && matches("cast") && std::ranges::equal(state_->lists, next->lists, same))
+    return state_->jobs.empty() &&
+           std::ranges::all_of(state_->images->passes->layers,
+                               [](auto& layer) { return layer.complete(); });
+  image.passes = std::make_shared<shadow_maps::prepared>();
+  image.passes->desc = next->desc;
+  for (auto& layer : plan.layers()) {
+    auto pass = opaque_request::scene_impl(d, next->lists[next->jobs.size()], format, nullptr,
+                                           layer.view_projection, next->library, "mesh", "cast",
+                                           SIZE_MAX, nullptr, 0);
+    if (pass.failed())
+      return caors::unexpected{pass.error()};
+    next->jobs.push_back({std::move(pass).value(), d.request_texture(next->desc), {}, {}, {}});
+  }
+  state_ = std::move(next);
+  return false;
+}
+material_result<bool> shadow_cache::advance(const gpu::device& d) {
+  auto& s = *state_;
+  if (s.queue.check(d, gpu::queue_operation::graphics).failed())
+    return caors::unexpected{material_issue::device_mismatch};
+  if (s.jobs.empty())
+    return true;
+  while (s.current < s.jobs.size()) {
+    auto& j = s.jobs[s.current];
+    if (j.target.empty()) {
+      auto target = j.texture.try_take();
+      if (!target)
+        return false;
+      if (target->failed())
+        return failed;
+      j.target = std::move(*target).value();
+      j.view = d.request_texture_view(j.target.ref(), {0, 1, 0, 1});
+    }
+    if (!j.draw) {
+      auto ready = j.request.try_take(d);
+      if (!ready)
+        return false;
+      if (ready->failed())
+        return caors::unexpected{ready->error()};
+      j.draw = std::move(*ready).value();
+    }
+    auto view = j.view.try_take();
+    if (!view)
+      return false;
+    if (view->failed())
+      return failed;
+    s.images->views.push_back(std::move(*view).value());
+    s.images->passes->layers.push_back({std::move(j.target), std::move(*j.draw), {}});
+    ++s.current;
+  }
+  s.jobs.clear();
+  return true;
+}
+std::optional<material_result<shadow_maps>> shadow_cache::poll(const gpu::device& d) {
+  if (!state_)
+    return caors::unexpected{material_issue::stale};
+  auto status = advance(d);
+  if (status.failed()) {
+    invalidate();
+    return caors::unexpected{status.error()};
+  }
+  if (!status.value())
+    return {};
+  return shadow_maps(state_->images);
+}
+} // namespace granit::rendering

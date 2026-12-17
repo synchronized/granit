@@ -9,7 +9,7 @@
 
 ## 代码规范
 
-- C++ 实现和包装使用 C++20；C 公共接口保持 C11 可表达性。
+- 当前公共头使用 C++20，扩展名为 `.h`。可选 C 绑定须保持 C11 可表达性。
 - 公共 API、文件名、函数和变量使用小写下划线命名。
 - 排版遵循 `.clang-format`，每行最多 100 个字符，使用两个空格缩进。
 - 仓库文本文件统一使用 LF (`\n`) 换行。
@@ -39,10 +39,10 @@
 - 使用现代 target-based CMake，不在全局范围滥用编译选项、宏和包含目录。
 - 依赖和属性通过 `target_sources`、`target_include_directories`、`target_link_libraries` 和
   `target_compile_features` 等目标命令声明。
-- 现行公共库目标为 `granit`，使用者通过别名目标 `granit::granit` 链接。
-- 默认构建共享库；静态构建通过 `BUILD_SHARED_LIBS=OFF` 或带 `static` 的 preset 选择。
-- 公开符号使用 `GRANIT_API`；静态构建必须正确传播 `GRANIT_STATIC_DEFINE`。
-- 自有目标使用 `granit_target_compile_warnings`，不得将警告选项传递给第三方库或下游使用者。
+- 按层链接 `granit::gpu`、`granit::render_graph`、`granit::rendering`、`granit::standard`。
+  GPU 层桌面默认共享，静态配置使用 `BUILD_SHARED_LIBS=OFF`。Web 使用静态库。
+- GPU 公开符号使用 `GRANIT_GPU_API`，静态定义与安装导出由目标传播。
+- 自有目标使用 `caors_target_warnings`，不得把警告选项传给第三方库或下游。
 - 不随意删除或改名已有 preset；新增平台、编译器或链接模式时同步维护 configure、build 和 test preset。
 - 新增公共头文件时同步加入安装 `FILE_SET`，并确认生成头与安装路径正确。
 - 测试依赖不得进入 Granit 的安装导出或成为使用者的传递依赖。
@@ -50,8 +50,9 @@
 ## 第三方依赖
 
 - 引入第三方依赖前说明用途、版本、许可证、替代方案和对构建及 ABI 的影响。
-- C API 测试使用 Unity，C++ 包装层和内部实现测试使用 Catch2 3；均优先复用父项目目标，
-  其次使用 `find_package`，最后回退仓库内置版本。
+- 最外层配置 CaorsBuild 的缓存、离线策略和超时，统一锁定版本与摘要。子工程复用
+  父工程工具和目标，用 DEFAULTS 提供独立默认值。宿主与插件共用一份 Caors 运行库。
+- C++ 契约测试使用 Catch2 3。优先复用父目标或系统包，源码回退遵循仓库锁定清单。
 - 不直接修改内置第三方源码；需要调整警告或编译选项时在 Granit 的 CMake 包装层处理。
 - Vulkan SDK 只能是内部实现依赖，不得成为公共头文件依赖。
 - Vulkan-Headers 与 Volk 必须锁定匹配版本并成对升级；不得移除编译期版本检查。
@@ -97,14 +98,14 @@ ctest --preset linux-clang-debug
 ```
 
 仓库开发 preset 默认将警告视为错误。修改代码后应运行与改动相关的构建和测试；涉及 ABI、
-公共头文件、导出宏或 CMake 安装时，应同时验证共享库、静态库、C consumer 和 C++ consumer。
+公共头文件、导出宏或 CMake 安装时，应验证共享库、静态库和各实际提供语言的独立消费者。
 若环境缺失导致无法验证，最终说明必须列出未验证项和原因。
 
 ## 测试要求
 
 - 新增 API、修复缺陷或改变行为时，应补充对应测试。
-- 现行 `.h` 和可选 C 绑定的公共入口必须保留由 C 编译器构建的测试，公开 C API 的行为测试使用 Unity。
-- C++ 包装的行为测试使用 Catch2，并覆盖成功路径、失败路径和生命周期边界。
+- 发行线 C 接口和可选 C 绑定的公共入口必须保留由 C 编译器构建的测试，公开 C API 的行为测试使用 Unity。
+- C++ 公共接口的行为测试使用 Catch2，并覆盖成功路径、失败路径和生命周期边界。
 - 句柄测试至少覆盖无效值、类型错误、generation 失效、跨设备混用和重复销毁。
 - 动态库测试必须保证运行时能够定位 Granit DLL/SO/dylib，不依赖开发机全局路径污染。
 - 不通过关闭警告、跳过失败测试或降低检查等级来掩盖问题。
@@ -114,7 +115,7 @@ ctest --preset linux-clang-debug
 - 保持改动聚焦，避免无关重构和大范围格式化。
 - 不回退用户已有修改，除非用户明确要求。
 - 文档必须反映仓库当前实际状态，不把路线图能力描述为已经实现。
-- 修改现行公共 API 时同步更新 C API、C++ 包装、测试和相关文档。重建接口按实际提供的语言层验证。
+- 修改公共 API 时同步更新实际提供的语言层、消费者、测试和文档。发行线继续维护 C API 与 C++ 包装。
 - 当前 0.x 阶段默认直接使用最新版 API，删除已经取代的函数、字段和兼容转发；只有用户明确要求
   跨版本兼容时才保留历史入口。
 - 优先扩展现有抽象，不创建含义重叠的第二套接口或状态系统。
@@ -145,6 +146,6 @@ ctest --preset linux-clang-debug
   CHANGELOG 的最终收口，并将该提交合入 main。
 - 版本页不得仍为“规划中/实施中”，实施计划须标明已完成，验收记录必须包含“发布状态”章节，
   Changelog 对应版本章节不得为空。
-- scripts/publish.ps1 和 scripts/publish.sh 会重复执行上述门禁；门禁失败时不得绕过脚本手工创建
+- 新版发布入口必须执行 scripts/check_release_docs.cmake，门禁失败时不得手工创建
   tag 或 Release。
 - 正式发布后只记录公开制品复核和外部链接；不得把版本状态修正作为常规的 post-release 收口步骤。

@@ -1,1 +1,0 @@
-granit_render_pipeline_shadow_half_extent_set

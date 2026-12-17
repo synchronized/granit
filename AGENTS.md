@@ -169,10 +169,9 @@ Agent 应根据实际发现调整工作计划，补充必要步骤，直到满�
 ## 项目概览
 
 Granit 是面向桌面 Vulkan 和浏览器 WebGPU 的 C++20 渲染库，服务游戏引擎、实时应用和图形工具。
-通过 C ABI 隔离动态库边界，提供 C++20 RAII 包装。后端原生类型、句柄和生命周期不进入普通用户
-接口。架构见 `docs/concepts/architecture.md`，0.x 兼容策略见 `docs/reference/compatibility.md`。
-
-0.x 不承诺 API 或 ABI 稳定。修改时优先保证封装边界、所有权、错误语义和长期架构清晰。
+公共入口位于 `include/granit/`。使用原生 C++20 和 Caors 类型，保持后端原生对象私有。
+0.x 不承诺 API 或 ABI 稳定。架构和组件分别见 `docs/concepts/architecture.md` 与
+`docs/reference/modules.md`。
 
 ## 通用沟通要求
 
@@ -182,55 +181,18 @@ Granit 是面向桌面 Vulkan 和浏览器 WebGPU 的 C++20 渲染库，服务�
 - 不展示内部思考过程；需要解释时提供简要判断依据或排查摘要。
 - 不确定的设计问题应先说明假设和影响，不要将猜测写成已经确定的项目事实。
 
-## 重建任务的适用范围
+## 开发范围与架构约束
 
-- 已发布产品和现有入口遵守下文的现行架构约束。重建任务按 `docs/design/README.md`
-  和 `docs/implementation.md` 确定目标与验收，处置策略见 `docs/design/reconstruction.md`。
-- 新架构以原生 C++ 为主，C 绑定可选。新设备域管理资源身份和所有权，不通过全局 Renderer
-  注册表分派。后端类型继续私有，公共接口保持明确的有效期、错误和线程契约。
-- 目标设计不改变现行 API 的兼容与发布责任，也不自动授权隔离、删除、跨仓库修改或发布。
-  重大决策仍按本仓库的用户决策边界处理。
-
-## 现行核心架构约束
-
-### 公共接口分层
-
-- `.h` 文件提供 C API 和动态库 ABI，必须能由 C11 编译器独立包含。
-- `.hpp` 文件提供 C++20 包装，内部调用 C API，面向普通 C++ 用户提供强类型、移动语义和 RAII。
-- `include/granit/core` 保存基础句柄、结果码和版本；`include/granit/math` 保存跨 ABI 数学值类型；
-  `include/granit/renderer` 保存 GPU 与渲染接口。
-- 根级 `include/granit/granit.h` 和 `granit.hpp` 只作为聚合入口，不继续堆放功能头文件。
-- C++ 包装层保持轻量，不建立与 C API 平行的第二套运行时状态。
-- C API 使用 `granit_` 前缀，宏使用 `GRANIT_` 前缀；C++ API 位于 `granit` 命名空间。
-- 普通用户入口不得要求包含或直接调用 Vulkan API。
-
-### Vulkan 封装边界
-
-- `include/` 中不得包含 Vulkan SDK 头文件。
-- 公共 API 不得声明、接收或返回 `Vk*` 类型及 Vulkan 枚举、标志或句柄。
-- Vulkan 相关声明和实现只能位于 `src/` 内部目录。
-- 公共目标不得将 Vulkan include 目录、编译定义或链接依赖传播给使用者。
-- 如需原生 Vulkan 互操作，必须作为独立且明确标记的不稳定高级接口设计，不能污染基础 API。
-
-### ABI 与所有权
-
-- C ABI 只使用定宽整数、显式布局的 C 结构体、函数指针和整数句柄。
-- ABI 中不得出现 STL 类型、C++ 对象、模板、异常、虚函数或平台宽度不固定的裸 `long`。
-- 不跨动态库边界由一侧分配、另一侧直接释放内存；需要跨边界时提供成对函数或显式分配器接口。
-- 错误通过结果码返回，不允许异常穿过 C ABI。
-- 字符串和数组使用“指针 + 长度”，并在文档中明确所有权和有效期。
-- 可扩展描述结构应包含 `struct_size`。当前 0.x 快速开发期只维护最新版 API，可以直接调整结构
-  布局并同步初始化宏、包装、测试和文档；不要为尚未稳定的旧布局保留兼容分支。
-- 回调必须说明调用线程、可重入性、用户数据所有权和有效期。
-
-### 资源句柄
-
-- renderer、buffer、texture、shader、pipeline、swapchain 和 fence 等资源使用 64 位整数句柄。
-- 零值统一表示无效句柄；句柄值不得直接暴露指针、Vulkan 句柄或可持久化身份。
-- 句柄表至少校验槽位 generation、资源类型和所属 renderer/device。
-- 销毁资源后必须使旧句柄失效，防止槽位复用导致悬空句柄访问新资源。
-- 颜色、范围、尺寸、viewport 和创建描述等值数据使用普通结构体，不应无条件转换成句柄。
-- 新增资源 API 时必须明确创建、销毁、所有权、线程安全和父资源失效行为。
+- 根目录和根预设构建当前源码。先查 `docs/README.md` 和调用方，按 `docs/design/README.md`
+  核对已接受的目标契约。任务与前置见 `docs/plans/implementation.md`，证据见
+  `docs/records/acceptance.md`。尚未验证的设计不得作为已交付能力。
+- 设备域管理资源身份与寿命。所有者、借用、命令保活、提交完成及安全退休分别建模。
+  拒绝跨设备和失效身份。宿主负责推进、窗口和事件循环，关闭时必须继续推进至排空。
+- GPU、渲染图、通用渲染和标准效果各自维护边界。后端实现集中在 `src/gpu/backends/`，
+  公共头和链接接口不得泄漏 Vulkan 或 WebGPU 原生类型、头文件、宏和依赖。
+  HLSL 是着色器源码入口。宿主工具和目标运行库分离。
+- 旧版 SDK 停止常规发布，历史源码和文档由 `archive/legacy` 保留。
+  复用与数据保护范围见 `docs/design/reconstruction.md`。不得沿用旧版所有权或公共调用模型。
 
 # 项目工程约束
 
@@ -245,7 +207,7 @@ Granit 是面向桌面 Vulkan 和浏览器 WebGPU 的 C++20 渲染库，服务�
 
 ## 代码规范
 
-- C++ 实现和包装使用 C++20；C 公共接口保持 C11 可表达性。
+- 当前公共头使用 C++20，扩展名为 `.h`。可选 C 绑定须保持 C11 可表达性。
 - 公共 API、文件名、函数和变量使用小写下划线命名。
 - 排版遵循 `.clang-format`，每行最多 100 个字符，使用两个空格缩进。
 - 仓库文本文件统一使用 LF (`\n`) 换行。
@@ -275,10 +237,10 @@ Granit 是面向桌面 Vulkan 和浏览器 WebGPU 的 C++20 渲染库，服务�
 - 使用现代 target-based CMake，不在全局范围滥用编译选项、宏和包含目录。
 - 依赖和属性通过 `target_sources`、`target_include_directories`、`target_link_libraries` 和
   `target_compile_features` 等目标命令声明。
-- 现行公共库目标为 `granit`，使用者通过别名目标 `granit::granit` 链接。
-- 默认构建共享库；静态构建通过 `BUILD_SHARED_LIBS=OFF` 或带 `static` 的 preset 选择。
-- 公开符号使用 `GRANIT_API`；静态构建必须正确传播 `GRANIT_STATIC_DEFINE`。
-- 自有目标使用 `granit_target_compile_warnings`，不得将警告选项传递给第三方库或下游使用者。
+- 按层链接 `granit::gpu`、`granit::render_graph`、`granit::rendering`、`granit::standard`。
+  GPU 层桌面默认共享，静态配置使用 `BUILD_SHARED_LIBS=OFF`。Web 使用静态库。
+- GPU 公开符号使用 `GRANIT_GPU_API`，静态定义与安装导出由目标传播。
+- 自有目标使用 `caors_target_warnings`，不得把警告选项传给第三方库或下游。
 - 不随意删除或改名已有 preset；新增平台、编译器或链接模式时同步维护 configure、build 和 test preset。
 - 新增公共头文件时同步加入安装 `FILE_SET`，并确认生成头与安装路径正确。
 - 测试依赖不得进入 Granit 的安装导出或成为使用者的传递依赖。
@@ -286,8 +248,9 @@ Granit 是面向桌面 Vulkan 和浏览器 WebGPU 的 C++20 渲染库，服务�
 ## 第三方依赖
 
 - 引入第三方依赖前说明用途、版本、许可证、替代方案和对构建及 ABI 的影响。
-- C API 测试使用 Unity，C++ 包装层和内部实现测试使用 Catch2 3；均优先复用父项目目标，
-  其次使用 `find_package`，最后回退仓库内置版本。
+- 最外层配置 CaorsBuild 的缓存、离线策略和超时，统一锁定版本与摘要。子工程复用
+  父工程工具和目标，用 DEFAULTS 提供独立默认值。宿主与插件共用一份 Caors 运行库。
+- C++ 契约测试使用 Catch2 3。优先复用父目标或系统包，源码回退遵循仓库锁定清单。
 - 不直接修改内置第三方源码；需要调整警告或编译选项时在 Granit 的 CMake 包装层处理。
 - Vulkan SDK 只能是内部实现依赖，不得成为公共头文件依赖。
 - Vulkan-Headers 与 Volk 必须锁定匹配版本并成对升级；不得移除编译期版本检查。
@@ -333,14 +296,14 @@ ctest --preset linux-clang-debug
 ```
 
 仓库开发 preset 默认将警告视为错误。修改代码后应运行与改动相关的构建和测试；涉及 ABI、
-公共头文件、导出宏或 CMake 安装时，应同时验证共享库、静态库、C consumer 和 C++ consumer。
+公共头文件、导出宏或 CMake 安装时，应验证共享库、静态库和各实际提供语言的独立消费者。
 若环境缺失导致无法验证，最终说明必须列出未验证项和原因。
 
 ## 测试要求
 
 - 新增 API、修复缺陷或改变行为时，应补充对应测试。
-- 现行 `.h` 和可选 C 绑定的公共入口必须保留由 C 编译器构建的测试，公开 C API 的行为测试使用 Unity。
-- C++ 包装的行为测试使用 Catch2，并覆盖成功路径、失败路径和生命周期边界。
+- 发行线 C 接口和可选 C 绑定的公共入口必须保留由 C 编译器构建的测试，公开 C API 的行为测试使用 Unity。
+- C++ 公共接口的行为测试使用 Catch2，并覆盖成功路径、失败路径和生命周期边界。
 - 句柄测试至少覆盖无效值、类型错误、generation 失效、跨设备混用和重复销毁。
 - 动态库测试必须保证运行时能够定位 Granit DLL/SO/dylib，不依赖开发机全局路径污染。
 - 不通过关闭警告、跳过失败测试或降低检查等级来掩盖问题。
@@ -350,7 +313,7 @@ ctest --preset linux-clang-debug
 - 保持改动聚焦，避免无关重构和大范围格式化。
 - 不回退用户已有修改，除非用户明确要求。
 - 文档必须反映仓库当前实际状态，不把路线图能力描述为已经实现。
-- 修改现行公共 API 时同步更新 C API、C++ 包装、测试和相关文档。重建接口按实际提供的语言层验证。
+- 修改公共 API 时同步更新实际提供的语言层、消费者、测试和文档。发行线继续维护 C API 与 C++ 包装。
 - 当前 0.x 阶段默认直接使用最新版 API，删除已经取代的函数、字段和兼容转发；只有用户明确要求
   跨版本兼容时才保留历史入口。
 - 优先扩展现有抽象，不创建含义重叠的第二套接口或状态系统。
@@ -381,6 +344,6 @@ ctest --preset linux-clang-debug
   CHANGELOG 的最终收口，并将该提交合入 main。
 - 版本页不得仍为“规划中/实施中”，实施计划须标明已完成，验收记录必须包含“发布状态”章节，
   Changelog 对应版本章节不得为空。
-- scripts/publish.ps1 和 scripts/publish.sh 会重复执行上述门禁；门禁失败时不得绕过脚本手工创建
+- 新版发布入口必须执行 scripts/check_release_docs.cmake，门禁失败时不得手工创建
   tag 或 Release。
 - 正式发布后只记录公开制品复核和外部链接；不得把版本状态修正作为常规的 post-release 收口步骤。

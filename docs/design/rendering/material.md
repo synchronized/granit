@@ -5,6 +5,70 @@
 
 [目标设计](../README.md) · GMS。以下为重建契约，具体签名和实现以各任务验收为准。
 
+## 123–126 从参数到 Uniform
+
+包含 `<granit/rendering/material.h>`，链接 `granit::rendering`。
+模板可用 `alpha_parameters` 指定两个 float4 参数的 ID，分别从第四分量读取透明度与
+裁剪阈值。未声明时不支持设置覆盖模式。迁移非不透明实例时新模板也须提供该声明。
+定义取已加载的
+Shader Library 快照、目标名称和片元入口。逻辑类型由参数声明提供，成员名用于找到
+反射中的物理布局。下例使用同源采样着色器的 tint，省略错误处理。
+
+```cpp
+namespace rd = granit::rendering;
+rd::parameter_desc params[] = {{7, "颜色", "tint", rd::float4{1, 1, 1, 1}}};
+auto definition = rd::material_template::create("surface", library, "sample", "main",
+                                                 0, params).value();
+rd::material_instance instance(definition);
+if (instance.set(7, rd::float4{1, 0, 0, 1}).failed()) return;
+auto packed = instance.pack().value();
+```
+
+- 逻辑 ID 非零，在同一个定义族内稳定。参数名和 Shader 成员名可分别修改。
+  模板保存不可变制品和布局，实例单线程编辑，无需创建设备。未知 ID、类型不符、
+  非有限浮点或修订耗尽时拒绝更新，原值与修订保持不变。
+- 首批处理第零组一个 Uniform 块中的 32 位浮点标量与向量、有符号和无符号整数标量。
+  每个参数对应一个成员，允许单元素数组。拒绝重复、缺失及布局不兼容。
+  打包按反射偏移写入，填充清零。返回的字节快照不受后续编辑影响。
+- 逻辑类型由制品生产者和参数声明约定。当前物理反射只验证宽度、对齐和范围，
+  不从相同大小推断 Shader 的数值类型。纹理和采样器单独绑定。
+
+## 127–129 准备、发布与迁移
+
+```cpp
+rd::material_resources resources[] = {{1, image.ref()}, {2, sampler.ref()}};
+auto candidate = instance.prepare(device, resources).value();
+// 宿主推进实例，下一轮再查询。等待期间保留 candidate。
+auto ready = candidate.poll(device);
+if (ready.failed() || !ready.value()) return;
+if (instance.publish(device, std::move(candidate)).failed()) return;
+auto snapshot = instance.current(device).value();
+```
+
+每次准备复制资源标识并捕获参数修订。后发准备使此前的候选过期。宿主把外部引用
+保活至发布，选择新资源时重新准备。控制线程串行编辑、准备、轮询和发布。
+候选使用独立 Uniform 分配，上传完成且绑定创建成功才可发布。取消时直接释放候选，
+已提交的上传继续由 GPU Core 排空。发布时复核实例、设备、修订和实际资源。
+已有快照共享旧绑定和制品。新候选失败时旧组合仍可单独使用。
+
+`migrate(next)` 仅接受同一族，按 ID 迁移显式覆盖，未覆盖项采用新默认值。
+报告列出保留、删除和类型冲突的 ID。默认遇到不兼容覆盖整批拒绝，调用方可显式
+指定 `migration_policy::drop_incompatible` 后重新迁移。迁移不隐式发布新绑定。
+
+## 130 绘制管线解析
+
+```cpp
+auto request = rd::draw_pipeline_request::begin(device, snapshot, library,
+    "triangle", "main", gpu::texture_format::rgba8_unorm).value();
+// 宿主推进实例后调用。空结果表示继续等待。
+auto result = request.try_take(device);
+```
+
+解析使用材质快照的片元代码、入口和绑定布局，调用方提供顶点制品与附件格式。
+首批处理按顶点编号绘制的单采样三角列表，顶点入口无绑定。调用 GPU Core 的模块、
+布局与图形管线请求，共用设备内创建和兼容性检查。释放请求仅撤回本次观察。
+材质不缓存唯一管线。几何输入布局将在接入索引绘制时加入解析条件。
+
 ## 材质与模板
 
 - GMS01：Material System 不限定于 PBR
@@ -84,4 +148,43 @@ Definition → CPU Instance → Prepared Material → immutable Binding。参数
 
 ## 验收
 
-旧 submission 与新参数并存、失败保留旧 binding、跨 device 重建、参数重命名、布局变化、预算不足、取消与 stale publication。未编译或测试。
+[CPU 测试](../../../tests/rendering/material_test.cpp)检查迁移、布局、非法输入和打包快照。
+[模拟设备](../../../tests/gpu/mock/lifecycle_test.cpp)约束参数缓冲区预算，检查发布与释放。
+[独立消费者](../../../tests/packaging/gpu/material_case.h)用两份绑定先后录制红色与蓝色，
+在新版本发布后统一检查两个回读结果，覆盖过期候选、交叉设备和撤回管线请求。
+
+## 150 标准材质与自定义 HLSL
+
+标准渲染向用户开放 HLSL 接入。满足相应技术约定的入口可以替换默认着色器，
+复用材质、视图及该技术提供的场景和光照数据。每种技术明确可用输入，离线检查
+逻辑接口及双目标布局，运行时按目标反射复核。约定只在标准渲染层生效。
+通用 GPU 与自定义 Feature 保留显式布局。首个配置为无光照、无纹理的颜色输出。
+
+包含 `<granit/standard/material/surface.h>`，链接 `granit::standard`。
+`standard_surface::create` 在创建模板时声明透明度和阈值来源。
+`standard_surface` 约定片元第 0 组第 0 项为 48 字节 Uniform。使用安装包的
+[共享声明](../../../include/granit/standard/hlsl/surface.hlsli)，将宿主编译器的 include
+解析器指向安装的 include 目录。直接编译[默认入口](../../../include/granit/standard/hlsl/unlit.hlsl)
+或按[自定义样例](../../../tests/shader_tools/custom.hlsl)编写片元函数。
+
+```hlsl
+#include "granit/standard/hlsl/surface.hlsli"
+
+float4 main() : SV_Target0 {
+  return granit_surface.base_color;
+}
+```
+
+输出为线性 RGBA，入口返回 `float4 : SV_Target0`。顶点入口暂以 SV_VertexID 生成位置。
+
+| 成员名 | 字节偏移 | float4 分量 | 默认值 |
+|---|---|---|---|
+| base_color | 0 | 线性 sRGB 基色、覆盖率 | 1, 1, 1, 1 |
+| emission_metallic | 16 | 线性自发光 RGB、金属度 | 0, 0, 0, 0 |
+| surface_factors | 32 | 粗糙度、遮蔽、法线强度、透明裁剪阈值 | 1, 1, 1, 0.5 |
+
+使用 `standard_surface::create(library, "custom", "main")` 生成模板，
+将结果传给 `material_instance`，用 `standard_surface::base_color` 等稳定 ID 设置参数。
+发布、迁移和失败保留规则沿用通用材质。无光照默认入口只使用基色与自发光。
+参数值须有限，数值范围由技术解释。逻辑成员名称由离线定义提供，不能依赖回译后的标识符。
+物理反射核对偏移、宽度、数量和对齐，源码的浮点类型由制品生产者保证。

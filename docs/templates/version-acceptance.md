@@ -9,7 +9,7 @@
 
 ## 功能完成条件
 
-- [ ] 公共 C API、C++ 包装和所有权语义已同步。
+- [ ] C++20 公共接口、所有权和关闭语义已同步。
 - [ ] Vulkan 与 WebGPU 实现或明确的能力降级已经完成。
 - [ ] 错误、取消、生命周期和诊断路径已经覆盖。
 - [ ] Reference、Guide、迁移说明和 Changelog 已更新。
@@ -18,19 +18,20 @@
 
 - [ ] Windows shared/static。
 - [ ] Linux shared/static。
-- [ ] C11/C++20 公共头、ABI 快照和安装 Consumer。
+- [ ] 公共头、导出目标、Caors 运行库和独立安装消费者。提供 C 绑定时补验 C11 与 ABI。
 - [ ] Emscripten 构建与 Chrome WebGPU 验收。
 - [ ] Documentation 与 `git diff --check`。
-- [ ] Release Candidate 两套共享库 SDK、安装审计、manifest 和 SHA-256 校验。
+- [ ] 候选 SDK 的安装审计、运行时依赖、manifest 和 SHA-256 校验。
 
 ## 发布条件
 
 - [ ] 根项目版本、生成版本与候选标签一致。
 - [ ] 计划状态、路线图摘要和发布验收记录一致。
-- [ ] Candidate 基于 `main` 的目标提交，且工作区干净。
+- [ ] 记录验收路径、实际检出 SHA、运行 ID、尝试编号、制品 ID 和独立留存的清单摘要。
+- [ ] 快进路径核实主线更新到候选 SHA，合并后路径核实最终提交。工作区干净。
 - [ ] 标签指向 manifest 记录的同一提交。
 - [ ] 正式 Release 直接晋级已验证候选，不重新构建。
-- [ ] Release 非草稿，两套共享库 SDK 与 `SHA256SUMS` 均可公开下载并通过复验。
+- [ ] Release 非草稿，已批准的制品与 `SHA256SUMS` 均可公开下载并通过复验。
 
 ## 未验证项与风险
 

@@ -14,11 +14,82 @@
 - GSH05：Gneiss 负责 Asset Pipeline 与 Build Dependency
 - GSH06：可注入 Include Resolver
 - GSH07：Source Language 与 Target Format 分离
-- GSH08：不提前冻结主力语言
+- GSH08：首版源码入口遵循[语言与编译](#语言与编译)的约定
 - GSH09：Module 与 Entry 分离
 - GSH10：允许单或多 Entry
 - GSH11：Reflection 不等同 Caors Meta
 - GSH12：不依赖 Native Layout
+
+## 033 从目标代码请求模块
+
+调用方按目标提供已验证的 SPIR-V 字序列或 UTF-8 WGSL 文本。输入只借用到发起调用返回，
+入口与阶段由后续 Pipeline 指定。示例分两次宿主事件执行。
+
+```cpp
+auto code = gpu::shader_code::wgsl("@compute @workgroup_size(1) fn main() {}");
+auto pending = device.request_shader_module(code);
+```
+
+```cpp
+instance.poll();
+auto result = pending.try_take();
+if (!result) return;
+if (result->failed()) return report(result->error());
+auto module = std::move(*result).value();
+```
+
+原生端使用 `gpu::shader_code::validated_spirv(words)`。
+[Vulkan 要求有效的 SPIR-V](https://docs.vulkan.org/refpages/latest/refpages/source/VkShaderModuleCreateInfo.html)。
+完整语义及设备功能适配由制品生产者保证，外部输入应先用与目标匹配的工具验证。
+Core 检查头部、指令边界和必要结构。原生后端私有编入 SPIRV-Reflect 1.4.350.0，
+在模块创建时保留入口反射供[管线校验](../gpu/binding-pipeline.md#从入口创建管线)使用。
+从源码构建原生后端需要 C 编译器。安装消费者无需反射头或编译工具链。
+反射无法解析时返回 `unsupported`，不代替完整验证。浏览器等待编译信息与错误作用域。
+目标不符返回 `wrong_shader_target`，代码错误返回 `invalid_shader`。
+失败请求不发布身份。模块按设备和完整代码复用，详见下文。
+
+[独立消费者](../../../tests/packaging/gpu/lifecycle.cpp)内嵌最小计算模块。
+[源文件](../../../tests/packaging/gpu/shader.comp)用 Vulkan SDK 1.4.321.1 的 glslc
+执行 `glslc --target-env=vulkan1.3 -O shader.comp -o shader.spv`，
+再用 SPIRV-Tools 2025.3 执行 `spirv-val --target-env vulkan1.3 shader.spv`。
+小端二进制 SHA256 为 `53f78b6b1fce9e479fc7027b3a6fec54a470ac41058fce4b32111be0a4058acf`。
+WGSL 对照使用同一 `main` 入口和 1×1×1 工作组。此例只验证模块交付。
+
+## 086–087 离线制品与模块复用
+
+包含 `<granit/gpu/shader_library.h>`。不需要实例或设备即可从已解码的目标代码和
+反射记录构建不可变库。反射由制品生产者提供，可单独持有。下例的入口读写
+元素类型为 `uint4` 的 Storage 运行时数组。示例省略失败处理。
+
+```cpp
+gpu::shader_binding bindings[] = {{0, 0, gpu::binding_kind::storage_buffer,
+                                   gpu::shader_stage::compute, 16}};
+gpu::shader_member members[] = {{"dest", 0, 0, 0, 16, 16, 16, 0}};
+gpu::reflected_entry entries[] = {{"main", gpu::shader_stage::compute, bindings, members}};
+auto reflection = gpu::shader_reflection::create(entries).value();
+gpu::shader_artifact artifacts[] = {{"scale", code, reflection}};
+auto library = gpu::shader_library::load(artifacts).value();
+auto* item = library.find("scale", gpu::target_shader_format());
+if (!item) return;
+auto* entry = item->reflection.find("main", gpu::shader_stage::compute);
+if (!entry) return;
+auto layout = device.request_pipeline_layout(groups, entry->bindings);
+auto module = device.request_shader_module(item->code);
+```
+
+入口按名称与单一阶段区分，绑定可见性须等于该阶段，组内编号唯一。
+成员按所属缓冲区的相对字节偏移描述，要求对齐为二的幂，固定数组步长符合元素对齐。
+同一绑定内的成员名称唯一，覆盖范围不能重叠或超过最小绑定大小。运行时数组
+只校验首元素能否放入最小范围，实际长度由有效绑定范围决定。
+
+同名制品允许不同目标，查找精确匹配。库复制代码和名称，反射复制所有嵌套记录。
+返回的指针和视图借用对应快照。已提交的模块请求独立保留所选代码，不保活整库。
+同一设备按目标代码内容共享在途或仍存活的模块，每次交付独立身份。失败不缓存。
+
+更新时单独加载候选，再核对入口、布局并在目标设备创建模块和管线。全部成功后由
+应用替换当前快照，任一步失败都可保留旧版本。加载只验证代码结构及反射内部一致性，
+不解析源语言或证明反射与代码相符。实际资源访问仍按录制和提交检查。
+当前输入为内存制品，文件编码、编译和双目标反射比对由后续工具链任务处理。
 
 ## 反射与布局
 
@@ -56,16 +127,23 @@
 
 ## 语言与编译
 
-- GSL01：统一主力源语言
+088–090 使用同一份 HLSL 源码。由 DXC 生成 SPIR-V，供 Vulkan 使用，
+再由 Tint 将 SPIR-V 转成 WebGPU 所需的 WGSL。GPU Core 仍可直接加载这两种目标制品。
+Definition IR 描述通道、属性、变体与状态，首版无需设计新的源码语法。
+
+只有后期出现 HLSL 路线难以满足的实际需求时，才评估 Slang 或自定义着色器语言。
+两者都不纳入本阶段依赖、公共 API 或验收条件。
+
+- GSL01：首版只接受 HLSL 作为用户着色器源码
 - GSL02：不按 Backend 重复维护完整源码
 - GSL03：Source 与 Target 分离
 - GSL04：Portable 与 Native Extended Profile
 - GSL05：HLSL/DXC/Tint 基线
-- GSL06：优先验证 Slang
+- GSL06：后期按需评估 Slang
 - GSL07：不长期维护两套主力源码
 - GSL08：窄编译边界
 - GSL09：首版不自研通用编译器
-- GSL10：允许 Granit DSL
+- GSL10：后期按需评估自定义着色器语言
 - GSL11：领域 DSL 与 GPU 语言分离
 - GSL12：独立 Definition IR
 - GSL13：IR 不绑定文件语法
@@ -79,9 +157,49 @@
 - GSL21：DSL 不依赖 AssetManager
 - GSL22：迁移不改变 Material 核心契约
 
+## 宿主编译与定义
+
+宿主在创建设备前调用 `shader_tools::compile_hlsl`，传入逻辑源文件名、HLSL 文本、
+阶段、入口和 Include Resolver。解析器同步返回文本，缺失时返回空值，不回退到宿主文件系统。
+一次编译固定每个逻辑路径的内容，返回实际依赖和独立的 SPIR-V 字序列。诊断保留文件位置。
+Web 交付由离线步骤使用 Tint 翻译同一份 SPIR-V。运行库只消费制品。
+
+`shader_tools::validate_definition` 直接检查内存中的 pass、property、variant 和 state
+关联，调用方提供定位信息。它不解析资产文件，也不生成变体组合。
+
+[独立构建与复验](../../guides/build.md#宿主着色器工具)。
+[编译接口](../../../include/granit/shader_tools/compiler.h)只链接宿主依赖。
+以下示例中的 `sources` 保存本次构建允许读取的逻辑路径和文本。
+
+```cpp
+namespace tools = granit::shader_tools;
+auto shader = tools::compile_hlsl(
+    {"sample.hlsl", source, tools::stage::fragment},
+    [&](std::string_view path) -> std::optional<std::string> {
+      auto it = sources.find(std::string(path));
+      if (it == sources.end()) return std::nullopt;
+      return it->second;
+    });
+if (shader.failed()) return report(shader.error());
+auto interface_info = tools::reflect_portable(shader.value().spirv);
+```
+
+可移植检查针对单入口制品。宿主用 Tint 从实际交付的 WGSL 回译检查用 SPIR-V，
+比较入口、阶段、计算工作组、组与绑定、资源种类和 Uniform 字节布局。
+回译允许物理标量表示变化，不能由相同偏移推断逻辑类型完全一致。
+首版范围为第零组、平铺标量或向量及其一维定长数组、二维颜色纹理和普通采样器。
+计算阶段还允许第零组的可写 [RWStructuredBuffer](../../../tests/shader_tools/dynamic.hlsl)。
+块内仅含一个从零偏移开始的运行时数组，元素限紧排的 32 位标量、二或四分量向量。
+反射用 count 为零表示运行时长度，size 和 stride 均为单元素字节数。布局最小范围
+至少覆盖一个元素。着色器用 GetDimensions 查询有效绑定范围内的完整元素数。
+[结构体元素](../../../tests/shader_tools/unsupported.hlsl)在两个目标都应定位到 `main [0][0]`。
+
+[消费样例](../../../tests/packaging/gpu/lifecycle.cpp)使用同源生成的顶点、片元、无绑定
+计算与 Storage 制品，验证颜色、采样、动态偏移、计算回写和绑定范围外的数据。
+
 ## 实现方向
 
-CPU library 拥有 shared_byte_buffer，Device cache 独立。编译输入与异步描述拥有实际所需数据。Definition IR 表达 pass/property/variant/state。Interface IR 表达 entry/binding/offset/stride/alignment。通用编译 IR 交给工具链。逻辑接口、物理绑定、buffer layout、代码分别计算身份。哈希相同仍须满足兼容契约。Include 由固定 build session 解析，记录依赖。Gneiss 管理 GUID/CAS/package。Granit 提供领域 codec。候选热重载验证后发布，旧命令保活旧资源。Slang 需实际验证 PBR、skin、shadow、compute、array、WGSL、反射与诊断。不预设迁移成功。
+CPU library 拥有 shared_byte_buffer，Device cache 独立。编译输入与异步描述拥有实际所需数据。Definition IR 表达 pass/property/variant/state。Interface IR 表达 entry/binding/offset/stride/alignment。通用编译 IR 交给工具链。逻辑接口、物理绑定、buffer layout、代码分别计算身份。哈希相同仍须满足兼容契约。Include 由固定 build session 解析，记录依赖。Gneiss 管理 GUID/CAS/package。Granit 提供领域 codec。候选热重载验证后发布，旧命令保活旧资源。
 
 ## GSH02–09、30–34 与 GSL01–08 的最小依赖
 
@@ -93,6 +211,6 @@ CPU library 拥有 shared_byte_buffer，Device cache 独立。编译输入与异
 
 建议将最小样例随测试提供或在独立宿主步骤生成，记录源文件、工具版本、选项与摘要。Native 构建工具可以产出 WGSL，Emscripten 目标只消费目标内容。显式描述与反射生成的布局应经过同一兼容性检查。前期样例验证模块消费，不能替代正式工具链的双目标生成与运行验收。
 
-区分源语言、宿主工具与交付格式。保留 GSL05 的基线和 GSL06 的候选验证顺序，不因移除 Native WebGPU 而禁止离线翻译或校验工具。比较两个目标的逻辑接口、入口、资源种类、可见阶段与数据读写结果。物理位置允许合法重映射，必须能追踪到实际布局。工具链未冻结。
+区分源语言、宿主工具与交付格式。宿主工具可离线翻译和校验 WGSL。比较两个目标的逻辑接口、入口、资源种类、可见阶段与数据读写结果。物理位置允许合法重映射，必须能追踪到实际布局。
 
 构建键要能区分目标格式、Profile、入口、变体、编译选项、工具版本和实际依赖。代码改变但接口相同时，可重新核对布局兼容性，不能沿用旧代码创建的 Pipeline。见[Binding 与 Pipeline](../gpu/binding-pipeline.md)。

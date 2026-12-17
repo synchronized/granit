@@ -1,0 +1,93 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Granit contributors
+
+"""由同一次 DXC 编译生成两种制品。默认只核对，显式指定 --write 才更新样例。"""
+
+from pathlib import Path
+import argparse
+import runpy
+import struct
+import subprocess
+import sys
+import tempfile
+
+
+def run(*args):
+    subprocess.run(args, check=True)
+
+
+def emit(name, spv, wgsl):
+    words = [f"0x{w:08x}u" for (w,) in struct.iter_unpack("<I", spv.read_bytes())]
+    lines = [f"inline constexpr std::uint32_t {name}_words[] = {{"]
+    for start in range(0, len(words), 7):
+        lines.append("  " + ", ".join(words[start:start + 7]) + ",")
+    lines.append("};")
+    # MSVC 限制单个字符串字面量的长度。按 UTF-8 字节分段，保留原始换行。
+    chunks = []
+    chunk = ""
+    for line in wgsl.read_text("utf8").splitlines(keepends=True):
+        if len(line.encode()) > 16000:
+            raise ValueError(f"{name} 的 WGSL 单行过长")
+        if len((chunk + line).encode()) > 16000:
+            chunks.append(chunk)
+            chunk = ""
+        chunk += line
+    chunks.append(chunk)
+    literals = '\n'.join(f'R"wgsl({part})wgsl"' for part in chunks)
+    lines.append(f'inline constexpr char {name}_text[] = {literals};')
+    return "\n".join(lines)
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--write", action="store_true")
+    mode.add_argument("--output", type=Path)
+    args = parser.parse_args(sys.argv[6:])
+    host, tint, validator = sys.argv[1:4]
+    translate = runpy.run_path(sys.argv[4])["translate"]
+    headers = Path(sys.argv[5])
+    source = Path(__file__).resolve().parent
+    fixture = source.parents[1] / "examples/common/portable.h"
+    parts = ["// SPDX-License-Identifier: MIT\n// Copyright (c) 2026 Granit contributors",
+             "#pragma once\n#include <cstdint>",
+             "// 由 tests/shader_tools/portable.py 生成。只在宿主机更新。\n"
+             "// clang-format off\nnamespace portable {"]
+    with tempfile.TemporaryDirectory() as temp:
+        run(host, source, headers, temp)
+        for name in ("triangle", "pick_vertex", "canvas_world", "canvas_vertex", "canvas_image", "canvas_solid", "fullscreen", "fxaa", "encode_srgb", "filmic", "mesh", "forward", "forward_blend","shadowed_blend","ibl_blend","shadow_ibl_blend", "cast", "sky_vertex", "sky", "ibl", "shadow_ibl", "shadowed", "distant", "sample", "unlit", "lit", "custom", "empty", "strides", "unsupported", "dynamic"):
+            spv = Path(temp, name + ".spv")
+            wgsl = spv.with_suffix(".wgsl")
+            back = spv.with_suffix(".rt.spv")
+            back.write_bytes(translate(spv, wgsl, tint, validator))
+            if name not in ("strides", "unsupported"):
+                parts.append(emit(name, spv, wgsl))
+        run(host, "--compare", temp)
+        # 输入验证通过后让 Tint 启动失败，既有交付文件仍须可用。
+        saved = wgsl.read_bytes()
+        try:
+            translate(spv, wgsl, Path(temp, "missing-tint"), validator)
+        except FileNotFoundError:
+            pass
+        else:
+            sys.exit("缺失 Tint 时未报告失败")
+        if wgsl.read_bytes() != saved:
+            sys.exit("翻译失败时覆盖了既有 WGSL")
+    parts.append("} // namespace portable\n// clang-format on\n")
+    data = "\n\n".join(parts).encode()
+    if args.write or args.output:
+        target = args.output or fixture
+        if args.output and target.resolve() == fixture.resolve():
+            parser.error("更新源码基准需要 --write")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        # 编译、翻译和反射比对全部成功后才替换目标文件。
+        with tempfile.TemporaryDirectory(dir=target.parent) as staging:
+            pending = Path(staging, "portable.h")
+            pending.write_bytes(data)
+            pending.replace(target)
+    elif fixture.read_bytes() != data:
+        sys.exit("交付样例与工具输出不一致，请检查工具版本和源码差异")
+
+
+if __name__ == "__main__":
+    main()

@@ -5,10 +5,9 @@
 
 路径相对于仓库根目录，授权与提交要求见根 `AGENTS.md` 的推荐工作流。
 
-- 从 `docs/roadmap.md` 定位阶段，重建任务核对 `docs/implementation.md` 和对应设计。
-  在 `docs/versions/` 核对版本范围、实施计划和验收证据。
+- 从 `docs/roadmap.md` 定位阶段，任务核对 `docs/plans/implementation.md` 和对应设计。
+  在 `docs/records/acceptance.md` 核对验收证据。旧版资料见 `archive/legacy` 分支。
 - 按 `docs/guides/ci.md` 选择验证范围，核对 `.github/workflows/` 中的触发条件。
   仅修改文档时可在仓库根目录运行
   `cmake -DGRANIT_SOURCE_DIR=. -P tests/cmake/check_documentation.cmake`。
-- 发布前按 `docs/guides/release.md` 核对组件与制品。用 `scripts/release.ps1` 或
-  `scripts/release.sh` 准备版本，按根规范完成版本发布收口后才可按授权执行发布脚本。
+- 发布前按 `docs/guides/release.md` 核对组件与制品。发布前必须完成版本门禁并取得明确授权。

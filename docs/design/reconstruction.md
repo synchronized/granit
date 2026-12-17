@@ -3,72 +3,26 @@
 
 # 重建策略与模块处置
 
-[目标设计](README.md) · 适用于新架构。旧线已有 [v0.74.1](../versions/v0.74.1.md)
-等公开版本。现行兼容、迁移及发布规则继续适用于已交付产品。归档中“尚未发布”的前提
-只能用于尚未交付的新架构，不能据此删除旧接口、数据或撤回版本承诺。
-
-## GRANIT-000 首轮只读核对
-
-基线为 [c9a8d09b](https://github.com/synchronized/granit/tree/c9a8d09bf85d650858be168d7a283b581828a2c9)。
-核对时 main 工作区干净，工程版本为 0.74.1。以下事实用于确定迁移范围，
-未开展新 Core 构建或设备验收。开始实施时重新核对增量和实际解析结果。
-
-| 范围 | 已核对的入口 | 对任务的影响 |
-|---|---|---|
-| API 与身份 | [C++ 创建入口](../../include/granit/renderer/renderer.hpp)调用 `granit_renderer_create`，当前通过 C ABI 隔离 | 001、010–016 定义新设备域，保留现行接口检查直至获准切换 |
-| 构建 | [根配置](../../CMakeLists.txt)加载平台、着色器、资产和安装模块，[库目标](../../src/CMakeLists.txt)为 `granit::granit` | 002 证明不依赖窗口或离线工具的独立入口。003 核对真实消费者 |
-| 依赖 | [第三方目标](../../3rd/CMakeLists.txt)使用 Vulkan-Headers 与 Volk 1.4.350、VMA 3.3.0。现有构建未接入 Caors | 002/003 记录 CaorsBuild 来源、运行库身份与直接依赖，不能以相邻目录的 HEAD 代替固定版本 |
-| 平台与测试 | [预设](../../CMakePresets.json)提供 windows-clang-debug、linux-clang-debug 和 emscripten-debug。[测试入口](../../tests/CMakeLists.txt)注册 CTest，依赖由[专用模块](../../cmake/granit_test_dependencies.cmake)处理 | 004–007 验证错误、接纳和故障清理。023/024 实测后端。211–213 验证各配置和安装消费者 |
-| 窗口 | [v0.70.0](../versions/v0.70.0.md) 已将原生窗口与 Surface 解耦，现有 Window 仍可用 | 050–063 验证宿主借用和独立关闭。214 再核对旧入口退役 |
-| 图与渲染 | [v0.71.0](../versions/v0.71.0.md) 的 S-113 已交付实验性图。[v0.74.1](../versions/v0.74.1.md) 的 S-120 修复对象拾取相关释放 | M5–M7 保留访问错误、对象拾取和资源释放作为回归场景，不能继承旧所有权或认定新任务已通过 |
-
-尚未批准具体复用项。正式处置需在 001 补齐各调用方及资产路径，按需核对独立算法。
-未选择实际配置前，源码声明无法证明离线解析、最终链接或运行时隔离。
-
-## 模块处置矩阵
-
-GRANIT-001 按调用方、真实需求、替代路径和验收结果记录保留、重构、替换、合并、退役或延期。
-表中的退役表示目标范围。实际隔离前重新固定可恢复提交，删除另行授权。
-
-| 模块 | 策略 |
-|---|---|
-| GPU Device / Resource Ownership / Handle | Clean Reconstruction |
-| Queue / Submission / Completion / Retirement | Clean Reconstruction |
-| Command Encoder / State Tracking | Clean Reconstruction |
-| Transfer / Frame Context | Clean Reconstruction |
-| Binding / Pipeline Cache | Clean Reconstruction |
-| Render Graph | Clean Reconstruction |
-| Material | Clean Reconstruction |
-| Render Scene | Clean Reconstruction |
-| Render Pipeline | Clean Reconstruction |
-| GPU Memory / Surface / Presentation | 新生命周期契约重建。仅独立 Native 操作按允许清单复用 |
-| Native Vulkan / 浏览器 WebGPU 参数转换及能力查询 | Architecture-first / selective adaptation，逐项核验独立算法 |
-| Shader Foundation / Compiler | Architecture-first / selective adaptation，逐项核验独立算法 |
-| Visibility / Culling | Architecture-first / selective adaptation，逐项核验独立算法 |
-| Standard Techniques | 新组合契约。仅获准独立 Shader/数学算法复用，不迁移旧 Binding/Pass/资源状态 |
-| Asset Tools | Architecture-first / selective adaptation，逐项核验独立算法 |
-| SDL3 Surface / ImGui Renderer 可选集成 | Architecture-first / selective adaptation，逐项核验独立算法 |
-| 完整 Window Backend（Win32/XCB/Wayland/SDL3/DOM 宿主管理）及专属构建配置 | Retired（GWP08 / GC-A10），不重建、不提供兼容层。Native Surface 单独保留 |
-| Core → Caors | Upstream replacement / new implementation |
-
-核心模块按新契约独立设计。核对现状可以查公共入口、调用方、测试及构建边界，
-不要依据旧核心实现复刻所有权或执行模型。选择性复用只开放审查资格。
-逐项在对应任务记录来源、许可、独立性、适配和新测试。没有复用需要时停止审读旧实现。
+[目标设计](README.md) · [切换前审计](https://github.com/synchronized/granit/blob/5416b6d21e10ec63f9804a3400130942998dc426/legacy/docs/reconstruction-audit.md)
 
 ## 一次性切换的边界
 
 PRC01–13 允许新架构调整 API、ABI、命名、目标和资产格式，不为旧引擎维持永久兼容层。
 原始素材、许可证和有价值的作者数据必须保护。测试资产可重新生成，必要的一次性转换须保持
 引用一致性并记录身份映射。新格式仍需版本、边界校验和不支持版本的拒绝路径。
-公开版本的破坏性调整须按[兼容策略](../reference/compatibility.md)另行收口。
+公开版本的破坏性调整须按[兼容策略](https://github.com/synchronized/granit/blob/5416b6d21e10ec63f9804a3400130942998dc426/legacy/docs/reference/compatibility.md)另行收口。
 
 PRC14–20 要求测试围绕新契约，基准保留有价值的场景，示例使用正式接口。
-旧构建隔离后无需恢复。消费者验收和旧线退役分别取证，不能用一方通过代替另一方。
+消费者验收和旧线退役分别取证，不能用一方通过代替另一方。
 
 ## 隔离与目录
 
-- 保留第三方目录。根据实际依赖隔离旧源码、头文件、构建脚本、资产、测试、示例和工具。
-  新构建独立。隔离及退役须执行上面的授权和数据保护要求。
+- 隔离前的可恢复提交为 [ae45d32f](https://github.com/synchronized/granit/tree/ae45d32f036c4c639391607e769e64c737094662)。
+  旧版 SDK 停止常规发布，源码与历史文档保存在
+  [归档分支](https://github.com/synchronized/granit/tree/archive/legacy)。
+  使用 `git fetch origin archive/legacy` 后执行
+  `git worktree add --detach ../granit-legacy 5416b6d2` 可独立查阅。
+  需要维护时从归档另建分支，保持归档引用不变。
 - 新公共头和源码按 gpu、render_graph、rendering、standard、shader_tools、asset_tools、
   integrations 组织。传输和回收归 gpu 内部，逻辑层次不决定物理库数量。
 - 新 C++ 接口采用 .h 与 .cpp，公共头独立编译。按需提供领域聚合头。库内直接包含依赖。
@@ -165,5 +119,5 @@ PRC14–20 要求测试围绕新契约，基准保留有价值的场景，示例
 
 F03 / SLC01–10 按 Caors、Granit、Gneiss 的顺序完成各自必需契约与交接。
 设计准备和只读核对可先行。上游独立消费者验收后交接，下游实际接入由消费方证明。
-未完成项见[实施清单](../implementation.md)。可选、延期及未来能力不自动进入必需范围，
+未完成项见[实施清单](../plans/implementation.md)。可选、延期及未来能力不自动进入必需范围，
 缩减已确认范围需另行决策。离屏绘制等检查点不能代替完整版本验收。

@@ -15,15 +15,7 @@
         "NINJA_STATUS": "[%f/%t] "
       },
       "cacheVariables": {
-        "CMAKE_EXPORT_COMPILE_COMMANDS": true,
-        "GRANIT_BUILD_TESTING": true,
-        "GRANIT_BUILD_EXAMPLES": true,
-        "GRANIT_BUILD_TOOLS": true,
-        "GRANIT_BUILD_ASSET_TOOLS": true,
-        "GRANIT_DEPENDENCY_POLICY": "auto",
-        "GRANIT_SHADER_TOOLCHAIN_MODE": "auto",
-        "GRANIT_SHADER_TOOLCHAIN_CACHE_DIR": "${sourceDir}/vendor/cache",
-        "GRANIT_WARNINGS_AS_ERRORS": true
+        "CMAKE_EXPORT_COMPILE_COMMANDS": true
       }
     },
     {
@@ -139,15 +131,7 @@
       },
       "cacheVariables": {
         "CMAKE_TOOLCHAIN_FILE": "$env{EMSDK}/upstream/emscripten/cmake/Modules/Platform/Emscripten.cmake",
-        "BUILD_SHARED_LIBS": false,
-        "GRANIT_DEPENDENCY_POLICY": "auto",
-        "GRANIT_BUILD_INTEGRATION_IMGUI": true,
-        "GRANIT_BUILD_TESTING": true,
-        "GRANIT_BUILD_EXAMPLES": true,
-        "GRANIT_BUILD_BENCHMARKS": false,
-        "GRANIT_BUILD_TOOLS": false,
-        "GRANIT_BUILD_ASSET_TOOLS": false,
-        "GRANIT_WARNINGS_AS_ERRORS": true
+        "BUILD_SHARED_LIBS": false
       }
     },
     {
@@ -156,16 +140,7 @@
       "inherits": "platform-windows",
       "generator": "Visual Studio 17 2022",
       "binaryDir": "${sourceDir}/build/${presetName}",
-      "architecture": "x64",
-      "cacheVariables": {
-        "GRANIT_BUILD_TESTING": true,
-        "GRANIT_BUILD_EXAMPLES": true,
-        "GRANIT_BUILD_TOOLS": true,
-        "GRANIT_BUILD_ASSET_TOOLS": true,
-        "GRANIT_DEPENDENCY_POLICY": "auto",
-        "GRANIT_SHADER_TOOLCHAIN_CACHE_DIR": "${sourceDir}/vendor/cache",
-        "GRANIT_WARNINGS_AS_ERRORS": true
-      }
+      "architecture": "x64"
     },
     {
       "name": "windows-vs2022-debug",
@@ -329,7 +304,6 @@
       "name": "test-default",
       "hidden": true,
       "output": {"outputOnFailure": true},
-      "filter": {"exclude": {"name": "_stress$"}},
       "execution": {"noTestsAction": "error", "stopOnFailure": false}
     },
     {

@@ -3,7 +3,7 @@
 
 # 架构与公共边界
 
-[目标设计](README.md) · GAF。已发布接口见[现行架构](../concepts/architecture.md)。
+[目标设计](README.md) · GAF。当前实现见[架构与资源寿命](../concepts/architecture.md)。
 
 ## 层次与依赖
 
@@ -14,6 +14,57 @@ GPU Core 提供设备、队列、资源和命令。上传、回读、帧资源�
 一个通用逻辑队列不限制后端物理队列数量。设备创建操作的签名、具体库和导出目标待核验。
 物理组织和旧模块处置见[重建策略](reconstruction.md)。
 
+### 目标目录与实际依赖
+
+依据 [GLI 重建约束](reconstruction.md) 和 v0.269 的 L3、L4 分层，公共头以
+`include/granit/` 为根，实现以 `src/` 为根，单元测试按领域放在 `tests/`。
+目录决定代码归属。物理库和安装组件按消费需求划分，C++ 名称遵循本文命名表。
+
+| 相对目录 | 职责与依赖 |
+|---|---|
+| `gpu/` | 设备、资源、传输、提交、回收和呈现。后端仅在 `src/gpu/backends/` |
+| `render_graph/` | 逻辑版本、图编译与执行，依赖 GPU |
+| `rendering/` | L3 几何、材质模板、场景、绘制列表、通用管线，依赖图和 GPU |
+| `standard/` | L4 标准材质与渲染技术，依赖 L3，HLSL 在 `include/granit/standard/hlsl/` |
+| `shader_tools/` | 宿主着色器工具，独立构建 |
+| `asset_tools/` | 预留资产工具边界，尚无独立实现 |
+| `integrations/` | 可选宿主适配。仅头文件的适配器只需公共目录 |
+
+[通用框架](../../src/rendering/CMakeLists.txt)不引用具体效果或宿主库。
+[标准层](../../src/standard/CMakeLists.txt)按 `material`、`forward`、`lighting`、
+`shadow`、`environment`、`post`、`canvas`、`text`、`debug`、`picking` 组织。
+它们沿用 `granit::rendering` 命名空间，链接入口见[构建指南](../guides/build.md)。
+标准层内部的 Canvas 和 Text 不要求构建 PBR 场景。库间私有访问只在源码树可见。
+
+`examples/` 保存宿主和示例资产处理代码，`examples/common/` 共享由 HLSL 生成的
+示例制品，均不安装。跨领域使用路径由 `tests/packaging/` 验证，构建逻辑由
+`cmake/` 管理。旧实现和第三方副本见[归档](reconstruction.md)。
+
+### GPU Core 源码布局
+
+公共头位于 [include/granit/gpu](../../include/granit/gpu/)，按使用场景组织。宿主只链接
+`granit::gpu`。新增资源和命令接口时按功能拆分公共头，后端类型留在实现目录中。
+
+[GPU Core](../../src/gpu/CMakeLists.txt) 按职责组织私有实现。目录不对应独立的安装组件。
+
+| 目录 | 职责 |
+| --- | --- |
+| `core/` | 设备生命周期、资源身份和所有权 |
+| `memory/` | 资源校验、内存预算与暂存空间 |
+| `command/` | 录制、提交、完成与回收 |
+| `pipeline/` | 绑定布局、管线契约和校验 |
+| `presentation/` | 跨后端的表面目标和呈现能力匹配 |
+| `diagnostics/` | 操作标识、错误分类和日志适配 |
+| `backends/` | [设备后端契约](../../src/gpu/backends/device_backend.h)与原生实现 |
+
+构建按目标平台选择 [Vulkan](../../src/gpu/backends/vulkan/backend.cmake) 或
+[WebGPU](../../src/gpu/backends/webgpu/backend.cmake)。各自维护设备、资源、命令、
+管线和交换链实现。原生头和回调状态只在所属后端共享。公共实现通过后端契约调用，
+两个后端不互相包含。Vulkan 的 Volk 实现只在设备翻译单元中实例化。
+
+[内部测试](../../tests/gpu/CMakeLists.txt)按核心契约、模拟后端和真实后端分组。
+[外部消费者](../../tests/packaging/gpu/)独立检查公开头、链接及宿主集成。
+
 ## 基础契约
 
 - GAF01：Granit 独立可复用。支持独立构建、安装 Package 与固定源码消费。复用宿主提供的兼容依赖，冲突明确失败。GPU Core 不依赖 SDL3。可选 SDL3 Surface Integration 与 Gneiss Host 共享兼容依赖，不恢复 Window Backend。
@@ -23,7 +74,7 @@ GPU Core 提供设备、队列、资源和命令。上传、回读、帧资源�
 - GAF05：首版不强制 C Binding
 - GAF06：原生 C++ 不依赖全局 Renderer Registry 分派
 - GAF07：保留必要 Device-local Handle Table
-- GAF08：直接复用 Caors
+- GAF08：直接复用 Caors。公共 C++ API 使用 Caors 类型，见[公开类型与消费要求](caors-integration.md)。
 - GAF09：不建立大规模兼容层
 - GAF10：Granit 定义 GPU 领域错误
 - GAF11：GPU Core 不强制 Async/Jobs
@@ -46,6 +97,8 @@ GPU Core 提供设备、队列、资源和命令。上传、回读、帧资源�
 - GAF28：Frames In Flight 非 Device 固有属性
 - GAF29：Frame/Submission/Present/Completion 分离
 - GAF30：逻辑模块与物理库边界分离
+
+GAF15–23 的[公共调用与退出顺序](gpu/device-api.md)区分已确认的生命周期原则和待评审的公共签名。
 
 ## C05-D03–06 平台契约
 

@@ -68,13 +68,19 @@
 
 ## 实施摘要
 
+[内部错误记录](../../src/gpu/diagnostics/diagnostics.h)保存失败原因、设备代和代内操作号。
+操作号在调用后端前分配，拒绝后重试使用新号，不依赖已接纳的提交序号。
+先保存业务结果，再尝试向 Caors 写入 `granit.gpu` 日志。`source` 标识失败原因，
+`context.trace` 和 `context.span` 分别复制设备代和操作号。日志不持有资源，
+丢弃计数只用于诊断。模拟验证范围见[实施清单](../records/acceptance.md#007-诊断验证)。
+
 Query pool 与高层 scope 分离。录制、接纳、GPU 完成、resolve/readback ready、sample publication 分离。未提交引用、GPU 写入/resolve、必要读取结束前不复用范围。容量不足跳过采样。样本关联 device epoch、queue、serial、execution、scope。未校准时钟不直接比较。Inspector 返回有界拥有型元数据，不长期保活 GPU 对象。依赖及裁剪原因来自实际 compiler/registry。Fault 状态发布不依赖报告分配或日志成功。
 T0 CPU、T1 Mock、T2 实际 backend、T3 图像回归（容差）、T4 性能/压力。首批目标为 Windows/Linux Vulkan 和 Emscripten 浏览器 WebGPU。无窗口 GPU 测试与无渲染 Headless 测试分别记录。其他平台不在本轮验收范围。区分通过、失败、不支持、未执行。Benchmark 覆盖资源、录制、提交、退休、传输、graph、material、scene、visibility、pipeline、diagnostics。无实测指标。
 时间戳、帧追踪与 CI 需要在目标实现上重新验证。
 
 ## 后端与着色器验收矩阵
 
-按[PLT07 构建矩阵](build-platform.md)选择配置。以下为验收方案，尚未执行。任务号省略 GRANIT 前缀。
+按[PLT07 构建矩阵](build-platform.md)选择配置。以下为验收方案，执行结果见[分阶段验收记录](../records/acceptance.md)。任务号省略 GRANIT 前缀。
 
 | 任务 | 正向验证 | 反例与证据 |
 |---|---|---|
@@ -87,11 +93,21 @@ T0 CPU、T1 Mock、T2 实际 backend、T3 图像回归（容差）、T4 性能/�
 
 ## 生命周期验收矩阵
 
-下列均为待执行场景。数字沿用 GRANIT 任务后缀。按[录制与状态](gpu/command-recording.md)、[提交与退休](gpu/submission-retirement.md)、[取得与呈现](gpu/frame-presentation.md)与[宿主推进](integration/window-platform.md)检查，不另建任务或公共追踪接口。
+004 的[提交契约测试](../../tests/gpu/core/submission_test.cpp)已覆盖命令消费与保活计数。[模拟队列](../../tests/gpu/mock/mock_backend_test.cpp)和[故障注入](../../tests/gpu/mock/fault_test.cpp)
+覆盖部分 T1 场景，范围见[实施清单](../plans/implementation.md)。下列场景仍需端到端验证。数字沿用 GRANIT 任务后缀。按[录制与状态](gpu/command-recording.md)、[提交与退休](gpu/submission-retirement.md)、[取得与呈现](gpu/frame-presentation.md)与[宿主推进](integration/window-platform.md)检查，不另建任务或公共追踪接口。
 
 | 任务 | 复现场景 | 判定与最低证据 |
 |---|---|---|
 | 004–007、040、043 | 本地拒绝、原生明确未入队、已消费后报错、接纳不明各一次 | T1 对照命令有效性、已接纳范围、候选状态与回收计数。未入队且命令可用才允许重试。报告分配失败不改变归属。 |
+| 013–015 | 发起后立即退出，分别在 Adapter 等待、设备成功未取、已取走后取消。补测登记内回调、重复取消与丢弃请求 | T1 核对取值前取消不交付，取值后取消不撤销。未交付对象只清理一次。丢弃请求后仍能推进。 |
+| 013–015、022 | 部分创建失败后重试，旧请求回调迟到。设备分别在移交前后丢失 | T1 检查初始错误不被取消覆盖，旧代不污染新代。交付前失败不发布 Device，交付后通过设备状态可见。 |
+| 021–025 | 同实例两个设备，仅关闭其一，再整体退出。故意暂扣借用、延迟回调、停止绘制、重复请求关闭 | T1 分别核对局部与整体排空，先报错后清理，归还前可识别阻塞原因。T2 记录实际可支持范围，单设备运行不能证明多设备隔离。 |
+| 023–025 | 无窗口启动中退出、丢弃请求后无帧推进，随后销毁宿主设施 | T2 分列 Vulkan 和真实浏览器。记录最后一次外部访问、最后一轮推进和事件源撤销的顺序。浏览器插入无关宿主事件，禁止用超时或页面退出判定成功。 |
+| 013–015 | 在已关闭实例发起请求、对空请求和已取走请求分别取值 | 比较公开错误的类别、数值与阶段，验证调用方能区分关闭与请求误用。 |
+| 014–015 | 同一个 Adapter 两次请求相同且可满足的限制。对照从同一开放 Instance 重新发起默认请求 | 分别记录本地拒绝、后端失败和成功。不以第一次超限被拒绝代替两次合法请求。 |
+| 017 | A2 单项先成功，B1 独立完成，A1 分别晚成功和晚失败。另测跨代、耗尽和拒绝 | T1 对照单项终态与连续前缀。跨域查询报错。失败阻断时须能退出等待。耗尽在调用后端前拒绝。 |
+| 018–020 | 保留 UI 观察副本，丢弃另一个。分别让终态与使用结束证据先到 | T1 检查执行依赖、暂存空间、回调和物理分配分别解除。结果可重复读，预算在实际销毁后才归还。 |
+| 019、021–024 | 对已交付设备注入非正常丢失，交换下一轮推进和关闭请求的顺序 | 两种顺序均须保留设备及实例故障直至排空后。主动销毁单独对照。桥接注入不计为真实驱动故障。 |
 | 017–020、025 | 两队列共用一资源。打乱回调并撤回观察者 | T1 验证未覆盖的前缀不跳号、不同代不串用、最后一个使用者结束后只释放一次。T2 在实际支持配置验证同步覆盖范围。 |
 | 021–024 | 停止普通帧后延迟通知。注入设备丢失和回调登记失败 | T1 记录故障通知和释放为不同事件。T2 每个声明后端分别证明无普通帧可推进，无法实际触发的故障注明模拟范围。 |
 | 039–043 | 并行反序提交，A 接纳、B 拒绝或不明、C 未调用 | T1 对比逐资源状态与依赖结果，不能重放 A。T2 浏览器验证设备侧校验错误，不能把队列进度当成功。 |
@@ -102,13 +118,56 @@ T0 CPU、T1 Mock、T2 实际 backend、T3 图像回归（容差）、T4 性能/�
 
 每组记录固定修订、后端与绑定版本、设备能力、输入序列、接纳结果、设备与队列代、图像代、实际释放依据和残留对象。适用时记录宿主推进耗时与超时原因。按现有 EVD 集中留证，T1 不替代 T2，Node 不替代浏览器，缺测单列。
 
+## 200–201 资源与保活路径
+
+宿主线程可从有效资源、未提交命令或已接纳的队列完成点查询。同一次查询仅借用调用方
+提供的输出空间，无额外 GPU 工作，不轮询也不等待。以下三种入口分别用于相应阶段，
+命令提交后改用回执中的完成点。
+
+```cpp
+std::array<granit::gpu::resource_info, 64> rows{};
+auto before = device.inspect(texture.ref(), rows);
+auto recorded = commands.inspect(rows);
+auto receipt = queue.submit(commands);
+if (receipt.observer) {
+  auto live = queue.inspect(receipt.observer->point(), rows);
+  if (live.ok()) {
+    auto path = std::span(rows).first(live.value().written);
+    // 消费 path，truncated 为真时可用更大数组重查。
+  }
+}
+```
+
+- 每次只覆盖 `written` 个元素，容量为零也可探测是否有输出。`truncated` 表示还有未复制的路径，
+  不承诺跨查询状态不变。失败时忽略整个输出。需要保留历史时复制有效元素。
+- 按持有方向深度优先展开。`retained_by` 指向本次输出中直接持有者的行号，根行为空。
+  视图指向父纹理，绑定组指向布局与实际绑定，绘制还包括顶点流、索引和附件。
+  同一记录经多条路径出现时 `id` 相同，统计预算前须按该编号去重。
+- `id` 仅在当前运行库内关联记录，不能转回句柄。`public_ids` 统计该记录仍在表内的身份，
+  缓存复用时可大于一，公开身份全部撤销后仍可能由命令保活。字节字段只计该记录的
+  资源预算，不含暂存池、回读池或未计费的驱动内存。
+- 失效或异设备资源、空命令、异队列完成点均失败。队列仍存在时，已退休的提交返回空结果。
+  提交结果可先于退休发布。诊断数据不拥有资源，不能作为释放、同步或可访问性的依据。
+  入口只追踪选定根的依赖，未提供全设备枚举或从资源反查所有持有者。
+
+## 204 命令调试标记
+
+调用方在录制点使用 `command_encoder::insert_debug_marker(std::string_view)`。
+通道外、渲染通道和计算通道都可调用。标签须为 1–255 字节的 UTF-8，禁止内嵌 NUL。
+调用返回后可立即释放原文。无效输入返回 `invalid_argument`，不改变录制状态。
+已停止的录制器返回 `cancelled`，已消耗或通道录制失败的录制器拒绝写入。
+
+标记不产生资源访问、同步或额外提交。只有标记的录制器仍不能完成命令。
+Vulkan 在实例支持时启用 `VK_EXT_debug_utils`，缺少扩展或入口时忽略合法标记。
+WebGPU 按当前通道选择相应的编码器。成功只表示调用被接纳，外部工具捕获和显示属于可选集成。
+
 ## 诊断协作
 
 CPU Trace 与 Metrics 继承 [Granit 接入](caors-integration.md)。
 
 ## M6–M8 验收矩阵
 
-对应[材质发布](rendering/material.md)、[场景同步与快照](rendering/render-scene.md)、[管线与视图](rendering/render-pipeline.md)与[驻留与反馈](integration/streaming.md)。编号沿用 GRANIT 后缀，场景尚未执行。M8 使用独立调用方模拟资产版本与需求，不引入 Gneiss。真实 World 和 AssetManager 的联调由 Gneiss 负责。
+对应[材质发布](rendering/material.md)、[场景同步与快照](rendering/render-scene.md)、[管线与视图](rendering/render-pipeline.md)与[驻留与反馈](integration/streaming.md)。编号沿用 GRANIT 后缀。M8 使用独立调用方模拟资产版本与需求，不引入 Gneiss。真实 World 和 AssetManager 的联调由 Gneiss 负责。
 
 | 原任务 | 注入的顺序或条件 | 必须观察的结果 |
 |---|---|---|

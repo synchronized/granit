@@ -1,0 +1,107 @@
+<!-- SPDX-License-Identifier: MIT -->
+<!-- Copyright (c) 2026 Granit contributors -->
+
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<title>Granit WebGPU 设备生命周期</title>
+<pre id="status">正在检查设备…</pre>
+<script>
+  // 仅测试页注入通知，原生设备本身仍可用。
+  const order = new URLSearchParams(location.search).get("loss");
+  const args = ["--live"];
+  const stress = new URLSearchParams(location.search).get("stress");
+  if (stress !== null) args.push(stress === "long" ? "stress-long" : "stress");
+  if (new URLSearchParams(location.search).has("surfaces")) {
+    for (const id of ["left", "right"]) {
+      const canvas = document.createElement("canvas");
+      canvas.id = id;
+      document.body.appendChild(canvas);
+    }
+    const busy = document.createElement("canvas");
+    busy.id = "occupied";
+    document.body.appendChild(busy);
+    busy.getContext("2d");
+    args.push("surfaces");
+  }
+  let inject, release;
+  const progress = location.pathname.endsWith("progress.html");
+  if (!progress && new URLSearchParams(location.search).has("startup")) args.push("startup");
+  if (!progress && new URLSearchParams(location.search).has("buffer-error")) {
+    // 仅改动首个到达后端的描述，验证相邻请求的异步错误不会串用。
+    args.push("buffer-error");
+    const original = GPUDevice.prototype.createBuffer;
+    GPUDevice.prototype.createBuffer = function(desc) {
+      GPUDevice.prototype.createBuffer = original;
+      return original.call(this, { ...desc, usage: 0 });
+    };
+  }
+  if (order === "close-first" || order === "poll-first") {
+    args.push(order);
+    const original = Object.getOwnPropertyDescriptor(GPUDevice.prototype, "lost").get;
+    Object.defineProperty(GPUDevice.prototype, "lost", { get() {
+      return Promise.race([original.call(this), new Promise(resolve => inject = resolve)]);
+    } });
+  }
+  if (progress) {
+    // 保留真实完成结果，仅让交付等待独立宿主事件。
+    const completed = GPUQueue.prototype.onSubmittedWorkDone;
+    const gate = new Promise(resolve => release = resolve);
+    GPUQueue.prototype.onSubmittedWorkDone = function() {
+      return completed.call(this).then(() => gate);
+    };
+  }
+  const statusLine = document.getElementById("status");
+  let releaseWindow;
+  function report(message) {
+    if (message === "hold-window-progress") {
+      // 只延迟末帧的交付，底层队列仍然真实执行。后续不得依靠新提交来排空。
+      const completed = GPUQueue.prototype.onSubmittedWorkDone;
+      GPUQueue.prototype.onSubmittedWorkDone = function() {
+        GPUQueue.prototype.onSubmittedWorkDone = completed;
+        const queue = this;
+        const submit = GPUQueue.prototype.submit;
+        GPUQueue.prototype.submit = function(...commands) {
+          if (this === queue) throw new Error("末帧后出现额外队列提交");
+          return submit.apply(this, commands);
+        };
+        return completed.call(queue).then(() => new Promise(resolve => {
+          releaseWindow = resolve;
+          setTimeout(() => {
+            report("window-host-event");
+            Module["windowEvent"] = true;
+          }, 0);
+        }));
+      };
+    }
+    if (message === "release-window-progress") releaseWindow();
+    if (message === "window-draw-ok") {
+      // 在交回事件循环前复制实际画布，检查三角形内部和清除区域。
+      const target = document.querySelector("#right");
+      const copy = document.createElement("canvas");
+      copy.width = target.width;
+      copy.height = target.height;
+      const ctx = copy.getContext("2d");
+      ctx.drawImage(target, 0, 0);
+      const inside = ctx.getImageData(30, 67, 1, 1).data;
+      const outside = ctx.getImageData(118, 4, 1, 1).data;
+      if (copy.width !== 120 || copy.height !== 90 ||
+          inside[0] !== 255 || inside[1] || inside[2] || outside[0] || outside[1] || outside[2]) {
+        throw new Error("Canvas 三角形像素不符合预期");
+      }
+    }
+    if (message === "hold-progress") setTimeout(() => {
+      report("host-event");
+      release();
+    }, 0);
+    if (message === "release-progress" && release) release();
+    if (message === "inject-loss") inject({reason: "unknown", message: "simulated"});
+    statusLine.textContent += "\n" + message;
+  }
+  window.addEventListener("error", event => report(event.message));
+  window.addEventListener("unhandledrejection", event => report(event.reason));
+  var Module = { arguments: args, print: report, printErr: report,
+                 onAbort: reason => report("测试中止 " + reason) };
+</script>
+<script src="lifecycle.js"></script>
+</html>

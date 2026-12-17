@@ -1,248 +1,178 @@
 <!-- SPDX-License-Identifier: MIT -->
 <!-- Copyright (c) 2026 Granit contributors -->
 
-# CI 与验证
+# 验证与 CI
 
-本文档说明 `.github/workflows/` 下各个 workflow 的职责、触发方式与覆盖矩阵，以及它们
-在"开发到发布"流程中的位置，帮助判断"一次改动应该跑哪些检查"以及"某个 preset 是否进入
-CI 必过矩阵"。
+在仓库根目录运行。先检查修改直接影响的目标，交付前再按平台、链接方式和使用场景核对。
 
-## 开发到发布的工作流
-
-Granit 采用主干开发（GitHub Flow）：feature 分支通过 PR 合并到 `main`，发布工作流在全部验证
-通过后为该提交创建 tag 和 Release。各 workflow 落在流程的不同验证层级：
-
-| 阶段 | 动作 | 相关 workflow / 脚本 |
+| 改动 | 本地入口 | 关注点 |
 |---|---|---|
-| 开发 | feature 分支写代码，按需手动验证对应平台 | `linux` / `windows` / `emscripten`（按需） |
-| PR 门禁 | 开 PR，按 diff 快速检查 | `quick-check`（`suite=auto`） |
-| 合并 | PR 通过后合并到 `main` | — |
-| 发布准备 | 升级版本号并创建可审查的版本提交 | `release.ps1 -Commit` / `release.sh --commit` |
-| 完整验证 | 发布前跑全平台矩阵 | `linux` + `windows` + `emscripten` |
-| 发布 | 构建并验证 SDK，随后创建 tag 和公开 Release | `scripts/publish.* <version>` |
-
-```text
-feature 分支 ──PR/CI──> main ──创建 release 分支──> release.* --commit
-                                                     │
-                                              PR/完整验证
-                                                     │
-main <───────────────────────────────────────────────┘
- │
- └── publish.*（构建、验证、创建 tag 和 Release）
-```
-
-三个验证层级：`quick-check` 是 PR 的快速反馈，`linux`/`windows`/`emscripten` 与
-`compatibility` 是手动验收入口，`release` 是手动触发的正式发布。各 workflow 的配置见下文，
-发布细节见[发布验收](release.md)。
-
-## 触发机制
-
-PR 打开或更新时只自动运行 `quick-check`，按差异选择代码或文档快速反馈。完整矩阵仅在关键
-版本或受影响的平台改动时手动运行，不绑定 push、tag 或定时任务。各 workflow 的触发方式：
-
-| Workflow | 自动触发 | 手动触发 |
-| --- | --- | --- |
-| `quick-check` | `pull_request` | `workflow_dispatch`（`suite` 参数） |
-| `linux` / `windows` / `emscripten` | — | `workflow_dispatch` |
-| `compatibility` | — | `workflow_dispatch`（`suite` 参数） |
-| `release` | — | `workflow_dispatch`（正式发布） |
-| `linux-ci-image` | 向 `main` 推送且改动 Dockerfile | `workflow_dispatch` |
-| `documentation` / `package-shader-toolchain` | — | `workflow_dispatch` |
-
-分支保护的常规 required check 应使用 Quick Check。不要把全部手动完整矩阵设为每次 PR 的
-必需检查；关键版本按验收记录和发布流程审查所需的手动结果。
-
-## Workflow 清单
-
-| Workflow | 触发 | 职责 | 平台 / 矩阵 |
-| --- | --- | --- | --- |
-| `quick-check` | PR + 手动（`suite` 参数） | 按改动范围的快速检查 | Linux |
-| `documentation` | 手动 | 文档相对链接与分类索引检查 | Linux |
-| `linux` | 手动 | Linux 完整验证（构建、测试、安装、Consumer） | clang / gcc × shared / static |
-| `windows` | 手动 | Windows 完整验证 | MSVC × shared / static |
-| `emscripten` | 手动 | 浏览器 WebGPU 构建与行为验证 | Linux + Emscripten |
-| `compatibility` | 手动 | 多版本工具链、Debug 与 Sanitizer | Windows / Linux |
-| `release` | 手动 | 发布产物构建、校验、tag 与 Release | win / linux × shared |
-| `package-shader-toolchain` | 手动（`run_windows` / `run_linux`） | 打包锁定 Shader 工具链 | win / linux |
-| `linux-ci-image` | 手动 + `main` 改 Dockerfile | 构建自定义 CI Runner 镜像 | Linux |
-
-## 各 workflow 说明
-
-### `quick-check` —— 按改动范围的快速检查
-
-在 `workflow_dispatch` 时通过 `suite` 参数选择范围，默认 `auto` 根据相对 `main` 的改动自动判定：
-
-| `suite` | 触发条件（`auto` 时） | 内容 |
-| --- | --- | --- |
-| `webgpu` | 改动 Web 后端 / Web 示例 / `granit_web` / `emscripten.yml` | 编译 WebGPU 快速验证目标 |
-| `documentation` | 仅改动 `docs/`、`README`、`CHANGELOG` 等文档 | 文档检查 |
-| `headers` | 改动 `include/`、`tests/contracts/headers/`、`cmake/` | 头文件检查 |
-| `core` | 其他改动或无改动 | 单元与 Smoke 测试 |
-
-`auto` 之外的四个值都可手动指定，跳过按 diff 判定的步骤。
-
-### `linux` / `windows` —— 平台完整验证
-
-两者结构对称，都先**验证锁定 Shader 工具链**，再跑完整构建 → 测试 → 安装 → 独立 Consumer：
-
-| Workflow | 编译器矩阵 | 说明 |
-| --- | --- | --- |
-| `linux` | `clang` / `gcc` | 完整测试（含 GPU/平台），用 `xvfb-run` 提供虚拟显示 |
-| `windows` | `MSVC` | 排除 GPU/平台测试（Runner 无 Vulkan ICD）；Clang 由独立 compatibility 矩阵覆盖 |
-
-### `emscripten` —— 浏览器 WebGPU 验证
-
-构建 WebGPU 平台验证目标与浏览器示例，上传产物后由 `browser-validation` 矩阵在浏览器中
-运行行为验证。锁定 Emscripten 5.0.6，浏览器测试环境见
-[浏览器 WebGPU 指南](webgpu-browser-example.md)。
-
-### `release` —— 发布
-
-手动运行一次执行 `validate` → `windows-package` / `linux-package`（各构建 shared SDK 并测试）→
-`checksums`（SHA-256）→ `publish`（为同一提交创建 tag 和 GitHub Release）→
-`verify-public-release`（从公开 Release 重新下载校验）。`publish` 可以通过 GitHub 的 `release`
-Environment 增加人工审批。完整命令与失败恢复见[发布验收](release.md)。
-
-### `package-shader-toolchain` —— 工具链打包（区别于验证）
-
-注意区分生产与消费两方：
-
-| 位置 | 角色 |
-| --- | --- |
-| `linux.yml` / `windows.yml` 内的 `restore-shader-toolchain` job | **消费方**：下载并校验锁定工具链，供后续构建/测试使用 |
-| 独立的 `package-shader-toolchain.yml` | **生产方**：构建 DXC/Tint 并打包成锁定工具链产物 |
-
-## CI 覆盖矩阵
-
-| 平台 | 编译器 | 链接模式 | 安装 Consumer | 状态 |
-| --- | --- | --- | --- | --- |
-| Windows x64 | MSVC | 共享、静态 | C11、C++20、RenderPipeline、Window（含输入） | Release CI 已通过 |
-| Linux x64 | Clang | 共享、静态 | C11、C++20、RenderPipeline、Window（含输入） | Release CI 已通过 |
-| Linux x64 | GCC | 共享、静态 | C11、C++20、RenderPipeline、Window（含输入） | Release CI 已通过 |
-
-浏览器 WebGPU 由 `emscripten` workflow 单独验证，不进入上表的原生 Consumer 矩阵。
-
-## Preset 与 CI 的映射
-
-`CMakePresets.json` 中定义的 preset 并非全部进入平台完整验收。现有平台工作流使用：
-
-- `linux-clang-*`、`linux-gcc-*`（`linux` workflow）
-- `windows-msvc-*`（`windows` workflow）
-- `emscripten-*`（`emscripten` workflow）
-
-以下 preset 仅用于**本地开发**，CI 不运行：
-
-- `windows-clang-*`、`windows-clang-cl-*` —— 本地 preset；独立 compatibility 使用显式编译器构建目录
-- `windows-vs2022-*` —— Visual Studio 生成器
-
-## 手动触发
-
-在仓库 Actions 页面选择对应 workflow → **Run workflow**，按需填写输入参数后触发；或用
-`gh` CLI：
+| 文档、索引和归档 | 下列 CMake 脚本 | 文件链接、分类索引、新旧入口和版本标签 |
+| 资源与生命周期 | `ctest --preset windows-clang-debug -R "granit.gpu.(resource|lifecycle|diagnostics)"` | 身份、保活、失败与关闭 |
+| 图与场景 | `ctest --preset windows-clang-debug -R "render_graph|lifecycle"` | 依赖、录制、快照与历史 |
+| 公共头、链接和安装 | `ctest --preset windows-clang-debug -R granit.gpu.packaging -V` | 安装包和父工程消费，另跑静态预设 |
+| 真实后端 | [实机步骤](build.md#验证无窗口设备) | 分列 Vulkan、浏览器 WebGPU 和注入故障 |
+| 桌面查看器 | [示例验证](model-viewer.md) | 启用示例和实机开关，检查离屏像素与窗口呈现 |
 
 ```sh
-gh workflow run linux.yml
-gh workflow run quick-check.yml -f suite=core
-bash scripts/publish.sh X.Y.Z
+git diff --check
+cmake -DGRANIT_SOURCE_DIR=. -P tests/cmake/check_documentation.cmake
 ```
 
-`publish` 脚本会校验本地与远端 `main`、版本和标签，并默认等待工作流完成。
+[Quick Check](../../.github/workflows/quick-check.yml)在 PR 和手动运行时按改动范围选择检查。
+同一 PR 更新时取消过时的快速检查。所有 PR 运行差异、文档、规范锁文件和交付脚本测试。
+[分类脚本](../../scripts/ci_scope.py)按目标与来源提交的共同祖先计算累计差异，
+重命名检查新旧路径，混合变更取并集。固定汇总作业 `required` 核对所选作业的结果。
+配置分支保护前应先核实该汇总检查实际运行和失败传播。
 
-## 本地统一验证入口
+| 改动 | 自动增加的检查 |
+|---|---|
+| 普通实现和测试 | Linux Clang 共享构建与单元测试，GPU 共用代码追加 Web |
+| WebGPU 后端 | Emscripten 完整单配置 |
+| 公共头、依赖、安装和主要 CI 脚本 | Linux Clang 动静态、Windows MSVC 共享和 Emscripten 安装消费 |
+| 桌面示例和 ImGui 消费者 | Linux 共享完整测试、独立查看器和 ImGui |
+| 未归类路径 | Linux 共享和 Emscripten 完整单配置 |
 
-`scripts/dev.ps1 <preset> -Test` 或 `scripts/dev.sh <preset> --test` 配置、构建并执行
-默认测试集合；`-Suite quick` / `--suite quick` 选择不依赖 GPU 和窗口的单元及 Smoke 测试。
-报告保存在 `build/validation/<UTC 时间与随机编号>/`，终端打印绝对路径。
+手动 `headers` 走跨平台消费，`core` 走 Linux 共享完整配置。纯文档无需另外派发
+Documentation。含 Shader Tools 的变更还需按[宿主工具指南](build.md#宿主着色器工具)
+独立验收，普通运行库构建不启用该目标。PR 作业默认检出临时合并提交。
+发布验收按[候选流程](release.md)单独核实 SHA。
 
-报告包含源码提交与工作区状态、实际工具链配置、测试清单、配置/构建/测试命令、原始日志和
-CTest JUnit 结果。`summary.json` 区分 `passed`、`failed` 和存在跳过项的 `incomplete`；
-没有选中测试视为失败。薄入口保留子命令的数值失败码，例如 CTest 失败为 8；
-无法表示的平台异常返回通用失败码，原始结果保存在报告中。
-
-普通 test preset 按 `_stress` 名称后缀排除长测，注册函数强制该命名。
-显式长测入口覆盖名称排除；quick 再按标签排除 GPU、平台与长测。
-不要把默认保护改为额外的标签排除：CTest 的多个 `-LE` 条件按 AND 合并，
-会令 quick 的排除条件失效。
-配置失败时仍保留环境与配置日志，但不会声称已经获得实际编译器身份或测试结果。
-
-## 关键版本兼容验收
-
-`compatibility.yml` 使用 `.github/ci/compatibility-matrix.json` 作为工具链组合的唯一清单，
-原生组合验证共享/静态 Release、版本边界与代表性 Debug；Sanitizer 使用独立 Linux Clang
-构建，ASan+UBSan 覆盖适用测试，TSan 限定 CPU 句柄、异步状态与回收队列。
-
-Windows LLVM 锁定完整发行版本；MSVC 选择工具集系列；Linux 使用指定大版本软件包。
-后两者的补丁版本随安装源变化，报告记录实际完整版本，不能称为逐字节锁定的编译器环境。
-这些是待验收的版本范围，最低支持结论必须以对应提交的成功记录为依据。
-
-手动运行示例：`scripts/ci.ps1 compatibility -Ref <候选分支> -Suite all`，或
-`scripts/ci.sh compatibility <候选分支> all`。`native` 与 `sanitizers` 可分别执行。
-脚本通过已有 Linux 手动入口的 `validation=compatibility` 调用同提交的兼容工作流，
-避免新工作流尚未进入默认分支时直接调度返回 404。复用定义的两个任务均校验原始事件
-必须为 `workflow_dispatch`，不能通过 PR、push 或定时调用启动矩阵。
-复用调用的上下文规则见 [GitHub 官方说明](https://docs.github.com/en/actions/reference/workflows-and-actions/reusing-workflow-configurations)。
-Web 回归使用同一提交的 Emscripten 工作流，避免将不同提交的结果拼成通过证据。
-矩阵报告在 Actions 的 `compatibility-<组合>` 制品中，Windows 报告明确标为 `incomplete`，
-因为云端不执行完整 GPU/平台用例，需要本地真实 GPU 证据补足。
-
-公共 API/ABI、安装导出、依赖或工具链升级、平台生命周期变化及稳定候选里程碑需要关键版本验收。
-普通补丁按影响范围选择；不要求每次 PR 或每个补丁全量运行。验收后修改受影响代码必须重新验证。
-
-## Linux 虚拟机测试环境
-
-没有 GPU 直通的虚拟机可使用 Mesa 软件 Vulkan 验证资源生命周期、回读和窗口流程。
-这类结果必须注明 CPU 软件设备，不能替代真实 GPU 与驱动验收。
-Arch Linux 的基础环境可安装以下官方软件包：
+[Granit Core](../../.github/workflows/core.yml)可手动选择单个 Release 预设，也由快速检查和
+平台工作流复用。各平台在独立作业中运行
+[核心构建脚本](../../scripts/check_core.cmake)。本地可用以下命令复验。
 
 ```sh
-sudo pacman -S --needed vulkan-icd-loader vulkan-swrast vulkan-tools \
-  vulkan-validation-layers xorg-server-xvfb xorg-xauth \
-  libx11 libxcursor libxi libxrandr libxinerama libxss libxtst \
-  libxkbcommon libxkbcommon-x11 libxdamage libxcomposite libxrender \
-  libxfixes libxext libxcb wayland wayland-protocols weston
-vulkaninfo --summary
-xvfb-run -a vulkaninfo --summary
+cmake -Dpreset=windows-clang-release -P scripts/check_core.cmake
 ```
 
-`vulkan-swrast` 提供软件 Vulkan，见 [Arch Vulkan 指南](https://wiki.archlinux.org/title/Vulkan)。
-确认输出包含 Khronos Validation Layer，并记录设备名称、驱动、包版本和实际编译器身份。
-Xvfb 提供 X11 显示；Wayland 测试另需启动无头 Weston，不能以 X11 通过代替 Wayland 通过。
-软件设备是否满足 Granit 要求仍以项目测试结果为准。
+运行远端检查前核对已有结果和授权。
+安装消费成功不代表驱动可用。Node、模拟后端及桌面离屏回读不能代替浏览器或真实窗口测试。
+交付矩阵见[验收记录](../records/acceptance.md)。
 
-## 本地真实 GPU 长测
+## 桌面安装消费者
 
-长测默认不注册。使用 `scripts/dev.ps1 windows-clang-release -Suite stress -Seconds 3600`
-或 `scripts/dev.sh linux-clang-release --suite stress --seconds 3600` 显式启用、构建并运行。
-`-Seed` / `--seed` 指定可复现随机种子，默认 20261024；`-Iterations` / `--iterations`
-限制单项迭代数，默认 0 表示仅按时长停止，达到任一边界便结束。短时自检可设 10 秒，
-扩展验收设 28800 秒。
-时长按每项测试计算，三项串行的一小时配置共约三小时，八小时配置共约二十四小时。
+[Linux](../../.github/workflows/linux.yml) 的 `validation=desktop` 单独运行 Clang 共享 Release
+与桌面消费者，`native` 也覆盖该项。PR 快速检查不启动 Weston。作业使用
+[独立检出](../../.github/workflows/core.yml)，无需旧版着色器工具链。
 
-用例覆盖资源上传/回读和旧句柄失效、窗口/Surface/Swapchain 反复创建重建，以及同进程持续
-渲染、材质切换与逐帧回读。GPU 资源锁限制 CTest 并发，每项超时额外留 120 秒清理余量。
-Windows 长测创建隐藏窗口以免反复抢占桌面；窗口用例改变新窗口尺寸，同窗口最小化与原生
-尺寸事件不在本次自动长测覆盖内。不要同时启动多个 GPU 验证进程，CTest 资源锁仅在单次
-CTest 调度内部生效。长测应使用独立终端或独立后台进程，关闭会话可能中断测试。
+在仓库的 Linux CI 镜像中可以按以下步骤复验。使用镜像内的 Weston 和 Mesa 软件驱动，
+需要 Vulkan 1.3 及可用的 Wayland WSI。脚本创建单独的运行目录并在退出时停止 Weston。
 
-心跳每十秒记录时长、迭代、种子、进程 RSS、诊断计数和区间平均迭代耗时；崩溃、超时、错误回读、非预期验证或
-生命周期诊断均失败。资源负向测试只接受该调用预期的无效句柄诊断。内存趋势记录不设置性能阈值，
-需要在同一环境比较预热后的采样；显存趋势目前没有统一采集接口，不能从 RSS 推断。
+```sh
+cmake -Dpreset=linux-clang-release -P scripts/check_core.cmake
+bash scripts/check_wayland.sh
+```
 
-Ctrl+C/SIGTERM 请求在迭代边界清理并以失败结束；CTest 超时和强制终止可能只保留部分日志。
-CTest 重复启动进程适合偶发回归，不能代替上述同进程长测。
+[桌面脚本](../../scripts/check_desktop.cmake)要求根工程通过源码依赖构建 Caors。
+它合并安装并迁移 Granit 和 Caors，检查两个消费工程实际解析的三个包路径。
+[查看器](model-viewer.md)只复制示例及三个依赖模块。ImGui 独立消费者检查绘制转换、
+错误处理和真实离屏像素。Windows Clang 共享 Release 构建完成后使用
+`cmake -Dpreset=windows-clang-release -P scripts/check_desktop.cmake`。缓存完整时
+可在 `-P` 前加 `-Doffline=ON`。
 
-如果本机第三方 Overlay 的隐式 Layer 注册已损坏，可以为本次测试进程设置
-`VK_IMPLICIT_LAYER_PATH` 指向专用空目录，保留显式 Khronos Validation Layer 搜索路径。
-该机制见 [Vulkan Loader 文档](https://github.com/KhronosGroup/Vulkan-Loader/blob/main/docs/LoaderLayerInterface.md)。
-这是隔离环境的验收，必须在记录中说明，不能当成 Overlay 兼容性已通过。
-验证层是否实际可用需结合运行环境记录核实；仅请求 Validation 不构成已启用证明。
+Linux 的 `viewer.present` 必须单独运行并输出 `viewer-dual-present-ok`。
+`imgui.live` 检查 `imgui-pixels-ok`、`forward-pixels-ok` 与 `gpu-live-ok`。
+脚本另在 Xvfb 中单独运行 `imgui.live.surfaces`，由宿主通过 `from_xcb` 提供窗口。
+检查 `multi-window-ok`、`swapchain-ok`、`window-draw-ok`、`xcb-borrow-ok` 和
+`surface-pair-ok`。软件驱动上的窗口测试不能证明硬件设备丢失或硬件驱动的行为。
 
-报告的通过/跳过统计以 CTest 测试进程为单位；Catch2 进程内部的条件跳过需同时审查
-JUnit 中的测试输出，不能据绿色退出码宣称所有硬件能力均已验证。
+Linux 桌面作业在构建测试库时启用 `GRANIT_GPU_TEST_RETIREMENT_TRACE`。
+本地在 Vulkan 构建中设置 `-DBUILD_TESTING=ON -DGRANIT_GPU_TEST_RETIREMENT_TRACE=ON`，
+重建后运行查看器的 `--present-smoke`。只依据实际成功的后端调用区分两条路径。
 
-Windows GNU 风格 Clang preset 显式使用 LLVM 自带的 `llvm-rc`，避免把 Clang 预处理的
-GNU 行标记交给 Windows SDK `rc.exe`。自定义编译器路径时，应同时选择匹配的资源编译器。
+- `retire-queue-idle-ok` 表示基础路径等待呈现队列空闲成功。
+- `retire-release-ok` 表示取消的图像已显式归还，`retire-present-fence-ok` 表示
+  旧代待处理图像的呈现 Fence 已就绪。两者均注明 KHR 或 EXT 和图像索引。
 
-区间平均耗时包含 CPU 工作与等待，不代表 GPU Timestamp。Windows Clang 旧构建目录切换资源
-编译器时应先用 `scripts/msvc.ps1 -Action configure -Preset <preset> -Fresh` 重建配置；
-CMake 因编译器变化自动清缓存后可能选择 PATH 默认编译器，应核对实际工具链环境报告。
+还须检查双窗测试通过及进程正常结束。日志不表示用户看到了某帧。此开关默认关闭，
+只用于验收构建，不能把开启日志的库当作正式发行候选。
+
+## 整幅图像回归
+
+按[实机步骤](build.md#验证无窗口设备)运行安装消费者的 `lifecycle --live` 或浏览器
+`lifecycle.html`。常规场景须先看到 `image-regression-ok`，最后看到 `gpu-live-ok`。
+单独运行 CTest 的 CPU 用例只验证比较规则。
+
+[参考图](../../tests/packaging/gpu/image_regression.h)用固定轮廓和调色板描述 32×16
+RGBA8 离屏图，原点在左上角。两端共用参考值，逐像素比较各通道，允许超差像素数为零。
+
+- 直接光、方向光阴影和透明混合的 RGB 允许相差 1 个量化单位。
+- 环境光和色调映射经过多次采样或变换，RGB 允许相差 2 个量化单位。
+- Alpha 和全透明背景的全部通道精确匹配。仅透明混合场景的左侧轮廓有两份整图基准。
+  两层 0.5 最终量化为 191，若源先量化到 128 则合成为 192。同一轮廓必须全部一致。
+  右侧遮挡、背景和浮点附件的后处理用例仍各用单一基准。左右轮廓及阴影采样边缘都参与比较。
+
+失败信息给出场景、首个超差像素的坐标、通道、参考值、容差和实际值。
+修改基准时先核对几何覆盖、光照和混合预期，再比对两个后端的原始回读并说明变化。
+保留独立采样点断言，禁止从本轮输出自动更新基准。
+
+## 离屏压力测试
+
+按[无窗口设备步骤](build.md#验证无窗口设备)构建安装消费者。原生实机配置注册
+`gpu.lifecycle.stress`，可用 `ctest --test-dir <消费工程构建目录> -L stress -V` 单独运行。
+长测手动运行。浏览器保持页面在前台，单独指定一种测试模式。
+
+| 批数 | 原生消费者 | 浏览器入口 |
+|---|---|---|
+| 256 | `lifecycle --live stress` | `lifecycle.html?stress` |
+| 4096 | `lifecycle --live stress-long` | `lifecycle.html?stress=long` |
+
+每批交替使用 16×16 或 32×32 RGBA8 纹理，录制九条清屏和回读命令，提交前放弃纹理与视图。
+前八条填满队列，第九条须因容量不足被拒绝并保持可重试。宿主推进后重试，核对全部回读
+尺寸和透明黑内容。每批须在 30 秒内完成，资源、回读与暂存的逻辑、底层及在途字节均须归零。
+
+每 256 批输出已核对的提交数和资源、回读的底层字节采样峰值，统计范围限于 Granit 记账。
+最后另提交八条，放弃回读和未接纳命令，在满载时请求关闭。确认输出依次包含
+`stress-close in-flight=8`、`stress-drained` 和 `gpu-live-ok`。退出批次不计入已核对的提交数。
+
+## 原生模块基准
+
+[独立消费者](../../tests/packaging/gpu/benchmarks.cpp)使用安装包的公共接口。仅显式打开
+`GPU_TEST_BENCHMARKS` 时构建、注册四项串行测试。以下 PowerShell 命令使用默认源码依赖，
+将 Granit、Caors 和 CaorsBuild 安装到同一前缀。使用外部 SDK 时可直接指定其安装前缀。
+
+```powershell
+cmake --preset windows-clang-release
+cmake --build --preset windows-clang-release --target granit_standard
+cmake --install build/windows-clang-release --prefix build/bench-sdk
+cmake --install build/windows-clang-release/_deps/caors-build --prefix build/bench-sdk
+cmake -S tests/packaging/gpu -B build/bench -G Ninja -DCMAKE_CXX_COMPILER=clang++ `
+  -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON -DGPU_TEST_BENCHMARKS=ON `
+  "-DCMAKE_PREFIX_PATH=$PWD/build/bench-sdk"
+cmake --build build/bench --target granit_benchmarks
+ctest --test-dir build/bench -L benchmark -V
+```
+
+可用 `-R '^benchmark[.]graph$'` 单测一项。每组预热 8 次，随后采 101 次，按升序报告第 51、
+96 个样本（P50、P95），单位微秒。使用宿主单调时钟，等待过程包含宿主推进与让出线程。
+不把端到端耗时解释为 GPU 时间。比较时保持构建类型、链接方式、驱动和机器负载一致。
+
+| 模块 | 固定输入及计时范围 |
+|---|---|
+| graph | 冻结定义后重复编译。16 个 4 KiB 缓冲，清零、15 次复制、回读共 17 个 Pass。热执行检查资源复用，分别测准备与录制、提交调用、提交开始到回读可用。 |
+| material | 交替修改标准无光照材质的基色。测准备调用、准备开始到就绪、发布。另测相同材质和着色器的管线请求到就绪，允许缓存命中。 |
+| scene | CPU 场景含 1024 个无驻留网格的对象，每轮更新 64 个，发布完整快照，单视图产生 512 条 LOD 需求。记录应用、快照、视图、释放前持有时间和快照字节峰值。 |
+| transfer | 4 KiB 和 1 MiB 各做串行上传与回读，逐字节校验。上传从录制到完成，回读从录制到数据可用。MiB/s 用单次有效载荷除以中位耗时。暂存与回读预算各 2 MiB，在末次预热的提交后、推进前分别采样。 |
+
+准备、录制等子区间与端到端区间有重叠，不相加。测试检查工作量、结果和关闭状态，
+不设跨机器耗时阈值。原生同步轮询不可用于浏览器。
+
+## 安装迁移和运行目录
+
+按[实机步骤](build.md#验证无窗口设备)运行 `granit.gpu.packaging`，加 `-V` 查看本次
+`consumer-check/deploy-<标识>` 的准确路径。原生共享、静态与浏览器构建分开运行。
+
+- [打包检查](../../tests/packaging/check_gpu_core.cmake)安装 Granit 后迁移前缀。
+  由本次构建提供 Caors 时也迁移它。外部预装的 Caors 保持调用方路径。
+  独立消费工程复制到 `fixture`，在 `isolated` 构建，禁用 CMake 用户和系统包注册表。
+  `parent` 另测源码子工程。共享 Caors 配置由宿主和插件比较同进程错误域地址。
+- [部署检查](../../tests/packaging/deployment.cmake)检查导出路径和非空许可文件。
+  桌面运行目录只放探针、生命周期程序及配置需要的宿主、插件和运行库。Windows 子进程
+  的 PATH 只含系统目录，Linux 的 LD_LIBRARY_PATH 指向运行目录。仍需系统运行环境和显卡驱动。
+- Web 运行目录只含 `lifecycle.html`、`lifecycle.js` 和 `lifecycle.wasm`。
+  CTest 核对文件集合，浏览器实测需另行记录。运行目录用于验证加载，不能直接作为发行包。
+
+验证完全隔离时，在独立副本构建并将 SDK 从 A 移到 B。让副本的源码、构建树和缓存原路径
+不可见，仅传入 B 编译调用方。安装调用方后，再让 B 和调用方构建树不可见，从运行目录复验。
+常规脚本检查导出文件中的原路径，不能单独证明环境完全隔离。

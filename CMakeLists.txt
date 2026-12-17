@@ -3,76 +3,31 @@
 
 cmake_minimum_required(VERSION 3.23)
 
-include("${CMAKE_CURRENT_LIST_DIR}/cmake/granit_version.cmake")
+project(granit DESCRIPTION "Granit GPU and rendering" LANGUAGES CXX)
 
-project(
-  granit
-  VERSION "${GRANIT_PROJECT_VERSION}"
-  DESCRIPTION "Multi-backend C++20 rendering library"
-  LANGUAGES C CXX
-)
-
-
-include(GNUInstallDirs)
-include(CMakePackageConfigHelpers)
-
-list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake" "${CMAKE_CURRENT_SOURCE_DIR}/cmake/toolchain")
-
-include(granit_options)
-include(granit_platform)
-include(CTest)
-include(granit_features)
-
-include(granit_validation)
-include(granit_utility)
-include(granit_asset_paths)
-include(granit_integration_dependencies)
-
-if(GRANIT_NEEDS_SHADER_TOOLCHAIN)
-  include(granit_shader_toolchain)
-  granit_find_shader_toolchain()
-endif()
-
-set(
-  GRANIT_INSTALL_CMAKEDIR
-  "${CMAKE_INSTALL_LIBDIR}/cmake/granit"
-  CACHE STRING
-  "Granit CMake 包配置安装目录"
-)
-
-if(GRANIT_NEEDS_SDL3)
-  granit_prepare_sdl3_dependency()
-endif()
-if(GRANIT_NEEDS_IMGUI)
-  granit_prepare_imgui_dependency()
-endif()
-
-add_subdirectory(3rd)
-include(granit_test_dependencies)
-include(granit_shader_assets)
-include(granit_build_assets)
-add_subdirectory(src)
-
-if(GRANIT_NEEDS_TOOLS)
-  add_subdirectory(tools)
-  if(TARGET granit_asset_tool)
-    granit_prepare_runtime_shader_libraries()
+# 作为子项目时沿用宿主配置，不自动启用测试或构建宿主工具。
+if(PROJECT_IS_TOP_LEVEL)
+  # 让源码依赖与宿主共享运行目录，多配置生成器会自动追加配置名。
+  if(NOT EMSCRIPTEN AND NOT DEFINED CMAKE_RUNTIME_OUTPUT_DIRECTORY)
+    set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
   endif()
-  if(GRANIT_TESTING_ENABLED OR GRANIT_BUILD_BENCHMARKS)
-    granit_prepare_test_shader_assets()
+  include(CTest)
+  option(GRANIT_BUILD_EXAMPLES "构建桌面示例" OFF)
+  option(GRANIT_BUILD_SHADER_TOOLS "同时构建本机着色器工具" OFF)
+endif()
+
+include(cmake/dependencies/granit.cmake)
+set(granit_root_top_level "${PROJECT_IS_TOP_LEVEL}")
+add_subdirectory(src/gpu)
+if(PROJECT_IS_TOP_LEVEL AND GRANIT_BUILD_SHADER_TOOLS)
+  if(CMAKE_CROSSCOMPILING)
+    message(FATAL_ERROR "交叉编译时请单独用宿主工具链配置 src/shader_tools")
   endif()
+  add_subdirectory(src/shader_tools)
 endif()
-
-if(GRANIT_BUILD_EXAMPLES)
-  add_subdirectory(examples)
+if(PROJECT_IS_TOP_LEVEL AND GRANIT_BUILD_EXAMPLES)
+  if(EMSCRIPTEN)
+    message(FATAL_ERROR "Model Viewer 当前仅支持桌面平台，请关闭 GRANIT_BUILD_EXAMPLES")
+  endif()
+  add_subdirectory(examples/model_viewer)
 endif()
-if(GRANIT_TESTING_ENABLED)
-  add_subdirectory(tests)
-endif()
-if(GRANIT_BUILD_BENCHMARKS)
-  add_subdirectory(benchmarks)
-endif()
-
-granit_apply_cmake_target_folder("${CMAKE_CURRENT_SOURCE_DIR}")
-
-include(granit_package)

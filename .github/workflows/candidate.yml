@@ -1,0 +1,82 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Granit contributors
+
+name: SDK Candidate
+on:
+  workflow_dispatch:
+    inputs:
+      commit:
+        description: 已冻结的完整提交 SHA，选择相应的 release 分支或 main
+        type: string
+        required: true
+      version:
+        description: 版本号 x.y.z
+        type: string
+        required: true
+
+permissions:
+  contents: read
+  packages: read
+
+jobs:
+  gate:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: 核对发布对象和文档
+        env:
+          EXPECTED: ${{ inputs.commit }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          test "$GITHUB_REF" = refs/heads/main || test "$GITHUB_REF" = "refs/heads/release/$VERSION"
+          test "$GITHUB_SHA" = "$EXPECTED"
+          test "$(git rev-parse HEAD)" = "$EXPECTED"
+          cmake "-DGRANIT_VERSION=$VERSION" -P scripts/check_release_docs.cmake
+          cmake -DGRANIT_SOURCE_DIR=. -P tests/cmake/check_documentation.cmake
+          python3 scripts/ci_scope.py policy
+          python3 -m unittest discover -s tests/ci
+
+  sdk:
+    needs: gate
+    strategy:
+      fail-fast: false
+      matrix:
+        preset:
+          - linux-clang-release
+          - linux-clang-static-release
+          - linux-gcc-release
+          - linux-gcc-static-release
+          - windows-msvc-release
+          - windows-msvc-static-release
+          - emscripten-release
+    uses: ./.github/workflows/core.yml
+    with:
+      preset: ${{ matrix.preset }}
+      candidate: true
+      desktop: true
+
+  bundle:
+    needs: sdk
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: sdk-*-${{ github.run_attempt }}
+          path: inputs
+      - name: 汇总同一次验收的最终字节
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          python3 scripts/release_assets.py collect inputs dist "$VERSION" "$GITHUB_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
+          sha256sum dist/release-manifest.json >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: accepted-${{ github.sha }}-${{ github.run_attempt }}
+          path: dist/
+          compression-level: 0
+          if-no-files-found: error

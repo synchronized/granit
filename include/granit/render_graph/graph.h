@@ -1,68 +1,294 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Granit contributors
 
-#ifndef GRANIT_RENDER_GRAPH_GRAPH_H_
-#define GRANIT_RENDER_GRAPH_GRAPH_H_
+#pragma once
+#include <array>
+#include <caors/core/unique_function.h>
+#include <granit/gpu/device.h>
+#include <memory>
+#include <variant>
+#include <vector>
 
-#include <granit/core/export.h>
-#include <granit/render_graph/types.h>
-#include <granit/renderer/frame.h>
-#include <granit/renderer/renderer.h>
-
-#ifdef __cplusplus
-extern "C" {
-#endif
-
-GRANIT_API granit_result granit_render_graph_create(const granit_render_graph_desc* desc,
-                                                    granit_render_graph* graph);
-GRANIT_API granit_result granit_render_graph_destroy(granit_render_graph graph);
-
-GRANIT_API granit_result granit_render_graph_import_buffer(granit_render_graph graph,
-                                                           granit_buffer buffer, uint32_t exported,
-                                                           const char* name, uint32_t name_length,
-                                                           granit_render_graph_resource* resource);
-GRANIT_API granit_result granit_render_graph_import_texture_view(
-    granit_render_graph graph, granit_texture_view view, uint32_t exported, const char* name,
-    uint32_t name_length, granit_render_graph_resource* resource);
-GRANIT_API granit_result granit_render_graph_create_transient_buffer(
-    granit_render_graph graph, const granit_buffer_desc* desc, const char* name,
-    uint32_t name_length, granit_render_graph_resource* resource);
-GRANIT_API granit_result granit_render_graph_create_transient_texture(
-    granit_render_graph graph, const granit_texture_desc* desc, const char* name,
-    uint32_t name_length, granit_render_graph_resource* resource);
-GRANIT_API granit_result granit_render_graph_update_transient_texture(
-    granit_render_graph graph, const granit_render_graph_transient_texture_update* update);
-
-GRANIT_API granit_result granit_render_graph_add_pass(granit_render_graph graph,
-                                                      const granit_render_graph_pass_desc* desc,
-                                                      granit_render_graph_record_callback callback,
-                                                      void* user_data,
-                                                      granit_render_graph_pass* pass);
-GRANIT_API granit_result granit_render_graph_add_dependency(granit_render_graph graph,
-                                                            granit_render_graph_pass before,
-                                                            granit_render_graph_pass after);
-GRANIT_API granit_result granit_render_graph_compile(granit_render_graph graph);
-
-/**
- * 执行 Graph。frame 为零时离屏提交；传入有效 Frame 时提交到该 Frame 对应的 Recorder。
- * 返回的 Recorder 由调用方在确认提交完成后销毁；临时资源由 Graph 在提交后释放。
- */
-GRANIT_API granit_result granit_render_graph_execute(granit_render_graph graph,
-                                                     granit_renderer renderer, granit_frame frame,
-                                                     uint32_t frame_slot,
-                                                     granit_render_graph_execution_result* result);
-
-GRANIT_API granit_renderer
-granit_render_graph_context_renderer(const granit_render_graph_pass_context* context);
-GRANIT_API granit_command_recorder
-granit_render_graph_context_recorder(const granit_render_graph_pass_context* context);
-GRANIT_API granit_buffer granit_render_graph_context_buffer(
-    const granit_render_graph_pass_context* context, granit_render_graph_resource resource);
-GRANIT_API granit_texture_view granit_render_graph_context_texture_view(
-    const granit_render_graph_pass_context* context, granit_render_graph_resource resource);
-
-#ifdef __cplusplus
+namespace granit::render_graph {
+namespace detail {
+struct definition;
+struct recording;
+struct command;
+struct plan;
 }
-#endif
+/** 定义或本次导入校验的失败原因。 */
+enum class issue {
+  invalid_definition,
+  invalid_resource,
+  invalid_pass,
+  conflicting_access,
+  stale_version,
+  missing_binding,
+  duplicate_binding,
+  expired_resource,
+  incompatible_resource,
+  alias,
+  invalid_range,
+  uninitialized,
+  invalid_output,
+  cycle,
+  undeclared_access,
+  recording_failed,
+  allocation_failed,
+  budget_exceeded,
+  invalid_execution
+};
+/** 保留写依赖旧内容，丢弃写不保证完整初始化。 */
+enum class write_mode { preserve, discard };
 
-#endif
+/** full 承诺完整写入声明范围，录制时复核。 */
+enum class coverage { partial, full };
+struct buffer_range {
+  std::uint64_t offset{}, size{};
+};
+using access_range = std::variant<std::monostate, buffer_range, gpu::texture_view_desc>;
+/** 图内逻辑版本，不保活图或 GPU 对象。 */
+class version {
+  friend class builder;
+  friend class graph;
+  friend class execution;
+  friend class recorder;
+  std::weak_ptr<const detail::definition> owner_;
+  std::size_t index_{}, revision_{};
+  version(const std::shared_ptr<detail::definition>& owner, std::size_t index)
+      : owner_(owner), index_(index) {}
+
+public:
+  version() = default;
+};
+
+/** 外部资源的类型化槽，初始版本代表本次执行输入。 */
+template <class Ref> class slot {
+  friend class builder;
+  version input_;
+  explicit slot(version input) : input_(input) {}
+
+public:
+  slot() = default;
+  [[nodiscard]] version initial() const noexcept { return input_; }
+};
+using buffer_slot = slot<gpu::buffer_ref>;
+using texture_slot = slot<gpu::texture_ref>;
+
+/** Pass 标识只供同一个构建器使用。 */
+class pass {
+  friend class builder;
+  std::weak_ptr<const detail::definition> owner_;
+  std::size_t index_{};
+  pass(const std::shared_ptr<detail::definition>& owner, std::size_t index)
+      : owner_(owner), index_(index) {}
+
+public:
+  pass() = default;
+};
+
+/** 单次执行的外部借用，调用者保活资源。 */
+class binding {
+  friend class execution;
+  friend class graph;
+  version input_;
+  std::variant<gpu::buffer_ref, gpu::texture_ref> ref_;
+
+public:
+  binding(buffer_slot s, gpu::buffer_ref ref) : input_(s.initial()), ref_(ref) {}
+  binding(texture_slot s, gpu::texture_ref ref) : input_(s.initial()), ref_(ref) {}
+};
+
+struct opaque_draw {
+  gpu::graphics_pipeline_ref pipeline;
+  gpu::bind_group_ref inputs;
+  std::uint32_t vertices;
+  std::vector<gpu::vertex_source> streams{};
+  std::optional<gpu::index_source> indices{};
+  std::uint32_t first{}, count{}, instances = 1;
+  std::optional<gpu::scissor_rect> clip{};
+};
+/** 仅在回调内可用。错误会使整批录制失败，后续操作无效。 */
+class recorder {
+  friend class compiled_plan;
+  detail::recording& state_;
+  bool check(const version&, access_range, bool write, bool sample = false);
+  explicit recorder(detail::recording& state) : state_(state) {}
+
+public:
+  recorder(const recorder&) = delete;
+  /** 清零本 Pass 产出的缓冲区版本。 */
+  void clear_buffer(version dst, buffer_range range);
+  /** 复制已声明的输入范围到输出版本。 */
+  void copy_buffer(version src, buffer_range range, version dst, std::uint64_t offset);
+  /** 由统一提交回执取得数据，每次执行最多一次。 */
+  void read_buffer(version src, buffer_range range);
+  /** 清除单层单级颜色附件。 */
+  void clear_texture(version dst, std::uint32_t mip = 0, std::uint32_t layer = 0);
+  /** 清除并绘制三角列表。组仅允许图外不可变输入，调用方保活管线和组至编码。 */
+  void draw_color(version dst, gpu::graphics_pipeline_ref pipeline, gpu::bind_group_ref inputs,
+                  std::uint32_t vertices, std::uint32_t mip = 0, std::uint32_t layer = 0);
+  /** 清除并保留颜色和深度。复制绘制列表，组只允许图外不可变输入。 */
+  void draw_opaque(version color, version depth, std::span<const opaque_draw> draws);
+  /** 单层单级颜色绘制。若绑定深度，两附件须保留。复制批次并借用组和管线至编码。 */
+  void draw_layer(version color, gpu::texture_format format, std::uint32_t width,
+                  std::uint32_t height, std::span<const opaque_draw> draws,
+                  std::optional<version> depth = {});
+  /** 全屏三角形。组 0 绑定 0 读取同尺寸颜色版本，绑定 1 复制四个浮点数。
+   *  调用方保活管线与布局至编码，图在执行准备时解析输入。 */
+  void draw_fullscreen(version src, version dst, gpu::graphics_pipeline_ref pipeline,
+                       gpu::bind_group_layout_ref layout, std::array<float, 4> constants);
+  /** 在副作用通道中声明一次全屏输出。输入与 draw_fullscreen 相同。
+   * 每次执行只允许一个取得图像，目标由宿主在提交时提供。 */
+  void draw_to_surface(version src, gpu::graphics_pipeline_ref pipeline,
+                       gpu::bind_group_layout_ref layout, std::array<float, 4> constants);
+  /** 回读单层单级颜色附件。 */
+  void read_texture(version src, std::uint32_t mip = 0, std::uint32_t layer = 0);
+  /** 主动放弃本次录制。 */
+  void fail() noexcept;
+};
+
+/** 编译结果的检查视图，名称随计划失效。序号从零开始。 */
+struct lifetime {
+  std::string_view name;
+  std::size_t first, last;
+};
+struct dependency {
+  std::string_view before, after;
+  bool data;
+};
+class execution;
+/** 设备线程串行使用。副本共享最后一次实际接纳的提交，裁剪或拒绝不推进。 */
+class pass_observer {
+  friend class builder;
+  friend class execution;
+  std::shared_ptr<std::optional<gpu::submission>> last_ =
+      std::make_shared<std::optional<gpu::submission>>();
+
+public:
+  /** 返回独立观察句柄，完成前不可发布本次输出。 */
+  [[nodiscard]] std::optional<gpu::submission> latest() const noexcept {
+    return last_ ? *last_ : std::nullopt;
+  }
+};
+/** 不可变计划，资源和 Pass 的检查结果仅借用至计划释放。 */
+class compiled_plan {
+  friend class graph;
+  friend class execution;
+  std::shared_ptr<const detail::plan> data_;
+  caors::result<void, issue> record(std::vector<detail::command>&) const;
+  explicit compiled_plan(std::shared_ptr<const detail::plan> p) : data_(std::move(p)) {}
+
+public:
+  [[nodiscard]] std::span<const std::string_view> order() const noexcept;
+  [[nodiscard]] std::span<const std::string_view> culled() const noexcept;
+  [[nodiscard]] std::span<const lifetime> lifetimes() const noexcept;
+  [[nodiscard]] std::span<const dependency> dependencies() const noexcept;
+  /** 独立检查实际回调声明，执行时仍会重新录制。 */
+  [[nodiscard]] caors::result<void, issue> validate_recording() const;
+};
+
+/** 冻结的图定义，可共享，不存放执行资源。 */
+class graph {
+  friend class execution;
+  friend class builder;
+  std::shared_ptr<const detail::definition> data_;
+  explicit graph(std::shared_ptr<const detail::definition> data) : data_(std::move(data)) {}
+
+public:
+  /** 按资源版本建立依赖、检查循环并从输出和副作用裁剪。 */
+  [[nodiscard]] caors::result<compiled_plan, issue> compile() const;
+  /** 设备线程检查完整绑定表，拒绝失效、描述不兼容及槽间别名。只借用至返回。 */
+  [[nodiscard]] caors::result<void, issue>
+  validate_imports(const gpu::device& device, std::span<const binding> inputs) const noexcept;
+};
+
+/** 单计划的设备线程执行对象。持有一次准备和至多一批可复用临时资源。 */
+class execution {
+  struct state;
+  caors::result<gpu::submit_receipt, issue> submit_impl(const gpu::device&,
+                                                        const gpu::acquired_image*);
+  compiled_plan plan_;
+  std::unique_ptr<state> state_;
+
+public:
+  explicit execution(compiled_plan);
+  execution(execution&&) noexcept;
+  execution& operator=(execution&&) noexcept;
+  ~execution();
+  /** 复制借用标识，宿主保活外部资源至提交完成接纳。预算以逻辑字节计。 */
+  [[nodiscard]] caors::result<void, issue> begin(const gpu::device&,
+                                                 std::span<const binding> inputs = {},
+                                                 std::uint64_t budget = UINT64_MAX);
+  /** 不推进实例。返回 false 时由宿主继续推进，失败丢弃本批工作。 */
+  [[nodiscard]] caors::result<bool, issue> poll(const gpu::device&);
+  /** 仅准备完成后可用。只有本地拒绝且命令仍有效时可重试。 */
+  [[nodiscard]] caors::result<gpu::submit_receipt, issue> submit(const gpu::device&);
+  /** 在 poll 就绪后借用与输入同尺寸、与管线同格式的取得图像。
+   * 仅本地可重试拒绝允许用原图像重试。宿主负责按提交点呈现或取消。 */
+  [[nodiscard]] caors::result<gpu::submit_receipt, issue> submit(const gpu::device&,
+                                                                 const gpu::acquired_image&);
+  /** 放弃准备和缓存，不撤销已接纳的提交。 */
+  void reset() noexcept;
+  /** 当前批次从同计划上轮成功提交中复用的资源数。 */
+  [[nodiscard]] std::size_t reused() const noexcept;
+};
+
+/** 单线程定义图，复制名称。失败不修改已有定义。 */
+class builder {
+  std::shared_ptr<detail::definition> data_;
+  caors::result<version, issue> access(pass, version, std::optional<write_mode>, access_range,
+                                       coverage);
+  caors::result<void, issue> attach(pass, caors::unique_function<void(recorder&)>);
+
+public:
+  builder();
+  builder(builder&&) noexcept = default;
+  builder& operator=(builder&&) noexcept = default;
+  /** 声明容量下限与必需用途。 */
+  [[nodiscard]] caors::result<buffer_slot, issue>
+  import_buffer(std::string_view name, std::uint64_t bytes, gpu::buffer_usage usage);
+  /** 声明精确纹理形状和格式，用途允许超集。 */
+  [[nodiscard]] caors::result<texture_slot, issue> import_texture(std::string_view name,
+                                                                  gpu::texture_desc desc);
+  /** 固定绑定到指定纹理。图保活至计划释放，执行时禁止重绑。 */
+  [[nodiscard]] caors::result<texture_slot, issue>
+      import_texture(std::string_view, gpu::texture_desc, std::shared_ptr<const gpu::texture>);
+  /** 为一个 Pass 登记一个观察者，不影响裁剪。 */
+  [[nodiscard]] caors::result<void, issue> observe(pass, const pass_observer&);
+  /** 声明执行时分配的临时缓冲区，初始内容无效。 */
+  [[nodiscard]] caors::result<version, issue>
+  create_buffer(std::string_view name, std::uint64_t bytes, gpu::buffer_usage usage);
+  /** 声明执行时分配的临时纹理，各层各级初始无效。 */
+  [[nodiscard]] caors::result<version, issue> create_texture(std::string_view name,
+                                                             gpu::texture_desc desc);
+  /** 声明具有唯一名称的 Pass，尚未指定执行顺序。 */
+  [[nodiscard]] caors::result<pass, issue> add_pass(std::string_view name);
+  /** 可读任意已有版本，同一 Pass 对同一槽仅声明一次。 */
+  [[nodiscard]] caors::result<void, issue> read(pass reader, version input,
+                                                access_range range = {});
+  /** 从当前末版派生唯一后继，读改写使用 preserve。 */
+  [[nodiscard]] caors::result<version, issue> write(pass writer, version input, write_mode mode,
+                                                    access_range range = {},
+                                                    coverage extent = coverage::partial);
+  /** 登记一次类型化录制。数据与函数按值拥有，回调串行调用且不得重入。 */
+  template <class T, class F>
+    requires std::invocable<const F&, const T&, recorder&>
+  [[nodiscard]] caors::result<void, issue> record(pass p, T data, F fn) {
+    if constexpr (std::is_pointer_v<F>)
+      if (!fn)
+        return caors::unexpected{issue::invalid_pass};
+    return attach(
+        p, caors::unique_function<void(recorder&)>([data = std::move(data), fn = std::move(fn)](
+                                                       recorder& r) { std::invoke(fn, data, r); }));
+  }
+  /** 将末版设为保留根。 */
+  [[nodiscard]] caors::result<void, issue> output(version);
+  /** 保留具有外部副作用的 Pass。 */
+  [[nodiscard]] caors::result<void, issue> side_effect(pass);
+  /** 只约束先后关系，不使前驱免于裁剪。 */
+  [[nodiscard]] caors::result<void, issue> after(pass current, pass predecessor);
+  /** 拒绝空图或没有声明访问的 Pass。成功后构建器失效。 */
+  [[nodiscard]] caors::result<graph, issue> finish() &&;
+};
+} // namespace granit::render_graph
