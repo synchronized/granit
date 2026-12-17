@@ -169,6 +169,10 @@ bool timeline::poll(bool failed) noexcept {
         gap = record->serial;
     }
     if (progress.safe && !entry.retired) {
+      std::optional<completion_point> point;
+      if (!failed && record && record->code == caors::errc::success)
+        point = entry.result->point();
+      (*entry.work)->settle(point);
       (*entry.work)->retire();
       entry.retired = true;
     }

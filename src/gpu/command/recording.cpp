@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Granit contributors
 
+#ifdef CAORS_PROFILE_TRACY
+#include <caors/profiling/profiling.h>
+#endif
 #include "command/recording.h"
 #include <algorithm>
 #include <bit>
@@ -8,11 +11,13 @@
 
 namespace granit::gpu::detail {
 void abandon(recording* op) noexcept {
-  if (op)
+  if (op) {
+    op->detach();
     op->returned.store(true);
+  }
 }
 caors::errc end_recording(recording* op) noexcept {
-  if (!op || op->commands().active != pass_kind::outside || op->commands().uses.empty())
+  if (!op || op->top || op->commands().active != pass_kind::outside || op->commands().uses.empty())
     return caors::errc::invalid_argument;
   if (op->stopped.load())
     return caors::errc::cancelled;
@@ -398,6 +403,11 @@ bool valid_marker(std::string_view label) noexcept {
 }
 }
 
+bool valid_label(std::string_view text) noexcept { return valid_marker(text); }
+void name_commands(recording* op, std::string_view label, bool buffer) noexcept {
+  if (GRANIT_ENABLE_GPU_DEBUG_LABELS && op && !op->stopped.load() && valid_marker(label))
+    op->commands().name(label, buffer);
+}
 caors::errc record_marker(recording* op, std::string_view label) noexcept {
   if (!op)
     return errc::invalid_argument;
@@ -414,7 +424,7 @@ caors::errc record_pass(recording* op, pass_action action, resource_id first, re
                         std::uint32_t x, std::uint32_t y, std::uint32_t z,
                         std::span<const std::uint32_t> offsets, resource_id depth,
                         attachment_load depth_load, float depth_clear,
-                        const geometry_input* geometry) noexcept {
+                        const geometry_input* geometry, std::string_view name) noexcept {
   if (!op)
     return errc::invalid_argument;
   if (op->stopped.load())
@@ -447,6 +457,8 @@ caors::errc record_pass(recording* op, pass_action action, resource_id first, re
       return errc::unsupported;
     break;
   case end:
+    if (op->inside_scope())
+      return errc::invalid_argument;
     if (current != pass_kind::compute && current != pass_kind::render)
       return errc::invalid_argument;
     next = pass_kind::outside;
@@ -512,12 +524,33 @@ caors::errc record_pass(recording* op, pass_action action, resource_id first, re
                    std::max(1u, use->target->image.height >> mip)};
     work.render_inputs = use->source.get();
   }
+#ifdef CAORS_PROFILE_TRACY
+  CAORS_PROFILE_SCOPE("render.pass.record");
+#endif
+  if (current == pass_kind::outside) {
+    auto kind = next == pass_kind::compute ? profile_kind::compute : profile_kind::render;
+    if (!valid_marker(name))
+      name = next == pass_kind::compute ? "Compute" : "Render";
+    work.samples.pass = work.start_sample(kind, name);
+    if (work.samples.pass)
+      work.samples.current = work.samples.pass;
+    else
+      work.prepare_custom();
+    work.group(name, true);
+  }
   if (!work.pass(action, use, x, y, z)) {
     work.active = pass_kind::failed;
     return errc::backend_failure;
   }
-  if (action == end)
+  if (action == end) {
     work.render_inputs = nullptr;
+    work.group({}, false);
+    if (work.samples.pass) {
+      work.stamp(work.samples.pass, false);
+      work.samples.pass = 0;
+      work.samples.current = op->outer_sample();
+    }
+  }
   work.active = next;
   return errc::success;
 }
@@ -647,7 +680,53 @@ public:
 };
 }
 namespace granit::gpu {
+debug_region::debug_region(detail::recording* op, std::string_view label, bool execution) noexcept {
+  if (!op || op->stopped.load() || !detail::valid_marker(label))
+    return;
+  auto& work = op->commands();
+  if (work.active == detail::pass_kind::failed)
+    return;
+  if (execution && (op->top || work.active != detail::pass_kind::outside))
+    return;
+  execution_ = execution;
+  if (execution && work.samples.owner && work.samples.owner->enabled.load()) {
+    auto& p = *work.samples.owner;
+    std::lock_guard lock(p.mutex);
+    if (p.sequence != UINT64_MAX)
+      work.samples.execution = ++p.sequence;
+  }
+  owner_ = op;
+  previous_ = std::exchange(op->top, this);
+  inside_ = work.active != detail::pass_kind::outside;
+  sample_ =
+      work.start_sample(execution ? profile_kind::execution : profile_kind::custom_scope, label);
+  if (sample_)
+    work.samples.current = sample_;
+  work.group(label, true);
+}
+debug_region::~debug_region() {
+  if (!owner_)
+    return;
+  auto& work = owner_->commands();
+  if (owner_->top != this || inside_ != (work.active != detail::pass_kind::outside) ||
+      work.active == detail::pass_kind::failed) {
+    work.active = detail::pass_kind::failed;
+    owner_->detach();
+    return;
+  }
+  owner_->top = previous_;
+  if (execution_)
+    work.samples.execution = 0;
+  work.group({}, false);
+  if (sample_) {
+    work.stamp(sample_, false);
+    work.samples.current = owner_->outer_sample();
+  }
+}
 submit_receipt queue::submit(command_buffer& commands) const noexcept {
+#ifdef CAORS_PROFILE_TRACY
+  CAORS_PROFILE_SCOPE("gpu.submit");
+#endif
   auto reject = [](submit_issue issue, submit_status status = submit_status::rejected_reusable) {
     using caors::errc;
     auto code = errc::invalid_argument;

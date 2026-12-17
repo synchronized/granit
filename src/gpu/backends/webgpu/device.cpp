@@ -48,6 +48,13 @@ progress close_task(native_task& task) noexcept {
 
 progress open_device(native_task& task) noexcept {
   auto desc = WGPU_DEVICE_DESCRIPTOR_INIT;
+#if GRANIT_ENABLE_GPU_PROFILING
+  constexpr auto feature = WGPUFeatureName_TimestampQuery;
+  if (task.desc.request_timestamps && wgpuAdapterHasFeature(task.adapter, feature)) {
+    desc.requiredFeatureCount = 1;
+    desc.requiredFeatures = &feature;
+  }
+#endif
   auto required = WGPU_LIMITS_INIT;
   if (task.desc.required_limits.max_buffer_size) {
     required.maxBufferSize = task.desc.required_limits.max_buffer_size;

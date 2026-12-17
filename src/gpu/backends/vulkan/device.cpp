@@ -61,7 +61,7 @@ progress choose(selection& out, device_desc desc, presentation requested) {
         extensions[info.enabledExtensionCount++] = VK_EXT_SURFACE_MAINTENANCE_1_EXTENSION_NAME;
     }
   }
-  bool debug = offers(list, VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
+  bool debug = GRANIT_ENABLE_GPU_DEBUG_LABELS && offers(list, VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
   if (debug)
     extensions[info.enabledExtensionCount++] = VK_EXT_DEBUG_UTILS_EXTENSION_NAME;
   info.ppEnabledExtensionNames = extensions;
@@ -88,8 +88,12 @@ progress choose(selection& out, device_desc desc, presentation requested) {
     std::lock_guard guard(dispatch_lock);
     volkLoadInstanceTable(&api, instance);
   }
-  if (!debug)
+  if (!debug) {
     api.vkCmdInsertDebugUtilsLabelEXT = nullptr;
+    api.vkCmdBeginDebugUtilsLabelEXT = nullptr;
+    api.vkCmdEndDebugUtilsLabelEXT = nullptr;
+    api.vkSetDebugUtilsObjectNameEXT = nullptr;
+  }
   out.instance = instance;
   std::uint32_t count{};
   if (api.vkEnumeratePhysicalDevices(instance, &count, nullptr) != VK_SUCCESS)
@@ -124,6 +128,8 @@ progress choose(selection& out, device_desc desc, presentation requested) {
       if (size.maxBufferSize < desc.required_limits.max_buffer_size)
         continue;
       out.family = i;
+      out.timestamp_bits = families[i].timestampValidBits;
+      out.timestamp_period = props.properties.limits.timestampPeriod;
       out.physical = physical;
       out.swapchain = requested.kinds && out.can_swap();
       if (!matches(out, requested))

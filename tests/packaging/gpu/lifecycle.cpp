@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Granit contributors
 
+#ifdef CAORS_PROFILE_TRACY
+#include <caors/profiling/profiling.h>
+#endif
 #include "graph_case.h"
 #include "material_case.h"
 #include "unlit_case.h"
@@ -179,6 +182,43 @@ struct binding_case {
   }
 };
 struct pipeline_case {
+  std::optional<gpu::capture_id> capture;
+  bool measured(gpu::device& d) {
+    if (!capture)
+      return true;
+    auto stats = d.profiling_statistics();
+    if (stats.pending_scopes)
+      return false;
+    CHECK_STEP(!stats.capturing && !stats.invalid_samples && !stats.discarded_samples);
+    CHECK_STEP(d.collect_profiles({}).has_more);
+    gpu::profile_sample out[16];
+    auto batch = d.collect_profiles(out);
+    CHECK_STEP(!batch.has_more && batch.count == stats.accepted_scopes);
+    unsigned render_count{}, compute_count{};
+    for (std::size_t i = 0; i < batch.count; ++i) {
+      auto& s = out[i];
+      CHECK_STEP(s.capture == *capture && s.duration && s.submission);
+#ifdef CAORS_PROFILE_TRACY
+      // 横轴是发布时刻。每个真实通道只发布一次，不对无效样本补零。
+      if (s.kind == gpu::profile_kind::render) {
+        CAORS_PROFILE_PLOT("GPU Render (ns)", s.duration->count());
+      } else if (s.kind == gpu::profile_kind::compute) {
+        CAORS_PROFILE_PLOT("GPU Compute (ns)", s.duration->count());
+      }
+#endif
+      if (s.kind == gpu::profile_kind::render)
+        ++render_count;
+      if (s.kind == gpu::profile_kind::compute)
+        ++compute_count;
+      std::printf("gpu-duration %s %lld ns\n", s.name.data(),
+                  static_cast<long long>(s.duration->count()));
+    }
+    CHECK_STEP(render_count == 4 && compute_count == 1);
+    CHECK_STEP(!d.collect_profiles(out).count);
+    std::puts("gpu-timestamps-ok");
+    capture.reset();
+    return true;
+  }
   std::optional<gpu::readback> pixels, values, sampled;
   gpu::buffer_request tint_request;
   gpu::buffer tint;
@@ -406,8 +446,8 @@ struct pipeline_case {
                                                             : gpu::texture_format::rgba8_unorm;
     wrong_draw = d.request_graphics_pipeline(desc);
     desc.color = format;
-    draw = d.request_graphics_pipeline(desc);
-    duplicate_draw = d.request_graphics_pipeline(desc, gpu::pipeline_use::warmup);
+    draw = d.request_graphics_pipeline(desc, gpu::pipeline_use::normal, "Viewer triangle");
+    duplicate_draw = d.request_graphics_pipeline(desc, gpu::pipeline_use::warmup, "Alias");
     desc.samples = 4;
     CHECK_STEP(d.request_graphics_pipeline(desc).try_take()->failed());
     name[0] = 'X';
@@ -468,28 +508,42 @@ struct pipeline_case {
     auto incomplete = d.create_command_encoder().value();
     CHECK_STEP(incomplete.begin_render_pass(target).ok());
     CHECK_STEP(std::move(incomplete).finish().failed());
+    auto capabilities = d.profiling_capabilities();
+    auto started = d.start_profiling();
+    if (capabilities.render && capabilities.compute) {
+      CHECK_STEP(started.ok());
+      capture = started.value();
+      CHECK_STEP(d.start_profiling().failed());
+      CHECK_STEP(!peer.stop_profiling(*capture));
+    } else {
+      CHECK_STEP(started.failed());
+      std::puts("gpu-timestamps-unsupported");
+    }
     auto render = [&](gpu::texture_view_ref view, gpu::attachment_load load) {
       auto encoder = d.create_command_encoder().value();
       CHECK_STEP(encoder.draw(graphics.ref(), 3).failed());
       auto i = view == target ? 0 : 1;
       CHECK_STEP(encoder.begin_render_pass(view, load, sampling[1 - i].ref()).failed());
-      CHECK_STEP(encoder.insert_debug_marker("prepare").ok());
-      CHECK_STEP(encoder.begin_render_pass(view, load, sampling[i].ref()).ok());
-      CHECK_STEP(encoder.insert_debug_marker("draw").ok());
-      CHECK_STEP(encoder.begin_compute_pass().failed());
-      CHECK_STEP(encoder.clear_buffer(storage.ref(), 0, 16).failed());
-      CHECK_STEP(encoder.dispatch(kernel.ref(), binding.ref(), 1).failed());
-      CHECK_STEP(encoder.draw(mismatch.ref(), 3, tint_offset).failed());
-      CHECK_STEP(encoder.draw(graphics.ref(), 3).failed());
-      std::uint32_t offsets[]{tint_offset[0] * 2};
-      CHECK_STEP(encoder.draw(graphics.ref(), 3, offsets).failed());
-      offsets[0] = 0;
-      CHECK_STEP(encoder.draw(graphics.ref(), 3, offsets).ok());
-      offsets[0] = tint_offset[0];
-      CHECK_STEP(encoder.draw(graphics.ref(), 3, offsets).ok());
-      offsets[0] = 0;
-      CHECK_STEP(encoder.end_pass().ok());
-      CHECK_STEP(encoder.end_pass().failed());
+      {
+        GRANIT_GPU_SCOPE(encoder, "draw group");
+        CHECK_STEP(encoder.insert_debug_marker("prepare").ok());
+        CHECK_STEP(encoder.begin_render_pass(view, load, sampling[i].ref()).ok());
+        CHECK_STEP(encoder.insert_debug_marker("draw").ok());
+        CHECK_STEP(encoder.begin_compute_pass().failed());
+        CHECK_STEP(encoder.clear_buffer(storage.ref(), 0, 16).failed());
+        CHECK_STEP(encoder.dispatch(kernel.ref(), binding.ref(), 1).failed());
+        CHECK_STEP(encoder.draw(mismatch.ref(), 3, tint_offset).failed());
+        CHECK_STEP(encoder.draw(graphics.ref(), 3).failed());
+        std::uint32_t offsets[]{tint_offset[0] * 2};
+        CHECK_STEP(encoder.draw(graphics.ref(), 3, offsets).failed());
+        offsets[0] = 0;
+        CHECK_STEP(encoder.draw(graphics.ref(), 3, offsets).ok());
+        offsets[0] = tint_offset[0];
+        CHECK_STEP(encoder.draw(graphics.ref(), 3, offsets).ok());
+        offsets[0] = 0;
+        CHECK_STEP(encoder.end_pass().ok());
+        CHECK_STEP(encoder.end_pass().failed());
+      }
       CHECK_STEP(encoder.draw(graphics.ref(), 3).failed());
       CHECK_STEP(encoder.read_texture(view).ok());
       CHECK_STEP(encoder.read_texture(view).failed());
@@ -585,6 +639,12 @@ struct pipeline_case {
     CHECK_STEP(q.submit(dispatch).issue == gpu::submit_issue::uninitialized_read);
     initialize(0);
     storage.reset();
+    if (capture) {
+      CHECK_STEP(d.stop_profiling(*capture));
+      auto next = d.start_profiling();
+      CHECK_STEP(next.ok() && !d.stop_profiling(*capture) && d.capturing());
+      CHECK_STEP(d.stop_profiling(next.value()));
+    }
     values = q.submit(dispatch).download;
     CHECK_STEP(values && !values->status());
     return true;
@@ -1077,10 +1137,17 @@ struct window_pair {
         return false;
       }
       auto image = std::move(got).value();
-      auto encoder = owner.create_command_encoder().value();
-      CHECK_STEP(encoder.begin_render_pass(image.view()).ok());
-      CHECK_STEP(encoder.end_pass().ok());
-      auto cmd = std::move(encoder).finish().value();
+      auto encoder = owner.create_command_encoder("Pair encoder").value();
+      {
+        GRANIT_GPU_SCOPE(encoder, "Pair group");
+        CHECK_STEP(
+            encoder
+                .begin_render_pass(image.view(), gpu::attachment_load::clear, {}, {}, "Pair clear")
+                .ok());
+        GRANIT_GPU_MARKER(encoder, "Pair marker");
+        CHECK_STEP(encoder.end_pass().ok());
+      }
+      auto cmd = std::move(encoder).finish("Pair commands").value();
       auto submitted = owner.default_queue().submit(cmd);
       CHECK_STEP(submitted.observer);
       CHECK_STEP(left_chain->present(image, submitted.observer->point()).error.ok());
@@ -1169,7 +1236,9 @@ struct window_pair {
       CHECK_STEP(chain->try_acquire().error().issue == gpu::acquire_issue::not_ready);
       auto encoder = owner.create_command_encoder().value();
       CHECK_STEP(encoder.begin_render_pass(ref, gpu::attachment_load::load).failed());
-      CHECK_STEP(encoder.begin_render_pass(ref).ok());
+      CHECK_STEP(
+          encoder.begin_render_pass(ref, gpu::attachment_load::clear, {}, {}, "Pair second").ok());
+      GRANIT_GPU_MARKER(encoder, "Second marker");
       CHECK_STEP(encoder.end_pass().ok());
       auto cmd = std::move(encoder).finish().value();
       auto q = owner.default_queue();
@@ -1496,7 +1565,11 @@ struct session {
   void open_windows() {
     windows.create(root);
     gpu::surface_ref refs[] = {windows.left->ref(), windows.right->ref()};
-    opening = root.request_device({.required_surfaces = refs});
+    gpu::device_desc desc{.required_surfaces = refs};
+#ifdef __EMSCRIPTEN__
+    desc.request_timestamps = !EM_ASM_INT({ return location.search.includes("no-timestamps"); });
+#endif
+    opening = root.request_device(desc);
 #ifdef __EMSCRIPTEN__
     incompatible.emplace(root.create_surface(gpu::from_canvas("#occupied")).value());
     refs[1] = incompatible->ref();
@@ -1924,7 +1997,7 @@ struct session {
       CHECK_STEP(stats.staging.backing && stats.staging.reusable && !stats.staging.logical);
       CHECK_STEP(!stats.readback.backing);
       auto tail = recordings.tail->status();
-      if (!tail || !pipelines.verified())
+      if (!tail || !pipelines.measured(*first) || !pipelines.verified())
         return false;
       CHECK_STEP(tail->ok() && tail->value().bytes.view().back() == std::byte{73});
       graph_case.start(*first);

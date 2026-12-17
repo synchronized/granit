@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Granit contributors
 
+#ifdef CAORS_PROFILE_TRACY
+#include <caors/profiling/profiling.h>
+#endif
 #include "../resource_shape.h"
 #include "definition.h"
 
@@ -49,29 +52,35 @@ bool encode(gpu::command_encoder& encoder, const detail::command& c,
   case detail::action::read:
     return encoder.read_buffer(src, c.bytes.offset, c.bytes.size).ok();
   case detail::action::clear_texture:
-    return encoder.begin_render_pass(view.view.ref()).ok() && encoder.end_pass().ok();
+    return encoder.begin_render_pass(view.view.ref(), gpu::attachment_load::clear, {}, {}, c.label)
+               .ok() &&
+           encoder.end_pass().ok();
   case detail::action::fullscreen:
     return encoder.upload_buffer(view.constants.ref(), 0, std::as_bytes(std::span(c.constants)))
                .ok() &&
            encoder
                .begin_render_pass(c.surface ? surface : view.view.ref(),
-                                  gpu::attachment_load::clear, view.group.ref())
+                                  gpu::attachment_load::clear, view.group.ref(), {}, c.label)
                .ok() &&
            encoder.draw(c.pipeline, 3).ok() && encoder.end_pass().ok();
   case detail::action::draw_color:
-    return encoder.begin_render_pass(view.view.ref(), gpu::attachment_load::clear, c.inputs).ok() &&
+    return encoder
+               .begin_render_pass(view.view.ref(), gpu::attachment_load::clear, c.inputs, {},
+                                  c.label)
+               .ok() &&
            encoder.draw(c.pipeline, c.vertices).ok() && encoder.end_pass().ok();
   case detail::action::layer:
   case detail::action::draw_opaque: {
     auto load = c.load;
     if (c.draws.empty())
-      return encoder.begin_render_pass(view.view.ref(), load, {}, {view.depth.ref(), load}).ok() &&
+      return encoder.begin_render_pass(view.view.ref(), load, {}, {view.depth.ref(), load}, c.label)
+                 .ok() &&
              encoder.end_pass().ok();
     for (auto& draw : c.draws) {
       gpu::depth_attachment depth{};
       if (c.op == detail::action::draw_opaque)
         depth = {view.depth.ref(), load};
-      if (encoder.begin_render_pass(view.view.ref(), load, draw.inputs, depth).failed() ||
+      if (encoder.begin_render_pass(view.view.ref(), load, draw.inputs, depth, c.label).failed() ||
           (draw.streams.empty()
                ? encoder.draw(draw.pipeline, draw.vertices)
                : encoder.draw_geometry(draw.pipeline,
@@ -173,13 +182,19 @@ struct execution::state {
     return record(device);
   }
   caors::result<bool, issue> record(const gpu::device& device) {
-    auto encoder = device.create_command_encoder();
+#ifdef CAORS_PROFILE_TRACY
+    CAORS_PROFILE_SCOPE("render.graph.record");
+#endif
+    auto encoder = device.create_command_encoder("Render Graph");
     if (encoder.failed())
       return caors::unexpected{issue::recording_failed};
-    for (std::size_t i = 0; i < operations.size(); ++i)
-      if (!encode(encoder.value(), operations[i], objects, views[i], bound))
-        return caors::unexpected{issue::recording_failed};
-    auto result = std::move(encoder).value().finish();
+    {
+      auto trace = encoder.value().execution_scope("Render Graph");
+      for (std::size_t i = 0; i < operations.size(); ++i)
+        if (!encode(encoder.value(), operations[i], objects, views[i], bound))
+          return caors::unexpected{issue::recording_failed};
+    }
+    auto result = std::move(encoder).value().finish("Render Graph");
     if (result.failed())
       return caors::unexpected{issue::recording_failed};
     commands = std::move(result).value();
@@ -265,9 +280,10 @@ caors::result<void, issue> execution::begin(const gpu::device& device,
       o = std::move(state_->objects[i]);
       ++batch->reused;
     } else if (auto* buffer = std::get_if<gpu::buffer_desc>(&desc))
-      o.buffer_request = device.request_buffer(*buffer);
+      o.buffer_request = device.request_buffer(*buffer, resources[i].name);
     else
-      o.image_request = device.request_texture(std::get<gpu::texture_desc>(desc));
+      o.image_request =
+          device.request_texture(std::get<gpu::texture_desc>(desc), resources[i].name);
   }
   state_ = std::move(batch);
   return {};

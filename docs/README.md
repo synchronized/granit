@@ -11,6 +11,7 @@
 | 目标 | 阅读入口 |
 |---|---|
 | 编译库、使用预设、安装 SDK | [构建与安装](guides/build.md) |
+| 采集通道耗时、接入 Tracy | [GPU 性能分析](guides/gpu-profiling.md) |
 | 加载 glTF、操作相机、验证双窗口 | [桌面 Model Viewer](guides/model-viewer.md) |
 | 创建第一个设备，处理启动中退出 | [设备教程](tutorials/device.md) |
 | 选择链接目标、头文件与调用示例 | [组件参考](reference/modules.md) |

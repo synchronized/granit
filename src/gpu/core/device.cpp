@@ -79,6 +79,7 @@ struct mapping_state {
   }
 };
 struct state {
+  std::unique_ptr<profile_state> profiling;
   std::unique_ptr<mapping_state> mapping;
   std::unique_ptr<memory_pool> memory;
   std::unique_ptr<frame_pool> frames;
@@ -167,6 +168,8 @@ struct state {
     if (closing)
       return;
     closing = true;
+    if (profiling)
+      profiling->stop();
     if (chain)
       chain->stop();
     if (window)
@@ -358,6 +361,12 @@ void pump_resources(state& device) noexcept {
       if (!op->closing && !device.closing && delivery == caors::errc::success) {
 #if defined(__cpp_exceptions)
         try {
+#endif
+#if GRANIT_ENABLE_GPU_DEBUG_LABELS
+          if (op->creating->debug_name && !native.named) {
+            name_object(*device.task, *op->creating, op->creating->debug_name->data());
+            native.named = true;
+          }
 #endif
           op->owned = resource_owner<resource_record>::create(device.table, op->creating);
           op->ready = !op->owned.empty();
@@ -765,7 +774,8 @@ link link::start(device_desc desc, bool adapter_only) const noexcept {
   return link(item);
 }
 
-link link::allocate(request_stage kind, const resource_params& params) const noexcept {
+link link::allocate(request_stage kind, const resource_params& params,
+                    std::string_view label) const noexcept {
   auto desc = params.buffer;
   auto image = params.image;
   auto id = params.parent;
@@ -908,6 +918,20 @@ link link::allocate(request_stage kind, const resource_params& params) const noe
     record.native.reset(create_view(*ptr_->task, *record.parent->native, view));
   if (!op->creating->native)
     return out;
+  // 缓存命中可能替换 creating。仅首次创建持有名称，避免别名覆盖或异步借用。
+#if GRANIT_ENABLE_GPU_DEBUG_LABELS || GRANIT_ENABLE_GPU_PROFILING
+  if (!op->creating->name_assigned) {
+    op->creating->name_assigned = true;
+    if (valid_label(label)) {
+      auto& name = op->creating->debug_name;
+      name.reset(new (std::nothrow) std::array<char, 256>{});
+      if (name)
+        std::copy(label.begin(), label.end(), name->begin());
+    }
+  }
+#else
+  (void)label;
+#endif
   ++op->references;
   ptr_->append(op.get());
   return link(op.release());
@@ -1144,6 +1168,61 @@ gpu::binding_limits link::binding_caps() const noexcept {
   return {caps.groups,   caps.bindings, caps.alignment[0], caps.alignment[1],
           caps.range[0], caps.range[1], caps.dynamic[0],   caps.dynamic[1]};
 }
+profile_capabilities link::profile_caps() const noexcept {
+#if GRANIT_ENABLE_GPU_PROFILING
+  if (ptr_ && !ptr_->closing && ptr_->task && ptr_->desc.request_timestamps)
+    return timestamp_caps(*ptr_->task);
+  return {true};
+#else
+  return {};
+#endif
+}
+caors::result<capture_id> link::start_profile(profile_options options) const noexcept {
+  auto caps = profile_caps();
+  if (!caps.render && !caps.compute && !caps.encoder_scope)
+    return caors::unexpected{caors::error{caors::errc::unsupported}};
+  if (!ptr_->profiling)
+    ptr_->profiling.reset(new (std::nothrow) profile_state);
+  if (!ptr_->profiling)
+    return caors::unexpected{caors::error{caors::errc::out_of_memory}};
+  auto& p = *ptr_->profiling;
+  std::lock_guard lock(p.mutex);
+  static std::atomic<std::uint64_t> last{};
+  if (!p.id.domain)
+    p.id.domain = next_serial(last);
+  if (p.stats.capturing || !p.id.domain || p.id.generation == UINT64_MAX ||
+      !(options.passes || options.custom || options.executions))
+    return caors::unexpected{caors::error{caors::errc::invalid_argument}};
+  if (!p.ready)
+    p.ready.reset(new (std::nothrow) profile_sample[p.ready_limit]);
+  if (!p.ready)
+    return caors::unexpected{caors::error{caors::errc::out_of_memory}};
+  ++p.id.generation;
+  p.options = options;
+  p.stats.capturing = true;
+  p.enabled.store(true);
+  return p.id;
+}
+bool link::stop_profile(capture_id id) const noexcept {
+  if (!ptr_ || !ptr_->profiling)
+    return false;
+  auto& p = *ptr_->profiling;
+  std::lock_guard lock(p.mutex);
+  if (!p.stats.capturing || p.id != id)
+    return false;
+  p.stats.capturing = false;
+  p.enabled.store(false);
+  return true;
+}
+profile_statistics link::stats() const noexcept {
+  if (!ptr_ || !ptr_->profiling)
+    return {};
+  std::lock_guard lock(ptr_->profiling->mutex);
+  return ptr_->profiling->stats;
+}
+profile_batch link::collect(std::span<profile_sample> out) const noexcept {
+  return ptr_ && ptr_->profiling ? ptr_->profiling->collect(out) : profile_batch{};
+}
 device_limits link::limits() const noexcept { return ptr_ ? ptr_->enabled : device_limits{}; }
 caors::errc link::error() const noexcept { return ptr_ ? ptr_->fault : immediate_; }
 close_progress link::status() const noexcept {
@@ -1193,6 +1272,11 @@ caors::errc start_recording(state* owner, recording*& out) noexcept {
     owner->recordings.pop_back();
     return errc::backend_failure;
   }
+#if GRANIT_ENABLE_GPU_PROFILING
+  if (!owner->profiling)
+    owner->profiling.reset(new (std::nothrow) profile_state);
+  impl->samples.owner = owner->profiling.get();
+#endif
   impl->memory = owner->memory.get();
   op.work.emplace(std::move(impl));
   out = &op;

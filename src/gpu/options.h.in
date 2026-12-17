@@ -1,0 +1,20 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Granit contributors
+
+#pragma once
+#cmakedefine01 GRANIT_ENABLE_GPU_DEBUG_LABELS
+#cmakedefine01 GRANIT_ENABLE_GPU_PROFILING
+
+#define GRANIT_GPU_JOIN_IMPL(a,b) a##b
+#define GRANIT_GPU_JOIN(a,b) GRANIT_GPU_JOIN_IMPL(a,b)
+#if GRANIT_ENABLE_GPU_DEBUG_LABELS || GRANIT_ENABLE_GPU_PROFILING
+#define GRANIT_GPU_SCOPE(encoder, name) \
+  auto GRANIT_GPU_JOIN(granit_scope_, __LINE__) = (encoder).debug_scope(name)
+#else
+#define GRANIT_GPU_SCOPE(encoder, name) ((void)0)
+#endif
+#if GRANIT_ENABLE_GPU_DEBUG_LABELS
+#define GRANIT_GPU_MARKER(encoder, name) ((void)(encoder).insert_debug_marker(name))
+#else
+#define GRANIT_GPU_MARKER(encoder, name) ((void)0)
+#endif

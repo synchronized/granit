@@ -3,9 +3,12 @@
 
 #pragma once
 
+#include <array>
 #include <caors/base/result.h>
 #include <caors/core/byte_buffer.h>
+#include <chrono>
 #include <granit/gpu/export.h>
+#include <granit/gpu/options.h>
 
 #include <cstdint>
 #include <optional>
@@ -52,6 +55,8 @@ struct device_desc {
   memory_limits budget{};
   /** 未取值的管线预热请求上限，零禁用。取消后须推进至排空。 */
   std::uint32_t warmup_capacity{8};
+  /** 允许在设备创建时启用可选时间戳。仍需显式开始采集。 */
+  bool request_timestamps{true};
 };
 struct instance_desc {
   /** 仅声明宿主平台，空列表保留离屏路径。 */
@@ -233,6 +238,8 @@ struct resource_info {
   std::optional<std::size_t> retained_by;
   std::size_t public_ids{};
   std::uint64_t logical_bytes{}, backing_bytes{};
+  /** 物理对象首次创建时复制的名称，空串表示未命名或已裁剪。 */
+  std::array<char, 256> debug_name{};
 };
 /** 写入调用方数组的前 written 项。truncated 表示仍有路径未输出。 */
 struct inspection {
@@ -494,6 +501,37 @@ private:
   std::uint64_t serial_;
 };
 
+/** 设备内一次采集的身份。仅用于校验 stop 和区分迟到的样本。 */
+struct capture_id {
+  std::uint64_t domain{}, generation{};
+  friend bool operator==(capture_id, capture_id) noexcept = default;
+};
+enum class profile_kind : std::uint8_t { render, compute, custom_scope, execution };
+struct profile_options {
+  bool passes{true}, custom{true}, executions{true};
+};
+struct profile_capabilities {
+  bool compiled{}, render{}, compute{}, encoder_scope{}, inside_pass{};
+};
+/** 只持有 CPU 值。空耗时表示无效，零纳秒是有效结果。 */
+struct profile_sample {
+  capture_id capture{};
+  std::optional<completion_point> submission;
+  std::uint64_t scope{}, parent{}, execution{};
+  profile_kind kind{};
+  std::array<char, 256> name{};
+  std::optional<std::chrono::nanoseconds> duration;
+};
+struct profile_statistics {
+  std::uint64_t accepted_scopes{}, skipped_scopes{}, valid_samples{}, invalid_samples{},
+      discarded_samples{}, pending_scopes{}, ready_samples{}, peak_pending{};
+  bool saturated{}, capturing{};
+};
+struct profile_batch {
+  std::size_t count{};
+  bool has_more{};
+};
+
 enum class acquire_issue : std::uint8_t {
   not_ready,
   paused,
@@ -564,6 +602,7 @@ GRANIT_GPU_API transfer_error append_upload(recording*, resource_id, std::uint64
                                             const texture_region*, data_layout,
                                             std::span<const std::byte>, upload_limits&) noexcept;
 GRANIT_GPU_API void abandon(recording*) noexcept;
+GRANIT_GPU_API void name_commands(recording*, std::string_view, bool) noexcept;
 GRANIT_GPU_API caors::errc transfer(recording*, const resource_id*, std::uint64_t, resource_id,
                                     std::uint64_t, std::uint64_t) noexcept;
 GRANIT_GPU_API caors::errc stage_bytes(recording*, resource_id, std::uint64_t, std::uint64_t,
@@ -574,7 +613,8 @@ GRANIT_GPU_API caors::errc record_pass(recording*, pass_action, resource_id = {}
                                        std::uint32_t = 1, std::uint32_t = 1, std::uint32_t = 1,
                                        std::span<const std::uint32_t> = {}, resource_id depth = {},
                                        attachment_load depth_load = {}, float depth_clear = 1,
-                                       const geometry_input* geometry = nullptr) noexcept;
+                                       const geometry_input* geometry = nullptr,
+                                       std::string_view name = {}) noexcept;
 GRANIT_GPU_API caors::errc end_recording(recording*) noexcept;
 struct timeline;
 struct observation;
@@ -603,6 +643,11 @@ struct resource_params {
 };
 class GRANIT_GPU_API link {
 public:
+  profile_capabilities profile_caps() const noexcept;
+  caors::result<capture_id> start_profile(profile_options) const noexcept;
+  bool stop_profile(capture_id) const noexcept;
+  profile_statistics stats() const noexcept;
+  profile_batch collect(std::span<profile_sample>) const noexcept;
   link() noexcept = default;
   link(const link&) noexcept;
   link& operator=(const link&) noexcept;
@@ -628,7 +673,7 @@ public:
   caors::errc frame_recording(frame_key, recording*&) const noexcept;
   void end_frame(frame_key) noexcept;
   bool owns(const recording*) const noexcept;
-  link allocate(request_stage, const resource_params&) const noexcept;
+  link allocate(request_stage, const resource_params&, std::string_view = {}) const noexcept;
   resource_id identity() const noexcept;
   bool contains(resource_id, request_stage) const noexcept;
   caors::result<inspection> inspect(resource_id, request_stage,
@@ -973,11 +1018,40 @@ private:
   detail::link link_;
 };
 
+/** 借用录制上下文。仅在当前录制线程按严格逆序析构，不跨通道边界结束。 */
+class debug_region {
+public:
+  debug_region(const debug_region&) = delete;
+  debug_region& operator=(const debug_region&) = delete;
+  debug_region(debug_region&&) = delete;
+  debug_region& operator=(debug_region&&) = delete;
+  GRANIT_GPU_API ~debug_region();
+  [[nodiscard]] bool active() const noexcept { return owner_ != nullptr; }
+
+private:
+  friend class command_encoder;
+  friend struct detail::recording;
+  GRANIT_GPU_API debug_region(detail::recording*, std::string_view,
+                              bool execution = false) noexcept;
+  detail::recording* owner_{};
+  debug_region* previous_{};
+  unsigned sample_{};
+  bool inside_{}, execution_{};
+};
+
 /** 可独占移交的录制器。原生端不同录制器可并行使用，同一录制器由调用方串行访问。 */
 class command_encoder {
 public:
   command_encoder(command_encoder&&) noexcept = default;
   command_encoder& operator=(command_encoder&&) noexcept = default;
+  /** 名称仅借用到返回，格式同标记。无效名称或已停止的录制器返回非活动区间。 */
+  [[nodiscard]] debug_region debug_scope(std::string_view name) noexcept {
+    return debug_region(work_.ptr_, name);
+  }
+  /** 关联同一次执行的物理通道。只在录制器最外层使用，不改变提交边界。 */
+  [[nodiscard]] debug_region execution_scope(std::string_view name) noexcept {
+    return debug_region(work_.ptr_, name, true);
+  }
   /** 在当前位置插入调试标记，通道内外均可。标签只借用至返回，须为 1–255 字节的
    * 无 NUL UTF-8。无调试支持时忽略标记。标记本身不能作为可提交的工作。 */
   [[nodiscard]] caors::result<void> insert_debug_marker(std::string_view label) noexcept {
@@ -1018,13 +1092,15 @@ public:
   [[nodiscard]] caors::result<void> begin_render_pass(texture_view_ref view,
                                                       attachment_load load = attachment_load::clear,
                                                       bind_group_ref inputs = {},
-                                                      depth_attachment depth = {}) noexcept {
+                                                      depth_attachment depth = {},
+                                                      std::string_view debug_name = {}) noexcept {
     if (load > attachment_load::load)
       return checked(caors::errc::invalid_argument);
-    return checked(detail::record_pass(
-        work_.ptr_,
-        load == attachment_load::clear ? detail::pass_action::clear : detail::pass_action::load,
-        view.id_, inputs.id_, 1, 1, 1, {}, depth.view.id_, depth.load, depth.clear));
+    return checked(detail::record_pass(work_.ptr_,
+                                       load == attachment_load::clear ? detail::pass_action::clear
+                                                                      : detail::pass_action::load,
+                                       view.id_, inputs.id_, 1, 1, 1, {}, depth.view.id_,
+                                       depth.load, depth.clear, nullptr, debug_name));
   }
   /** 使用通道声明的第零组绘制三角列表，顶点编号从零开始。
    * 按绑定编号升序传入所有动态字节偏移，返回前复制。数量、对齐或范围错误可修正重试。
@@ -1043,8 +1119,9 @@ public:
                                        1, &input));
   }
   /** 开始独立计算通道。不能与渲染通道嵌套。 */
-  [[nodiscard]] caors::result<void> begin_compute_pass() noexcept {
-    return checked(detail::record_pass(work_.ptr_, detail::pass_action::compute));
+  [[nodiscard]] caors::result<void> begin_compute_pass(std::string_view debug_name = {}) noexcept {
+    return checked(detail::record_pass(work_.ptr_, detail::pass_action::compute, {}, {}, 1, 1, 1,
+                                       {}, {}, {}, 1, nullptr, debug_name));
   }
   /** 无绑定分派，仅适用于零组管线布局。 */
   [[nodiscard]] caors::result<void> dispatch(compute_pipeline_ref pipeline, std::uint32_t x,
@@ -1067,7 +1144,8 @@ public:
     return checked(detail::record_pass(work_.ptr_, detail::pass_action::end));
   }
   /** 无论成功与否均消耗录制器。成功结果只能被队列消费一次。 */
-  [[nodiscard]] caors::result<command_buffer> finish() && noexcept {
+  [[nodiscard]] caors::result<command_buffer> finish(std::string_view debug_name = {}) && noexcept {
+    detail::name_commands(work_.ptr_, debug_name, true);
     auto work = std::move(work_);
     auto code = detail::end_recording(work.ptr_);
     if (code != caors::errc::success)
@@ -1223,11 +1301,13 @@ public:
   }
   ~frame_lease() { end(); }
   /** 每次创建独立录制器。租约结束或上下文关闭后拒绝新增工作。 */
-  [[nodiscard]] caors::result<command_encoder> create_command_encoder() const noexcept {
+  [[nodiscard]] caors::result<command_encoder>
+  create_command_encoder(std::string_view debug_name = {}) const noexcept {
     detail::recording* out{};
     auto code = link_.frame_recording(key_, out);
     if (code != caors::errc::success)
       return caors::unexpected{caors::error{code}};
+    detail::name_commands(out, debug_name, false);
     return command_encoder(out);
   }
   /** 幂等归还。未提交命令和仍在执行的工作继续保留帧槽。 */
@@ -1277,6 +1357,22 @@ private:
 /** 唯一设备所有者。由创建实例的宿主线程使用。销毁请求局部关闭，不等待。 */
 class device {
 public:
+  /** 以下采集操作在宿主协调线程串行调用。关闭或无时间戳能力时拒绝启动。 */
+  [[nodiscard]] profile_capabilities profiling_capabilities() const noexcept {
+    return link_.profile_caps();
+  }
+  [[nodiscard]] caors::result<capture_id>
+  start_profiling(profile_options options = {}) const noexcept {
+    return link_.start_profile(options);
+  }
+  /** 停止新采样。过期或跨设备身份返回 false，旧结果仍可交付。 */
+  [[nodiscard]] bool stop_profiling(capture_id id) const noexcept { return link_.stop_profile(id); }
+  [[nodiscard]] profile_statistics profiling_statistics() const noexcept { return link_.stats(); }
+  [[nodiscard]] bool capturing() const noexcept { return link_.stats().capturing; }
+  /** 单消费者按发布顺序取走已完成样本，不等待 GPU。空输出不消费。 */
+  [[nodiscard]] profile_batch collect_profiles(std::span<profile_sample> out) const noexcept {
+    return link_.collect(out);
+  }
   /** 开始一批上传，使用设备默认队列提交结束后的命令。 */
   [[nodiscard]] caors::result<upload_batch, transfer_error> create_upload_batch() const noexcept {
     detail::recording* op{};
@@ -1339,34 +1435,41 @@ public:
   }
   ~device() { request_close(); }
   /** 在宿主线程创建。关闭时须归还录制器和未提交命令。 */
-  [[nodiscard]] caors::result<command_encoder> create_command_encoder() const noexcept {
+  [[nodiscard]] caors::result<command_encoder>
+  create_command_encoder(std::string_view debug_name = {}) const noexcept {
     detail::recording* out{};
     auto code = link_.begin_recording(out);
     if (code != caors::errc::success)
       return caors::unexpected{caors::error{code}};
+    detail::name_commands(out, debug_name, false);
     return command_encoder(out);
   }
-  /** 非阻塞创建。保留请求并通过所属实例推进，校验成功后才交付。 */
-  [[nodiscard]] buffer_request request_buffer(buffer_desc desc) const noexcept {
-    return buffer_request(link_.allocate(request_stage::buffer, {.buffer = desc}));
+  /** 非阻塞创建。名称仅在调用期借用，格式同标记。名称无效时忽略，不参与资源复用。 */
+  [[nodiscard]] buffer_request request_buffer(buffer_desc desc,
+                                              std::string_view debug_name = {}) const noexcept {
+    return buffer_request(link_.allocate(request_stage::buffer, {.buffer = desc}, debug_name));
   }
   /** 请求创建纹理。与缓冲区共用宿主线程和实例推进约定。 */
-  [[nodiscard]] texture_request request_texture(texture_desc desc) const noexcept {
-    return texture_request(link_.allocate(request_stage::texture, {.image = desc}));
+  [[nodiscard]] texture_request request_texture(texture_desc desc,
+                                                std::string_view debug_name = {}) const noexcept {
+    return texture_request(link_.allocate(request_stage::texture, {.image = desc}, debug_name));
   }
   /** 请求时取得纹理保活。成功后视图可独立于原所有者使用。 */
   [[nodiscard]] texture_view_request
-  request_texture_view(texture_ref image, texture_view_desc desc = {}) const noexcept {
-    return texture_view_request(
-        link_.allocate(request_stage::texture_view, {.parent = image.id_, .view = desc}));
+  request_texture_view(texture_ref image, texture_view_desc desc = {},
+                       std::string_view debug_name = {}) const noexcept {
+    return texture_view_request(link_.allocate(request_stage::texture_view,
+                                               {.parent = image.id_, .view = desc}, debug_name));
   }
   /** 请求不可变采样器。通过设备所属实例推进并在宿主线程取值。 */
   [[nodiscard]] sampler_request request_sampler(sampler_desc desc = {}) const noexcept {
     return sampler_request(link_.allocate(request_stage::sampler, {.sampling = desc}));
   }
   /** 在宿主线程发起请求。相同代码在设备内复用，独立交付。通过实例推进，失败不发布模块。 */
-  [[nodiscard]] shader_module_request request_shader_module(shader_code code) const noexcept {
-    return shader_module_request(link_.allocate(request_stage::shader_module, {.shader = code}));
+  [[nodiscard]] shader_module_request
+  request_shader_module(shader_code code, std::string_view debug_name = {}) const noexcept {
+    return shader_module_request(
+        link_.allocate(request_stage::shader_module, {.shader = code}, debug_name));
   }
   /** 宿主线程合并本应用导出的可信快照。只借用到返回，损坏或不兼容时可继续普通创建。 */
   [[nodiscard]] caors::result<void>
@@ -1412,24 +1515,27 @@ public:
    */
   [[nodiscard]] compute_pipeline_request
   request_compute_pipeline(pipeline_layout_ref layout, shader_entry compute,
-                           pipeline_use use = pipeline_use::normal) const noexcept {
-    return compute_pipeline_request(link_.allocate(
-        request_stage::compute_pipeline, {.layout = layout, .entry = compute, .use = use}));
+                           pipeline_use use = pipeline_use::normal,
+                           std::string_view debug_name = {}) const noexcept {
+    return compute_pipeline_request(link_.allocate(request_stage::compute_pipeline,
+                                                   {.layout = layout, .entry = compute, .use = use},
+                                                   debug_name));
   }
   /** 校验两个图形入口、布局及附件声明。输入寿命、复用和取消同计算管线。 */
   [[nodiscard]] graphics_pipeline_request
-  request_graphics_pipeline(graphics_pipeline_desc desc,
-                            pipeline_use use = pipeline_use::normal) const noexcept {
-    return graphics_pipeline_request(
-        link_.allocate(request_stage::graphics_pipeline, {.layout = desc.layout,
-                                                          .entry = desc.vertex,
-                                                          .fragment = desc.fragment,
-                                                          .use = use,
-                                                          .color = desc.color,
-                                                          .samples = desc.samples,
-                                                          .depth = desc.depth,
-                                                          .vertices = desc.vertices,
-                                                          .blend = desc.blend}));
+  request_graphics_pipeline(graphics_pipeline_desc desc, pipeline_use use = pipeline_use::normal,
+                            std::string_view debug_name = {}) const noexcept {
+    return graphics_pipeline_request(link_.allocate(request_stage::graphics_pipeline,
+                                                    {.layout = desc.layout,
+                                                     .entry = desc.vertex,
+                                                     .fragment = desc.fragment,
+                                                     .use = use,
+                                                     .color = desc.color,
+                                                     .samples = desc.samples,
+                                                     .depth = desc.depth,
+                                                     .vertices = desc.vertices,
+                                                     .blend = desc.blend},
+                                                    debug_name));
   }
   /** 仅检查当前设备的有效借用，不延长寿命。 */
   template <request_stage Kind> [[nodiscard]] bool contains(resource_ref<Kind> ref) const noexcept {

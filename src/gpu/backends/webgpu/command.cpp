@@ -6,6 +6,10 @@
 
 namespace granit::gpu::detail {
 
+profile_capabilities timestamp_caps(native_task& task) noexcept {
+  bool ok = wgpuDeviceHasFeature(task.device, WGPUFeatureName_TimestampQuery);
+  return {true, ok, ok, false, false};
+}
 namespace {
 struct web_page final : native_resource {
   WGPUBuffer handle{};
@@ -50,7 +54,35 @@ struct command_execution final : recorded_work {
   bool pass(pass_action, const command_use*, std::uint32_t, std::uint32_t,
             std::uint32_t) noexcept override;
   void encode(const command_use&, std::uint64_t) noexcept override;
+#if GRANIT_ENABLE_GPU_DEBUG_LABELS
+  std::array<char, 256> command_name{};
+  void name(std::string_view label, bool buffer) noexcept override {
+    if (buffer)
+      std::copy(label.begin(), label.end(), command_name.begin());
+    else
+      wgpuCommandEncoderSetLabel(encoder, {label.data(), label.size()});
+  }
+  void group(std::string_view label, bool entering) noexcept override {
+    WGPUStringView text{label.data(), label.size()};
+    if (render) {
+      if (entering)
+        wgpuRenderPassEncoderPushDebugGroup(render, text);
+      else
+        wgpuRenderPassEncoderPopDebugGroup(render);
+    } else if (compute) {
+      if (entering)
+        wgpuComputePassEncoderPushDebugGroup(compute, text);
+      else
+        wgpuComputePassEncoderPopDebugGroup(compute);
+    } else if (entering)
+      wgpuCommandEncoderPushDebugGroup(encoder, text);
+    else
+      wgpuCommandEncoderPopDebugGroup(encoder);
+  }
+#endif
   void marker(std::string_view label) noexcept override {
+    if (!GRANIT_ENABLE_GPU_DEBUG_LABELS)
+      return;
     WGPUStringView text{label.data(), label.size()};
     if (render)
       wgpuRenderPassEncoderInsertDebugMarker(render, text);
@@ -59,10 +91,75 @@ struct command_execution final : recorded_work {
     else
       wgpuCommandEncoderInsertDebugMarker(encoder, text);
   }
+#if GRANIT_ENABLE_GPU_PROFILING
+  WGPUQuerySet queries{};
+  WGPUBuffer resolved{}, read_times{};
+  bool reading{}, read_done{};
+  bool timestamps(profile_kind kind) noexcept override {
+    return (kind == profile_kind::render || kind == profile_kind::compute) &&
+           wgpuDeviceHasFeature(device, WGPUFeatureName_TimestampQuery);
+  }
+  void stamp(unsigned, bool starting) noexcept override {
+    if (!starting || queries)
+      return;
+    auto query = WGPU_QUERY_SET_DESCRIPTOR_INIT;
+    query.type = WGPUQueryType_Timestamp;
+    query.count = 2 * profile_state::per_block;
+    queries = wgpuDeviceCreateQuerySet(device, &query);
+  }
+  void resolve_times() noexcept {
+    if (!queries)
+      return;
+    auto buffer = WGPU_BUFFER_DESCRIPTOR_INIT;
+    buffer.size = samples.used * 16;
+    buffer.usage = WGPUBufferUsage_QueryResolve | WGPUBufferUsage_CopySrc;
+    resolved = wgpuDeviceCreateBuffer(device, &buffer);
+    if (!resolved)
+      return;
+    buffer.usage = WGPUBufferUsage_CopyDst | WGPUBufferUsage_MapRead;
+    read_times = wgpuDeviceCreateBuffer(device, &buffer);
+    if (!read_times)
+      return;
+    wgpuCommandEncoderResolveQuerySet(encoder, queries, 0, samples.used * 2, resolved, 0);
+    wgpuCommandEncoderCopyBufferToBuffer(encoder, resolved, 0, read_times, 0, buffer.size);
+  }
+  void map_times() noexcept {
+    reading = true;
+    auto cb = WGPU_BUFFER_MAP_CALLBACK_INFO_INIT;
+    cb.mode = WGPUCallbackMode_AllowProcessEvents;
+    cb.userdata1 = this;
+    cb.callback = [](WGPUMapAsyncStatus status, WGPUStringView, void* data, void*) {
+      auto& work = *static_cast<command_execution*>(data);
+      auto& batch_times = work.samples;
+      if (status == WGPUMapAsyncStatus_Success) {
+        auto* raw = static_cast<const std::uint64_t*>(
+            wgpuBufferGetConstMappedRange(work.read_times, 0, batch_times.used * 16));
+        if (raw)
+          for (unsigned i = 0; i < batch_times.used; ++i)
+            batch_times.data[i].duration =
+                elapsed_ticks(raw[2 * i], raw[2 * i + 1], 64, 1, std::chrono::nanoseconds::max());
+        wgpuBufferUnmap(work.read_times);
+      }
+      work.read_done = true;
+    };
+    if (!wgpuBufferMapAsync(read_times, WGPUMapMode_Read, 0, samples.used * 16, cb).id)
+      read_done = true;
+  }
+#endif
   bool finish() noexcept override {
     if (!encoder || failed)
       return false;
-    checked([&] { commands = wgpuCommandEncoderFinish(encoder, nullptr); });
+    checked([&] {
+#if GRANIT_ENABLE_GPU_PROFILING
+      resolve_times();
+#endif
+      auto info = WGPU_COMMAND_BUFFER_DESCRIPTOR_INIT;
+#if GRANIT_ENABLE_GPU_DEBUG_LABELS
+      if (command_name[0])
+        info.label = {command_name.data(), WGPU_STRLEN};
+#endif
+      commands = wgpuCommandEncoderFinish(encoder, &info);
+    });
     wgpuCommandEncoderRelease(std::exchange(encoder, nullptr));
     return commands && !failed;
   }
@@ -107,6 +204,12 @@ struct command_execution final : recorded_work {
   evidence inspect() noexcept override {
     if (!quiet())
       return {{}, false, false, false};
+#if GRANIT_ENABLE_GPU_PROFILING
+    if (read_times && !reading && !failed && result.safe && result.outcome == caors::errc::success)
+      map_times();
+    if (reading && !read_done)
+      return {caors::errc::success, false, false, false};
+#endif
     // 尚未发起映射时可省略交付。映射一旦开始，放弃观察也必须等待回调解除借用。
     if (download_buffer && (mapping || !output->abandoned) && !failed && result.safe &&
         result.outcome == caors::errc::success) {
@@ -137,6 +240,14 @@ struct command_execution final : recorded_work {
     return current;
   }
   void retire() noexcept override {
+#if GRANIT_ENABLE_GPU_PROFILING
+    if (queries)
+      wgpuQuerySetRelease(std::exchange(queries, nullptr));
+    if (resolved)
+      wgpuBufferRelease(std::exchange(resolved, nullptr));
+    if (read_times)
+      wgpuBufferRelease(std::exchange(read_times, nullptr));
+#endif
     if (render)
       wgpuRenderPassEncoderRelease(std::exchange(render, nullptr));
     if (compute)
@@ -245,6 +356,14 @@ bool command_execution::pass(pass_action action, const command_use* use, std::ui
   if (failed)
     return false;
   checked([&] {
+#if GRANIT_ENABLE_GPU_PROFILING
+    auto writes = WGPU_PASS_TIMESTAMP_WRITES_INIT;
+    if (samples.pass && queries) {
+      writes.querySet = queries;
+      writes.beginningOfPassWriteIndex = 2 * (samples.pass - 1);
+      writes.endOfPassWriteIndex = writes.beginningOfPassWriteIndex + 1;
+    }
+#endif
     switch (action) {
     case pass_action::clear:
     case pass_action::load: {
@@ -254,6 +373,10 @@ bool command_execution::pass(pass_action action, const command_use* use, std::ui
       color.storeOp = WGPUStoreOp_Store;
       color.clearValue = {0, 0, 0, 0};
       auto info = WGPU_RENDER_PASS_DESCRIPTOR_INIT;
+#if GRANIT_ENABLE_GPU_PROFILING
+      if (writes.querySet)
+        info.timestampWrites = &writes;
+#endif
       info.colorAttachmentCount = 1;
       info.colorAttachments = &color;
       auto depth = WGPU_RENDER_PASS_DEPTH_STENCIL_ATTACHMENT_INIT;
@@ -269,10 +392,16 @@ bool command_execution::pass(pass_action action, const command_use* use, std::ui
       failed |= !render;
       break;
     }
-    case pass_action::compute:
-      compute = wgpuCommandEncoderBeginComputePass(encoder, nullptr);
+    case pass_action::compute: {
+      auto info = WGPU_COMPUTE_PASS_DESCRIPTOR_INIT;
+#if GRANIT_ENABLE_GPU_PROFILING
+      if (writes.querySet)
+        info.timestampWrites = &writes;
+#endif
+      compute = wgpuCommandEncoderBeginComputePass(encoder, &info);
       failed |= !compute;
       break;
+    }
     case pass_action::draw: {
       using pipeline = binding_allocation<WGPURenderPipeline, wgpuRenderPipelineRelease>;
       auto clip = use->clip;

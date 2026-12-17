@@ -244,4 +244,25 @@ native_resource* create_pipeline(native_task& task, const resource_record& recor
   });
 }
 
+void name_object(native_task&, resource_record& r, const char* label) noexcept {
+  using compute_object = binding_allocation<WGPUComputePipeline, wgpuComputePipelineRelease>;
+  using graphics_object = binding_allocation<WGPURenderPipeline, wgpuRenderPipelineRelease>;
+  WGPUStringView text{label, WGPU_STRLEN};
+  switch (r.kind) {
+  case request_stage::buffer:
+    return wgpuBufferSetLabel(static_cast<allocation&>(*r.native).handle, text);
+  case request_stage::texture:
+    return wgpuTextureSetLabel(static_cast<image_allocation&>(*r.native).handle, text);
+  case request_stage::texture_view:
+    return wgpuTextureViewSetLabel(static_cast<view_allocation&>(*r.native).handle, text);
+  case request_stage::shader_module:
+    return wgpuShaderModuleSetLabel(static_cast<module_allocation&>(*r.native).handle, text);
+  case request_stage::graphics_pipeline:
+    return wgpuRenderPipelineSetLabel(static_cast<graphics_object&>(*r.native).handle, text);
+  case request_stage::compute_pipeline:
+    return wgpuComputePipelineSetLabel(static_cast<compute_object&>(*r.native).handle, text);
+  default:
+    return;
+  }
+}
 } // namespace granit::gpu::detail
