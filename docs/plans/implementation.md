@@ -44,7 +44,7 @@ M0–M2 范围内，108 项属于正在收口的 M3–M7，23 项属于 M8–M9�
 | 205 | 离屏基线已验证 | [五组整图回归](../records/acceptance.md#205-整幅图像回归)覆盖 Windows Vulkan 和 Chrome WebGPU，Linux 软件驱动另有复验。 |
 | 206 | 离屏基线已验证 | [离屏压力测试](../records/acceptance.md#206-离屏压力与满载关闭)覆盖队列满载、重试、回读和退出排空。长测限 Windows Vulkan。 |
 | 207–210 | Windows 原生基准已验证 | [图编译执行、材质准备与发布、场景更新与快照、传输延迟和预算](../records/acceptance.md#207210-原生模块基准)。尚无跨平台性能结论。 |
-| 211–213 | 部分验证 | [安装与部署](../records/acceptance.md#211213-安装与部署)覆盖 Windows 静态与共享、浏览器 WebGPU，Windows 共享另做完整隔离。Linux 共享已复验，仍需 Linux 静态、202 前置与发行候选复验。 |
+| 211–213 | 部分验证 | [安装与部署](../records/acceptance.md#211213-安装与部署)覆盖 Windows 静态与共享、浏览器 WebGPU，Windows 共享另做完整隔离。[Linux 双编译器](../records/acceptance.md#linux-桌面复验)静态与共享均通过。仍需 202 前置与发行候选复验。 |
 | 214 | 已退役 | [旧版隔离核对](../records/acceptance.md#214-旧版隔离核对)已验证归档恢复。当前源码移除旧版目录，旧 SDK 停止常规发布。 |
 | 215 | 已验证 | [独立示例](../records/acceptance.md#215-独立示例)已用 Windows 和 [Linux 共享 SDK](../records/acceptance.md#linux-桌面复验) 重建。见[公共目标与示例](../reference/modules.md)。 |
 | 216 | 未达到交接条件 | [Windows 联合 SDK 预审](../records/acceptance.md#216-交接预审)已核对源码摘要与文件清单。仍需完整矩阵和正式候选制品。 |

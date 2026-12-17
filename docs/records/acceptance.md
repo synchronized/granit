@@ -767,6 +767,18 @@ Xvfb 中由原生宿主创建和销毁窗口，验证零窗口编号及空连接
 日志包含 `multi-window-ok`、`swapchain-ok`、`window-draw-ok`、`xcb-borrow-ok`
 与 `surface-pair-ok`。Wayland 查看器另有 `viewer-dual-present-ok`。
 
+#### 旧版退役后的完整原生矩阵
+
+[Linux Native](https://github.com/synchronized/granit/actions/runs/49941775904) 验证
+`19e1b44dcf3ec5f11cd147c1e640c5161a190a15`。Clang 与 GCC 的共享和静态 Release
+各通过 10 项，含安装与父工程消费。GCC 严格构建保留警告即错误。共享配置验证了
+两个安装前缀下的 Caors 查找，以及清除 `LD_LIBRARY_PATH` 后同目录部署的程序、宿主与插件。
+
+Clang 共享版另通过查看器 5 项和 ImGui 3 项。Lavapipe 下得到
+`viewer-dual-present-ok`、`surface-pair-ok`、`image-regression-ok` 和
+`forward-pixels-ok`。其余三个配置只跑核心矩阵。同提交 Windows Clang 共享 Release
+通过 10 项，静态 Debug 通过 11 项。未复验浏览器或独立硬件驱动。
+
 ### 216 交接预审
 
 本轮只审核 `ad6c4a35` 的 Windows x64 Vulkan 共享开发包样本。Clang 23.1.7
