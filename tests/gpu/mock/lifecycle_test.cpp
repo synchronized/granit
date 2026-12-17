@@ -1274,7 +1274,7 @@ TEST_CASE("两个视图共用一帧，直到最后一份执行安全结束才复
   auto right = frame.create_command_encoder().value();
   auto* fast = impl::latest_commands;
   // 保留独立的 CPU 录制借用，不能由两个视图的执行完成代为归还。
-  std::optional<command_encoder> cpu(frame.create_command_encoder().value());
+  auto cpu = std::make_unique<command_encoder>(frame.create_command_encoder().value());
   const auto* slot = impl::latest_commands->frame.get();
   REQUIRE(slot);
   const auto incarnation = slot->incarnation;
@@ -1315,7 +1315,8 @@ TEST_CASE("两个视图共用一帧，直到最后一份执行安全结束才复
     slow->safe = true;
     root.poll();
     CHECK(frames.try_begin().error().issue == frame_issue::busy);
-    CHECK(cpu.value().clear_buffer(target.ref(), 0, 16).ok());
+    REQUIRE(cpu);
+    CHECK(cpu->clear_buffer(target.ref(), 0, 16).ok());
     cpu.reset();
   }
   root.poll();
