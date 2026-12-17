@@ -23,8 +23,10 @@
 - [开发指南](guides/development.md) · [验证与 CI](guides/ci.md) · [文档规范](../DOCUMENTATION_GUIDE.md)
 - [设计索引](design/README.md)维护目标契约。[架构决策](decisions/README.md)记录已接受的取舍。
 - [路线图](roadmap.md)说明优先级。[实施计划](plans/implementation.md)记录任务与前置条件。
+- [v0.77.0 建议计划](plans/v0.77.0.md)说明图诊断和 SDK 验收顺序。
 - [CI 与发布优化方案](plans/release-ci.md)比较候选快进和合并后验收，列出启用条件。
 - [验收记录](records/acceptance.md)列出实际环境、结果和缺口。
+- [v0.76.0 交接审计](records/v0.76-audit.md)核对 v0.269 任务、公共入口和发布附件。
 - [GPU 性能分析验收](records/gpu-profiling.md)包含跨后端测试、曲线基准和时间线探针。
 - [发布流程](guides/release.md) · [版本验收模板](templates/version-acceptance.md) · [变更记录](../CHANGELOG.md)
 - [版本与验收](versions/README.md)
