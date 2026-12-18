@@ -5,6 +5,20 @@
 
 [实施计划](../plans/implementation.md) · [交付缺口](../plans/implementation.md#gneiss-交付缺口核对)
 
+## 跨 Program 材质映射与管线复用
+
+[材质绘制契约](../design/rendering/material.md#alpha-mask-与纯深度绘制) ·
+[独立安装消费者](../../tests/packaging/gpu/mask_case.h) · [测试着色器](../../tests/shader_tools/mask.slangh)
+
+- Windows Vulkan 共享 Release、静态 Debug 和 Chrome WebGPU 静态 Release 均通过
+  `material-mask-ok`、`material-pipeline-reuse-ok` 及 `gpu-live-ok`。
+- 深度入口交换透明度与阈值的偏移，更改字段名和默认值，将 Uniform 和纹理从槽
+  0、1 移至 2、3。主模板按 ID 提供数值和纹理。阈值依次为 0.5、1、0，
+  每轮核对颜色、纯深度相等探测和阴影各 16 个像素的全部通道。
+- 每轮重新解析四条绘制管线，保留上一轮所有者。后两轮逐项核对新旧公开身份不同、
+  底层记录 ID 相同且至少有两个公开身份。四个用途的记录彼此不同。
+  这里验证设备内仍存活的管线复用，不涉及驱动缓存持久化。
+
 ## 绘制预检与模块隔离
 
 [绘制管线](../design/rendering/material.md#130-绘制管线解析) ·

@@ -1,14 +1,29 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Granit contributors
 
+// 深度入口刻意交换成员顺序并换槽，用相同裁剪逻辑验证跨 Program 的参数映射。
+#ifdef DEPTH_LAYOUT
+struct Surface {
+  float4 threshold;
+  float4 density;
+};
+[[vk::binding(2, 0)]] ConstantBuffer<Surface> surface;
+[[vk::binding(3, 0)]] Texture2D<float4> coverage;
+#else
 struct Surface {
   float4 opacity;
   float4 cutoff;
 };
 [[vk::binding(0, 0)]] ConstantBuffer<Surface> surface;
 [[vk::binding(1, 0)]] Texture2D<float4> coverage;
+#endif
 
 void apply_mask(float4 pos) {
-  float alpha = coverage.Load(int3(int2(pos.xy), 0)).a * surface.opacity.a;
-  clip(alpha - surface.cutoff.a);
+#ifdef DEPTH_LAYOUT
+  float2 mask = float2(surface.density.a, surface.threshold.a);
+#else
+  float2 mask = float2(surface.opacity.a, surface.cutoff.a);
+#endif
+  float alpha = coverage.Load(int3(int2(pos.xy), 0)).a * mask.x;
+  clip(alpha - mask.y);
 }

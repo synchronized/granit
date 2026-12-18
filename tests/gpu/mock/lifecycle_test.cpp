@@ -800,14 +800,19 @@ TEST_CASE("材质重发布按实际程序、附件和深度状态复用管线", 
          shader_reflection::create(vertex).value()},
         {"color", shader_code::validated_spirv(portable::mask_color_words), layout},
         {"shadow", shader_code::validated_spirv(portable::mask_shadow_words), layout},
-        {"depth", shader_code::validated_spirv(portable::mask_depth_words), layout}};
+        portable::mask_depth_artifact("depth")};
     auto lib = shader_library::load(code).value();
     auto make = [&](std::string_view name) {
       rd::parameter_desc values[] = {{1, "color", "opacity", caors::vec4{1}},
                                      {2, "limit", "cutoff", caors::vec4{0.5f}}};
       rd::resource_parameter_desc resources[] = {{3, "mask", binding_kind::texture_2d, {1}}};
-      return rd::material_template::create("leaf", lib, name, "main", 0, values, resources,
-                                           rd::alpha_parameters{1, 2})
+      if (name == "depth") {
+        values[0].member = "density";
+        values[1].member = "threshold";
+        resources[0].bindings = {3};
+      }
+      return rd::material_template::create("leaf", lib, name, "main", name == "depth" ? 2 : 0,
+                                           values, resources, rd::alpha_parameters{1, 2})
           .value();
     };
     auto definition = [&](std::string_view name) {

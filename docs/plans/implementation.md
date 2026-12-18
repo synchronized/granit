@@ -25,9 +25,9 @@
 | 086、087 | shader_tools 的 portable_interface、gpu 的 shader_library | 已分段验证依赖变更、两端双设备隔离与模拟失败重试。待串联重编译与设备更新回读 |
 | 088、089 | compile_slang、include_resolver、definition | [离线宏投影](../design/rendering/shader.md#按-program-投影离线-feature)和[宿主增量编译](../design/rendering/shader.md#宿主增量编译)已验证。已验工具锁与受控 import，待验真实泛型特化 |
 | 090、094 | 安装包 GPU 消费者、离屏回读 | 已验证原始 Mesh、纯深度绘制及双视图四组输入的容量分批。标准制品已通过双端像素回读 |
-| 123–126 | material_template、material、material_instance | 已验证指定材质组与外部组协作。标准与测试材质已按[双目标反射](../design/rendering/shader.md#语言与编译)打包。四组对象表共用宿主反射，待验逻辑参数跨 Program 映射 |
+| 123–126 | material_template、material、material_instance | 已验证指定材质组与外部组协作。标准与测试材质已按[双目标反射](../design/rendering/shader.md#语言与编译)打包。四组对象表共用宿主反射，[双端已验跨 Program 参数换名、偏移互换和资源换槽](../records/acceptance.md#跨-program-材质映射与管线复用) |
 | 127–129 | prepared_material、migration_policy | 同族模板支持资源换槽、多入口一起发布。待验资产重载和设备重建后的完整场景读回 |
-| 130 | draw_pipeline_request | 模拟设备已核对材质重发布、代码、附件格式和深度状态。待验 Slang 双端制品与真实设备管线复用 |
+| 130 | draw_pipeline_request | 模拟设备已核对材质重发布、代码、附件格式和深度状态。[双端已验参数重发布后的管线复用](../records/acceptance.md#跨-program-材质映射与管线复用) |
 
 资源持有沿用设备域内的独立身份。生产编译使用 Slang。[四组绘制](../records/acceptance.md#四组材质与实例分批)使用 Slang CLI 生成输入，宿主工具核对两个目标并生成绑定。标准制品使用[Program 联合编译](../design/rendering/shader.md#program-联合编译)。
 

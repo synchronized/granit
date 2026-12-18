@@ -36,9 +36,16 @@ inline rd::material_template definition(const gpu::shader_library& lib) {
                                          rd::alpha_parameters{1, 2})
         .value();
   };
+  // 逻辑 ID 不变，故意更换字段名、默认值、物理偏移和资源槽。
+  rd::parameter_desc depth_fields[] = {{2, "limit", "threshold", caors::vec4{0}},
+                                       {1, "strength", "density", caors::vec4{0}}};
+  rd::resource_parameter_desc depth_image[] = {{3, "mask", gpu::binding_kind::texture_2d, {3}}};
+  auto depth = rd::material_template::create("leaf", lib, "depth", "main", 2, depth_fields,
+                                             depth_image, rd::alpha_parameters{1, 2})
+                   .value();
   auto probe = rd::material_template::create("leaf", lib, "probe", "main", 0, {fields, 1}).value();
   return make("color")
-      .with_program("depth", make("depth"))
+      .with_program("depth", depth)
       .value()
       .with_program("shadow", make("shadow"))
       .value()
@@ -151,7 +158,7 @@ public:
         return false;
       MASK_CHECK(instance.publish(d, std::move(*candidate)).ok());
       candidate.reset();
-      if (!round) {
+      {
         auto color = instance.current(d).value();
         auto depth = color.program("depth").value();
         using request = rd::draw_pipeline_request;
@@ -174,6 +181,20 @@ public:
       if (!result)
         return false;
       MASK_CHECK(result->ok());
+      // 重新解析期间保留上一轮所有者，避免将弱缓存自然淘汰误判为未命中。
+      auto inspect = [&](const gpu::graphics_pipeline& pipeline) {
+        gpu::resource_info root[1];
+        MASK_CHECK(d.inspect(pipeline.ref(), root).value().written == 1);
+        MASK_CHECK(root[0].kind == gpu::request_stage::graphics_pipeline);
+        return root[0];
+      };
+      auto current = inspect(result->value());
+      if (round) {
+        MASK_CHECK(result->value().ref() != pipelines[i].ref());
+        MASK_CHECK(current.id == inspect(pipelines[i]).id && current.public_ids >= 2);
+      }
+      for (std::size_t j = 0; j < i; ++j)
+        MASK_CHECK(current.id != inspect(pipelines[j]).id);
       pipelines[i] = std::move(*result).value();
       pending[i].reset();
     }
@@ -199,6 +220,7 @@ public:
     if (++pass == 3) {
       pass = 0;
       if (++round == thresholds.size()) {
+        std::puts("material-pipeline-reuse-ok");
         std::puts("material-mask-ok");
         return true;
       }

@@ -834,6 +834,10 @@ void compare(const fs::path& root) {
         expected[0].fields.push_back({16, 16, 1, 0});
         expected.push_back({0, 1, resource_kind::texture_2d, {}});
       }
+      if (id == "mask_depth") {
+        expected[0].binding = 2;
+        expected[1].binding = 3;
+      }
       check(info.target == stage::fragment && info.resources == expected, "裁剪接口不匹配");
       continue;
     }
