@@ -5,6 +5,24 @@
 
 [实施计划](../plans/implementation.md) · [交付缺口](../plans/implementation.md#gneiss-交付缺口核对)
 
+## 标准 Program 双端像素验收
+
+[生成与安装步骤](../guides/build.md#宿主着色器工具) ·
+[组合清单](../../tests/shader_tools/host.cpp) ·
+[设备消费者](../../tests/packaging/gpu/lifecycle.cpp)
+
+- Windows Clang Release 复用[源码分析](#shader-tools-源码分析)的工具配置。
+  共享和静态 Caors 的源码构建、安装后独立消费均通过三项 Shader Tools 测试。
+  18 个绘制组合覆盖标准库全部 22 个入口。共享阶段在不同组合中的目标代码与反射一致。
+  生成头与仓库基准逐字节相同，SHA-256 为
+  `353557b69e266fa20d7de28b6b3f3baa6c4ca431dafd6688506793fdfd59335b`。
+- 将同一个生成头通过 `GRANIT_TEST_PORTABLE_HEADER` 传给已有 Windows 共享及 Web
+  静态 GPU SDK 的全新消费者构建。Vulkan `lifecycle --live` 和 Chrome WebGPU
+  `lifecycle.html` 都返回 `image-regression-ok`、`forward-pixels-ok`、
+  `material-mask-ok` 与 `gpu-live-ok`。浏览器的 `broken` 语法诊断来自故意提交的无效模块。
+- 本轮验证标准代码生成和现有设备回读场景。未逐组合建立独立像素基准，
+  未覆盖 Linux 或真实 Gneiss Cooker。
+
 ## Shader Tools 联合编译
 
 [公共契约](../design/rendering/shader.md#program-联合编译) ·

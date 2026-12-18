@@ -70,7 +70,7 @@ def main():
              "// 由 tests/shader_tools/portable.py 生成。只在宿主机更新。\n"
              "// clang-format off\nnamespace portable {\nnamespace gpu = granit::gpu;"]
     with tempfile.TemporaryDirectory() as temp:
-        run(host, source, headers, temp)
+        run(host, source, headers, temp, validator, tint)
         for name in (
             "triangle", "pick_vertex", "canvas_world", "canvas_vertex", "canvas_image",
             "canvas_solid", "fullscreen", "fxaa", "encode_srgb", "filmic", "mesh", "forward",

@@ -258,6 +258,11 @@ ctest --test-dir build/shader-consumer --output-on-failure
 显式指定后缺少标准着色器即失败。测试输入样例和比对基准仍来自本仓库，
 宿主工具不链接目标 GPU 库。
 
+`granit_test_assets` 按[绘制组合](../../tests/shader_tools/host.cpp)调用
+[Program 联合编译](../design/rendering/shader.md#program-联合编译)。标准源码中未标注阶段的
+`main` 由宿主显式指定阶段。多个组合共享同一入口时，只有代码和布局一致才打包一份。
+非标准的单入口回归样例继续使用 `compile_slang`。打包前独立复核实际交付文件的反射与槽位。
+
 独立资源构建目标把 SPIR-V 与 WGSL 一起写入构建目录。以下以桌面共享库为例，
 把生成文件显式传给安装消费者。切换到 Web 时沿用同一份文件，改用目标工具链、
 静态 SDK 与浏览器运行入口。

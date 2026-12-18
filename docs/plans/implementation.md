@@ -11,7 +11,8 @@
 宿主已接入[源码分析](../design/rendering/shader.md#宿主编译与定义)，见[消费验证](../records/acceptance.md#shader-tools-源码分析)。
 [自动配对、显式设置与历史恢复](../records/acceptance.md#shader-tools-program-配对)已接入。
 [构建计划](../design/rendering/shader.md#构建计划)与[联合编译](../design/rendering/shader.md#program-联合编译)已接入。
-[宿主验收](../records/acceptance.md#shader-tools-联合编译)已覆盖双目标代码。待验 Program 缓存、完整设备预算与真实双端消费。
+[宿主验收](../records/acceptance.md#shader-tools-联合编译)已覆盖双目标代码。标准着色器已通过
+[双端设备消费](../records/acceptance.md#标准-program-双端像素验收)。待验 Program 缓存和完整设备预算。
 下表按现有任务编号核对增量，不改变原任务的验收状态。
 
 | GRANIT | 可复用入口 | 尚需验收 |
@@ -23,7 +24,7 @@
 | 127–129 | prepared_material、migration_policy | 同族模板支持资源换槽、多入口一起发布。待验资产重载和设备重建后的完整场景读回 |
 | 130 | draw_pipeline_request | 模拟设备已核对材质重发布、代码、附件格式和深度状态。待验 Slang 双端制品与真实设备管线复用 |
 
-资源持有沿用设备域内的独立身份。生产编译使用 Slang。[四组绘制](../records/acceptance.md#四组材质与实例分批)使用 Slang CLI 生成输入，宿主工具核对两个目标并生成绑定。标准制品经[宿主 SDK 直接编译](../records/acceptance.md#slang-双目标迁移)。
+资源持有沿用设备域内的独立身份。生产编译使用 Slang。[四组绘制](../records/acceptance.md#四组材质与实例分批)使用 Slang CLI 生成输入，宿主工具核对两个目标并生成绑定。标准制品使用[Program 联合编译](../design/rendering/shader.md#program-联合编译)。
 
 ## Tracy 专题 v0.1.2
 
