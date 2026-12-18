@@ -23,8 +23,8 @@ struct glyph_bitmap {
 /** 基线为 Canvas 逻辑坐标，density 是每逻辑单位的位图像素数。 */
 struct positioned_glyph {
   glyph_key key;
-  float2 baseline{};
-  float4 color{1, 1, 1, 1};
+  caors::vec2 baseline{};
+  caors::vec4 color{1, 1, 1, 1};
   float density = 1;
 };
 struct atlas_desc {

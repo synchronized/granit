@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Granit contributors
 
+#include "../../rendering/vector_checks.h"
 #include <algorithm>
 #include <cmath>
 #include <granit/standard/lighting/lighting.h>
@@ -8,7 +9,7 @@
 
 namespace granit::rendering {
 namespace {
-using vec = caors::math::vec3_t<float>;
+using vec = caors::vec3;
 bool finite(vec v) { return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z); }
 }
 caors::result<forward_lighting, light_issue> forward_lighting::pack(vec eye,
@@ -27,7 +28,7 @@ caors::result<forward_lighting, light_issue> forward_lighting::pack(vec eye,
     auto* bulb = spot ? &spot->source : std::get_if<point_light>(&l);
     auto color = sun ? sun->color : bulb->color;
     auto power = sun ? sun->lux : bulb->candela;
-    if (!std::ranges::all_of(color, [](float x) { return x >= 0 && std::isfinite(x); }))
+    if (!detail::finite_components(color, 0.f))
       return caors::unexpected{invalid_color};
     if (!std::isfinite(power) || power < 0)
       return caors::unexpected{invalid_intensity};

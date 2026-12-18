@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Granit contributors
 
 #pragma once
-#include <array>
+#include <caors/math/types.h>
 #include <granit/gpu/shader_library.h>
 #include <variant>
 #include <vector>
@@ -11,10 +11,8 @@ namespace granit::rendering {
 namespace detail {
 struct draw_access;
 }
-using float2 = std::array<float, 2>;
-using float3 = std::array<float, 3>;
-using float4 = std::array<float, 4>;
-using parameter_value = std::variant<float, float2, float3, float4, std::int32_t, std::uint32_t>;
+using parameter_value =
+    std::variant<float, caors::vec2, caors::vec3, caors::vec4, std::int32_t, std::uint32_t>;
 using parameter_id = std::uint64_t;
 /** 逻辑类型由默认值确定。名称与成员名只借用到创建返回。 */
 struct parameter_desc {
@@ -42,7 +40,7 @@ enum class material_issue {
 };
 template <class T> using material_result = caors::result<T, material_issue>;
 
-/** 以两个 float4 参数的第四分量分别提供透明度和裁剪阈值。 */
+/** 以两个 caors::vec4 参数的第四分量分别提供透明度和裁剪阈值。 */
 struct alpha_parameters {
   parameter_id opacity, cutoff;
 };

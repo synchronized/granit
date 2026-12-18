@@ -421,7 +421,7 @@ TEST_CASE("拾取拒绝损坏编号，区分背景、失败和提交后换代", 
         {"canvas_solid", shader_code::validated_spirv(portable::canvas_solid_words),
          shader_reflection::create(fs).value()}};
     auto lib = shader_library::load(code).value();
-    rd::parameter_desc fields[] = {{1, "color", "tint", rd::float4{1, 0, 0, 1}}};
+    rd::parameter_desc fields[] = {{1, "color", "tint", caors::vec4{1, 0, 0, 1}}};
     rd::material_instance material(
         rd::material_template::create("m", lib, "sample", "main", 0, fields).value());
     auto candidate = material.prepare(d).value();
@@ -748,7 +748,7 @@ TEST_CASE("材质独立持有采样资源，混合修改失败回滚，最后一
     reflected_entry entries[] = {{"main", shader_stage::fragment, bindings, members}};
     shader_artifact code[] = {{"sample", shader_code::validated_spirv(portable::sample_words),
                                shader_reflection::create(entries).value()}};
-    rd::parameter_desc fields[] = {{1, "color", "tint", rd::float4{1, 0, 0, 1}}};
+    rd::parameter_desc fields[] = {{1, "color", "tint", caors::vec4{1, 0, 0, 1}}};
     rd::resource_parameter_desc resources[] = {{101, "image", binding_kind::texture_2d, {1}},
                                                {202, "filter", binding_kind::sampler, {2}}};
     auto definition = rd::material_template::create("a", shader_library::load(code).value(),
@@ -766,7 +766,7 @@ TEST_CASE("材质独立持有采样资源，混合修改失败回滚，最后一
     rd::material_resources inputs[] = {{101, texture.ref()}, {202, filter.ref()}};
     rd::material_resources mixed[] = {{101, texture.ref()}, {202, foreign.ref()}};
     rd::material_resources unavailable[] = {{101, invalid.ref()}};
-    rd::parameter_edit values[] = {{1, rd::float4{0, 0, 1, 1}}};
+    rd::parameter_edit values[] = {{1, caors::vec4{0, 0, 1, 1}}};
     auto revision = a.revision();
     CHECK(a.edit(d, mixed, values).error() == rd::material_issue::invalid_resource);
     CHECK(a.edit(d, unavailable).failed());
@@ -872,7 +872,7 @@ TEST_CASE("材质独立持有采样资源，混合修改失败回滚，最后一
     REQUIRE(task->submits == before + 2);
     CHECK(b.publish(d, std::move(partial)).error() == rd::material_issue::not_ready);
     CHECK(b.current(d).value().group() == snapshot.group());
-    REQUIRE(b.set(1, rd::float4{0, 0, 1, 1}).ok());
+    REQUIRE(b.set(1, caors::vec4{0, 0, 1, 1}).ok());
     impl::latest_commands->safe = true;
     root.poll();
     CHECK(partial.poll(d).error() == rd::material_issue::stale);
@@ -915,7 +915,7 @@ TEST_CASE("材质失败和迟到候选不撤回有效快照，设备预算按实
     reflected_entry entries[] = {{"main", shader_stage::fragment, bindings, members}};
     shader_artifact code[] = {{"sample", shader_code::validated_spirv(portable::sample_words),
                                shader_reflection::create(entries).value()}};
-    rd::parameter_desc fields[] = {{1, "color", "tint", rd::float4{1, 0, 0, 1}}};
+    rd::parameter_desc fields[] = {{1, "color", "tint", caors::vec4{1, 0, 0, 1}}};
     auto definition = rd::material_template::create("a", shader_library::load(code).value(),
                                                     "sample", "main", 0, fields)
                           .value();
@@ -933,7 +933,7 @@ TEST_CASE("材质失败和迟到候选不撤回有效快照，设备预算按实
       REQUIRE(candidate.poll(d).value());
       return candidate;
     };
-    REQUIRE(instance.set(1, rd::float4{1, 0, 0, 1}).ok());
+    REQUIRE(instance.set(1, caors::vec4{1, 0, 0, 1}).ok());
     {
       auto stale = prepare();
       REQUIRE(instance.clear_override(1).ok());
@@ -946,7 +946,7 @@ TEST_CASE("材质失败和迟到候选不撤回有效快照，设备预算按实
     REQUIRE(instance.publish(d, std::move(first)).ok());
     auto original = instance.current(d).value().group();
     auto late = prepare();
-    CHECK(instance.set(1, rd::float4{0, 0, 1, 1}).ok());
+    CHECK(instance.set(1, caors::vec4{0, 0, 1, 1}).ok());
     auto blocked = instance.prepare(d).value();
     root.poll();
     CHECK(blocked.poll(d).error() == rd::material_issue::allocation_failed);

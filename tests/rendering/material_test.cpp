@@ -22,6 +22,41 @@ gpu::shader_library fixture(std::uint64_t offset = 16) {
   return gpu::shader_library::load(artifacts).value();
 }
 }
+TEST_CASE("Caors 向量按反射偏移写入，紧凑 vec3 不改变 Uniform 对齐", "[lifecycle]") {
+  constexpr auto stage = gpu::shader_stage::fragment;
+  gpu::shader_binding bindings[] = {{0, 0, gpu::binding_kind::uniform_buffer, stage, 48}};
+  gpu::shader_member members[] = {
+      {"uv", 0, 0, 0, 8, 8}, {"normal", 0, 0, 16, 12, 16}, {"color", 0, 0, 32, 16, 16}};
+  gpu::reflected_entry entries[] = {{"main", stage, bindings, members}};
+  parameter_desc fields[] = {{1, "uv", "uv", caors::vec2{}},
+                             {2, "normal", "normal", caors::vec3{}},
+                             {3, "color", "color", caors::vec4{1}}};
+  auto make = [&] {
+    auto info = gpu::shader_reflection::create(entries).value();
+    gpu::shader_artifact artifacts[] = {
+        {"f", gpu::shader_code::wgsl(portable::sample_text), info},
+        {"f", gpu::shader_code::validated_spirv(portable::sample_words), info}};
+    return material_template::create("surface", gpu::shader_library::load(artifacts).value(), "f",
+                                     "main", 0, fields);
+  };
+  material_instance instance(make().value());
+  REQUIRE(instance.set(1, caors::vec2{1, 2} * 2.f).ok());
+  REQUIRE(instance.set(2, caors::vec3{3, 4, 5}).ok());
+  CHECK(std::get<caors::vec2>(instance.get(1).value()).y == 4.f);
+  auto revision = instance.revision();
+  CHECK(instance.set(1, caors::vec2{0, NAN}).failed());
+  CHECK(instance.set(2, caors::vec3{0, 0, INFINITY}).failed());
+  CHECK(instance.set(2, caors::vec2{}).failed());
+  CHECK(instance.revision() == revision);
+  auto packed = instance.pack().value();
+  constexpr float expected[] = {2, 4, 0, 0, 3, 4, 5, 0, 1, 1, 1, 1};
+  REQUIRE(packed.view().size() == sizeof(expected));
+  CHECK(std::memcmp(packed.view().data(), expected, sizeof(expected)) == 0);
+  members[1].alignment = 4;
+  members[1].offset = 8;
+  CHECK(make().failed());
+}
+
 TEST_CASE("资源参数映射验证命名、类型和完整覆盖，允许一源多槽", "[lifecycle]") {
   using kind = gpu::binding_kind;
   constexpr auto stage = gpu::shader_stage::fragment;
@@ -36,7 +71,7 @@ TEST_CASE("资源参数映射验证命名、类型和完整覆盖，允许一源
       {"f", gpu::shader_code::wgsl(portable::sample_text), reflection},
       {"f", gpu::shader_code::validated_spirv(portable::sample_words), reflection}};
   auto library = gpu::shader_library::load(artifacts).value();
-  parameter_desc fields[] = {{1, "color", "tint", float4{}}};
+  parameter_desc fields[] = {{1, "color", "tint", caors::vec4{}}};
   std::string name = "diffuse";
   resource_parameter_desc resources[] = {{101, name, kind::texture_2d, {1, 3}},
                                          {202, "filter", kind::sampler, {2}}};
@@ -69,7 +104,7 @@ TEST_CASE("资源参数映射验证命名、类型和完整覆盖，允许一源
 }
 
 TEST_CASE("多用途布局读取主模板的参数子集、默认值和覆盖", "[lifecycle]") {
-  parameter_desc fields[] = {{3, "color", "color", float4{1, 0, 0, 1}},
+  parameter_desc fields[] = {{3, "color", "color", caors::vec4{1, 0, 0, 1}},
                              {4, "cutoff", "factor", 0.5f}};
   auto main = material_template::create("leaf", fixture(), "f", "main", 0, fields).value();
   gpu::shader_binding slots[] = {
@@ -119,7 +154,8 @@ TEST_CASE("多用途布局读取主模板的参数子集、默认值和覆盖", 
 TEST_CASE("材质模板复制参数并校验逻辑类型、目标入口与布局", "[lifecycle]") {
   auto library = fixture();
   std::string name = "color";
-  parameter_desc fields[] = {{3, name, "color", float4{0, 0, 0, 1}}, {4, "factor", "factor", 0.5f}};
+  parameter_desc fields[] = {{3, name, "color", caors::vec4{0, 0, 0, 1}},
+                             {4, "factor", "factor", 0.5f}};
   auto create = [&] {
     return material_template::create("surface", library, "f", "main", 0, fields);
   };
@@ -131,7 +167,7 @@ TEST_CASE("材质模板复制参数并校验逻辑类型、目标入口与布局
   fields[1].id = 3;
   CHECK(create().failed());
   fields[1].id = 4;
-  fields[1].initial = float4{};
+  fields[1].initial = caors::vec4{};
   CHECK(create().failed());
   fields[1].initial = INFINITY;
   CHECK(create().failed());
@@ -139,7 +175,7 @@ TEST_CASE("材质模板复制参数并校验逻辑类型、目标入口与布局
   CHECK(instance.get(0).failed());
   CHECK(instance.set(4, 2u).failed());
   CHECK(instance.set(4, NAN).failed());
-  CHECK(instance.set(3, float4{0, INFINITY, 1, 1}).failed());
+  CHECK(instance.set(3, caors::vec4{0, INFINITY, 1, 1}).failed());
   CHECK(instance.revision() == 1);
   auto original = instance.pack().value();
   CHECK(instance.set(4, 0.25f).ok());
@@ -154,14 +190,14 @@ TEST_CASE("材质模板复制参数并校验逻辑类型、目标入口与布局
     CHECK(b == std::byte{});
 }
 TEST_CASE("显式等值覆盖可跨模板迁移，清除后恢复新默认值", "[lifecycle]") {
-  parameter_desc fields[] = {{3, "color", "color", float4{}}, {4, "factor", "factor", 0.5f}};
+  parameter_desc fields[] = {{3, "color", "color", caors::vec4{}}, {4, "factor", "factor", 0.5f}};
   auto create = [&] {
     return material_template::create("surface", fixture(), "f", "main", 0, fields).value();
   };
   material_instance instance(create());
   CHECK_FALSE(instance.has_override(4).value());
   REQUIRE(instance.set(4, 0.5f).ok());
-  REQUIRE(instance.set(3, float4{1, 0, 0, 1}).ok());
+  REQUIRE(instance.set(3, caors::vec4{1, 0, 0, 1}).ok());
   fields[1].initial = 0.75f;
   REQUIRE(instance.migrate(create()).value().applied);
   CHECK(instance.has_override(4).value());
@@ -183,12 +219,12 @@ TEST_CASE("显式等值覆盖可跨模板迁移，清除后恢复新默认值", 
 }
 
 TEST_CASE("迁移按稳定编号覆盖，重命名和布局变化不丢失参数", "[lifecycle]") {
-  parameter_desc fields[] = {{3, "color", "color", float4{}}, {4, "factor", "factor", 1.f}};
+  parameter_desc fields[] = {{3, "color", "color", caors::vec4{}}, {4, "factor", "factor", 1.f}};
   auto create = [&](const char* family, unsigned offset) {
     return material_template::create(family, fixture(offset), "f", "main", 0, fields).value();
   };
   material_instance instance(create("a", 16));
-  float4 tint{0, 1, 0, 1};
+  caors::vec4 tint{0, 1, 0, 1};
   REQUIRE(instance.set(3, tint).ok());
   REQUIRE(instance.set(4, 0.f).ok());
   fields[0].name = "renamed";
@@ -197,7 +233,7 @@ TEST_CASE("迁移按稳定编号覆盖，重命名和布局变化不丢失参数
   CHECK(report.applied);
   CHECK(report.retained.size() == 2);
   auto packed = instance.pack().value();
-  CHECK(std::memcmp(packed.view().data() + 32, tint.data(), 16) == 0);
+  CHECK(std::memcmp(packed.view().data() + 32, &tint, 16) == 0);
   fields[0].id = 9;
   fields[1].initial = 1u;
   auto next = create("a", 16);
@@ -207,13 +243,13 @@ TEST_CASE("迁移按稳定编号覆盖，重命名和布局变化不丢失参数
   CHECK(report.removed == std::vector<parameter_id>{3});
   CHECK(report.incompatible == std::vector<parameter_id>{4});
   CHECK(instance.revision() == revision);
-  CHECK(std::get<float4>(instance.get(3).value()) == tint);
+  CHECK(std::get<caors::vec4>(instance.get(3).value()) == tint);
   CHECK(instance.migrate(next, migration_policy::drop_incompatible).value().applied);
   CHECK(std::get<std::uint32_t>(instance.get(4).value()) == 1u);
 }
 
 TEST_CASE("通用材质仅接受已声明的四分量透明度参数", "[lifecycle]") {
-  parameter_desc fields[] = {{3, "color", "color", float4{0, 0, 0, 1}},
+  parameter_desc fields[] = {{3, "color", "color", caors::vec4{0, 0, 0, 1}},
                              {4, "factor", "factor", 0.5f}};
   auto create = [&](std::optional<alpha_parameters> alpha) {
     return material_template::create("surface", fixture(), "f", "main", 0, fields, {}, alpha);

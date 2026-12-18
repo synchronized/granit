@@ -8,6 +8,10 @@
 
 ## Unreleased
 
+- 渲染与标准效果的浮点向量统一使用 `caors::vec2/3/4`。移除 `granit::rendering` 下的
+  `float2/3/4` 数组别名。调用方需同步更新材质参数、颜色和坐标类型并重新编译。
+  顶点格式枚举与着色器数据布局保持不变。
+
 - Caors 升级至 [0.18.0](https://github.com/synchronized/caors-core/releases/tag/v0.18.0)。
   父工程请统一使用 0.18.x，宿主与插件使用相同版本重新构建，动态部署时共享一份运行库。
 

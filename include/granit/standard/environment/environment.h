@@ -25,7 +25,7 @@ public:
   /** 离线同步计算。输入为六个紧密排列的线性 sRGB 正方形，顺序为 ±X、±Y、±Z。
    * 边长为 2–1024 的二次幂，采样数为 16–4096。拒绝全黑、负值和非有限值。 */
   [[nodiscard]] static environment_result<environment_asset>
-  bake(std::uint32_t edge, std::span<const float3> faces, std::uint32_t samples = 128);
+  bake(std::uint32_t edge, std::span<const caors::vec3> faces, std::uint32_t samples = 128);
   /** 校验布局版本和长度。输入仅在本次调用中借用。 */
   [[nodiscard]] static environment_result<environment_asset> load(std::span<const std::byte>);
   /** 借用至最后一份副本释放。 */

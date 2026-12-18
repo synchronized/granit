@@ -3,6 +3,7 @@
 
 #include "../gpu/sample_access.h"
 #include "draw_access.h"
+#include "vector_checks.h"
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -13,6 +14,10 @@
 namespace granit::rendering {
 namespace {
 using enum material_issue;
+static_assert(sizeof(caors::vec2) == 8 && sizeof(caors::vec3) == 12 && sizeof(caors::vec4) == 16);
+static_assert(std::is_trivially_copyable_v<caors::vec2> &&
+              std::is_trivially_copyable_v<caors::vec3> &&
+              std::is_trivially_copyable_v<caors::vec4>);
 bool valid_name(std::string_view s) { return !s.empty() && s.find(char{}) == s.npos; }
 bool finite(const parameter_value& v) {
   return std::visit(
@@ -20,7 +25,7 @@ bool finite(const parameter_value& v) {
         if constexpr (std::is_arithmetic_v<std::decay_t<decltype(x)>>)
           return std::isfinite(x);
         else
-          return std::ranges::all_of(x, [](float n) { return std::isfinite(n); });
+          return detail::finite_components(x);
       },
       v);
 }
@@ -153,7 +158,8 @@ material_result<material_template> material_template::create(
   if (alpha) {
     for (auto id : {alpha->opacity, alpha->cutoff}) {
       auto index = locate(parameters, id);
-      if (index == parameters.size() || !std::holds_alternative<float4>(parameters[index].initial))
+      if (index == parameters.size() ||
+          !std::holds_alternative<caors::vec4>(parameters[index].initial))
         return caors::unexpected{invalid_parameter};
     }
     d->alpha = alpha;
@@ -615,8 +621,8 @@ material_result<void> material_instance::publish(const gpu::device& d,
   // 绑定组已保活实际参数区间和纹理，发布后不再暴露可写缓冲区。
   bool discarded = false;
   if (alpha_ == alpha_mode::mask) {
-    auto color = std::get<float4>(get(definition_.data_->alpha->opacity).value());
-    auto factors = std::get<float4>(get(definition_.data_->alpha->cutoff).value());
+    auto color = std::get<caors::vec4>(get(definition_.data_->alpha->opacity).value());
+    auto factors = std::get<caors::vec4>(get(definition_.data_->alpha->cutoff).value());
     discarded = std::clamp(color[3], 0.f, 1.f) < std::clamp(factors[3], 0.f, 1.f);
   }
   auto snapshot = [&](const material_template& target, prepared_material::state& part) {

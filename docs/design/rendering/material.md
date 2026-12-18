@@ -8,7 +8,11 @@
 ## 123–126 从参数到 Uniform
 
 包含 `<granit/rendering/material.h>`，链接 `granit::rendering`。
-模板可用 `alpha_parameters` 指定两个 float4 参数的 ID，分别从第四分量读取透明度与
+传入浮点向量时直接使用 `caors::vec2`、`caors::vec3` 和 `caors::vec4`。
+CPU 上三分量向量占 12 字节，Uniform 成员仍要求 16 字节对齐。打包依据反射偏移，
+不把 CPU 结构体的对齐方式当成着色器布局。
+
+模板可用 `alpha_parameters` 指定两个 `caors::vec4` 参数的 ID，分别从第四分量读取透明度与
 裁剪阈值。未声明时不支持设置覆盖模式。迁移非不透明实例时新模板也须提供该声明。
 定义取已加载的
 Shader Library 快照、目标名称和片元入口。逻辑类型由参数声明提供，成员名用于找到
@@ -16,14 +20,14 @@ Shader Library 快照、目标名称和片元入口。逻辑类型由参数声�
 
 ```cpp
 namespace rd = granit::rendering;
-rd::parameter_desc params[] = {{7, "颜色", "tint", rd::float4{1, 1, 1, 1}}};
+rd::parameter_desc params[] = {{7, "颜色", "tint", caors::vec4{1, 1, 1, 1}}};
 rd::resource_parameter_desc textures[] = {
     {101, "图像", granit::gpu::binding_kind::texture_2d, {1}},
     {202, "采样器", granit::gpu::binding_kind::sampler, {2}}};
 auto definition = rd::material_template::create("surface", library, "sample", "main",
                                                  0, params, textures).value();
 rd::material_instance instance(definition);
-if (instance.set(7, rd::float4{1, 0, 0, 1}).failed()) return;
+if (instance.set(7, caors::vec4{1, 0, 0, 1}).failed()) return;
 auto packed = instance.pack().value();
 ```
 
@@ -75,7 +79,7 @@ auto snapshot = instance.current(device).value();
 
 ```cpp
 rd::material_resources selected[] = {{101, image.ref()}, {202, sampler.ref()}};
-rd::parameter_edit values[] = {{7, rd::float4{0, 0, 1, 1}}};
+rd::parameter_edit values[] = {{7, caors::vec4{0, 0, 1, 1}}};
 if (instance.edit(device, selected, values).failed()) return;
 if (other.edit(device, selected).failed()) return;
 image.reset();

@@ -50,7 +50,7 @@ inline gpu::shader_library library(bool moved = false) {
   return gpu::shader_library::load(artifacts).value();
 }
 inline rd::material_template surface(bool moved = false) {
-  rd::parameter_desc fields[] = {{7, "颜色", "tint", rd::float4{1, 0, 0, 1}}};
+  rd::parameter_desc fields[] = {{7, "颜色", "tint", caors::vec4{1, 0, 0, 1}}};
   rd::resource_parameter_desc resources[] = {{101, "图像", gpu::binding_kind::texture_2d, {1}},
                                              {202, "采样器", gpu::binding_kind::sampler, {2}}};
   if (moved) {
@@ -238,7 +238,7 @@ public:
     filter = d.request_sampler();
     instance.emplace(surface());
     MATERIAL_CHECK(!instance->has_override(7).value());
-    MATERIAL_CHECK(instance->set(7, rd::float4{1, 0, 0, 1}).ok());
+    MATERIAL_CHECK(instance->set(7, caors::vec4{1, 0, 0, 1}).ok());
     MATERIAL_CHECK(instance->has_override(7).value());
     MATERIAL_CHECK(instance->clear_override(7).ok());
   }
@@ -500,7 +500,7 @@ public:
       // 两个材质独立捕获同一视图。第一次准备放弃后，原所有者释放不妨碍重试。
       rd::material_instance other(surface());
       MATERIAL_CHECK(other.edit(d, resources).ok());
-      const rd::parameter_edit tint[] = {{7, rd::float4{0, 0, 1, 1}}};
+      const rd::parameter_edit tint[] = {{7, caors::vec4{0, 0, 1, 1}}};
       auto before = instance->revision();
       MATERIAL_CHECK(instance->edit(d, resources, tint).ok());
       MATERIAL_CHECK(instance->revision() == before + 1);
@@ -513,7 +513,7 @@ public:
           instance->migrate(surface(true).with_program("auxiliary", surface()).value()).value();
       MATERIAL_CHECK(migration.applied && migration.retained.size() == 3);
       MATERIAL_CHECK(instance->prepare(d).ok());
-      MATERIAL_CHECK(instance->set(7, rd::float4{0, 0, 1, 1}).ok());
+      MATERIAL_CHECK(instance->set(7, caors::vec4{0, 0, 1, 1}).ok());
       candidate = instance->prepare(d).value();
       MATERIAL_CHECK(instance->edit(d, resources).failed());
       MATERIAL_CHECK(instance->prepare(peer).failed());

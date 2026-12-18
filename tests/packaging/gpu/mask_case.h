@@ -45,8 +45,8 @@ inline gpu::shader_library library() {
   return gpu::shader_library::load(artifacts).value();
 }
 inline rd::material_template definition(const gpu::shader_library& lib) {
-  rd::parameter_desc fields[] = {{1, "opacity", "opacity", rd::float4{1, 1, 1, 1}},
-                                 {2, "cutoff", "cutoff", rd::float4{0, 0, 0, 0.5f}}};
+  rd::parameter_desc fields[] = {{1, "opacity", "opacity", caors::vec4{1, 1, 1, 1}},
+                                 {2, "cutoff", "cutoff", caors::vec4{0, 0, 0, 0.5f}}};
   rd::resource_parameter_desc image[] = {{3, "coverage", gpu::binding_kind::texture_2d, {1}}};
   auto make = [&](std::string_view name) {
     return rd::material_template::create("leaf", lib, name, "main", 0, fields, image,
@@ -219,7 +219,7 @@ public:
         std::puts("material-mask-ok");
         return true;
       }
-      MASK_CHECK(instance.set(2, rd::float4{0, 0, 0, thresholds[round]}).ok());
+      MASK_CHECK(instance.set(2, caors::vec4{0, 0, 0, thresholds[round]}).ok());
       candidate = instance.prepare(d).value();
     }
     return false;

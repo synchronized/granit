@@ -11,7 +11,7 @@ struct draw_packet {
   caors::math::mat4_t<float> world;
   primitive part;
   material binding;
-  caors::math::vec3_t<float> center{};
+  caors::vec3 center{};
 };
 struct draw_batch {
   std::size_t first;

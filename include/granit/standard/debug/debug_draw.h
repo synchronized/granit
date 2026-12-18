@@ -8,8 +8,8 @@
 
 namespace granit::rendering {
 struct debug_point {
-  float2 position{};
-  float4 color{1, 1, 1, 1};
+  caors::vec2 position{};
+  caors::vec4 color{1, 1, 1, 1};
 };
 struct screen_line {
   debug_point from, to;
@@ -21,8 +21,8 @@ struct screen_triangle {
 using screen_primitive = std::variant<screen_line, screen_triangle>;
 /** 世界位置使用宿主场景单位，线宽以物理像素计。 */
 struct world_point {
-  caors::math::vec3_t<float> position{};
-  float4 color{1, 1, 1, 1};
+  caors::vec3 position{};
+  caors::vec4 color{1, 1, 1, 1};
 };
 enum class visibility { depth_test, always };
 struct world_line {

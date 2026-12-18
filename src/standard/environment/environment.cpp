@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Granit contributors
 
+#include "../../rendering/vector_checks.h"
 #include <algorithm>
 #include <bit>
 #include <caors/math/vector.h>
@@ -25,7 +26,7 @@ vec direction(u face, double x, double y) {
   vec rays[] = {{1, -y, -x}, {-1, -y, x}, {x, 1, y}, {x, -1, -y}, {x, -y, 1}, {-x, -y, -1}};
   return caors::math::normalized(rays[face]);
 }
-vec sample(std::span<const float3> faces, u n, vec d) {
+vec sample(std::span<const caors::vec3> faces, u n, vec d) {
   auto a = std::abs(d.x), b = std::abs(d.y), c = std::abs(d.z);
   double x, y;
   u f;
@@ -48,13 +49,12 @@ vec sample(std::span<const float3> faces, u n, vec d) {
 }
 // 按纹素角点求精确立体角，避免角落与面中心权重相同。
 double area(double x, double y) { return std::atan2(x * y, std::sqrt(x * x + y * y + 1)); }
-double average(std::span<const float3> faces, u n) {
+double average(std::span<const caors::vec3> faces, u n) {
   double total = 0, dx = 2. / n;
   for (u i = 0; i < faces.size(); ++i) {
     auto& p = faces[i];
-    for (auto v : p)
-      if (!std::isfinite(v) || v < 0)
-        return 0;
+    if (!detail::finite_components(p, 0.f))
+      return 0;
     double x = (i % n) * dx - 1, y = (i / n % n) * dx - 1;
     double omega = area(x + dx, y + dx) - area(x + dx, y) - area(x, y + dx) + area(x, y);
     total += omega * (0.2126 * p[0] + 0.7152 * p[1] + 0.0722 * p[2]);
@@ -90,7 +90,7 @@ std::vector<vec> kernel(u count, double rough, bool diffuse) {
   }
   return result;
 }
-vec integrate(vec normal, std::span<const vec> taps, std::span<const float3> faces, u n,
+vec integrate(vec normal, std::span<const vec> taps, std::span<const caors::vec3> faces, u n,
               bool diffuse) {
   auto tangent = caors::math::normalized(
       cross(std::abs(normal.z) < 0.99 ? vec{0, 0, 1} : vec{1, 0, 0}, normal));
@@ -133,8 +133,8 @@ void brdf(std::byte* dst, u count) {
   }
 }
 }
-environment_result<environment_asset> environment_asset::bake(u n, std::span<const float3> faces,
-                                                              u count) {
+environment_result<environment_asset>
+environment_asset::bake(u n, std::span<const caors::vec3> faces, u count) {
   if (!valid(n) || faces.size() != 6 * n * n || count < 16 || count > 4096)
     return caors::unexpected{environment_issue::invalid_shape};
   auto lux = average(faces, n);

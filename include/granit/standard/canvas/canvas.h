@@ -12,15 +12,15 @@
 namespace granit::rendering {
 /** 左上为原点，Y 向下。逻辑视口映射到整个物理目标。 */
 struct canvas_viewport {
-  float2 origin{}, extent{};
+  caors::vec2 origin{}, extent{};
 };
 struct canvas_rect {
   float x{}, y{}, width{}, height{};
   friend bool operator==(canvas_rect, canvas_rect) = default;
 };
 struct canvas_vertex {
-  float2 position{}, uv{};
-  float4 color{1, 1, 1, 1};
+  caors::vec2 position{}, uv{};
+  caors::vec4 color{1, 1, 1, 1};
 };
 /** 可选图外直通纹理。视图和采样器成对借用至请求就绪。空裁剪不产生绘制。 */
 struct canvas_state {
@@ -46,7 +46,7 @@ public:
   [[nodiscard]] material_result<void> append(std::span<const canvas_vertex>,
                                              std::span<const std::uint32_t>, canvas_state = {});
   /** 用完整 UV 范围填充矩形。宽高须为正。 */
-  [[nodiscard]] material_result<void> fill_rect(canvas_rect, float4, canvas_state = {});
+  [[nodiscard]] material_result<void> fill_rect(canvas_rect, caors::vec4, canvas_state = {});
   [[nodiscard]] std::size_t batch_count() const noexcept { return batches_.size(); }
   void clear() noexcept;
 };

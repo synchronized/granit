@@ -16,6 +16,9 @@
   的头文件、编译要求和必要链接项。场景公开 Caors 数学类型与槽位身份，`granit::rendering`
   传递 `caors::math` 和 `caors::containers`。仅消费 GPU Core 时不引入 GLM 配置。
   内部使用容器、日志或模拟后端不会自动使这些组件成为公开依赖。
+- 渲染与标准效果的坐标、方向、颜色和材质向量使用 `caors::vec2`、`caors::vec3`、
+  `caors::vec4`。固定数量的元素集合仍用 `std::array`。顶点格式由 GPU 枚举表达，
+  [材质打包](rendering/material.md#123–126-从参数到-uniform)遵守实际反射布局。
 - 应用只链接 `granit::gpu` 即可消费其签名，不必手工补 Caors 路径或宏。独立使用其他
   Caors 能力的应用自行声明对应依赖。安装包仍须解析固定版本与匹配的链接方式。
 - 公共 C++ 类型涉及工具链、标准库、运行库和异常配置。错误值持有分类身份，

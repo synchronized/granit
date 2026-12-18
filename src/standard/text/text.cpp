@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Granit contributors
 
+#include "../../rendering/vector_checks.h"
 #include <algorithm>
 #include <cmath>
 #include <granit/standard/text/text.h>
@@ -271,8 +272,7 @@ text_result<void> text_atlas::append_to(canvas_list& list, std::span<const posit
   for (auto& item : glyphs) {
     auto [key, baseline, color, density] = item;
     if (!key.font_key || !std::isfinite(density) || density <= 0 || !std::isfinite(baseline[0]) ||
-        !std::isfinite(baseline[1]) || color[3] > 1 ||
-        !std::ranges::all_of(color, [](float c) { return c >= 0 && std::isfinite(c); }))
+        !std::isfinite(baseline[1]) || color[3] > 1 || !detail::finite_components(color, 0.f))
       return reject(invalid_parameter, key);
     auto it = a.glyphs.find(key);
     if (it == a.glyphs.end())

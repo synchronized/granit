@@ -162,7 +162,7 @@ void material(gpu::instance& root, gpu::device& device) {
   rd::material_instance instance(surface::create(granit_examples::library(), "unlit").value());
   samples prepare, ready, publish;
   for (unsigned i = 0; i < warmup + count; ++i) {
-    VERIFY(instance.set(surface::base_color, rd::float4{float(i % 2), 0, 0, 1}).ok());
+    VERIFY(instance.set(surface::base_color, caors::vec4{float(i % 2), 0, 0, 1}).ok());
     auto t = clock_type::now();
     auto pending = instance.prepare(device).value();
     auto requested = clock_type::now();

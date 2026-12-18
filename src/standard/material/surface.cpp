@@ -8,10 +8,10 @@
 namespace granit::rendering {
 namespace {
 const parameter_desc surface_fields[] = {
-    {standard_surface::base_color, "base_color", "base_color", float4{1, 1, 1, 1}},
-    {standard_surface::emission_metallic, "emission_metallic", "emission_metallic", float4{}},
+    {standard_surface::base_color, "base_color", "base_color", caors::vec4{1, 1, 1, 1}},
+    {standard_surface::emission_metallic, "emission_metallic", "emission_metallic", caors::vec4{}},
     {standard_surface::surface_factors, "surface_factors", "surface_factors",
-     float4{1, 1, 1, 0.5f}}};
+     caors::vec4{1, 1, 1, 0.5f}}};
 
 bool surface_layout(const gpu::reflected_entry* info) noexcept {
   if (!info || info->bindings.size() != 1 || info->members.size() != 3)
@@ -36,7 +36,7 @@ bool standard_surface::matches(const material_template& t) noexcept {
   for (auto& p : surface_fields) {
     auto i = std::ranges::find(t.parameters(), p.id, &parameter_desc::id);
     if (i == t.parameters().end() || i->member != p.member ||
-        !std::holds_alternative<float4>(i->initial))
+        !std::holds_alternative<caors::vec4>(i->initial))
       return false;
   }
   return true;

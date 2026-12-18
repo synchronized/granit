@@ -112,8 +112,7 @@ class view {
 
 public:
   /** 六个面向内的世界空间裁剪平面，自动归一化。 */
-  [[nodiscard]] scene_result<void> consume(snapshot, caors::math::frustum,
-                                           caors::math::vec3_t<float> eye);
+  [[nodiscard]] scene_result<void> consume(snapshot, caors::math::frustum, caors::vec3 eye);
   /** 返回结果借用至下一次成功消费或释放视图。 */
   [[nodiscard]] const snapshot* source() const noexcept { return source_ ? &*source_ : nullptr; }
   [[nodiscard]] std::span<const visible_object> visible() const noexcept { return visible_; }

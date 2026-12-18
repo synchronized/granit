@@ -49,7 +49,7 @@ struct lighting_case {
 };
 inline lighting_case illumination(unsigned index) {
   constexpr float power = 0.8f * std::numbers::pi_v<float>;
-  constexpr rd::float3 red{1, 0, 0};
+  constexpr caors::vec3 red{1, 0, 0};
   const rd::directional_light sun{{0, 0, -2}, power, red};
   const rd::point_light point{{0, 0, 1}, power, {}, red};
   // 正入射粗糙度 1，非金属红通道系数 (0.96 + 0.04/4) / π，金属为 0.25 / π。
@@ -504,10 +504,10 @@ class scenario {
     const auto scene_format = round_ >= 31 ? gpu::texture_format::rgba16_float : format;
     if (scene_case >= 22 && scene_case < 26 && !env_) {
       if (!upload_env_) {
-        std::vector<rd::float3> pixels(96, {0.5f, 0.5f, 0.5f});
+        std::vector<caors::vec3> pixels(96, {0.5f, 0.5f, 0.5f});
         if (scene_case == 24) {
-          std::fill_n(pixels.begin(), 16, rd::float3{0, 1, 1});
-          std::fill_n(pixels.begin() + 16, 16, rd::float3{1, 0, 0});
+          std::fill_n(pixels.begin(), 16, caors::vec3{0, 1, 1});
+          std::fill_n(pixels.begin() + 16, 16, caors::vec3{1, 0, 0});
         }
         auto baked = rd::environment_asset::bake(4, pixels, 64).value();
         upload_env_.emplace(device, rd::environment_asset::load(baked.bytes()).value());
@@ -1112,22 +1112,22 @@ public:
     if (!pending_) {
       using schema = rd::standard_surface;
       edited_.emplace(schema::create(library(), round_ ? "custom" : "unlit").value());
-      UNLIT_CHECK(edited_->set(schema::base_color, rd::float4{1, 0, 0, 1}).ok());
+      UNLIT_CHECK(edited_->set(schema::base_color, caors::vec4{1, 0, 0, 1}).ok());
       UNLIT_CHECK(edited_
                       ->set(schema::emission_metallic,
-                            rd::float4{0, 0, 64.f / 255.f, round_ == 15 ? 1.f : 0.f})
+                            caors::vec4{0, 0, 64.f / 255.f, round_ == 15 ? 1.f : 0.f})
                       .ok());
       UNLIT_CHECK(
-          edited_->set(schema::surface_factors, rd::float4{1, 128.f / 255.f, 1, 0.5f}).ok());
+          edited_->set(schema::surface_factors, caors::vec4{1, 128.f / 255.f, 1, 0.5f}).ok());
       if (round_ >= 26) {
         auto id = surfaces_.size();
         UNLIT_CHECK(
             edited_->set_alpha_mode(id == 5 ? rd::alpha_mode::mask : rd::alpha_mode::blend).ok());
         UNLIT_CHECK(
-            edited_->set(schema::base_color, rd::float4{0, 0, 0, id == 5 ? .2f : .5f}).ok());
+            edited_->set(schema::base_color, caors::vec4{0, 0, 0, id == 5 ? .2f : .5f}).ok());
         UNLIT_CHECK(edited_
                         ->set(schema::emission_metallic,
-                              rd::float4{id == 3 ? 1.f : 0.f, id == 4 ? 1.f : 0.f, 0, 0})
+                              caors::vec4{id == 3 ? 1.f : 0.f, id == 4 ? 1.f : 0.f, 0, 0})
                         .ok());
       }
       pending_ = edited_->prepare(device).value();

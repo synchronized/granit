@@ -7,7 +7,7 @@
 
 namespace granit::rendering {
 TEST_CASE("环境离线标定与加载共享同一尺度", "[lifecycle]") {
-  std::vector<float3> faces(6 * 4 * 4, float3{1, 1, 1});
+  std::vector<caors::vec3> faces(6 * 4 * 4, caors::vec3{1, 1, 1});
   auto a = environment_asset::bake(4, faces, 64).value();
   for (auto& p : faces)
     p = {8, 8, 8};
@@ -31,7 +31,7 @@ TEST_CASE("环境离线标定与加载共享同一尺度", "[lifecycle]") {
   CHECK(environment_asset::bake(4, faces).failed());
   faces[0][0] = -1;
   CHECK(environment_asset::bake(4, faces).failed());
-  std::fill(faces.begin(), faces.end(), float3{});
+  std::fill(faces.begin(), faces.end(), caors::vec3{});
   CHECK(environment_asset::bake(4, faces).failed());
 }
 } // namespace granit::rendering

@@ -222,8 +222,8 @@ rd::object upload(host& h, gpu::device& d, const gpu::shader_library& lib,
   using schema = rd::standard_surface;
   rd::material_instance mat(get(schema::create(lib, "unlit")));
   check(mat.set(schema::base_color, part.color).ok());
-  check(mat.set(schema::emission_metallic, rd::float4{0, 0, 0, part.metallic}).ok());
-  check(mat.set(schema::surface_factors, rd::float4{part.roughness, 1, 1, .5f}).ok());
+  check(mat.set(schema::emission_metallic, caors::vec4{0, 0, 0, part.metallic}).ok());
+  check(mat.set(schema::surface_factors, caors::vec4{part.roughness, 1, 1, .5f}).ok());
   auto pending = get(mat.prepare(d));
   h.finish([&] { return pending.poll(d); });
   check(mat.publish(d, std::move(pending)).ok());
@@ -306,8 +306,8 @@ void run(host& h, window_owner& window, const std::vector<viewer::part>& parts, 
     displays.push_back({std::move(surface), std::move(chain), config,
                         filter(rd::post_effect::encode_srgb, actual.color.format)});
   }
-  std::vector<rd::float3> pixels(96, {.24f, .32f, .46f});
-  std::fill_n(pixels.begin() + 32, 16, rd::float3{1, .94f, .8f});
+  std::vector<caors::vec3> pixels(96, {.24f, .32f, .46f});
+  std::fill_n(pixels.begin() + 32, 16, caors::vec3{1, .94f, .8f});
   rd::environment_request env(d, get(rd::environment_asset::bake(4, pixels, 64)));
   rd::environment_light lighting{h.wait([&] { return env.try_take(d); }), .7f};
   rd::shadow_cache caches[2];
