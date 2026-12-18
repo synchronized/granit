@@ -13,7 +13,14 @@ struct entry_artifact {
   std::string emitted_name;
   std::variant<std::vector<std::uint32_t>, std::string> code;
   portable_interface layout;
+  /** WGSL 与同源 SPIR-V 核对后的接口。保留回译可能合并的原始成员。 */
+  std::optional<portable_interface> paired_layout{};
 };
+/** 将未修改的成功编译入口编码为独立运行时制品。输入只借用至返回。
+ * 仅携带目标代码、实际入口及 GPU 所需布局。逻辑名称与交付策略由调用方指定。 */
+[[nodiscard]] caors::result<std::vector<std::byte>, diagnostic>
+encode_stage(const entry_artifact& entry);
+
 /** 已验证目标，摘要覆盖格式、配置、阶段和实际代码。 */
 struct target_artifact {
   target_profile profile;

@@ -43,6 +43,9 @@ def classify(paths):
         if path.startswith(("tools/shader_compiler/", "include/granit/standard/slang/",
                             "src/shader_tools/")):
             checks.add("desktop")
+        if path == "src/shader_codec.h":
+            checks.update(FULL)
+            checks.add("desktop")
         if path.startswith("tests/support/shaders/"):
             checks.update(FULL)
         if path.startswith(("src/shader_tools/", "tests/shader_tools/")):

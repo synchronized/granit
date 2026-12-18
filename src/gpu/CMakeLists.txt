@@ -49,6 +49,7 @@ set(gpu_common_sources
   "${CMAKE_CURRENT_SOURCE_DIR}/command/timeline.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/pipeline/bindings.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/pipeline/shader_library.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/pipeline/decode.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/command/recording.cpp"
 )
 add_library(granit_gpu ${linkage} core/runtime.cpp ${gpu_common_sources})

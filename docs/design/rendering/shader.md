@@ -55,6 +55,46 @@ Core 检查头部、指令边界和必要结构。原生后端私有编入 SPIRV
 小端二进制 SHA256 为 `53f78b6b1fce9e479fc7027b3a6fec54a470ac41058fce4b32111be0a4058acf`。
 WGSL 对照使用同一 `main` 入口和 1×1×1 工作组。此例只验证模块交付。
 
+## 从 Program 到运行库
+
+Granit 在宿主和运行时之间传递单个阶段的字节。Shader Tools 和 GPU SDK 各自构建，
+双方无需链接对方。宿主从一次成功的 `session.compile` 或 `program_cache::compile`
+取得 Program，按交付目标选择 `target_artifact`，对每个未修改的 `entry_artifact` 调用
+[encode_stage](../../../include/granit/shader_tools/artifact.h)。
+
+```cpp
+// 宿主只链接 granit::shader_tools。entry 是已验证的片元阶段。
+auto encoded = granit::shader_tools::encode_stage(entry);
+if (encoded.failed()) return report(encoded.error());
+auto bytes = std::move(encoded).value();
+```
+
+宿主自行选择存储方式。运行时从可信来源取回完整字节，指定逻辑名称。
+同一 Program 的不同阶段使用不同名称。同名的 SPIR-V 和 WGSL 可共存。
+[标准编译工具](../../../tools/shader_compiler/main.cpp)将字节嵌入构建目录的头文件，
+[查看器](../../../examples/model_viewer/viewer.h)直接加载整张表。
+
+```cpp
+// 运行时只需 granit::gpu，fragment_bytes 在加载返回前保持有效。
+namespace gpu = granit::gpu;
+gpu::encoded_shader inputs[] = {{"surface", fragment_bytes}};
+auto library = gpu::shader_library::load_encoded(inputs);
+if (library.failed()) return report(library.error());
+auto* fragment = library.value().find("surface", gpu::target_shader_format());
+if (!fragment) return report_missing_target();
+```
+
+- v1 格式采用小端整数、长度前缀和末尾 SHA-256，记录目标格式、阶段、实际入口名、
+  绑定、成员字节布局及目标代码。保留物理反射 `layout`。WGSL 有同源 SPIR-V 校验结果时，
+  编码优先使用 `paired_layout` 中的原始字段名和布局，避免回译把多个字段合并。
+  仅传递 GPU 接口需要的数据，无法从字节还原整个 Program。
+- 解码校验摘要、版本、长度及结构，再复用 `shader_reflection::create` 和
+  `shader_library::load` 的校验。任一阶段失败时不发布部分库。加载成功后可以释放输入。
+  摘要用于发现损坏，调用方仍须确认来源可信。运行时不会重新执行 Slang、Tint 或 spirv-val。
+  格式版本不支持时应使用匹配 SDK 的宿主工具重新构建。
+- Granit 不分配资产身份，不制定变体收集和发布策略。Gneiss 负责 GUID、逻辑名称映射、
+  CAS、包索引、调度及批次发布。独立应用无需引入 Gneiss。
+
 ## 086–087 离线制品与模块复用
 
 包含 `<granit/gpu/shader_library.h>`。不需要实例或设备即可从已解码的目标代码和

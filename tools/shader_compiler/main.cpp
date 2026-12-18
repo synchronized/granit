@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Granit contributors
 
-#include "emit.h"
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <granit/shader_tools/compiler.h>
@@ -117,33 +117,36 @@ void standard_programs(const fs::path& headers, const fs::path& output, validati
     }
   }
   fs::create_directories(output);
-  if (!dual) {
-    std::ofstream out(output / "standard.h.tmp", std::ios::binary);
-    out.exceptions(std::ios::badbit | std::ios::failbit);
-    out << "#pragma once\n#include <granit/gpu/shader_library.h>\n"
-           "namespace standard_shaders {\nnamespace gpu = granit::gpu;\n";
-    for (auto& [file, entry] : generated) {
-      auto name = fs::path(file).stem().string();
-      out << "inline constexpr std::uint32_t " << name << "_words[] = {\n";
-      unsigned column = 0;
-      for (auto word : std::get<0>(entry.code))
-        out << word << "u," << (++column % 8 ? ' ' : '\n');
-      out << "\n};\n";
-      granit_codegen::emit(out, name, entry.layout, true);
-    }
-    out << "struct stage_data {\n  std::string_view name;\n"
-           "  std::span<const std::uint32_t> words;\n"
-           "  std::span<const gpu::reflected_entry> entries;\n};\n"
-           "inline constexpr stage_data stages[] = {\n";
-    for (auto& item : generated) {
-      auto name = fs::path(item.first).stem().string();
-      out << "  {" << std::quoted(name) << ", " << name << "_words, " << name << "_entries},\n";
-    }
-    out << "};\n}\n";
-    out.close();
-    fs::rename(output / "standard.h.tmp", output / "standard.h");
-    return;
+  // 同一制品供独立查看器与双端安装消费者使用，逻辑名称留在调用方表中。
+  auto header = output / "standard.h";
+  std::ofstream out(output / "standard.h.tmp", std::ios::binary);
+  out.exceptions(std::ios::badbit | std::ios::failbit);
+  out << "#pragma once\n#include <granit/gpu/shader_library.h>\n"
+         "namespace standard_shaders {\n";
+  for (auto& [file, entry] : generated) {
+    auto encoded = encode_stage(entry);
+    if (encoded.failed())
+      throw std::runtime_error(file + " " + encoded.error().message);
+    auto id = file;
+    std::ranges::replace(id, '.', '_');
+    out << "inline constexpr unsigned char " << id << "[] = {\n";
+    unsigned column = 0;
+    for (auto byte : encoded.value())
+      out << std::to_integer<unsigned>(byte) << "," << (++column % 20 ? ' ' : '\n');
+    out << "\n};\n";
   }
+  out << "inline const granit::gpu::encoded_shader stages[] = {\n";
+  for (const auto& [file, entry] : generated) {
+    auto id = file;
+    std::ranges::replace(id, '.', '_');
+    out << "  {" << std::quoted(fs::path(file).stem().string()) << ", std::as_bytes(std::span("
+        << id << "))},\n";
+  }
+  out << "};\n}\n";
+  out.close();
+  fs::rename(output / "standard.h.tmp", header);
+  if (!dual)
+    return;
   std::ofstream manifest(output / "dependencies.txt");
   manifest.exceptions(std::ios::badbit | std::ios::failbit);
   for (const auto& [key, count] : dependencies)

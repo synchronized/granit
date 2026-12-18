@@ -50,4 +50,5 @@ set(portable_command "${Python3_EXECUTABLE}"
 add_test(NAME granit.shader.portable COMMAND ${portable_command})
 add_custom_target(granit_test_assets
   COMMAND ${portable_command} --output "${CMAKE_CURRENT_BINARY_DIR}/assets/portable.h"
+    --encoded-output "${CMAKE_CURRENT_BINARY_DIR}/assets/standard.h"
   DEPENDS host_contract granit_shader_compiler VERBATIM)

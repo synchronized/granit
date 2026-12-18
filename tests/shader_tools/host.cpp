@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Granit contributors
 
-#include "../../tools/shader_compiler/emit.h"
+#include "emit.h"
 #include <algorithm>
 #include <cstring>
 #include <filesystem>
@@ -188,6 +188,14 @@ struct Out {float4 position:SV_Position; float2 uv:TEXCOORD0;};
   auto linked = build(vertex + fragment, "", both, tools);
   require(linked);
   auto& result = linked.value();
+  for (const auto& output : result.targets) {
+    for (auto entry : output.entries) {
+      auto encoded = encode_stage(entry);
+      check(encoded.ok() && encode_stage(entry).value() == encoded.value(), "阶段编码不确定");
+      entry.emitted_name.clear();
+      check(encode_stage(entry).failed(), "入口不一致仍能编码");
+    }
+  }
   check(result.targets.size() == 2 && result.targets[0].entries.size() == 2 &&
             result.targets[1].entries.size() == 2 &&
             !std::get<0>(result.targets[0].entries[0].code).empty() &&

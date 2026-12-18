@@ -238,7 +238,7 @@ cmake --install build/host --prefix build/host-sdk
 独立验证两个目标。安装后脚本位置由 `GRANIT_VALIDATE_SCRIPT` 给出。
 [granit_shader_compiler](../../tools/shader_compiler/main.cpp) 是构建树中的标准着色器工具。
 参数依次为 SDK 的 include 目录、输出目录和 spirv-val 绝对路径，生成带反射的 Vulkan
-`standard.h`。追加 Tint 绝对路径时输出双端 .spv、.wgsl 和各 Program 的依赖计数，
+`standard.h`。追加 Tint 绝对路径时生成双端编码表，并输出 .spv、.wgsl 和各 Program 的依赖计数，
 供离线核对。
 [查看器](model-viewer.md)使用前一种模式。宿主静态库的安装导出不包含工具可执行文件。
 
@@ -265,12 +265,14 @@ ctest --test-dir build/shader-consumer --output-on-failure
 显式指定后缺少标准着色器即失败。测试输入样例和比对基准仍来自本仓库，
 宿主工具不链接目标 GPU 库。
 
-`granit_test_assets` 按[绘制组合](../../tests/shader_tools/host.cpp)调用
+`granit_test_assets` 按[绘制组合](../../tools/shader_compiler/main.cpp)调用
 [Program 联合编译](../design/rendering/shader.md#program-联合编译)。标准源码中未标注阶段的
 `main` 由宿主显式指定阶段。多个组合共享同一入口时，只有代码和布局一致才打包一份。
 非标准的单入口回归样例继续使用 `compile_slang`。打包前独立复核实际交付文件的反射与槽位。
 
-独立资源构建目标把 SPIR-V 与 WGSL 一起写入构建目录。以下以桌面共享库为例，
+独立资源构建目标写出双目标回归基准 `portable.h` 与[阶段制品](../design/rendering/shader.md#从-program-到运行库)
+`standard.h`。指定后者时，`lifecycle` 整批解码并逐字节比对当前平台代码，使用解码结果绘制。
+以下以桌面共享库为例，
 把生成文件显式传给安装消费者。切换到 Web 时沿用同一份文件，改用目标工具链、
 静态 SDK 与浏览器运行入口。
 
@@ -279,7 +281,8 @@ cmake --build build/shader-consumer --target granit_test_assets
 cmake -S tests/packaging/gpu -B build/asset-client -G Ninja -DCMAKE_BUILD_TYPE=Release \
   -DBUILD_SHARED_LIBS=ON -DGPU_TEST_LIVE=ON \
   "-DCMAKE_PREFIX_PATH=$PWD/build/gpu-sdk;$PWD/build/caors-sdk" \
-  "-DGRANIT_TEST_PORTABLE_HEADER=$PWD/build/shader-consumer/assets/portable.h"
+  "-DGRANIT_TEST_PORTABLE_HEADER=$PWD/build/shader-consumer/assets/portable.h" \
+  "-DGRANIT_TEST_ENCODED_HEADER=$PWD/build/shader-consumer/assets/standard.h"
 cmake --build build/asset-client
 ctest --test-dir build/asset-client --output-on-failure
 ```

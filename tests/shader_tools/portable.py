@@ -54,23 +54,39 @@ def emit(name, spv, wgsl):
     return "\n".join(lines)
 
 
+def publish(target, data):
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=target.parent) as staging:
+        pending = Path(staging, target.name)
+        pending.write_bytes(data)
+        pending.replace(target)
+
+
 def main():
     parser = argparse.ArgumentParser()
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--write", action="store_true")
     mode.add_argument("--output", type=Path)
+    parser.add_argument("--encoded-output", type=Path)
     args = parser.parse_args(sys.argv[7:])
+    if args.encoded_output and (
+        not args.output or args.output.resolve() == args.encoded_output.resolve()
+    ):
+        parser.error("编码制品需要独立的输出文件和 --output")
     host, tint, validator = sys.argv[1:4]
     validate = runpy.run_path(sys.argv[4])["validate"]
     headers = Path(sys.argv[5])
     source = Path(__file__).resolve().parent
     fixture = source.parent / "support/shaders/portable.h"
+    if args.encoded_output and args.encoded_output.resolve() == fixture.resolve():
+        parser.error("编码制品不能覆盖源码基准")
     parts = ["// SPDX-License-Identifier: MIT\n// Copyright (c) 2026 Granit contributors",
              "#pragma once\n#include <cstdint>\n#include <granit/gpu/shader_library.h>",
              "// 由 tests/shader_tools/portable.py 生成。只在宿主机更新。\n"
              "// clang-format off\nnamespace portable {\nnamespace gpu = granit::gpu;"]
     with tempfile.TemporaryDirectory() as temp:
         run(sys.argv[6], headers, temp, validator, tint)
+        encoded = Path(temp, "standard.h").read_bytes()
         # 依赖计数包含两个根模块。共享阶段在多个组合中只写出一份代码。
         expected = {
             "mesh_forward": 5,
@@ -138,12 +154,10 @@ def main():
         target = args.output or fixture
         if args.output and target.resolve() == fixture.resolve():
             parser.error("更新源码基准需要 --write")
-        target.parent.mkdir(parents=True, exist_ok=True)
         # 编译、校验和反射比对全部成功后才替换目标文件。
-        with tempfile.TemporaryDirectory(dir=target.parent) as staging:
-            pending = Path(staging, "portable.h")
-            pending.write_bytes(data)
-            pending.replace(target)
+        publish(target, data)
+        if args.encoded_output:
+            publish(args.encoded_output, encoded)
     elif fixture.read_bytes() != data:
         sys.exit("回归基准与工具输出不一致，请检查工具版本和源码差异")
 

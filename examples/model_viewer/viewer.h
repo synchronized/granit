@@ -273,12 +273,7 @@ void run(host& h, window_owner& window, const std::vector<viewer::part>& parts, 
   }
   auto opening = h.root.request_device({.required_surfaces = targets});
   auto d = h.wait([&] { return opening.try_take(); });
-  std::vector<gpu::shader_artifact> artifacts;
-  for (const auto& stage : standard_shaders::stages) {
-    artifacts.push_back({stage.name, gpu::shader_code::validated_spirv(stage.words),
-                         get(gpu::shader_reflection::create(stage.entries))});
-  }
-  auto lib = get(gpu::shader_library::load(artifacts));
+  auto lib = get(gpu::shader_library::load_encoded(standard_shaders::stages));
   std::vector<rd::object> objects;
   size_t triangles = 0;
   bool textures = false;

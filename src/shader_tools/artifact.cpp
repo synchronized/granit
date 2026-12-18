@@ -206,6 +206,7 @@ build_result<void> validate_artifact(program_artifact& artifact, const validatio
             reflect_portable_pair(std::get<0>(artifact.targets.front().entries[i].code), words);
         if (pair.failed())
           return fail(where, pair.error().location + " " + pair.error().message);
+        entry.paired_layout = std::move(pair.value());
       }
       // 单入口资源已按组和绑定排序。即便同槽此前在另一个阶段出现也要拒绝本阶段重复。
       const resource_layout* prior = nullptr;

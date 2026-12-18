@@ -92,6 +92,7 @@ Slang 前端和 Caors 类型。原设计规定数据交接，下面的文件切�
 调用约束见[构建计划](shader.md#构建计划)。下例继续使用这些类型。
 
 [制品接口](../../../include/granit/shader_tools/artifact.h)给出逐目标、逐入口的数据结构。
+[阶段编码和运行库加载](shader.md#从-program-到运行库)仅传递 GPU 消费所需的代码和反射。
 当前支持范围和验证工具见[联合编译](shader.md#program-联合编译)。
 
 `profile` 是宿主工具已知的能力配置标识。草案首个配置为 `portable`，分别约束 Vulkan
@@ -272,7 +273,7 @@ Gneiss 按目标、Shader 身份、Program 键和规范变体键去重，保留�
 后续还须验证真实 Sidecar 的重导入证据以及队列中嵌套视图的深拷贝。
 
 [Program 缓存](shader.md#program-增量编译)已支持线程内复用。
-后续推进 Cooker 与目标设备的联合消费验证。
+已验证独立消费者的[阶段制品交接](../../records/acceptance.md#阶段制品交接)。真实 Cooker 集成由 Gneiss 负责。
 每步先验证独立工具与 Cooker 两种调用，然后迁移现有调用方并删除已取代入口。
 后续变更按 [公共 API 验收](../public-api.md)
 和[实施计划](../../plans/implementation.md#slang-专题-v059)推进。

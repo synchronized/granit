@@ -5,6 +5,20 @@
 
 [实施计划](../plans/implementation.md) · [交付缺口](../plans/implementation.md#gneiss-交付缺口核对)
 
+## 阶段制品交接
+
+[公共接口](../design/rendering/shader.md#从-program-到运行库) ·
+[生成与复验](../guides/build.md#宿主着色器工具) ·
+[解码测试](../../tests/gpu/core/shader_codec_test.cpp)
+
+- Windows Clang Debug 根工程 12 项测试通过。检查截断、摘要损坏、版本及长度错误、
+  尾随数据、同格式重名、整批失败和输入释放后的读取。查看器通过隐藏窗口像素和双窗口呈现。
+- 用同一份双端编码表和回归基准构建 Windows 共享 Release、静态 Debug 和 Web 静态
+  Release 的独立安装消费者。22 个标准入口各有两种目标格式。按目标比对代码后，
+  Vulkan 与 Chrome WebGPU 均通过图像、Forward、材质遮罩回读及 `gpu-live-ok`。
+  Chrome 的 `broken` 诊断来自故意提交的无效 WGSL。
+- 验收覆盖 Granit 代码与反射的交接。未运行 Linux 或 Gneiss 的资产导入、打包和发布。
+
 ## Program 编译缓存
 
 [公共调用](../design/rendering/shader.md#program-增量编译) ·
