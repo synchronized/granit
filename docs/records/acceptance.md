@@ -5,6 +5,32 @@
 
 [实施计划](../plans/implementation.md) · [交付缺口](../plans/implementation.md#gneiss-交付缺口核对)
 
+## Shader Tools 会话原型
+
+[候选契约](../design/rendering/shader-tools-api.md) ·
+[独立实验](../../tests/shader_tools/session_probe/probe.cpp)
+
+Windows Clang 23.1.7 Release、Caors 0.18.0、Slang 2026.24.1。使用已安装的宿主 SDK，
+在仓库根目录执行以下命令，两个变量分别指向宿主安装前缀和 Slang SDK 根目录。
+
+```powershell
+cmake -S tests/shader_tools/session_probe -B build/session-probe -G Ninja `
+  -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_BUILD_TYPE=Release `
+  "-DCMAKE_PREFIX_PATH=$hostSdk" "-DGRANIT_SLANG_ROOT=$slangSdk"
+cmake --build build/session-probe
+ctest --test-dir build/session-probe --output-on-failure --repeat until-fail:5
+```
+
+- Slang 在三个宏配置中分别枚举顶点、片元及两者，能显式检查未标注片元函数。
+  原型逐条件检查入口名，拒绝跨条件拼接。同一条件新增片元后原配对仍有效，
+  新配对可独立建立，沿用旧键和旧证据换绑则失败。
+- 会话移动后原计划随身份转移。被覆盖、已销毁、其他线程或其他会话的身份均未通过。
+  两个异步任务在收集会话销毁后独立重建，源码或宏变化未通过编译前检查。
+  同输入经现有 `compile_slang` 生成的 SPIR-V 和 WGSL 各自逐字节一致。
+- 连续五次通过。实验固定单模块、无重载签名和工具链，按值核对源码、入口与宏。
+  配对和会话是实验内模型，未接入真实 Sidecar、正式计划摘要或 Gneiss 调度器。
+  未测吞吐量及跨平台一致性。
+
 ## Slang 双目标反射与制品打包
 
 [使用契约](../design/rendering/shader.md#语言与编译) ·
