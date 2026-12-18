@@ -287,10 +287,11 @@ build_result<program_plan> build_session::plan(const shader_definition& shader,
   detail::input_hash hash;
   auto failed = [&] { return reject("无法计算计划指纹", key); };
   const char* version = spGetBuildTagString();
-  if (!version || !*version || !hash.text("granit.plan.v1/spirv_1_3/wgsl/entry/WX") ||
-      !hash.text(version) || !hash.hash.update(shader.revision()).ok() ||
-      !hash.hash.update(effective).ok() || !hash.text(request.program) ||
-      !hash.number(result.key().features.size()))
+  if (!version || !*version || !hash.text("granit.plan.v2/spirv_1_3/wgsl/entry/WX") ||
+      !hash.text(version) || !hash.number(tools_.revision.has_value()) ||
+      (tools_.revision && !hash.hash.update(*tools_.revision).ok()) ||
+      !hash.hash.update(shader.revision()).ok() || !hash.hash.update(effective).ok() ||
+      !hash.text(request.program) || !hash.number(result.key().features.size()))
     return failed();
   for (auto& f : result.key().features)
     if (!hash.hash.update(std::as_bytes(std::span(f.guid.bytes()))).ok() || !hash.number(f.value))

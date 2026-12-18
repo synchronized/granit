@@ -117,10 +117,16 @@ struct program_artifact;
 /** 可信宿主工具的绝对路径。所有目标需要 spirv-val，WGSL 另需 Tint。 */
 struct validation_tools {
   std::filesystem::path spirv_val, tint;
+  /** 宿主锁定的工具链与验证策略摘要。省略时只允许当前会话命中缓存。
+   * 会话期间工具须保持不变。更换工具或策略须新建会话并更新摘要。 */
+  std::optional<caors::sha256_digest> revision{};
 };
 
 /** 同步宿主会话。仅限创建线程，禁止从读取回调重入、移动或销毁会话。 */
 class build_session {
+  friend class program_cache;
+  build_result<program_artifact> compile_impl(const program_plan& plan,
+                                              std::vector<std::string>* missing);
   std::shared_ptr<source_snapshot> snapshot_;
   std::thread::id thread_ = std::this_thread::get_id();
   bool active_{};

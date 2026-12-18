@@ -5,6 +5,21 @@
 
 [实施计划](../plans/implementation.md) · [交付缺口](../plans/implementation.md#gneiss-交付缺口核对)
 
+## Program 编译缓存
+
+[公共调用](../design/rendering/shader.md#program-增量编译) ·
+[宿主契约测试](../../tests/shader_tools/host.cpp)
+
+- Windows Clang Release 在共享和静态 Caors 下分别构建 Shader Tools 与安装包独立消费者。
+  四种配置各通过 host、program、cache 和 portable 检查。新增导入路径用例单独复验 cache。
+- 验证双目标顺序归一、单目标隔离、会话移动、工作会话重建计划、工具链摘要变更、
+  跨线程及回调重入拒绝、零容量、最近使用顺序与淘汰后只读制品寿命。
+- 导入 `palette_color` 时先仅提供 `palette-color.slang`。新增优先路径
+  `palette_color.slang` 后，即使正文相同，复核旧计划仍报读取错误。
+  新会话重新分析后选择优先路径。另覆盖依赖删除、正文变化、读取异常与验证器缺失。
+- 使用宿主契约测试模拟 Cooker 的工作会话，未接入真实 Gneiss 资产队列、磁盘缓存或设备预算。
+  本轮未在 Linux 上运行验证器。
+
 ## 查看器和回归测试分离
 
 - Windows Clang Debug 根工程 12 项测试通过。分别运行查看器测试程序的隐藏窗口回读、

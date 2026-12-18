@@ -25,6 +25,7 @@ target_sources(granit_shader_tools PUBLIC FILE_SET HEADERS BASE_DIRS "${root}/in
         "${root}/include/granit/shader_tools/program.h"
         "${root}/include/granit/shader_tools/variant.h"
         "${root}/include/granit/shader_tools/reflection.h"
+        "${root}/include/granit/shader_tools/cache.h"
         "${root}/include/granit/shader_tools/artifact.h"
         "${root}/include/granit/shader_tools/source.h")
 target_link_libraries(granit_shader_tools PUBLIC caors::base caors::identity PRIVATE slang::slang)

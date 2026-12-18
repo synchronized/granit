@@ -16,6 +16,12 @@ namespace granit::shader_tools {
 namespace {
 using Slang::ComPtr;
 
+struct activity_guard {
+  bool& flag;
+  explicit activity_guard(bool& value) : flag(value) { flag = true; }
+  ~activity_guard() { flag = false; }
+};
+
 struct snapshot_reads {
   const source_snapshot& snapshot;
   const std::string& condition;
@@ -24,27 +30,32 @@ struct snapshot_reads {
   // 记录缺失查询，避免不同根或宏条件在同一分析内看见相互矛盾的文件。
   std::map<std::string, std::optional<std::string>, std::less<>> reads;
   std::optional<build_error> failure;
+  std::optional<std::string> query(std::string_view path) {
+    if (failure)
+      return {};
+    try {
+      auto r = snapshot.read(path);
+      if (r.failed()) {
+        failure = std::move(r.error());
+        failure->where = step::read;
+        failure->condition = condition;
+        if (failure->detail.location.empty())
+          failure->detail.location = path;
+      } else if (r.value() && r.value()->find('\0') != std::string::npos) {
+        failure = build_error{step::read, {std::string(path), "源码含空字符"}, condition};
+      } else
+        return std::move(r.value());
+    } catch (...) {
+      failure = build_error{step::read, {std::string(path), "快照读取异常"}, condition};
+    }
+    return {};
+  }
   std::optional<std::string> operator()(std::string_view path) {
     if (failure)
       return {};
     auto [it, inserted] = reads.try_emplace(std::string(path));
-    if (inserted) {
-      try {
-        auto r = snapshot.read(path);
-        if (r.failed()) {
-          failure = std::move(r.error());
-          failure->where = step::read;
-          failure->condition = condition;
-          if (failure->detail.location.empty())
-            failure->detail.location = path;
-        } else if (r.value() && r.value()->find('\0') != std::string::npos) {
-          failure = build_error{step::read, {std::string(path), "源码含空字符"}, condition};
-        } else
-          it->second = std::move(r.value());
-      } catch (...) {
-        failure = build_error{step::read, {std::string(path), "快照读取异常"}, condition};
-      }
-    }
+    if (inserted)
+      it->second = query(path);
     return it->second;
   }
 };
@@ -360,11 +371,7 @@ build_result<source_catalog> build_session::analyze(std::span<const std::string_
   };
   if (!snapshot_ || thread_ != std::this_thread::get_id() || active_)
     return fail({}, "会话失效、跨线程或重入");
-  active_ = true;
-  struct guard {
-    bool& active;
-    ~guard() { active = false; }
-  } reset{active_};
+  activity_guard busy(active_);
   if (roots.empty())
     return fail({}, "缺少根模块");
   source_catalog result;
@@ -445,6 +452,11 @@ build_result<source_catalog> build_session::analyze(std::span<const std::string_
   return result;
 }
 build_result<program_artifact> build_session::compile(const program_plan& plan) {
+  return compile_impl(plan, nullptr);
+}
+
+build_result<program_artifact> build_session::compile_impl(const program_plan& plan,
+                                                           std::vector<std::string>* missing) {
   auto fail = [&](step where, std::string location, std::string message) {
     return caors::unexpected{
         build_error{where,
@@ -453,11 +465,7 @@ build_result<program_artifact> build_session::compile(const program_plan& plan) 
   };
   if (!owns(plan) || active_)
     return fail(step::compile, plan.key().program, "计划不属于当前可用会话");
-  active_ = true;
-  struct guard {
-    bool& flag;
-    ~guard() { flag = false; }
-  } reset{active_};
+  activity_guard busy(active_);
   snapshot_reads batch{*snapshot_, plan.entries_.front().condition};
   include_resolver read = std::ref(batch);
   auto& failure = batch.failure;
@@ -555,11 +563,70 @@ build_result<program_artifact> build_session::compile(const program_plan& plan) 
   for (auto& [path, value] : inputs)
     if (value)
       artifact.dependencies.push_back({path, std::move(*value)});
+    else if (missing)
+      missing->push_back(path);
   auto checked = detail::validate_artifact(artifact, tools_, plan.fingerprint(), witness);
   if (checked.failed()) {
     checked.error().condition = plan.entries_.front().condition;
     return caors::unexpected{std::move(checked.error())};
   }
   return std::move(artifact);
+}
+
+build_result<program_build_result> program_cache::compile(build_session& session,
+                                                          const program_plan& plan) {
+  if (thread_ != std::this_thread::get_id() || active_ || !session.owns(plan) || session.active_)
+    return caors::unexpected{build_error{
+        step::compile, {plan.key().program, "缓存或会话不可用，或计划不属于当前会话"}, {}}};
+  activity_guard busy(active_);
+
+  const auto& tools = session.tools_;
+  const bool web = std::ranges::any_of(
+      plan.targets(), [](const auto& profile) { return profile.format == target::wgsl; });
+  auto found = std::ranges::find_if(entries_, [&](const entry& e) {
+    return e.plan == plan.fingerprint() && e.artifact->key == plan.key() &&
+           e.tools.spirv_val == tools.spirv_val && (!web || e.tools.tint == tools.tint) &&
+           (e.creator.lock() == session.snapshot_ ||
+            (tools.revision && tools.revision == e.tools.revision));
+  });
+  if (found != entries_.end()) {
+    activity_guard checking(session.active_);
+    const auto& condition = found->artifact->targets.front().entries.front().source.condition;
+    std::error_code ec;
+    if (!std::filesystem::is_regular_file(tools.spirv_val, ec) ||
+        (web && !std::filesystem::is_regular_file(tools.tint, ec)))
+      return caors::unexpected{
+          build_error{step::validate, {plan.key().program, "缺少已锁定的验证器"}, condition}};
+    // 同一修订承诺路径集合与正文不变。若宿主违反承诺，要求重新分析，避免混用新旧输入。
+    snapshot_reads batch{*session.snapshot_, condition};
+    auto verify = [&](const std::string& path, const std::string* expected) {
+      // 清单已按路径去重，逐文件释放复核用的文本。
+      auto value = batch.query(path);
+      if (!batch.failure && (expected ? !value || *value != *expected : value.has_value()))
+        batch.failure =
+            build_error{step::read, {path, "源码快照不一致，请更新修订并重新分析"}, condition};
+    };
+    for (const auto& file : found->artifact->dependencies)
+      verify(file.path, &file.text);
+    for (const auto& path : found->missing)
+      verify(path, nullptr);
+    if (batch.failure)
+      return caors::unexpected{std::move(*batch.failure)};
+    entries_.splice(entries_.begin(), entries_, found);
+    return program_build_result{entries_.front().artifact, true};
+  }
+
+  std::vector<std::string> missing;
+  auto result = session.compile_impl(plan, capacity_ ? &missing : nullptr);
+  if (result.failed())
+    return caors::unexpected{std::move(result.error())};
+  auto artifact = std::make_shared<const program_artifact>(std::move(result).value());
+  if (capacity_) {
+    entries_.push_front(
+        {plan.fingerprint(), session.snapshot_, tools, std::move(missing), artifact});
+    if (entries_.size() > capacity_)
+      entries_.pop_back();
+  }
+  return program_build_result{std::move(artifact), false};
 }
 } // namespace granit::shader_tools

@@ -41,6 +41,8 @@ add_test(NAME granit.shader.host COMMAND host_contract "${CMAKE_CURRENT_SOURCE_D
   "${GRANIT_TEST_STANDARD_INCLUDE_DIR}")
 add_test(NAME granit.shader.program COMMAND host_contract --program
   "${spirv_val}" "${GRANIT_TINT_EXECUTABLE}")
+add_test(NAME granit.shader.cache COMMAND host_contract --cache
+  "${spirv_val}" "${GRANIT_TINT_EXECUTABLE}")
 set(portable_command "${Python3_EXECUTABLE}"
   "${CMAKE_CURRENT_SOURCE_DIR}/portable.py" "$<TARGET_FILE:host_contract>"
   "${GRANIT_TINT_EXECUTABLE}" "${spirv_val}" "${GRANIT_VALIDATE_SCRIPT}"

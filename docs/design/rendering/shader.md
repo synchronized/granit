@@ -262,8 +262,8 @@ st::build_result<st::program_plan> plan_surface(
   `targets()` 按格式排序。两者都借用计划，须先保存返回值。
 - 计划将投影宏并入入口所在的条件。同名同值只保留一次，值冲突则拒绝。
   新增宏时重新分析所选模块，复核入口可见性、阶段和签名。读取或分析失败保留原诊断。
-- `fingerprint()` 覆盖定义修订、投影、有效宏、重新分析结果、目标集合、Slang 构建标识
-  和编译策略版本。目标输入顺序和会话身份不参与。该摘要只用于核对计划，
+- `fingerprint()` 覆盖定义修订、投影、有效宏、重新分析结果、目标集合、Slang 构建标识、
+  编译策略版本和可选的宿主工具链摘要。目标输入顺序和会话身份不参与。该摘要只用于核对计划，
   不能证明已生成或验证最终制品。
 - `session.owns(plan)` 在创建线程检查会话身份。移动会话转移身份，覆盖或销毁会话后
   仍可读取计划。工作线程用自己的会话在同一输入快照重建计划，核对指纹后再继续。
@@ -320,6 +320,35 @@ auto depth = tools::compile_slang(
 - 叶片样例中 Detail 只影响颜色，AlphaTest 影响颜色、深度和阴影，阈值仍是普通参数。
   宿主调用方按键去重。当前只投影已确认的离线整数宏，不推导业务值、
   设备支持范围、管线特化或运行时选择。
+
+## Program 增量编译
+
+一次性构建继续使用 `session.compile(plan)`。需要多次构建时，每个 Cooker 工作线程
+保留一个 [program_cache](../../../include/granit/shader_tools/cache.h)。容量按完整 Program
+制品数量计算。命中会跳过 Slang 联合编译、目标反射及外部验证器执行。
+
+```cpp
+namespace st = granit::shader_tools;
+st::program_cache cache(64);
+// 每次烘焙都用当前会话重新制定计划。
+auto planned = plan_surface(session, shader, values);
+if (planned.failed()) return report(planned.error());
+auto built = cache.compile(session, planned.value());
+if (built.failed()) return report(built.error());
+auto artifact = built.value().artifact; // shared_ptr<const program_artifact>
+bool reused = built.value().reused;
+```
+
+- 默认只复用创建计划的会话内的结果。跨会话复用时，规划端和工作线程都调用
+  `build_session::open(snapshot, {spirv_val, tint, toolchain_digest})`，传入宿主核实的
+  工具链 SHA-256 摘要。摘要须涵盖编译器、验证器及策略，工具在会话期间固定。
+  缓存检查所需验证器路径与文件存在性，不自行计算二进制摘要。
+- 即使计划指纹相同，也必须传入当前会话重建的计划。命中前重新读取编译时查询的每条路径，
+  包含未找到的路径。若同一修订返回不同内容或读取失败，返回 `step::read`，
+  不回退到旧制品。修改输入后应更新快照修订、重新分析并制定计划。
+- 成功后按最近使用顺序淘汰。容量为零时每次编译。外部持有的只读制品可跨会话使用，
+  失败不会覆盖旧快照。持久化、资产归属和批次发布由宿主管理。
+- 计划指纹已升级为 v2。之前冻结的计划需重新生成，逻辑变体键不变。
 
 ## 宿主增量编译
 

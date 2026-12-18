@@ -6,7 +6,7 @@
 #include <caors/identity/guid.h>
 #include <cstdint>
 #include <functional>
-#include <granit/shader_tools/artifact.h>
+#include <granit/shader_tools/cache.h>
 #include <list>
 #include <memory>
 #include <optional>

@@ -3,7 +3,7 @@
 
 # Shader Tools 公共 API 草案
 
-**已提供源码分析、配对、计划和首版 Program 联合编译。** 评审重点是独立应用能否直接构建一个 Program，
+**已提供源码分析、配对、计划、Program 联合编译与可选缓存。** 评审重点是独立应用能否直接构建一个 Program，
 以及 Gneiss 能否在导入时保存选择、在烘焙时按冻结的请求构建。今天可用的接口见
 [宿主编译与定义](shader.md#宿主编译与定义)和[安装指南](../../guides/build.md#宿主着色器工具)。
 
@@ -194,7 +194,9 @@ struct frozen_request {
 };
 
 // 工作线程已在同一输入快照上打开自己的会话并恢复定义。
-st::build_result<std::vector<st::program_artifact>> cook_shader(
+using artifact_ptr = std::shared_ptr<const st::program_artifact>;
+st::build_result<std::vector<artifact_ptr>> cook_shader(
+    st::program_cache& cache,
     st::build_session& session, const st::shader_definition& shader,
     std::span<const frozen_request> frozen) {
   std::vector<st::program_plan> plans;
@@ -209,11 +211,11 @@ st::build_result<std::vector<st::program_artifact>> cook_shader(
           st::step::plan, {item.program, "冻结计划已过期"}, {}}};
     plans.push_back(std::move(next.value()));
   }
-  std::vector<st::program_artifact> candidate;
+  std::vector<artifact_ptr> candidate;
   for (const auto& plan : plans) {
-    auto built = session.compile(plan);
+    auto built = cache.compile(session, plan);
     if (built.failed()) return caors::unexpected{built.error()};
-    candidate.push_back(std::move(built.value()));
+    candidate.push_back(std::move(built.value().artifact));
   }
   return candidate;
 }
@@ -266,10 +268,11 @@ Gneiss 按目标、Shader 身份、Program 键和规范变体键去重，保留�
 
 [会话原型](../../records/acceptance.md#shader-tools-会话原型)已验证单模块条件隔离、
 固定签名配对和工作线程重建。[计划验收](../../records/acceptance.md#shader-tools-构建计划)已覆盖单模块投影与目标集合。
-后续还须验证跨模块依赖变动、
-真实 Sidecar 的重导入证据以及队列中嵌套视图的深拷贝。
+[缓存验收](../../records/acceptance.md#program-编译缓存)已覆盖跨模块依赖变动。
+后续还须验证真实 Sidecar 的重导入证据以及队列中嵌套视图的深拷贝。
 
-后续推进 Program 缓存、目标设备消费和双端像素验证。
+[Program 缓存](shader.md#program-增量编译)已支持线程内复用。
+后续推进 Cooker 与目标设备的联合消费验证。
 每步先验证独立工具与 Cooker 两种调用，然后迁移现有调用方并删除已取代入口。
 后续变更按 [公共 API 验收](../public-api.md)
 和[实施计划](../../plans/implementation.md#slang-专题-v059)推进。

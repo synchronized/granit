@@ -21,6 +21,130 @@ void check(bool ok, const char* message) {
   if (!ok)
     throw std::runtime_error(message);
 }
+void program_cache_contract(validation_tools tools) {
+  const target_profile both[] = {{target::wgsl, "portable"}, {target::spirv, "portable"}};
+  const target_profile reversed[] = {both[1], both[0]};
+  std::string_view roots[] = {"main.slang"};
+  std::string palette = "public float4 shade() { return 1; }";
+  bool unreadable = false, missing = false, preferred = false;
+  std::function<void()> callback;
+  auto reader = [&](std::string_view path) -> build_result<std::optional<std::string>> {
+    if (callback)
+      callback();
+    if (path == roots[0])
+      return std::optional<std::string>{R"(
+import palette_color;
+[shader("vertex")] float4 vs():SV_Position {return 1;}
+[shader("fragment")] float4 fs():SV_Target {return shade();}
+)"};
+    // Slang 查找 palette_color 时先尝试同名文件，再退回连字符文件。
+    if (preferred && path == "palette_color.slang")
+      return std::optional{palette};
+    if (!missing && path == "palette-color.slang") {
+      if (unreadable)
+        throw std::runtime_error("无法读取修订");
+      return std::optional{palette};
+    }
+    return std::optional<std::string>{};
+  };
+  auto take = [](auto result) {
+    if (result.failed())
+      throw std::runtime_error(result.error().detail.location + " " +
+                               result.error().detail.message);
+    return std::move(result).value();
+  };
+  auto open = [&](validation_tools validators) {
+    return take(build_session::open({{}, reader}, validators));
+  };
+  auto plan = [&](build_session& session, std::span<const target_profile> targets) {
+    auto catalog = take(session.analyze(roots));
+    auto shader = take(session.resolve(catalog, {}));
+    return take(session.plan(shader, {"default", {}, targets}));
+  };
+  program_cache cache(2);
+  auto local = open(tools);
+  auto first = plan(local, both);
+  auto original = take(cache.compile(local, first));
+  check(!original.reused && original.artifact->targets.size() == 2, "首次编译");
+  auto moved = std::move(local);
+  check(cache.compile(local, first).failed(), "已移动会话命中");
+  auto again = take(cache.compile(moved, plan(moved, reversed)));
+  check(again.reused && again.artifact == original.artifact, "目标规范化或会话移动");
+  auto other = open(tools);
+  check(cache.compile(other, first).failed() &&
+            !take(cache.compile(other, plan(other, both))).reused,
+        "未锁定工具链跨会话复用");
+  tools.revision = caors::sha256_digest{};
+  auto cook = [&](validation_tools validators) {
+    auto worker = open(validators);
+    auto rebuilt = plan(worker, both);
+    return take(cache.compile(worker, rebuilt));
+  };
+  auto locked = cook(tools);
+  check(!locked.reused && cook(tools).artifact == locked.artifact, "工作会话重建计划");
+  auto worker = open(tools);
+  auto current = plan(worker, both);
+  check(!std::async(std::launch::async, [&] { return cache.compile(worker, current).ok(); }).get(),
+        "跨线程命中");
+  bool rejected = false;
+  callback = [&] {
+    rejected = cache.compile(worker, current).failed() && worker.compile(current).failed();
+  };
+  check(take(cache.compile(worker, current)).reused && rejected, "读取器重入");
+  callback = {};
+  unreadable = true;
+  auto error = cache.compile(worker, current);
+  check(error.failed() && error.error().where == step::read &&
+            error.error().detail.location == "palette-color.slang",
+        "读取错误返回旧制品");
+  unreadable = false;
+  missing = true;
+  auto changed = cache.compile(worker, current);
+  check(changed.failed() && changed.error().where == step::read, "已删除的依赖未失效");
+  missing = false;
+  preferred = true;
+  auto added = cache.compile(worker, current);
+  check(added.failed() && added.error().where == step::read &&
+            added.error().detail.location == "palette_color.slang",
+        "新增优先路径未失效");
+  auto preferred_build = cook(tools);
+  check(!preferred_build.reused && std::ranges::any_of(preferred_build.artifact->dependencies,
+                                                       [](const auto& file) {
+                                                         return file.path == "palette_color.slang";
+                                                       }),
+        "新会话未选择新增的优先路径");
+  preferred = false;
+  auto invalid = tools;
+  invalid.tint.clear();
+  auto broken = open(invalid);
+  auto failed = cache.compile(broken, plan(broken, both));
+  check(failed.failed() && failed.error().where == step::validate, "验证器缺失");
+  check(take(cache.compile(worker, current)).artifact == locked.artifact, "失败覆盖旧快照");
+  auto single = plan(worker, {both + 1, 1});
+  check(!take(cache.compile(worker, single)).reused && take(cache.compile(worker, current)).reused,
+        "目标集合或最近使用顺序");
+  auto updated = tools;
+  updated.revision->front() = std::byte{1};
+  auto version = cook(updated);
+  check(!version.reused && version.artifact->fingerprint != locked.artifact->fingerprint &&
+            take(cache.compile(worker, current)).reused &&
+            !take(cache.compile(worker, single)).reused,
+        "工具版本或淘汰错误");
+  palette = "public float4 shade() { return 0; }";
+  auto stale = cache.compile(worker, current);
+  check(stale.failed() && stale.error().where == step::read, "同一修订的正文变化未被拒绝");
+  auto edited = cook(tools);
+  check(!edited.reused &&
+            edited.artifact->targets.front().digest != locked.artifact->targets.front().digest,
+        "import 变更或淘汰后快照寿命");
+  program_cache disabled(0);
+  auto fresh = open(tools);
+  auto uncached = plan(fresh, both);
+  check(!take(disabled.compile(fresh, uncached)).reused &&
+            !take(disabled.compile(fresh, uncached)).reused,
+        "零容量缓存");
+}
+
 void artifacts(validation_tools tools) {
   const std::string vertex = R"(
 struct Out {float4 position:SV_Position; float2 uv:TEXCOORD0;};
@@ -958,6 +1082,10 @@ void definitions(const fs::path& root, const fs::path& output) {
 }
 }
 int main(int argc, char** argv) try {
+  if (argc == 4 && std::string_view(argv[1]) == "--cache") {
+    program_cache_contract({argv[2], argv[3]});
+    return 0;
+  }
   if (argc == 4 && std::string_view(argv[1]) == "--program") {
     artifacts({argv[2], argv[3]});
     return 0;

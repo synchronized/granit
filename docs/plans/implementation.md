@@ -12,7 +12,8 @@
 [自动配对、显式设置与历史恢复](../records/acceptance.md#shader-tools-program-配对)已接入。
 [构建计划](../design/rendering/shader.md#构建计划)与[联合编译](../design/rendering/shader.md#program-联合编译)已接入。
 [宿主验收](../records/acceptance.md#shader-tools-联合编译)已覆盖双目标代码。标准着色器已通过
-[双端设备消费](../records/acceptance.md#标准-program-双端像素验收)。待验 Program 缓存和完整设备预算。
+[双端设备消费](../records/acceptance.md#标准-program-双端像素验收)。
+[Program 缓存](../records/acceptance.md#program-编译缓存)已验宿主复用，待验真实 Cooker 和完整设备预算。
 下表按现有任务编号核对增量，不改变原任务的验收状态。
 
 | GRANIT | 可复用入口 | 尚需验收 |
