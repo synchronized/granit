@@ -732,6 +732,7 @@ TEST_CASE("材质独立持有采样资源，混合修改失败回滚，最后一
   std::optional<rd::material_instance> survivor;
   {
     auto d = open_ready(root);
+    auto* task = latest;
     auto peer = open_ready(root);
     auto resolve = [&](auto request) {
       root.poll();
@@ -748,8 +749,10 @@ TEST_CASE("材质独立持有采样资源，混合修改失败回滚，最后一
     shader_artifact code[] = {{"sample", shader_code::validated_spirv(portable::sample_words),
                                shader_reflection::create(entries).value()}};
     rd::parameter_desc fields[] = {{1, "color", "tint", rd::float4{1, 0, 0, 1}}};
+    rd::resource_parameter_desc resources[] = {{101, "image", binding_kind::texture_2d, {1}},
+                                               {202, "filter", binding_kind::sampler, {2}}};
     auto definition = rd::material_template::create("a", shader_library::load(code).value(),
-                                                    "sample", "main", 0, fields)
+                                                    "sample", "main", 0, fields, resources)
                           .value();
     rd::material_instance a(definition), b(definition);
     auto view = [&](device& device, texture_usage usage) {
@@ -760,9 +763,9 @@ TEST_CASE("材质独立持有采样资源，混合修改失败回滚，最后一
     auto invalid = view(d, texture_usage::render_attachment);
     auto filter = resolve(d.request_sampler());
     auto foreign = resolve(peer.request_sampler());
-    rd::material_resources inputs[] = {{1, texture.ref()}, {2, filter.ref()}};
-    rd::material_resources mixed[] = {{1, texture.ref()}, {2, foreign.ref()}};
-    rd::material_resources unavailable[] = {{1, invalid.ref()}};
+    rd::material_resources inputs[] = {{101, texture.ref()}, {202, filter.ref()}};
+    rd::material_resources mixed[] = {{101, texture.ref()}, {202, foreign.ref()}};
+    rd::material_resources unavailable[] = {{101, invalid.ref()}};
     rd::parameter_edit values[] = {{1, rd::float4{0, 0, 1, 1}}};
     auto revision = a.revision();
     CHECK(a.edit(d, mixed, values).error() == rd::material_issue::invalid_resource);
@@ -792,20 +795,70 @@ TEST_CASE("材质独立持有采样资源，混合修改失败回滚，最后一
     CHECK(a.edit(d, inputs).failed());
     CHECK(b.edit(d, inputs).failed());
     CHECK(a.clear_resource(0).failed());
-    REQUIRE(a.clear_resource(1).ok());
+    REQUIRE(a.clear_resource(101).ok());
     CHECK(pending.poll(d).error() == rd::material_issue::stale);
     CHECK(a.prepare(d).failed());
     CHECK(a.edit(peer, {mixed + 1, 1}).error() == rd::material_issue::device_mismatch);
-    REQUIRE(a.clear_resource(2).ok());
+    REQUIRE(a.clear_resource(202).ok());
     REQUIRE(a.edit(peer, {mixed + 1, 1}).ok());
     auto peer_view = view(peer, texture_usage::sampled);
-    rd::material_resources temporary[] = {{1, peer_view.ref()}};
+    rd::material_resources temporary[] = {{101, peer_view.ref()}};
     REQUIRE(a.prepare(peer, temporary).ok());
-    REQUIRE(b.prepare(d).ok());
-    REQUIRE(b.clear_resource(2).ok());
-    REQUIRE(b.clear_resource(1).ok());
+    // 模拟新布局，图像参数换到两个新槽。原 View 与 Sampler 的公开 Ref 均已失效。
+    shader_binding moved[] = {{0, 0, binding_kind::uniform_buffer, shader_stage::fragment, 16},
+                              {0, 3, binding_kind::sampler, shader_stage::fragment},
+                              {0, 4, binding_kind::texture_2d, shader_stage::fragment},
+                              {0, 5, binding_kind::texture_2d, shader_stage::fragment}};
+    entries[0].bindings = moved;
+    code[0].reflection = shader_reflection::create(entries).value();
+    auto library = shader_library::load(code).value();
+    rd::resource_parameter_desc mapped[] = {{202, "new_filter", binding_kind::sampler, {3}},
+                                            {101, "new_image", binding_kind::texture_2d, {4, 5}}};
+    auto build = [&] {
+      return rd::material_template::create("a", library, "sample", "main", 0, fields, mapped);
+    };
+    auto compatible = build().value();
+    mapped[0].id = 101;
+    mapped[1].id = 303;
+    auto incompatible = build().value();
+    auto original = b.revision();
+    auto candidate = b.prepare(d).value();
+    auto rejected = b.migrate(incompatible).value();
+    CHECK_FALSE(rejected.applied);
+    CHECK(rejected.incompatible == std::vector<rd::parameter_id>{101});
+    CHECK(rejected.removed == std::vector<rd::parameter_id>{202});
+    CHECK(b.revision() == original);
+    CHECK(candidate.poll(d).ok());
+    auto kept = b.migrate(compatible).value();
+    REQUIRE(kept.applied);
+    CHECK(kept.retained == std::vector<rd::parameter_id>{101, 202});
+    CHECK(b.revision() == original + 1);
+    CHECK(candidate.poll(d).error() == rd::material_issue::stale);
+    CHECK(b.has_override(101).value());
+    auto next = b.prepare(d).value();
+    auto submitted = task->submits;
+    for (int i = 0; i < 8; ++i) {
+      root.poll();
+      auto ready = next.poll(d);
+      REQUIRE(ready.ok());
+      if (ready.value())
+        break;
+      if (task->submits > submitted)
+        impl::latest_commands->safe = true;
+    }
+    REQUIRE(b.publish(d, std::move(next)).ok());
+    auto snapshot = b.current(d).value();
+    REQUIRE(b.migrate(incompatible, rd::migration_policy::drop_incompatible).value().applied);
+    CHECK_FALSE(b.has_override(101).value());
+    CHECK(b.current(d).value().group() == snapshot.group());
+    rd::material_resources peer_input[] = {{303, peer_view.ref()}};
+    REQUIRE(b.edit(peer, peer_input).ok());
+    REQUIRE(b.clear_resource(303).ok());
+    REQUIRE(b.migrate(compatible).value().applied);
+    REQUIRE(b.clear_resource(202).ok());
+    REQUIRE(b.clear_resource(101).ok());
     auto last = b.revision();
-    CHECK(b.clear_resource(1).ok());
+    CHECK(b.clear_resource(101).ok());
     CHECK(b.revision() == last);
     CHECK(a.migrate(definition).value().applied);
     survivor.emplace(std::move(a));
@@ -814,7 +867,7 @@ TEST_CASE("材质独立持有采样资源，混合修改失败回滚，最后一
   for (int i = 0; i < 12; ++i)
     root.poll();
   CHECK(root.close_status().drained());
-  REQUIRE(survivor->clear_resource(2).ok());
+  REQUIRE(survivor->clear_resource(202).ok());
 }
 
 TEST_CASE("材质失败和迟到候选不撤回有效快照，设备预算按实际绑定寿命归还", "[lifecycle]") {

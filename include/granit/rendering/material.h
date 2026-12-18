@@ -22,6 +22,13 @@ struct parameter_desc {
   std::string_view name, member;
   parameter_value initial;
 };
+/** 资源参数与数值参数共用族内 ID 和名称。每个目标绑定必须唯一并与类型匹配。 */
+struct resource_parameter_desc {
+  parameter_id id;
+  std::string_view name;
+  gpu::binding_kind kind;
+  std::vector<std::uint32_t> bindings;
+};
 enum class material_issue {
   invalid_definition,
   invalid_parameter,
@@ -57,10 +64,13 @@ public:
   [[nodiscard]] static material_result<material_template>
   create(std::string_view family, gpu::shader_library library, std::string_view shader,
          std::string_view entry, std::uint32_t binding, std::span<const parameter_desc> parameters,
+         std::span<const resource_parameter_desc> resources = {},
          std::optional<alpha_parameters> alpha = {});
   [[nodiscard]] std::string_view family() const noexcept;
   /** 借用至最后一份模板释放。 */
   [[nodiscard]] std::span<const parameter_desc> parameters() const noexcept;
+  /** 资源声明及物理目标借用至最后一份模板释放。 */
+  [[nodiscard]] std::span<const resource_parameter_desc> resource_parameters() const noexcept;
 };
 enum class migration_policy { preserve_all, drop_incompatible };
 struct migration_report {
@@ -69,7 +79,7 @@ struct migration_report {
 };
 /** edit 同步捕获资源。直接传给 prepare 时由调用方保活至发布。 */
 struct material_resources {
-  std::uint32_t binding;
+  parameter_id id;
   std::variant<gpu::texture_view_ref, gpu::sampler_ref> resource;
 };
 /** 批量编辑中的数值参数，空值恢复模板默认值。 */
@@ -132,24 +142,24 @@ public:
   [[nodiscard]] material_result<void> set_alpha_mode(alpha_mode);
   /** 未知、类型不符或非有限值不改变修订。 */
   [[nodiscard]] material_result<void> set(parameter_id, parameter_value);
-  /** 显式写入默认值也算覆盖。未知参数返回 invalid_parameter。 */
+  /** 查询数值覆盖或持续资源选择。显式写入默认值也算覆盖。未知参数返回 invalid_parameter。 */
   [[nodiscard]] material_result<bool> has_override(parameter_id) const;
   /** 恢复模板默认值。实际清除时才递增修订并撤回未发布候选，已发布快照不变。 */
   [[nodiscard]] material_result<void> clear_override(parameter_id);
   [[nodiscard]] material_result<parameter_value> get(parameter_id) const;
-  /** 在设备线程一次提交资源和数值修改。每个绑定、参数只能出现一次，失败无副作用。
-   * 资源按绑定号增量选择，成功后可释放原所有者。清空前只允许在同一设备继续准备。 */
+  /** 在设备线程一次提交资源和数值修改。每个参数 ID 只能出现一次，失败无副作用。
+   * 资源按参数 ID 增量选择，成功后可释放原所有者。清空前只允许在同一设备继续准备。 */
   [[nodiscard]] material_result<void> edit(const gpu::device&,
                                            std::span<const material_resources> resources,
                                            std::span<const parameter_edit> parameters = {});
   /** 清除指定资源选择。清除最后一项后可换设备，原设备关闭后仍可清除。 */
-  [[nodiscard]] material_result<void> clear_resource(std::uint32_t binding);
+  [[nodiscard]] material_result<void> clear_resource(parameter_id id);
   /** 返回独立的只读 Uniform 字节快照。 */
   [[nodiscard]] material_result<caors::shared_byte_buffer> pack() const;
   /** 按同族稳定 ID 重映射显式覆盖，不自动发布。 */
   [[nodiscard]] material_result<migration_report>
   migrate(material_template next, migration_policy policy = migration_policy::preserve_all);
-  /** 沿用持续选择，临时输入仅补足未选绑定。成功发起新准备才撤销旧候选。 */
+  /** 沿用持续选择，临时输入仅补足未选资源参数。成功发起新准备才撤销旧候选。 */
   [[nodiscard]] material_result<prepared_material>
   prepare(const gpu::device&, std::span<const material_resources> resources = {});
   /** 只允许发布最新就绪候选。失败保留原快照。 */

@@ -51,6 +51,7 @@ material_result<material_template> standard_surface::create(gpu::shader_library 
   if (!surface_layout(info))
     return caors::unexpected{material_issue::incompatible};
   return material_template::create("granit.standard_surface", std::move(library), shader, entry, 0,
-                                   surface_fields, alpha_parameters{base_color, surface_factors});
+                                   surface_fields, {},
+                                   alpha_parameters{base_color, surface_factors});
 }
 } // namespace granit::rendering

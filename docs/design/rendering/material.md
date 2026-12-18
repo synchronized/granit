@@ -17,8 +17,11 @@ Shader Library 快照、目标名称和片元入口。逻辑类型由参数声�
 ```cpp
 namespace rd = granit::rendering;
 rd::parameter_desc params[] = {{7, "颜色", "tint", rd::float4{1, 1, 1, 1}}};
+rd::resource_parameter_desc textures[] = {
+    {101, "图像", granit::gpu::binding_kind::texture_2d, {1}},
+    {202, "采样器", granit::gpu::binding_kind::sampler, {2}}};
 auto definition = rd::material_template::create("surface", library, "sample", "main",
-                                                 0, params).value();
+                                                 0, params, textures).value();
 rd::material_instance instance(definition);
 if (instance.set(7, rd::float4{1, 0, 0, 1}).failed()) return;
 auto packed = instance.pack().value();
@@ -27,8 +30,10 @@ auto packed = instance.pack().value();
 - `instance.has_override(7)` 查询是否显式写入，包括写入与默认值相等的值。
   `instance.clear_override(7)` 恢复当前模板的默认值。两个接口都拒绝未知 ID。
   实际清除只递增一次修订并撤销未发布候选。重复清除成功且不撤销候选。
-  已发布快照继续有效，直至下一次发布。两个操作只针对数值参数。
+  已发布快照继续有效，直至下一次发布。清除数值用 `clear_override`，
+  清除资源用 `clear_resource`。`has_override` 也可查询持续资源选择，临时输入不计入覆盖。
 - 逻辑 ID 非零，在同一个定义族内稳定。参数名和 Shader 成员名可分别修改。
+  数值和资源共用 ID 与公开名称空间，两者各自唯一。
   模板保存不可变制品和布局，实例单线程编辑，无需创建设备。未知 ID、类型不符、
   非有限浮点或修订耗尽时拒绝更新，原值与修订保持不变。
 - 首批处理第零组一个 Uniform 块中的 32 位浮点标量与向量、有符号和无符号整数标量。
@@ -37,10 +42,14 @@ auto packed = instance.pack().value();
 - 逻辑类型由制品生产者和参数声明约定。当前物理反射只验证宽度、对齐和范围，
   不从相同大小推断 Shader 的数值类型。纹理和采样器单独绑定。
 
+`resource_parameters()` 返回模板持有的资源声明。每个纹理或采样器参数至少映射到
+一个同类型槽位。反射中的每个采样槽必须恰好有一个来源。调用方只传参数 ID，
+准备时才按当前模板展开绑定。
+
 ## 127–129 准备、发布与迁移
 
 ```cpp
-rd::material_resources resources[] = {{1, image.ref()}, {2, sampler.ref()}};
+rd::material_resources resources[] = {{101, image.ref()}, {202, sampler.ref()}};
 auto candidate = instance.prepare(device, resources).value();
 // 宿主推进实例，下一轮再查询。等待期间保留 candidate。
 auto ready = candidate.poll(device);
@@ -62,10 +71,10 @@ auto snapshot = instance.current(device).value();
 ### 持续资源选择
 
 同一设备上的多个材质可在设备线程分别选择同一个纹理视图和采样器。以下示例省略
-错误恢复，沿用上面的参数 7、纹理绑定 1 和采样器绑定 2。
+错误恢复，沿用上面的参数 7、纹理参数 101 和采样器参数 202。
 
 ```cpp
-rd::material_resources selected[] = {{1, image.ref()}, {2, sampler.ref()}};
+rd::material_resources selected[] = {{101, image.ref()}, {202, sampler.ref()}};
 rd::parameter_edit values[] = {{7, rd::float4{0, 0, 1, 1}}};
 if (instance.edit(device, selected, values).failed()) return;
 if (other.edit(device, selected).failed()) return;
@@ -75,16 +84,17 @@ auto candidate = instance.prepare(device).value();
 // 继续轮询并发布。下次只修改参数时无需再传纹理或采样器。
 ```
 
-- `edit` 同步捕获输入。每个绑定号和参数 ID 在各自列表内只能出现一次。
+- `edit` 同步捕获输入。每个参数 ID 只能出现一次。
   资源必须匹配当前模板、设备和采样用途。数值可写入新值或用 `std::nullopt`
   清除显式覆盖。整批有改动时只递增一次修订，撤销旧候选。校验失败保留原状态。
-- 未指定的绑定沿用已有选择。只改数值也可直接用 `set`。
-  `prepare(device, resources)` 仅补齐缺少的绑定，临时输入仍须保活至发布。
-  重复提供已选择的绑定、缺项或设备不匹配均会失败。放弃候选不会清除持续选择。
-- `clear_resource(binding)` 清除单项。重复清除已声明的空槽成功且不改变修订。
+- 未指定的资源参数沿用已有选择。只改数值也可直接用 `set`。
+  `prepare(device, resources)` 仅补齐缺少的资源参数，临时输入仍须保活至发布。
+  重复提供已选择的参数、缺项或设备不匹配均会失败。放弃候选不会清除持续选择。
+- `clear_resource(id)` 清除单项。重复清除尚未选择的资源参数成功且不改变修订。
   最后一项清除后可关联新设备。原设备关闭后仍可清除。已发布快照及已录制命令各自保活。
-- 目前资源按物理绑定号选择。迁移到另一模板前须清空持续选择，再按新布局提供资源。
-  即使两个模板使用相同编号，也不能推断参数语义相同。
+- 同族迁移保留 ID 和类型均相同的持续选择。例如参数 101 从槽 1 改到槽 3 和 4，
+  无需重新提供视图。仅槽号相同不能继承选择。默认拒绝迁移时旧候选仍然有效，
+  成功后须重新准备和发布。显式丢弃最后一项选择也会解除设备关联。
   资源寿命见[采样资源持有](../gpu/resource-ownership.md#采样资源持有)。
 
 ## 130 绘制管线解析

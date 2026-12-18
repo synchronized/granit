@@ -38,14 +38,18 @@ struct material_template::data {
   std::size_t bytes{};
   std::deque<std::string> names;
   std::vector<parameter_desc> parameters;
+  std::vector<resource_parameter_desc> resources;
+  const resource_parameter_desc* resource(parameter_id id) const noexcept {
+    auto it = std::ranges::find(resources, id, &resource_parameter_desc::id);
+    return it == resources.end() ? nullptr : &*it;
+  }
   std::vector<std::size_t> offsets;
   std::optional<alpha_parameters> alpha;
 };
-material_result<material_template>
-material_template::create(std::string_view family, gpu::shader_library library,
-                          std::string_view shader, std::string_view entry, std::uint32_t binding,
-                          std::span<const parameter_desc> parameters,
-                          std::optional<alpha_parameters> alpha) {
+material_result<material_template> material_template::create(
+    std::string_view family, gpu::shader_library library, std::string_view shader,
+    std::string_view entry, std::uint32_t binding, std::span<const parameter_desc> parameters,
+    std::span<const resource_parameter_desc> resources, std::optional<alpha_parameters> alpha) {
   if (!valid_name(family) || parameters.empty())
     return caors::unexpected{invalid_definition};
   auto d = std::make_shared<data>();
@@ -89,6 +93,30 @@ material_template::create(std::string_view family, gpu::shader_library library,
     d->parameters.push_back(p);
     d->offsets.push_back(static_cast<std::size_t>(f->offset));
   }
+  // 每个实际采样槽恰好一个来源，一个逻辑参数可展开到多个槽。
+  const auto bindings = d->entry->bindings;
+  std::vector<bool> mapped(bindings.size());
+  std::size_t targets = 0;
+  for (const auto& r : resources) {
+    if (!r.id || !valid_name(r.name) || r.bindings.empty() ||
+        (r.kind != gpu::binding_kind::texture_2d && r.kind != gpu::binding_kind::sampler) ||
+        std::ranges::any_of(parameters,
+                            [&](auto& f) { return f.id == r.id || f.name == r.name; }) ||
+        std::ranges::any_of(d->resources,
+                            [&](auto& f) { return f.id == r.id || f.name == r.name; }))
+      return caors::unexpected{invalid_parameter};
+    for (auto slot : r.bindings) {
+      auto b = std::ranges::find(bindings, slot, &gpu::shader_binding::binding);
+      auto index = static_cast<std::size_t>(b - bindings.begin());
+      if (b == bindings.end() || b->kind != r.kind || mapped[index])
+        return caors::unexpected{incompatible};
+      mapped[index] = true;
+      ++targets;
+    }
+    d->resources.push_back({r.id, d->names.emplace_back(r.name), r.kind, r.bindings});
+  }
+  if (targets + 1 != bindings.size())
+    return caors::unexpected{incompatible};
   if (alpha) {
     for (auto id : {alpha->opacity, alpha->cutoff}) {
       auto index = locate(parameters, id);
@@ -105,6 +133,9 @@ const gpu::reflected_entry* detail::draw_access::reflection(const material_templ
 std::string_view material_template::family() const noexcept { return data_->family; }
 std::span<const parameter_desc> material_template::parameters() const noexcept {
   return data_->parameters;
+}
+std::span<const resource_parameter_desc> material_template::resource_parameters() const noexcept {
+  return data_->resources;
 }
 struct material_instance::selection {
   struct entry {
@@ -147,6 +178,9 @@ material_result<void> material_instance::set(parameter_id id, parameter_value va
   return {};
 }
 material_result<bool> material_instance::has_override(parameter_id id) const {
+  if (definition_.data_->resource(id))
+    return selected_ &&
+           std::ranges::any_of(selected_->entries, [&](const auto& e) { return e.input.id == id; });
   auto i = locate(definition_.parameters(), id);
   if (i == overrides_.size())
     return caors::unexpected{invalid_parameter};
@@ -178,10 +212,10 @@ material_result<void> material_instance::edit(const gpu::device& d,
   if (selected_ && !selected_->valid_for(d))
     return caors::unexpected{device_mismatch};
   auto fields = definition_.parameters();
-  auto bindings = definition_.data_->entry->bindings;
+
   if (revision_ == UINT64_MAX || parameters.size() > fields.size())
     return caors::unexpected{invalid_parameter};
-  if (resources.size() >= bindings.size())
+  if (resources.size() > definition_.resource_parameters().size())
     return caors::unexpected{invalid_resource};
   bool changed = !resources.empty();
   for (std::size_t i = 0; i < parameters.size(); ++i) {
@@ -203,11 +237,10 @@ material_result<void> material_instance::edit(const gpu::device& d,
     for (std::size_t i = 0; i < resources.size(); ++i) {
       const auto& input = resources[i];
       auto before = resources.first(i);
-      auto b = std::ranges::find(bindings, input.binding, &gpu::shader_binding::binding);
-      if (b == bindings.end() || b->binding == definition_.data_->binding ||
-          std::ranges::find(before, input.binding, &material_resources::binding) != before.end() ||
+      auto* field = definition_.data_->resource(input.id);
+      if (!field || std::ranges::find(before, input.id, &material_resources::id) != before.end() ||
           std::holds_alternative<gpu::texture_view_ref>(input.resource) !=
-              (b->kind == gpu::binding_kind::texture_2d))
+              (field->kind == gpu::binding_kind::texture_2d))
         return caors::unexpected{invalid_resource};
       selection::entry item{input, {}};
       auto code = std::visit([&](auto& ref) { return item.dependency.capture(d, ref); },
@@ -215,8 +248,8 @@ material_result<void> material_instance::edit(const gpu::device& d,
       if (code != caors::errc::success)
         return caors::unexpected{code == caors::errc::out_of_memory ? allocation_failed
                                                                     : invalid_resource};
-      auto slot = std::ranges::find_if(
-          next->entries, [&](const auto& old) { return old.input.binding == input.binding; });
+      auto slot = std::ranges::find_if(next->entries,
+                                       [&](const auto& old) { return old.input.id == input.id; });
       if (slot == next->entries.end())
         next->entries.push_back(std::move(item));
       else
@@ -230,16 +263,13 @@ material_result<void> material_instance::edit(const gpu::device& d,
   pending_.reset();
   return {};
 }
-material_result<void> material_instance::clear_resource(std::uint32_t binding) {
-  auto fields = definition_.data_->entry->bindings;
-  if (binding == definition_.data_->binding ||
-      std::ranges::find(fields, binding, &gpu::shader_binding::binding) == fields.end())
+material_result<void> material_instance::clear_resource(parameter_id id) {
+  if (!definition_.data_->resource(id))
     return caors::unexpected{invalid_resource};
   if (!selected_)
     return {};
   auto& entries = selected_->entries;
-  auto it =
-      std::ranges::find_if(entries, [&](const auto& e) { return e.input.binding == binding; });
+  auto it = std::ranges::find_if(entries, [&](const auto& e) { return e.input.id == id; });
   if (it == entries.end())
     return {};
   if (revision_ == UINT64_MAX)
@@ -271,9 +301,6 @@ material_result<migration_report> material_instance::migrate(material_template n
   if (next.family() != definition_.family() || revision_ == UINT64_MAX ||
       (policy != migration_policy::preserve_all && policy != migration_policy::drop_incompatible))
     return caors::unexpected{incompatible};
-  // 资源仍按物理绑定号选择，不能假定新模板的同号槽位具备相同语义。
-  if (selected_ && next.data_ != definition_.data_)
-    return caors::unexpected{incompatible};
   migration_report report;
   auto fields = next.parameters();
   decltype(overrides_) updated(fields.size());
@@ -282,7 +309,9 @@ material_result<migration_report> material_instance::migrate(material_template n
       continue;
     auto id = definition_.parameters()[i].id;
     auto j = locate(fields, id);
-    if (j == fields.size())
+    if (next.data_->resource(id))
+      report.incompatible.push_back(id);
+    else if (j == fields.size())
       report.removed.push_back(id);
     else if (fields[j].initial.index() != overrides_[i]->index())
       report.incompatible.push_back(id);
@@ -291,11 +320,30 @@ material_result<migration_report> material_instance::migrate(material_template n
       report.retained.push_back(id);
     }
   }
+  if (selected_) {
+    for (const auto& entry : selected_->entries) {
+      auto id = entry.input.id;
+      auto* dst = next.data_->resource(id);
+      if (!dst && locate(fields, id) == fields.size())
+        report.removed.push_back(id);
+      else if (!dst || dst->kind != definition_.data_->resource(id)->kind)
+        report.incompatible.push_back(id);
+      else
+        report.retained.push_back(id);
+    }
+  }
   if (policy == migration_policy::preserve_all &&
       (!report.incompatible.empty() || !report.removed.empty()))
     return report;
   if (alpha_ != alpha_mode::opaque && !next.data_->alpha)
     return caors::unexpected{incompatible};
+  if (selected_) {
+    std::erase_if(selected_->entries, [&](const auto& entry) {
+      return std::ranges::find(report.retained, entry.input.id) == report.retained.end();
+    });
+    if (selected_->entries.empty())
+      selected_.reset();
+  }
   overrides_ = std::move(updated);
   definition_ = std::move(next);
   ++revision_;
@@ -344,7 +392,11 @@ struct prepared_material::state {
   std::weak_ptr<const int> ticket;
   std::uint64_t revision{};
   gpu::queue queue;
-  std::vector<material_resources> resources;
+  struct resolved_resource {
+    std::uint32_t binding;
+    decltype(material_resources::resource) resource;
+  };
+  std::vector<resolved_resource> resources;
   caors::shared_byte_buffer bytes;
   std::uint32_t binding{};
   gpu::bind_group_layout_request layout_request;
@@ -422,30 +474,34 @@ material_instance::prepare(const gpu::device& d, std::span<const material_resour
   if (selected_ && !selected_->valid_for(d))
     return caors::unexpected{device_mismatch};
   auto& schema = *definition_.data_;
-  std::vector<material_resources> combined;
-  if (selected_) {
-    if (inputs.size() > schema.entry->bindings.size())
-      return caors::unexpected{invalid_resource};
-    combined.assign(inputs.begin(), inputs.end());
-    for (auto& entry : selected_->entries)
-      combined.push_back(entry.input);
-    inputs = combined;
-  }
   if (schema.bytes > d.binding_limits().max_uniform_binding_size)
     return caors::unexpected{incompatible};
-  if (inputs.size() + 1 != schema.entry->bindings.size())
+  auto count = selected_ ? selected_->entries.size() : 0;
+  if (inputs.size() != schema.resources.size() - count)
     return caors::unexpected{invalid_resource};
   std::vector<gpu::binding_layout> layout;
-  for (auto& b : schema.entry->bindings) {
+  for (const auto& b : schema.entry->bindings)
     layout.push_back({b.binding, b.kind, b.visibility, b.min_size});
-    if (b.binding == schema.binding)
-      continue;
-    auto it = std::ranges::find(inputs, b.binding, &material_resources::binding);
-    if (it == inputs.end() ||
-        std::holds_alternative<gpu::texture_view_ref>(it->resource) !=
-            (b.kind == gpu::binding_kind::texture_2d) ||
-        !std::visit([&](auto ref) { return d.contains(ref); }, it->resource))
-      return caors::unexpected{invalid_resource};
+  std::vector<prepared_material::state::resolved_resource> resolved;
+  for (const auto& field : schema.resources) {
+    const material_resources* source = nullptr;
+    if (selected_) {
+      auto it = std::ranges::find_if(selected_->entries,
+                                     [&](const auto& e) { return e.input.id == field.id; });
+      if (it != selected_->entries.end())
+        source = &it->input;
+    }
+    if (!source) {
+      auto it = std::ranges::find(inputs, field.id, &material_resources::id);
+      if (it == inputs.end() ||
+          std::holds_alternative<gpu::texture_view_ref>(it->resource) !=
+              (field.kind == gpu::binding_kind::texture_2d) ||
+          !std::visit([&](auto ref) { return d.contains(ref); }, it->resource))
+        return caors::unexpected{invalid_resource};
+      source = &*it;
+    }
+    for (auto slot : field.bindings)
+      resolved.push_back({slot, source->resource});
   }
   auto bytes = pack();
   if (bytes.failed())
@@ -457,10 +513,7 @@ material_instance::prepare(const gpu::device& d, std::span<const material_resour
   state->queue = d.default_queue();
   state->binding = schema.binding;
   state->bytes = std::move(bytes).value();
-  if (selected_)
-    state->resources = std::move(combined);
-  else
-    state->resources.assign(inputs.begin(), inputs.end());
+  state->resources = std::move(resolved);
   state->layout_request = d.request_bind_group_layout(layout);
   state->buffer_request =
       d.request_buffer({schema.bytes, gpu::buffer_usage::uniform | gpu::buffer_usage::copy_dst});

@@ -29,22 +29,14 @@ auto inspect(const fs::path& path) {
   return reflect_portable(words);
 }
 void compare(const fs::path& root) {
-  for (auto name : {"triangle",      "mesh",
-                    "forward",       "pick_vertex",
-                    "canvas_world",  "canvas_vertex",
-                    "canvas_image",  "canvas_solid",
-                    "fullscreen",    "fxaa",
-                    "encode_srgb",   "filmic",
-                    "forward_blend", "shadowed_blend",
-                    "ibl_blend",     "shadow_ibl_blend",
-                    "cast",          "sky_vertex",
-                    "sky",           "ibl",
-                    "shadow_ibl",    "shadowed",
-                    "distant",       "sample",
-                    "unlit",         "lit",
-                    "custom",        "empty",
-                    "strides",       "unsupported",
-                    "dynamic"}) {
+  for (auto name : {"triangle",      "mesh",           "forward",      "pick_vertex",
+                    "canvas_world",  "canvas_vertex",  "canvas_image", "canvas_solid",
+                    "fullscreen",    "fxaa",           "encode_srgb",  "filmic",
+                    "forward_blend", "shadowed_blend", "ibl_blend",    "shadow_ibl_blend",
+                    "cast",          "sky_vertex",     "sky",          "ibl",
+                    "shadow_ibl",    "shadowed",       "distant",      "sample",
+                    "sample_moved",  "unlit",          "lit",          "custom",
+                    "empty",         "strides",        "unsupported",  "dynamic"}) {
     auto a = inspect(root / (std::string(name) + ".spv"));
     auto b = inspect(root / (std::string(name) + ".rt.spv"));
     if (std::string_view(name) == "unsupported") {
@@ -125,6 +117,13 @@ void compare(const fs::path& root) {
                 info.workgroup[2] == 1 && info.resources == expected,
             "运行时数组接口不匹配");
     }
+    if (id == "sample_moved") {
+      std::vector<resource_layout> expected = {{0, 0, resource_kind::uniform, {{0, 16, 1, 16}}},
+                                               {0, 3, resource_kind::texture_2d, {}},
+                                               {0, 4, resource_kind::texture_2d, {}},
+                                               {0, 5, resource_kind::sampler, {}}};
+      check(info.target == stage::fragment && info.resources == expected, "迁移采样布局不匹配");
+    }
     if (std::string_view(name) == "sample") {
       check(info.target == stage::fragment, "片元阶段不匹配");
       std::vector<resource_layout> expected = {{0, 0, resource_kind::uniform, {{0, 16, 1, 16}}},
@@ -191,6 +190,7 @@ int main(int argc, char** argv) try {
   for (auto [name, target] : {std::pair{"triangle", stage::vertex},
                               {"distant", stage::vertex},
                               {"sample", stage::fragment},
+                              {"sample_moved", stage::fragment},
                               {"unlit", stage::fragment},
                               {"mesh", stage::vertex},
                               {"forward", stage::fragment},

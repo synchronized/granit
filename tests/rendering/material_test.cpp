@@ -22,6 +22,52 @@ gpu::shader_library fixture(std::uint64_t offset = 16) {
   return gpu::shader_library::load(artifacts).value();
 }
 }
+TEST_CASE("资源参数映射验证命名、类型和完整覆盖，允许一源多槽", "[lifecycle]") {
+  using kind = gpu::binding_kind;
+  constexpr auto stage = gpu::shader_stage::fragment;
+  gpu::shader_binding bindings[] = {{0, 0, kind::uniform_buffer, stage, 16},
+                                    {0, 1, kind::texture_2d, stage},
+                                    {0, 2, kind::sampler, stage},
+                                    {0, 3, kind::texture_2d, stage}};
+  gpu::shader_member members[] = {{"tint", 0, 0, 0, 16, 16}};
+  gpu::reflected_entry entries[] = {{"main", stage, bindings, members}};
+  auto reflection = gpu::shader_reflection::create(entries).value();
+  gpu::shader_artifact artifacts[] = {
+      {"f", gpu::shader_code::wgsl(portable::sample_text), reflection},
+      {"f", gpu::shader_code::validated_spirv(portable::sample_words), reflection}};
+  auto library = gpu::shader_library::load(artifacts).value();
+  parameter_desc fields[] = {{1, "color", "tint", float4{}}};
+  std::string name = "diffuse";
+  resource_parameter_desc resources[] = {{101, name, kind::texture_2d, {1, 3}},
+                                         {202, "filter", kind::sampler, {2}}};
+  auto create = [&] {
+    return material_template::create("surface", library, "f", "main", 0, fields, resources);
+  };
+  auto valid = create().value();
+  name.front() = 'D';
+  resources[0].bindings.clear();
+  CHECK(valid.resource_parameters()[0].name == "diffuse");
+  CHECK(valid.resource_parameters()[0].bindings == std::vector<std::uint32_t>{1, 3});
+  CHECK(create().failed());
+  for (auto slot : {0u, 1u, 2u, 99u}) {
+    resources[0].bindings = {1, slot};
+    CHECK(create().failed());
+  }
+  resources[0].bindings = {1};
+  CHECK(create().failed());
+  resources[0].bindings = {1, 3};
+  for (auto id : {0u, 1u, 202u}) {
+    resources[0].id = id;
+    CHECK(create().failed());
+  }
+  resources[0].id = 101;
+  for (auto alias : {"", "filter", "color"}) {
+    resources[0].name = alias;
+    CHECK(create().failed());
+  }
+  CHECK(material_template::create("surface", library, "f", "main", 0, fields).failed());
+}
+
 TEST_CASE("材质模板复制参数并校验逻辑类型、目标入口与布局", "[lifecycle]") {
   auto library = fixture();
   std::string name = "color";
@@ -122,7 +168,7 @@ TEST_CASE("通用材质仅接受已声明的四分量透明度参数", "[lifecyc
   parameter_desc fields[] = {{3, "color", "color", float4{0, 0, 0, 1}},
                              {4, "factor", "factor", 0.5f}};
   auto create = [&](std::optional<alpha_parameters> alpha) {
-    return material_template::create("surface", fixture(), "f", "main", 0, fields, alpha);
+    return material_template::create("surface", fixture(), "f", "main", 0, fields, {}, alpha);
   };
   CHECK(create(alpha_parameters{3, 4}).failed());
   CHECK(create(alpha_parameters{7, 3}).failed());

@@ -15,8 +15,8 @@
 | 086、087 | shader_tools 的 portable_interface、gpu 的 shader_library | 对照最终两端布局、依赖变化后多设备模块隔离与失败回退 |
 | 088、089 | compile_hlsl、include_resolver、definition | 从探针版本锁迁移到宿主工具锁，受控 import，Program 与 Feature 投影、错误定位及真实泛型特化 |
 | 090、094 | 安装包 GPU 消费者、离屏回读 | 固定版本已验证单组对象表与纯深度绘制。待测原始多组布局、容量分批和正式工具链 |
-| 123–126 | material_template、material、material_instance | 数值与物理绑定可混合编辑。待验业务参数映射、双目标打包 |
-| 127–129 | prepared_material、migration_policy | 持续资源选择已接入。待验业务参数跨模板迁移和设备重建后的完整场景读回 |
+| 123–126 | material_template、material、material_instance | 数值与资源按稳定 ID 混合编辑。待验多个 Program 的参数投影和双目标打包 |
+| 127–129 | prepared_material、migration_policy | 同族模板支持资源换槽和一对多映射。待验资产重载和设备重建后的完整场景读回 |
 | 130 | draw_pipeline_request | 区分 Program 投影、目标、固定状态和代码修订，核对请求合并与失效 |
 
 资源持有沿用设备域内的独立身份。生产编译基线仍待原始多组输入和固定版本双端验收。

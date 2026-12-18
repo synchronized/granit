@@ -5,6 +5,19 @@
 
 [实施计划](../plans/implementation.md) · [交付缺口](../plans/implementation.md#gneiss-交付缺口核对)
 
+## 同族材质资源迁移
+
+[调用契约](../design/rendering/material.md#持续资源选择) · [Slang 专题](../plans/implementation.md#slang-专题-v059)
+
+- 模板测试覆盖 ID 和名称冲突、漏绑、重复映射与槽位类型错误。设备测试检查拒绝迁移后
+  旧候选仍可用，成功迁移撤销旧候选，显式丢弃不兼容选择后旧快照仍可用。
+- 安装消费者先录制旧命令，再释放原视图和采样器的所有者。纹理参数 101 从槽 1
+  展开到槽 3 和 4，采样器参数 202 从槽 2 移到槽 5。新模板重新准备、发布并解析管线。
+  Windows Vulkan 和 Chrome WebGPU 回读的 RGBA 分别为 `(255, 0, 0, 255)` 和 `(0, 128, 127, 255)`。
+- Windows Clang Release 共享库 10/10、Clang Debug 静态库 11/11、Emscripten Release 9/9，
+  宿主着色器工具 2/2。两端均输出 `material-publication-ok` 和 `gpu-live-ok`。未运行 Linux。
+- 使用 HLSL 样例验证第零组片元资源，未覆盖多 Program 投影或 Gneiss 资产重载。
+
 ## 材质持续资源选择
 
 [调用契约](../design/rendering/material.md#持续资源选择) · [资源保活](../design/gpu/resource-ownership.md#采样资源持有)
@@ -17,7 +30,7 @@
 - Windows Clang Release 共享库 10/10、Clang Debug 静态库 11/11、Emscripten Release 9/9，
   包括安装与父工程集成。Chrome 运行安装版 WebGPU 消费者得到
   `material-publication-ok` 和 `gpu-live-ok`。未运行 Linux。
-- 未验证跨模板资源语义映射。资源选择仅使用当前模板的物理绑定号。
+- `2f92482b` 阶段仅按物理绑定号选择资源，跨模板迁移见上节。
 
 ## Slang 专题 v0.59
 
