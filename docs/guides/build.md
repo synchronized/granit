@@ -215,7 +215,7 @@ target_link_libraries(app PRIVATE granit::standard)
 ## 宿主着色器工具
 
 [Shader Tools](../../src/shader_tools/CMakeLists.txt) 是独立宿主静态库。
-准备宿主版 Caors 及 CaorsBuild、锁定的 DXC/Tint 工具包
+准备包含 `base` 和 `identity` 组件的宿主版 Caors 及 CaorsBuild、锁定的 DXC/Tint 工具包
 和与宿主匹配的 DXC 开发文件（`dxcapi.h` 与 `dxcompiler` 链接库）。
 Windows 可通过 `VULKAN_SDK` 指定开发文件，运行时使用工具包的 `dxcompiler.dll`。
 测试还需要 Python 3 和 `spirv-val`。下例的 `package` 为解包根目录。

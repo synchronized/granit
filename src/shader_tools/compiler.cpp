@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Granit contributors
 
+#include "macro.h"
 #include <granit/shader_tools/compiler.h>
+#include <unordered_set>
 #ifdef _WIN32
 #define NOMINMAX
 #include <windows.h>
@@ -123,12 +125,25 @@ caors::result<compiled_shader, diagnostic> compile_hlsl(compile_input input,
   resolver.ptr = new includes(*utils.ptr, resolve, output.includes);
   std::wstring entry(input.entry.begin(), input.entry.end());
   auto path = std::filesystem::path(std::u8string(input.path.begin(), input.path.end())).wstring();
-  LPCWSTR args[] = {path.c_str(),  L"-spirv", L"-fspv-target-env=vulkan1.1", L"-T", profile, L"-E",
-                    entry.c_str(), L"-WX"};
+  std::vector<LPCWSTR> args = {path.c_str(),  L"-spirv", L"-fspv-target-env=vulkan1.1",
+                               L"-T",         profile,   L"-E",
+                               entry.c_str(), L"-WX"};
+  std::unordered_set<std::string_view> seen;
+  std::vector<std::wstring> definitions;
+  // DXC 在 Compile 返回前借用各字符串的地址。避免扩容移动短字符串。
+  definitions.reserve(input.macros.size());
+  for (const auto& macro : input.macros) {
+    if (!detail::valid_macro(macro.name) || !seen.insert(macro.name).second)
+      return fail("无效或重复的宏名称 " + macro.name);
+    auto& value = definitions.emplace_back(macro.name.begin(), macro.name.end());
+    value += L"=" + std::to_wstring(macro.value);
+    args.push_back(L"-D");
+    args.push_back(value.c_str());
+  }
   DxcBuffer source{input.source.data(), input.source.size(), DXC_CP_UTF8};
   handle<IDxcResult> result;
-  if (FAILED(compiler->Compile(&source, args, static_cast<UINT32>(std::size(args)), resolver.ptr,
-                               GRANIT_DXC_IID(IDxcResult), result.output())))
+  if (FAILED(compiler->Compile(&source, args.data(), static_cast<UINT32>(std::size(args)),
+                               resolver.ptr, GRANIT_DXC_IID(IDxcResult), result.output())))
     return fail("DXC 调用失败");
   HRESULT status{};
   if (FAILED(result->GetStatus(&status)) || FAILED(status)) {

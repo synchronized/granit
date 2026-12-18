@@ -5,7 +5,7 @@
 include(CMakeFindDependencyMacro)
 set_and_check(GRANIT_TRANSLATE_SCRIPT "@PACKAGE_CMAKE_INSTALL_DATADIR@/GranitShaderTools/translate.py")
 if(NOT TARGET caors::caors)
-  find_dependency(caors @granit_caors_version@ EXACT CONFIG COMPONENTS base)
+  find_dependency(caors @granit_caors_version@ EXACT CONFIG COMPONENTS base identity)
 endif()
 @granit_caors_consumer@
 if(NOT TARGET GranitShaderTools::dxc)

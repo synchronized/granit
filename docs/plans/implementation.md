@@ -13,7 +13,7 @@
 | GRANIT | 可复用入口 | 尚需验收 |
 |---|---|---|
 | 086、087 | shader_tools 的 portable_interface、gpu 的 shader_library | 对照最终两端布局、依赖变化后多设备模块隔离与失败回退 |
-| 088、089 | compile_hlsl、include_resolver、definition | 从探针版本锁迁移到宿主工具锁，受控 import，Program 与 Feature 投影、错误定位及真实泛型特化 |
+| 088、089 | compile_hlsl、include_resolver、definition | [离线宏投影](../design/rendering/shader.md#按-program-投影离线-feature)已验证。待验宿主工具锁、受控 import、目标支持性和真实泛型特化 |
 | 090、094 | 安装包 GPU 消费者、离屏回读 | 固定版本已验证单组对象表与纯深度绘制。待测原始多组布局、容量分批和正式工具链 |
 | 123–126 | material_template、material、material_instance | 同族片元入口按 ID 读取参数子集。待验多组布局和 Slang 双目标打包 |
 | 127–129 | prepared_material、migration_policy | 同族模板支持资源换槽、多入口一起发布。待验资产重载和设备重建后的完整场景读回 |

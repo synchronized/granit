@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Granit contributors
 
+#include <algorithm>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -151,11 +152,129 @@ void compare(const fs::path& root) {
     }
   }
 }
-void definitions() {
-  symbol properties[] = {{"tint", "P1"}}, variants[] = {{"lit", "V1"}},
-         states[] = {{"opaque", "S1"}};
-  pass_definition passes[] = {{{"base", "pass"}, states[0], properties, variants}};
-  definition desc{properties, variants, states, passes};
+void definitions(const fs::path& root, const fs::path& output) {
+  using enum feature_source;
+  constexpr auto alpha = caors::guid::from_bytes({1});
+  constexpr auto detail_id = caors::guid::from_bytes({2});
+  feature_encoding mask[] = {{1, 7}, {0, 0}}, detail_values[] = {{0, 0}, {1, 1}};
+  feature_definition features[] = {
+      {{"Detail", "F2"}, detail_id, material, "LEAF_DETAIL", detail_values, 0},
+      {{"AlphaTest", "F1"}, alpha, material, "LEAF_ALPHA", mask}};
+  symbol properties[] = {{"tint", "P1"}}, states[] = {{"opaque", "S1"}};
+  symbol both[] = {features[0].id, features[1].id};
+  program_definition programs[] = {{{"color", "C"}, both, feature_scope::exact},
+                                   {{"depth", "D"}, {both + 1, 1}, feature_scope::exact},
+                                   {{"shadow", "S"}, {both + 1, 1}, feature_scope::conservative}};
+  pass_definition passes[] = {{{"base", "pass"}, states[0], properties, programs[0].id}};
+  definition desc{properties, features, states, passes, programs};
+  feature_input values[] = {{detail_id, material, 0, "detail"}, {alpha, material, 0, "mode"}};
+  auto project = [&](std::size_t index) {
+    return project_variant(desc, programs[index].id, values);
+  };
+  auto source = read(root / "leaf.hlsl");
+  auto resolve = [&](std::string_view name) -> std::optional<std::string> {
+    if (name == "mask.hlsli")
+      return read(root / name);
+    return {};
+  };
+  std::vector<variant_key> seen;
+  std::vector<std::uint32_t> previous_color;
+  for (unsigned a : {0u, 1u}) {
+    values[1].value = a;
+    for (unsigned d : {0u, 1u}) {
+      values[0].value = d;
+      for (auto& program : programs) {
+        auto result = project_variant(desc, program.id, values);
+        check(result.ok(), "合法投影失败");
+        auto& selection = result.value();
+        auto& key = selection.key;
+        bool color = program.id.name == "color";
+        check(key.program == program.id.name && key.features.size() == (color ? 2u : 1u) &&
+                  key.features[0] == feature_value{alpha, a} &&
+                  (!color || key.features[1] == feature_value{detail_id, d}),
+              "程序的逻辑投影错误");
+        check(selection.macros.size() == key.features.size() &&
+                  selection.macros[0] == shader_macro{"LEAF_ALPHA", a * 7} &&
+                  (!color || selection.macros[1] == shader_macro{"LEAF_DETAIL", d}),
+              "宏编码错误");
+        if (std::ranges::find(seen, key) != seen.end())
+          continue;
+        auto artifact = compile_hlsl(
+            {"leaf.hlsl", source, stage::fragment, program.id.name, selection.macros}, resolve);
+        if (artifact.failed())
+          throw std::runtime_error(artifact.error().message);
+        auto& compiled = artifact.value();
+        check(compiled.includes.size() == a, "条件依赖不匹配");
+        if (color && d)
+          check(previous_color != compiled.spirv, "Detail 未改变颜色程序");
+        if (!output.empty()) {
+          std::ofstream f(output / ("leaf_" + std::to_string(seen.size()) + ".spv"),
+                          std::ios::binary);
+          f.write(reinterpret_cast<const char*>(compiled.spirv.data()),
+                  static_cast<std::streamsize>(compiled.spirv.size() * 4));
+          f.close();
+          check(f.good(), "写入变体失败");
+        }
+        seen.push_back(key);
+        if (color)
+          previous_color = std::move(compiled.spirv);
+      }
+    }
+  }
+  check(seen.size() == 8, "三个程序应有 4 + 2 + 2 个变体");
+  values[0].value = 0;
+  auto baseline = project(0).value();
+  auto defaults = project_variant(desc, programs[0].id, {values + 1, 1}).value();
+  check(defaults.key == baseline.key && defaults.macros == baseline.macros, "默认值产生了额外变体");
+  std::swap(values[0], values[1]);
+  std::swap(features[0], features[1]);
+  check(project(0).value().key == baseline.key, "重排改变逻辑键");
+  std::swap(features[0], features[1]);
+  std::swap(values[0], values[1]);
+  mask[0].macro_value = 9;
+  auto recoded = project(0).value();
+  check(recoded.key == baseline.key && recoded.macros != baseline.macros, "编码与逻辑键混淆");
+  mask[0].macro_value = 7;
+  check(project_variant(desc, programs[1].id, {}).failed(), "缺少必填选择");
+  check(project_variant(desc, {"missing", "unknown"}, values).failed(), "未知程序");
+  values[0].source = geometry;
+  check(project(1).failed() && project(1).error().location == "detail", "错误来源被投影丢弃");
+  values[0].source = material;
+  values[0].value = 3;
+  check(project(1).failed(), "越界输入被投影丢弃");
+  values[0] = values[1];
+  check(project(0).failed(), "重复供值");
+  values[0].guid = {};
+  check(project(0).failed(), "未知维度");
+  features[0].source = feature_source::unknown;
+  check(validate_definition(desc).failed(), "未声明供值来源");
+  features[0].source = material;
+  detail_values[1].value = 0;
+  check(validate_definition(desc).failed(), "同一逻辑值存在两种宏编码");
+  detail_values[1].value = 1;
+  features[0].default_value = 4;
+  check(validate_definition(desc).failed(), "非法默认值");
+  features[0].default_value = 0;
+  features[0].guid = alpha;
+  check(validate_definition(desc).failed(), "重复维度身份");
+  features[0].guid = detail_id;
+  features[0].macro = "LEAF_ALPHA";
+  check(validate_definition(desc).failed(), "宏冲突");
+  features[0].macro = "LEAF_DETAIL";
+  programs[0].offline_features = {};
+  auto empty = project_variant(desc, programs[0].id, {});
+  check(empty.ok() && empty.value().key.features.empty() && empty.value().macros.empty(),
+        "已确认不消费任何维度的程序仍要求供值");
+  programs[0].offline_features = both;
+  programs[0].scope = feature_scope::unknown;
+  check(validate_definition(desc).failed(), "未确认的消费范围");
+  programs[0].scope = feature_scope::exact;
+  shader_macro macros[] = {{"TEST", 0}, {"TEST", 0}};
+  compile_input invalid{"test.hlsl", "float4 main():SV_Target0{return 0;}", stage::fragment, "main",
+                        macros};
+  check(compile_hlsl(invalid).failed(), "重复宏");
+  macros[1].name = "x -E other";
+  check(compile_hlsl(invalid).failed(), "非法宏名");
   check(validate_definition(desc).ok(), "合法定义失败");
   symbol missing[] = {{"unknown", "line 8"}};
   auto reject = [&] {
@@ -165,11 +284,15 @@ void definitions() {
   passes[0].properties = missing;
   reject();
   passes[0].properties = properties;
-  passes[0].variants = missing;
+  programs[0].offline_features = missing;
   reject();
-  passes[0].variants = variants;
+  programs[0].offline_features = both;
+  passes[0].program = missing[0];
+  reject();
+  passes[0].program = programs[0].id;
   passes[0].state = missing[0];
   reject();
+  passes[0].state = states[0];
   symbol duplicate[] = {properties[0], {"tint", "line 8"}};
   desc.properties = duplicate;
   reject();
@@ -181,8 +304,8 @@ int main(int argc, char** argv) try {
     return 0;
   }
   check(argc == 3 || argc == 4, "需要输入目录、标准着色器根目录及可选的输出目录");
-  definitions();
   fs::path root = argv[1];
+  definitions(root, argc == 4 ? fs::path(argv[3]) : fs::path{});
   check(compile_hlsl({"-help", "void main() {}", stage::compute}).failed(), "文件名被解释为选项");
   auto broken = compile_hlsl({"broken.hlsl", "float4 main( {", stage::vertex});
   check(broken.failed() && broken.error().message.find("broken.hlsl") != std::string::npos,

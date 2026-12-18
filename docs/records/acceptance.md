@@ -5,6 +5,19 @@
 
 [实施计划](../plans/implementation.md) · [交付缺口](../plans/implementation.md#gneiss-交付缺口核对)
 
+## Program 离线 Feature 投影
+
+[使用契约](../design/rendering/shader.md#按-program-投影离线-feature) · [样例](../../tests/shader_tools/leaf.hlsl)
+
+- 叶片的 AlphaTest、Detail 各取两个值，三个程序共请求 12 次。测试调用方按逻辑键去重，
+  实际编译颜色 4 个、深度 2 个、阴影 2 个。8 份 SPIR-V 均由 Tint 翻译为 WGSL，
+  原始和回译 SPIR-V 均经校验。只在 AlphaTest 开启时读取裁剪依赖。
+- 供值和声明重排不改变逻辑键，修改宏编码只改变编译输入。覆盖未确认消费、缺少必填值、
+  非法来源、越界、重复值、宏冲突及程序引用诊断。
+- Windows Clang Release 下，宿主工具分别链接动态和静态 Caors，两个配置各通过 2/2，
+  独立安装消费者均完成编译和运行。根工程复用已安装的动态 Caors，着色器测试 2/2。
+  未运行 Linux。本项不测设备管线重建次数或 Slang 特化。
+
 ## Alpha Mask 颜色、深度与阴影覆盖
 
 [材质管线](../design/rendering/material.md#alpha-mask-与纯深度绘制) · [安装消费者](../../tests/packaging/gpu/mask_case.h)

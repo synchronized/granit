@@ -28,7 +28,7 @@ set_target_properties(granit_shader_tools PROPERTIES EXPORT_NAME shader_tools)
 target_sources(granit_shader_tools PUBLIC FILE_SET HEADERS BASE_DIRS "${root}/include"
   FILES "${root}/include/granit/shader_tools/compiler.h")
 target_include_directories(granit_shader_tools SYSTEM PRIVATE "${dxc_headers}")
-target_link_libraries(granit_shader_tools PUBLIC caors::base PRIVATE GranitShaderTools::dxc)
+target_link_libraries(granit_shader_tools PUBLIC caors::base caors::identity PRIVATE GranitShaderTools::dxc)
 caors_target_warnings(granit_shader_tools LEVEL STRICT WARNINGS_AS_ERRORS ON)
 install(TARGETS granit_shader_tools EXPORT GranitShaderTools FILE_SET HEADERS)
 install(FILES translate.py DESTINATION "${CMAKE_INSTALL_DATADIR}/GranitShaderTools")

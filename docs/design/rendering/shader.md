@@ -164,8 +164,8 @@ Definition IR 描述通道、属性、变体与状态，首版无需设计新的
 一次编译固定每个逻辑路径的内容，返回实际依赖和独立的 SPIR-V 字序列。诊断保留文件位置。
 Web 交付由离线步骤使用 Tint 翻译同一份 SPIR-V。运行库只消费制品。
 
-`shader_tools::validate_definition` 直接检查内存中的 pass、property、variant 和 state
-关联，调用方提供定位信息。它不解析资产文件，也不生成变体组合。
+`shader_tools::validate_definition` 检查内存中的 Pass、属性、状态、Program 与离线 Feature
+关联。调用方提供定位信息、已解析的目标约束和入口配对。工具不解析资产文件。
 
 [独立构建与复验](../../guides/build.md#宿主着色器工具)。
 [编译接口](../../../include/granit/shader_tools/compiler.h)只链接宿主依赖。
@@ -200,6 +200,37 @@ auto interface_info = tools::reflect_portable(shader.value().spirv);
 ## 实现方向
 
 CPU library 拥有 shared_byte_buffer，Device cache 独立。编译输入与异步描述拥有实际所需数据。Definition IR 表达 pass/property/variant/state。Interface IR 表达 entry/binding/offset/stride/alignment。通用编译 IR 交给工具链。逻辑接口、物理绑定、buffer layout、代码分别计算身份。哈希相同仍须满足兼容契约。Include 由固定 build session 解析，记录依赖。Gneiss 管理 GUID/CAS/package。Granit 提供领域 codec。候选热重载验证后发布，旧命令保活旧资源。
+
+## 按 Program 投影离线 Feature
+
+宿主先选择 Program，再调用 `project_variant`。Pass 通过 `pass_definition::program`
+引用程序，取代原来的 Pass 变体名列表。一个 Shader 定义只声明一次离线 Feature 的
+`caors::guid`、供值来源、合法逻辑值到整数宏的映射，以及可选默认值。
+程序用局部名称引用这些声明。完整样例见[宿主测试](../../../tests/shader_tools/host.cpp)
+和[叶片着色器](../../../tests/shader_tools/leaf.hlsl)。
+
+```cpp
+namespace tools = granit::shader_tools;
+tools::feature_input values[] = {
+    {alpha_id, tools::feature_source::material, masked ? 1u : 0u, "leaf.alphaMode"},
+    {detail_id, tools::feature_source::material, detail ? 1u : 0u, "leaf.detail"}};
+auto choice = tools::project_variant(desc, {"depth", "leaf.depth"}, values);
+if (choice.failed()) return report(choice.error());
+auto depth = tools::compile_hlsl(
+    {"leaf.hlsl", source, tools::stage::fragment, "depth", choice.value().macros}, resolve);
+```
+
+- `exact` 声明准确的消费集合，允许显式空集合。`conservative` 声明经调用方确认完整的
+  保守集合，所列维度全部保留。未知范围、重复 GUID、未知引用及同一程序内的宏冲突
+  阻止投影。不可从一次编译中某个字段未使用推断它永远无关。
+- 显式输入在当前 Shader 范围内校验来源、唯一性和值域。只对选中程序消费的维度
+  补默认值，缺失必填输入时报错。选择结果独立持有逻辑键和宏。
+- 同一 Shader 内的逻辑键由程序键和按 GUID 排序的逻辑值组成。宏编码独立传入 DXC。
+  构建缓存还须区分 Shader、目标、实际宏、入口、工具版本、选项及依赖。
+  逻辑键相同不足以复用编译制品或设备管线。
+- 叶片样例中 Detail 只影响颜色，AlphaTest 影响颜色、深度和阴影，阈值仍是普通参数。
+  宿主调用方按键去重。当前只投影已确认的离线整数宏，不推导业务值、
+  设备支持范围、管线特化或运行时选择。
 
 ## Slang 候选方案 v0.59
 

@@ -3,6 +3,7 @@
 
 #pragma once
 #include <caors/base/result.h>
+#include <caors/identity/guid.h>
 #include <cstdint>
 #include <functional>
 #include <optional>
@@ -21,11 +22,18 @@ struct dependency {
 };
 /** 同步查询逻辑路径。空值表示缺失，成功后本次编译固定该路径的文本。 */
 using include_resolver = std::function<std::optional<std::string>(std::string_view)>;
+/** 宿主传给 DXC 的整数宏，不接受任意编译选项。 */
+struct shader_macro {
+  std::string name;
+  std::uint32_t value;
+  bool operator==(const shader_macro&) const = default;
+};
 /** UTF-8 逻辑文件名与源码，入口为 ASCII 标识符。使用相对路径，不能传编译选项。 */
 struct compile_input {
   std::string_view path, source;
   stage target{};
   std::string_view entry = "main";
+  std::span<const shader_macro> macros{};
 };
 struct compiled_shader {
   std::vector<std::uint32_t> spirv;
@@ -66,14 +74,63 @@ reflect_portable(std::span<const std::uint32_t> words);
 struct symbol {
   std::string_view name, location;
 };
+/** 此处仅描述已确认由离线宏实现的有限选择。 */
+enum class feature_source { unknown, material, geometry, technique, profile };
+struct feature_encoding {
+  std::uint32_t value, macro_value;
+};
+/** GUID 为逻辑身份，名称只供本定义内引用。无默认值时消费该维度的程序必须显式供值。 */
+struct feature_definition {
+  symbol id;
+  caors::guid guid;
+  feature_source source{};
+  std::string_view macro;
+  std::span<const feature_encoding> domain;
+  std::optional<std::uint32_t> default_value{};
+};
+/** 未确认的消费集合禁止发布。保守集合须由导入方保证覆盖全部可能消费。 */
+enum class feature_scope { unknown, exact, conservative };
+struct program_definition {
+  symbol id;
+  std::span<const symbol> offline_features;
+  feature_scope scope{};
+};
 struct pass_definition {
   symbol id, state;
-  std::span<const symbol> properties, variants;
+  std::span<const symbol> properties;
+  symbol program;
 };
 struct definition {
-  std::span<const symbol> properties, variants, states;
+  std::span<const symbol> properties;
+  std::span<const feature_definition> features;
+  std::span<const symbol> states;
   std::span<const pass_definition> passes;
+  std::span<const program_definition> programs;
 };
-/** 只读检查重名和引用，返回首个错误。所有视图仅在调用期间借用。 */
+struct feature_input {
+  caors::guid guid;
+  feature_source source{};
+  std::uint32_t value;
+  std::string_view location;
+};
+struct feature_value {
+  caors::guid guid;
+  std::uint32_t value;
+  bool operator==(const feature_value&) const = default;
+};
+/** 单个 Shader 内的逻辑选择。目标、宏编码、工具版本和依赖另计入构建指纹。 */
+struct variant_key {
+  std::string program;
+  std::vector<feature_value> features;
+  bool operator==(const variant_key&) const = default;
+};
+struct projected_variant {
+  variant_key key;
+  std::vector<shader_macro> macros;
+};
+/** 只读检查重名、域、供值规则及引用，返回首个错误。所有视图仅在调用期间借用。 */
 [[nodiscard]] caors::result<void, diagnostic> validate_definition(definition input);
+/** 校验整份输入，只投影指定程序的离线维度。按 GUID 排序，返回值不借用输入。 */
+[[nodiscard]] caors::result<projected_variant, diagnostic>
+project_variant(definition input, symbol program, std::span<const feature_input> values);
 } // namespace granit::shader_tools

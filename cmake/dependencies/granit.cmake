@@ -25,7 +25,7 @@ include("${CMAKE_CURRENT_LIST_DIR}/spirv.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/integrations.cmake")
 
 if(PROJECT_NAME STREQUAL "granit_shader_tools")
-  set(granit_components base)
+  set(granit_components base identity)
 else()
   set(granit_components base core platform containers math)
   if(PROJECT_IS_TOP_LEVEL AND BUILD_TESTING)

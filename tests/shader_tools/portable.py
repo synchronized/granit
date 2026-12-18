@@ -62,6 +62,10 @@ def main():
             back.write_bytes(translate(spv, wgsl, tint, validator))
             if name not in ("strides", "unsupported"):
                 parts.append(emit(name, spv, wgsl))
+        # 变体只验证实际双端编译，不写入面向示例的固定制品。
+        for i in range(8):
+            variant = Path(temp, f"leaf_{i}.spv")
+            translate(variant, variant.with_suffix(".wgsl"), tint, validator)
         run(host, "--compare", temp)
         # 输入验证通过后让 Tint 启动失败，既有交付文件仍须可用。
         saved = wgsl.read_bytes()
