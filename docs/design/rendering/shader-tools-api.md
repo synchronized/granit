@@ -69,6 +69,14 @@ struct build_error {
 template<class T> using build_result = caors::result<T, build_error>;
 using source_reader = std::function<build_result<std::optional<std::string>>(std::string_view)>;
 
+struct source_snapshot {
+  caors::sha256_digest revision;
+  source_reader read;
+};
+struct analysis_case {
+  std::string_view key;
+  std::span<const shader_macro> macros;
+};
 struct entry_ref {
   std::string module, function, signature, condition;
   stage execution;
@@ -78,43 +86,72 @@ struct declaration {
   declaration_kind kind;
   std::string module, path, signature, condition, location;
 };
-struct source_catalog {
-  std::vector<std::string> modules;
-  std::vector<declaration> declarations;
-  std::vector<entry_ref> entries;
-  std::vector<dependency> dependencies;
-  caors::sha256_digest revision;
+class source_catalog {
+  friend class build_session;
+  source_catalog();
+public:
+  std::span<const std::string> modules() const &;
+  std::span<const std::string> modules() const && = delete;
+  std::span<const declaration> declarations() const &;
+  std::span<const declaration> declarations() const && = delete;
+  std::span<const entry_ref> entries() const &;
+  std::span<const entry_ref> entries() const && = delete;
+  std::span<const dependency> dependencies() const &;
+  std::span<const dependency> dependencies() const && = delete;
+  caors::sha256_digest revision() const;
 };
 struct program_selection {
   std::string key;
   std::vector<entry_ref> entries;
 };
-enum class selection_mode { discover, explicit_settings, source, restore };
+enum class pairing_source { automatic, settings, source };
+enum class import_kind { initial, reimport };
 struct import_request {
-  selection_mode mode;
-  std::span<const program_selection> selections;
+  import_kind kind;
+  pairing_source authority;
+  std::span<const program_selection> settings;
+  std::span<const program_selection> previous;
   definition rules;
 };
 class shader_definition {
+  friend class build_session;
+  shader_definition();
 public:
   std::span<const program_selection> programs() const &;
+  std::span<const program_selection> programs() const && = delete;
   definition rules() const &;
+  definition rules() const && = delete;
   caors::sha256_digest revision() const;
 };
 }
 ```
 
-- `analyze` 枚举声明并记录实际条件。普通函数库允许零入口。对未标注阶段的第三方
-  函数，显式路径提供模块、名称和阶段，由编译器检查。重载或条件歧义须补充定位信息。
-  锁定 SDK 的 `IModule::getDefinedEntryPointCount` 与 `findAndCheckEntryPoint` 可分别
-  支撑两条路径。条件覆盖及重载定位仍需实测，不能把单次枚举当成全部配置的声明并集。
-- `discover` 仅用于首次导入，无歧义时建议局部键 `default`。同一 Shader 中若有
-  一个顶点、两个可用片元，须显式配对。图形允许合法的纯深度路径，计算独占一个组合。
-  多个 Program 可共享顶点入口。Program 无独立文件、资产 GUID、GPU 所有者或释放操作。
-- `explicit_settings` 接收调用方配对。`source` 只读取经验证的源码组合声明。
-  两条路径不能同时提供配对。`restore` 用已保存的设置配对复核原选择，不能传空表。
-  源码主导的重导入仍用 `source`，历史选择仅供调用方核对连续性。历史证据丢失时，
-  Gneiss 应报告需恢复或迁移，禁止回到首次发现。清缓存、改函数体不改变逻辑键。
+`analyze` 只枚举指定的有限条件集。空集表示一次无宏分析，显式条件键须非空且唯一。
+按条件记录声明和实际依赖。不能跨互斥条件拼凑配对，计划须核对实际编码下的入口。
+普通函数库允许零入口。未标注阶段的函数由显式路径指定模块、名称和阶段，编译器复核。
+锁定 SDK 的 `IModule::getDefinedEntryPointCount` 与 `findAndCheckEntryPoint` 可分别
+支持枚举和检查，条件覆盖及重载定位仍需实测。
+
+### 配对来源与重导入
+
+`kind` 由宿主根据资产历史决定，不能根据缓存是否命中推断。首次导入要求
+`previous` 为空，已有 Program 的重导入要求提供上次成功保存的完整表。
+只有 `settings` 来源允许传非空设置表。设置与源码同时声明配对时拒绝解析。
+
+| 配对来源 | 首次导入 | 重导入 |
+|---|---|---|
+| `automatic` | 唯一顶点加唯一片元或单个计算入口，生成局部键 `default` | 按原配对逐项复核，新增入口不参与竞争 |
+| `settings` | 校验显式设置表 | 校验当前设置并与历史表比较 |
+| `source` | 解析并校验源码组合声明 | 重新解析源码并与历史表比较 |
+
+历史表是连续性证据。按区分大小写的 Program 键、阶段、模块、函数、签名和条件键
+比较，忽略行号、函数体和目标槽位。旧入口消失、歧义、同键换绑或历史缺失时失败。
+新增、删除组合或切换来源须由宿主显式确认迁移，再按新基线解析，成功前保留原证据。
+宿主将来源和 `programs()` 深拷贝到候选记录，并单独保存输入修订用于过期检查。
+
+- 同一 Shader 中一个顶点、两个可用片元须显式配对。多个 Program 可共享顶点入口。
+  纯深度路径须显式指定，计算入口独占一个组合。Program 无独立文件、资产 GUID、
+  GPU 所有者或释放操作。
 - `rules` 借用现有 Definition IR 中的 Feature、消费集合及可选的 Pass 关联。
   以区分大小写的局部键连接 `program_definition` 与入口表。缺少、重复、孤立或冲突的
   关联均失败。首次自动组合且无 Feature 时可由工具合成已知空消费集合。
@@ -135,9 +172,13 @@ struct program_request {
   std::span<const target_profile> targets;
 };
 class program_plan {
+  friend class build_session;
+  program_plan();
 public:
   const variant_key& key() const &;
+  const variant_key& key() const && = delete;
   std::span<const target_profile> targets() const &;
+  std::span<const target_profile> targets() const && = delete;
   caors::sha256_digest fingerprint() const;
 };
 struct entry_artifact {
@@ -158,14 +199,15 @@ struct program_artifact {
   caors::sha256_digest fingerprint;
 };
 class build_session {
+  build_session();
 public:
-  static build_result<build_session> open(source_reader reader);
+  static build_result<build_session> open(source_snapshot snapshot);
   build_session(build_session&&) noexcept;
   build_session& operator=(build_session&&) noexcept;
   ~build_session();
 
   build_result<source_catalog> analyze(std::span<const std::string_view> roots,
-                                       std::span<const shader_macro> conditions = {});
+                                       std::span<const analysis_case> cases = {});
   build_result<shader_definition> resolve(const source_catalog&, import_request);
   build_result<program_plan> plan(const shader_definition&, program_request);
   build_result<program_artifact> compile(const program_plan&);
@@ -198,13 +240,14 @@ Pipeline 创建时的特化值、运行时阈值不混入离线键。
 ```cpp
 namespace st = granit::shader_tools;
 
-st::build_result<st::program_artifact> build_triangle(st::source_reader read) {
-  auto session = st::build_session::open(std::move(read));
+st::build_result<st::program_artifact> build_triangle(st::source_snapshot snapshot) {
+  auto session = st::build_session::open(std::move(snapshot));
   if (session.failed()) return caors::unexpected{session.error()};
   std::string_view roots[] = {"triangle.slang"};
   auto catalog = session.value().analyze(roots);
   if (catalog.failed()) return caors::unexpected{catalog.error()};
-  auto shader = session.value().resolve(catalog.value(), {st::selection_mode::discover, {}, {}});
+  st::import_request first{st::import_kind::initial, st::pairing_source::automatic, {}, {}, {}};
+  auto shader = session.value().resolve(catalog.value(), first);
   if (shader.failed()) return caors::unexpected{shader.error()};
   st::target_profile both[] = {{st::target::spirv, "portable"}, {st::target::wgsl, "portable"}};
   auto plan = session.value().plan(shader.value(), {"default", {}, both});
@@ -221,6 +264,7 @@ const st::entry_artifact* lookup(const st::program_artifact& artifact,
         if (entry.source.execution == execution) return &entry;
   return nullptr;
 }
+const st::entry_artifact* lookup(const st::program_artifact&&, st::target, st::stage) = delete;
 ```
 
 Gneiss 先将 `vs_main` 与 `fs_surface`、`fs_id` 配成 `surface` 和 `picking`。
@@ -237,8 +281,10 @@ std::vector<st::program_selection> select_programs(
 
 st::build_result<st::shader_definition> restore_shader(
     st::build_session& session, const st::source_catalog& catalog,
+    std::span<const st::program_selection> settings,
     std::span<const st::program_selection> saved, st::definition rules) {
-  return session.resolve(catalog, {st::selection_mode::restore, saved, rules});
+  return session.resolve(catalog, {st::import_kind::reimport, st::pairing_source::settings,
+                                   settings, saved, rules});
 }
 
 st::build_result<std::vector<st::program_plan>> plan_shader(
@@ -253,10 +299,38 @@ st::build_result<std::vector<st::program_plan>> plan_shader(
   return plans;
 }
 
+// 以下是 Cooker 自己的队列数据。入队时复制每个 location，出队后再借用。
+struct frozen_input {
+  caors::guid guid;
+  st::feature_source source;
+  std::uint32_t value;
+  std::string location;
+};
+struct frozen_request {
+  std::string program;
+  std::vector<frozen_input> inputs;
+  std::vector<st::target_profile> targets;
+  caors::sha256_digest expected;
+};
+
+// 工作线程已在同一输入快照上打开自己的会话并恢复定义。
 st::build_result<std::vector<st::program_artifact>> cook_shader(
-    st::build_session& session, std::span<const st::program_plan> frozen) {
+    st::build_session& session, const st::shader_definition& shader,
+    std::span<const frozen_request> frozen) {
+  std::vector<st::program_plan> plans;
+  for (const auto& item : frozen) {
+    std::vector<st::feature_input> inputs;
+    for (const auto& f : item.inputs)
+      inputs.push_back({f.guid, f.source, f.value, f.location});
+    auto next = session.plan(shader, {item.program, inputs, item.targets});
+    if (next.failed()) return caors::unexpected{next.error()};
+    if (next.value().fingerprint() != item.expected)
+      return caors::unexpected{st::build_error{
+          st::step::plan, {"", "冻结计划已过期"}, {}, item.program, {}, {}}};
+    plans.push_back(std::move(next.value()));
+  }
   std::vector<st::program_artifact> candidate;
-  for (const auto& plan : frozen) {
+  for (const auto& plan : plans) {
     auto built = session.compile(plan);
     if (built.failed()) return caors::unexpected{built.error()};
     candidate.push_back(std::move(built.value()));
@@ -266,6 +340,9 @@ st::build_result<std::vector<st::program_artifact>> cook_shader(
 ```
 
 Gneiss 按目标、Shader 身份、Program 键和规范变体键去重，保留各请求来源。
+去重后按最终目标集合重新计划，将指纹写入 `expected`。批次另持有输入快照、
+条件、设置、历史证据和规则的自有副本。不能直接排队 `program_request` 或
+`definition`，复制外层结构仍会借用内部字符串和数组。
 仅当计划指纹兼容时才能共用物理结果。按目标和交付单元检查实际制品闭包，
 再生成绑定计划和材质数据。提交前复核源、设置、资产和请求代。过期或失败时丢弃
 整批候选，保留旧版本。Granit 不写 Sidecar，不拥有 Gneiss 的 CAS、发布或回滚事务。
@@ -273,16 +350,21 @@ Gneiss 按目标、Shader 身份、Program 键和规范变体键去重，保留�
 ## 寿命、失败和缓存
 
 - 会话只移、同步、限一个宿主线程。会话持有读取器，回调不得重入同一会话，
-  外部引用捕获由宿主保证有效。读取器以规范逻辑路径访问固定输入快照，首次读取固定
-  该路径的结果。空可选值表示未找到，空字符串表示存在的空文件，读取错误停止解析。
+  外部引用捕获由宿主保证有效。读取器必须绑定到 `source_snapshot::revision` 标识的
+  不可变逻辑文件集合，覆盖存在与缺失的路径。独立工具可用只读内存表，Cooker 可用
+  版本化输入。仅逐路径记忆第一次读取无法防止两次读取之间文件变化造成版本混用。
+  无法读取指定版本时失败。空可选值表示未找到，空字符串表示存在的空文件。
+  读取错误停止解析。
   不得回退到任意本机路径。修改源码后开启新会话。
-- 除 `open` 移入读取器，其余请求中的视图只借用到调用返回。目录、定义、计划、
+- 除 `open` 移入快照，其余请求中的视图只借用到调用返回。目录、定义、计划、
   结果和错误均自持有，不能保留调用方指针或 Slang 对象。定义和计划是只读快照，
-  可跨线程传递。`rules()`、`programs()`、`key()`、`targets()` 借用到拥有者移动或销毁。
-  首版建议计划只供创建它的会话编译，拒绝跨会话误用。并行 worker 传冻结的逻辑请求，
+  可跨线程传递。目录和定义返回的视图、计划的键引用与目标视图仅从左值取得，
+  在拥有者被移动、赋值或销毁时失效。`lookup` 的指针还要求制品容器保持不变。
+  首版建议计划只供创建它的会话编译。会话身份随移动转移，不能以对象地址或输入
+  指纹代替身份。即使快照相同，其他会话也拒绝直接编译该计划。工作线程接收自持有的请求，
   用相同输入重建计划并核对指纹，不能直接传 Slang 模块。代价是重复分析，
   在实测证明成本过高前，避免增加跨进程编译对象协议。
-- 分析修订覆盖根、条件、实际源码和依赖。解析时校验目录与会话输入一致，
+- 分析修订覆盖快照修订、根、条件、实际源码和依赖。解析时校验目录与会话输入一致，
   定义修订还覆盖采用的关联及规则。计划指纹包含输入修订、Program、投影结果、
   实际编码、目标配置、工具链版本和策略。条件分支新增依赖按实际构建记录，
   制品指纹再纳入这些依赖。缓存复用前逐项复核，包含可能改变解析结果的缺失文件。
@@ -301,6 +383,10 @@ Gneiss 按目标、Shader 身份、Program 键和规范变体键去重，保留�
 | `compiled_shader` 固定返回两份代码 | 按请求目标和阶段取制品、实际入口及布局 | 单端成功、双端成功、第二目标失败无部分结果 |
 | `reflect_portable_pair` 由调用方传回译结果 | 保留底层检查，普通编译内部完成验证 | 同槽异型拒绝，两个真实后端验证像素和绑定 |
 | `slang_cache` 缓存单入口 | 先做会话内复用，跨会话缓存按实际输入重验 | 变更 import、条件、工具版本和缺失文件后重新生成 |
+
+隔离原型还需验证三项边界。用互斥宏分别暴露顶点和片元时拒绝组合。改动源码配对
+但保留原键时拒绝静默换绑。销毁收集端会话与字符串后再执行队列，同一快照应可重建，
+换快照或换配置须在编译前拒绝，跨会话直接编译旧计划也须失败。
 
 实施顺序为声明发现与恢复、Program 联合验证、目标制品与缓存、双端安装消费者。
 每步先验证独立工具与 Cooker 两种调用，然后迁移现有调用方并删除已取代入口。
