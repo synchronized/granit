@@ -16,12 +16,13 @@
 [Program 缓存](../records/acceptance.md#program-编译缓存)已验宿主复用，
 [阶段交接](../records/acceptance.md#阶段制品交接)已验两端独立消费者。
 [资源预算](../design/rendering/shader.md#portable-资源预算)已覆盖宿主阶段校验和设备静态绑定预检。
+[绘制管线](../design/rendering/material.md#130-绘制管线解析)在请求模块前执行预检。
 实际布局、附件和偏移仍按设备检查。
 下表按现有任务编号核对增量，不改变原任务的验收状态。
 
 | GRANIT | 可复用入口 | 尚需验收 |
 |---|---|---|
-| 086、087 | shader_tools 的 portable_interface、gpu 的 shader_library | 对照最终两端布局、依赖变化后多设备模块隔离与失败回退 |
+| 086、087 | shader_tools 的 portable_interface、gpu 的 shader_library | 已分段验证依赖变更、两端双设备隔离与模拟失败重试。待串联重编译与设备更新回读 |
 | 088、089 | compile_slang、include_resolver、definition | [离线宏投影](../design/rendering/shader.md#按-program-投影离线-feature)和[宿主增量编译](../design/rendering/shader.md#宿主增量编译)已验证。已验工具锁与受控 import，待验真实泛型特化 |
 | 090、094 | 安装包 GPU 消费者、离屏回读 | 已验证原始 Mesh、纯深度绘制及双视图四组输入的容量分批。标准制品已通过双端像素回读 |
 | 123–126 | material_template、material、material_instance | 已验证指定材质组与外部组协作。标准与测试材质已按[双目标反射](../design/rendering/shader.md#语言与编译)打包。四组对象表共用宿主反射，待验逻辑参数跨 Program 映射 |

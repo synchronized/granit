@@ -702,6 +702,9 @@ material_result<draw_pipeline_request> detail::draw_access::prepare(
   auto* info = shader->reflection.find(entry, gpu::shader_stage::vertex);
   if (!info || (groups.empty() && !info->bindings.empty()))
     return caors::unexpected{incompatible};
+  const gpu::reflected_entry stages[] = {*info, fs};
+  if (d.check_shader_bindings(stages).failed())
+    return caors::unexpected{incompatible};
   auto s = std::make_unique<draw_pipeline_request::state>(m, entry, format);
   s->streams.assign(vertices.streams.begin(), vertices.streams.end());
   s->attributes.assign(vertices.attributes.begin(), vertices.attributes.end());
@@ -715,6 +718,17 @@ material_result<draw_pipeline_request> detail::draw_access::prepare(
     std::vector<gpu::shader_binding> required(info->bindings.begin(), info->bindings.end());
     required.insert(required.end(), fs.bindings.begin(), fs.bindings.end());
     s->layout = d.request_pipeline_layout(groups, required);
+  }
+  // 具体布局可能缺槽或可见性不足。立即失败时无需再请求模块，等待中则并行推进。
+  if (auto ready = s->layout.try_take()) {
+    if (ready->failed()) {
+      const auto reason = ready->error().reason.code();
+      if (reason == caors::make_error_code(caors::errc::invalid_argument) ||
+          reason == caors::make_error_code(caors::errc::unsupported))
+        return caors::unexpected{incompatible};
+      return caors::unexpected{allocation_failed};
+    }
+    s->owner = std::move(*ready).value();
   }
   s->vs = d.request_shader_module(shader->code);
   s->fs = d.request_shader_module(fragment.code);

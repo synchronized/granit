@@ -134,9 +134,17 @@ import palette_color;
   auto stale = cache.compile(worker, current);
   check(stale.failed() && stale.error().where == step::read, "同一修订的正文变化未被拒绝");
   auto edited = cook(tools);
-  check(!edited.reused &&
-            edited.artifact->targets.front().digest != locked.artifact->targets.front().digest,
-        "import 变更或淘汰后快照寿命");
+  check(!edited.reused && edited.artifact->targets.size() == 2, "import 变更后未重建双目标");
+  for (std::size_t i = 0; i < 2; ++i) {
+    const auto& before = locked.artifact->targets[i];
+    const auto& after = edited.artifact->targets[i];
+    check(before.entries.size() == 2 && after.entries.size() == 2 &&
+              before.profile.format == after.profile.format && before.digest != after.digest &&
+              before.entries[1].source.execution == stage::fragment &&
+              after.entries[1].source.execution == stage::fragment &&
+              before.entries[1].code != after.entries[1].code,
+          "import 变更未更新片元代码或覆盖了旧快照");
+  }
   program_cache disabled(0);
   auto fresh = open(tools);
   auto uncached = plan(fresh, both);

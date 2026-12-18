@@ -5,6 +5,20 @@
 
 [实施计划](../plans/implementation.md) · [交付缺口](../plans/implementation.md#gneiss-交付缺口核对)
 
+## 绘制预检与模块隔离
+
+[绘制管线](../design/rendering/material.md#130-绘制管线解析) ·
+[模块测试](../../tests/gpu/mock/lifecycle_test.cpp) · [安装消费者](../../tests/packaging/gpu/lifecycle.cpp)
+
+- Windows Clang Debug 12 项通过，查看器像素和双窗口呈现通过。模拟设备确认槽位冲突、
+  Uniform 范围超限或布局缺槽时，绘制请求直接失败，后端模块创建次数不变。
+- Windows 动态和静态 Shader Tools 缓存测试确认更改导入文件后，SPIR-V 和 WGSL
+  的片元代码均改变。模拟设备用同名库快照注入候选模块失败，两个设备仍命中旧模块，
+  随后分别创建新模块。旧版本由调用方保留。
+- Windows Vulkan 共享 Release、静态 Debug 和 Chrome WebGPU 静态 Release 中，
+  两台逻辑设备从同一库请求相同计算代码，库释放后分别取得模块。互查身份被拒绝，
+  释放第二台设备的模块后第一台仍通过计算和图像回读。真实设备未注入后端更新故障。
+
 ## Shader 资源预算
 
 [Portable 资源预算](../design/rendering/shader.md#portable-资源预算) ·

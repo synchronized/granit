@@ -863,6 +863,23 @@ TEST_CASE("材质重发布按实际程序、附件和深度状态复用管线", 
     auto count = impl::pipeline_creations;
     bind();
     auto first = publish();
+    // 显式传入布局，确保失败来自联合预检，且不会向后端提交任何模块。
+    auto before = impl::module_creations;
+    auto reject = [&](binding_kind kind, std::uint64_t size, unsigned slot = 0) {
+      shader_binding field[] = {{0, slot, kind, shader_stage::vertex, size}};
+      reflected_entry input[] = {{"main", shader_stage::vertex, field}};
+      shader_artifact changed[] = {{"vs", code[0].code, shader_reflection::create(input).value()}};
+      auto candidate = shader_library::load(changed).value();
+      bind_group_layout_ref groups[] = {first.layout()};
+      auto result = rd::draw_pipeline_request::begin(d, first, candidate, "vs", "main",
+                                                     texture_format::rgba8_unorm, {}, groups);
+      REQUIRE(result.failed());
+      CHECK(result.error() == rd::material_issue::incompatible);
+      CHECK(impl::module_creations == before);
+    };
+    reject(binding_kind::uniform_buffer, 16, 2);
+    reject(binding_kind::read_only_storage, 16);
+    reject(binding_kind::uniform_buffer, d.binding_limits().max_uniform_binding_size + 1);
     draw(first);
     REQUIRE(impl::pipeline_creations == count + 3);
     REQUIRE(leaf.set(1, caors::vec4{1, 0, 0, 1}).ok());
@@ -2741,11 +2758,18 @@ TEST_CASE("离线反射与制品深复制输入，错误候选不影响当前版
 }
 
 TEST_CASE("同设备合并模块请求，跨设备隔离且候选失败可重试", "[lifecycle]") {
+  // 同一逻辑名称的两个片元制品，分别代表依赖更新前后的库快照。
+  auto load = [](shader_artifact artifact) { return shader_library::load({&artifact, 1}).value(); };
+  auto active = load(portable::mask_color_artifact("surface"));
+  auto candidate = load(portable::mask_shadow_artifact("surface"));
+  auto lookup = [](const shader_library& lib) {
+    return lib.find("surface", target_shader_format())->code;
+  };
   auto root = create_instance().value();
   auto first = open_ready(root);
   auto second = open_ready(root);
   auto count = impl::module_creations;
-  auto code = shader_code::validated_spirv(comp_words);
+  auto code = lookup(active);
   auto abandoned = first.request_shader_module(code);
   auto* callback = impl::last_module;
   callback->pending = 1;
@@ -2760,12 +2784,13 @@ TEST_CASE("同设备合并模块请求，跨设备隔离且候选失败可重试
   callback->pending = 0;
   root.poll();
   auto current = std::move(*keep.try_take()).value();
-  auto replacement = shader_code::validated_spirv(vert_words);
+  auto replacement = lookup(candidate);
   auto failed = first.request_shader_module(replacement);
   impl::last_module->code = caors::errc::backend_failure;
   root.poll();
   REQUIRE(failed.try_take()->failed());
-  auto hit = first.request_shader_module(code);
+  auto hit = first.request_shader_module(lookup(active));
+  auto peer_hit = second.request_shader_module(lookup(active));
   auto retry = first.request_shader_module(replacement);
   REQUIRE(impl::module_creations == count + 4);
   root.poll();
@@ -2773,7 +2798,18 @@ TEST_CASE("同设备合并模块请求，跨设备隔离且候选失败可重试
   REQUIRE(alias.ref() != current.ref());
   alias.reset();
   CHECK(first.contains(current.ref()));
-  CHECK(retry.try_take()->ok());
+  REQUIRE(peer_hit.try_take()->ok());
+  auto updated = std::move(*retry.try_take()).value();
+  CHECK(first.contains(updated.ref()));
+  CHECK_FALSE(second.contains(updated.ref()));
+  CHECK(second.contains(other.ref()));
+  // 第一个设备已完成重试，第二个仍可独立创建同一份新代码。
+  auto peer_update = second.request_shader_module(lookup(candidate));
+  REQUIRE(impl::module_creations == count + 5);
+  root.poll();
+  REQUIRE(peer_update.try_take()->ok());
+  CHECK(first.contains(current.ref()));
+  CHECK(second.contains(other.ref()));
   root.request_close();
   for (int i = 0; i < 6; ++i)
     root.poll();

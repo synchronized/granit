@@ -274,7 +274,8 @@ struct pipeline_case {
   gpu::texture_view_request colors[2];
   gpu::texture_view targets[2];
   gpu::shader_reflection reflected;
-  gpu::shader_module_request vs, fs, cs;
+  gpu::shader_module_request vs, fs, cs, peer_cs;
+  gpu::shader_module peer_compute;
   gpu::shader_module vertex, fragment, compute;
   gpu::bind_group_layout_request group_requests[2];
   gpu::bind_group_layout groups[2];
@@ -295,7 +296,7 @@ struct pipeline_case {
   gpu::pipeline_layout additional[3];
   gpu::compute_pipeline_request unbound;
   unsigned checked{};
-  void start(gpu::device& d) {
+  void start(gpu::device& d, gpu::device& peer) {
 #ifdef __EMSCRIPTEN__
     simple = d.request_shader_module(gpu::shader_code::wgsl(portable::empty_text));
     vs = d.request_shader_module(gpu::shader_code::wgsl(portable::triangle_text));
@@ -312,6 +313,8 @@ struct pipeline_case {
     reflected = selected->reflection;
     CHECK_STEP(d.check_shader_bindings(reflected.entries()).ok());
     cs = d.request_shader_module(selected->code);
+    CHECK_STEP(peer.check_shader_bindings(reflected.entries()).ok());
+    peer_cs = peer.request_shader_module(selected->code);
     gpu::binding_layout field[] = {
         {0, gpu::binding_kind::uniform_buffer, gpu::shader_stage::compute, 16, true}};
     dynamic_request = d.request_bind_group_layout(field);
@@ -400,6 +403,14 @@ struct pipeline_case {
         return false;
     if (!collect(equivalent_request, equivalent))
       return false;
+    if (!collect(peer_cs, peer_compute))
+      return false;
+    // 两个请求共享已释放的 CPU 库输入，模块身份和释放仍各自归属设备。
+    const auto peer_id = peer_compute.ref();
+    CHECK_STEP(peer.contains(peer_id) && !d.contains(peer_id));
+    CHECK_STEP(d.contains(compute.ref()) && !peer.contains(compute.ref()));
+    peer_compute.reset();
+    CHECK_STEP(!peer.contains(peer_id) && d.contains(compute.ref()));
     auto stale = equivalent.ref();
     CHECK_STEP(stale != owners[2].ref());
     equivalent.reset();
@@ -1963,7 +1974,7 @@ struct session {
         CHECK_STEP(unavailable.failed() &&
                    unavailable.error().code() == caors::make_error_code(caors::errc::unsupported));
       }
-      pipelines.start(*first);
+      pipelines.start(*first, *second);
       step = phase::prepare;
       break;
     }
