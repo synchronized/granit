@@ -8,6 +8,9 @@
 
 ## Unreleased
 
+- Caors 升级至 [0.18.0](https://github.com/synchronized/caors-core/releases/tag/v0.18.0)。
+  父工程请统一使用 0.18.x，宿主与插件使用相同版本重新构建，动态部署时共享一份运行库。
+
 - GPU 关闭快照新增 `format_fault()`，可在无日志时查看首错、设备丢失和排空进度。
 
 - 常规发布改为[源码包](docs/guides/build.md#使用发布源码包)、发布清单和校验文件。

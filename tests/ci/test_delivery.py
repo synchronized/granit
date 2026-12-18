@@ -127,10 +127,12 @@ class Candidate(unittest.TestCase):
                       build=build, files=files)
         if preset.startswith("linux-") and build["linkage"] == "SHARED":
             path = "caors/lib/libcaors.so"
-            payload[path + ".0.17.0"] = payload.pop(path)
-            files[path + ".0.17.0"] = files.pop(path)
-            files[path] = {"link": "libcaors.so.0.17"}
-            files[path + ".0.17"] = {"link": "libcaors.so.0.17.0"}
+            version = pins["caors"]["version"]
+            soname = version.rsplit(".", 1)[0]
+            payload[f"{path}.{version}"] = payload.pop(path)
+            files[f"{path}.{version}"] = files.pop(path)
+            files[path] = {"link": f"libcaors.so.{soname}"}
+            files[f"{path}.{soname}"] = {"link": f"libcaors.so.{version}"}
         if change:
             change(payload, record)
         payload["sdk.json"] = json.dumps(record).encode()
