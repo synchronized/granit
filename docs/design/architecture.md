@@ -25,7 +25,7 @@ GPU Core 提供设备、队列、资源和命令。上传、回读、帧资源�
 | `gpu/` | 设备、资源、传输、提交、回收和呈现。后端仅在 `src/gpu/backends/` |
 | `render_graph/` | 逻辑版本、图编译与执行，依赖 GPU |
 | `rendering/` | L3 几何、材质模板、场景、绘制列表、通用管线，依赖图和 GPU |
-| `standard/` | L4 标准材质与渲染技术，依赖 L3，HLSL 在 `include/granit/standard/hlsl/` |
+| `standard/` | L4 标准材质与渲染技术，依赖 L3，Slang 在 `include/granit/standard/slang/` |
 | `shader_tools/` | 宿主着色器工具，独立构建 |
 | `asset_tools/` | 预留资产工具边界，尚无独立实现 |
 | `integrations/` | 可选宿主适配。仅头文件的适配器只需公共目录 |
@@ -36,7 +36,7 @@ GPU Core 提供设备、队列、资源和命令。上传、回读、帧资源�
 它们沿用 `granit::rendering` 命名空间，链接入口见[构建指南](../guides/build.md)。
 标准层内部的 Canvas 和 Text 不要求构建 PBR 场景。库间私有访问只在源码树可见。
 
-`examples/` 保存宿主和示例资产处理代码，`examples/common/` 共享由 HLSL 生成的
+`examples/` 保存宿主和示例资产处理代码，`examples/common/` 共享由 Slang 生成的
 示例制品，均不安装。跨领域使用路径由 `tests/packaging/` 验证，构建逻辑由
 `cmake/` 管理。旧实现和第三方副本见[归档](reconstruction.md)。
 

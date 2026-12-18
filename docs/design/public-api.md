@@ -53,7 +53,7 @@ M2 的[着色器模块请求](rendering/shader.md#033-从目标代码请求模�
 [材质](rendering/material.md#123126-从参数到-uniform)由 CPU 实例编辑，异步准备后在设备线程发布。
 [场景与视图](rendering/render-scene.md#131138-增量快照与可见性)共享已发布的不可变版本。
 
-使用[标准材质](rendering/material.md#150-标准材质与自定义-hlsl)、
+使用[标准材质](rendering/material.md#150-标准材质与自定义-slang)、
 [Forward 配方](rendering/render-pipeline.md#172-标准-forward-pbr-配方)或 Canvas 时，
 链接 `standard` 组件中的 `granit::standard`。它传递通用框架，仍使用
 `granit::rendering` 命名空间。只实现自定义特性时可以单独链接通用框架。

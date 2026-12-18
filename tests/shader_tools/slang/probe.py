@@ -86,6 +86,38 @@ def compile_pair(root, out, source, entry, stage, flags=()):
     return key, words, text
 
 
+def bindings(out, entry, target):
+    # 此探针只允许连续 float4 记录。组、槽位、阶段和字段布局从目标反射读取。
+    path = out / f"{entry}.{target}.json"
+    layout = json.loads(path.read_bytes())
+    stage = layout["entryPoints"][0]["stage"]
+    slots, members = [], []
+    for param in layout["parameters"]:
+        slot, ty = param["binding"], param["type"]
+        group, index = slot.get("space", 0), slot["index"]
+        if ty["kind"] == "constantBuffer":
+            kind, record = "uniform_buffer", ty["elementType"]
+        else:
+            check(ty.get("baseShape") == "structuredBuffer" and
+                  ty.get("access", "read") == "read", path)
+            kind, record = "read_only_storage", ty["resultType"]
+        size = 0
+        for field in record["fields"]:
+            desc, loc = field["type"], field["binding"]
+            check(desc["kind"] == "vector" and desc["elementCount"] == 4 and
+                  desc["elementType"]["scalarType"] == "float32" and
+                  loc["offset"] == size and loc["size"] == 16, path)
+            if stage == "fragment":
+                members.append(f'{{"{field["name"]}",{group},{index},{size},16,16}}')
+            size += loc["size"]
+        slots.append(f"{{{group},{index},gpu::binding_kind::{kind},gpu::shader_stage::{stage},{size}}}")
+    lines = [f"constexpr gpu::shader_binding {entry}_bindings[] = {{" + ",".join(sorted(slots)) + "};"]
+    if members:
+        lines.append(f"constexpr gpu::shader_member {entry}_fields[] = {{" +
+                     ",".join(sorted(members)) + "};")
+    return lines
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("fixtures", type=Path)
@@ -160,6 +192,10 @@ def main():
         lines.append(f'constexpr auto {key} = gpu::shader_code::validated_spirv({key}_data);')
     lines.extend(["#endif", "const gpu::shader_code modules[] = {",
                   ",".join(key for key, _, _ in cases), "};"])
+    for entry in ("meshVS", "shadeFS"):
+        interface = bindings(out, entry, "spirv")
+        check(interface == bindings(out, entry, "wgsl"), f"{entry} 双目标布局不一致")
+        lines.extend(interface)
     (out / "mesh.html").write_bytes(Path(__file__).with_name("mesh.html").read_bytes())
     header.write_text("\n".join(lines) + "\n", encoding="utf8")
     print(f"{len(cases)} stage pairs, leaf 4+2+2, negative diagnostic OK")

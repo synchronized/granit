@@ -69,18 +69,10 @@ const sample samples[] = {
     {opacityVS, shadowFS_SHADOW_PASS_ALPHA_TEST, "opacityVS", "shadowFS", {}, 0.5f, true},
 };
 
-// 仅为固定探针声明目标接口，两个片元组有意共用绑定编号和字段名。
 gpu::shader_library mesh_library() {
-  constexpr auto vertex = gpu::shader_stage::vertex;
-  constexpr auto fragment = gpu::shader_stage::fragment;
-  using kind = gpu::binding_kind;
-  gpu::shader_binding vs[] = {{0, 0, kind::uniform_buffer, vertex, 64},
-                              {3, 0, kind::read_only_storage, vertex, 80}};
-  gpu::shader_binding fs[] = {{1, 0, kind::uniform_buffer, fragment, 16},
-                              {2, 0, kind::uniform_buffer, fragment, 16}};
-  gpu::shader_member fields[] = {{"color", 1, 0, 0, 16, 16}, {"color", 2, 0, 0, 16, 16}};
-  gpu::reflected_entry v[] = {{"meshVS", vertex, vs}};
-  gpu::reflected_entry f[] = {{"shadeFS", fragment, fs, fields}};
+  gpu::reflected_entry v[] = {{"meshVS", gpu::shader_stage::vertex, meshVS_bindings}};
+  gpu::reflected_entry f[] = {
+      {"shadeFS", gpu::shader_stage::fragment, shadeFS_bindings, shadeFS_fields}};
   gpu::shader_artifact code[] = {{"mesh", meshVS, gpu::shader_reflection::create(v).value()},
                                  {"shade", shadeFS, gpu::shader_reflection::create(f).value()}};
   return gpu::shader_library::load(code).value();

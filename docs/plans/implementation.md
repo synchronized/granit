@@ -7,19 +7,19 @@
 
 ## Slang 专题 v0.59
 
-[候选契约](../design/rendering/shader.md#slang-候选方案-v059) · [实验记录](../records/acceptance.md#slang-专题-v059)。
+[专题契约](../design/rendering/shader.md#slang-专题-v059) · [实验记录](../records/acceptance.md#slang-专题-v059)。
 下表按现有任务编号核对增量，不改变原任务的验收状态。
 
 | GRANIT | 可复用入口 | 尚需验收 |
 |---|---|---|
 | 086、087 | shader_tools 的 portable_interface、gpu 的 shader_library | 对照最终两端布局、依赖变化后多设备模块隔离与失败回退 |
-| 088、089 | compile_hlsl、include_resolver、definition | [离线宏投影](../design/rendering/shader.md#按-program-投影离线-feature)和[宿主增量编译](../design/rendering/shader.md#宿主增量编译)已验证。待验宿主工具锁、受控 import、目标支持性和真实泛型特化 |
-| 090、094 | 安装包 GPU 消费者、离屏回读 | 已验证原始 Mesh、纯深度绘制及双视图四组输入的容量分批。待验正式工具链 |
-| 123–126 | material_template、material、material_instance | 已验证指定材质组与外部组协作。待验 Slang 双目标自动打包 |
+| 088、089 | compile_slang、include_resolver、definition | [离线宏投影](../design/rendering/shader.md#按-program-投影离线-feature)和[宿主增量编译](../design/rendering/shader.md#宿主增量编译)已验证。已验工具锁与受控 import，待验真实泛型特化 |
+| 090、094 | 安装包 GPU 消费者、离屏回读 | 已验证原始 Mesh、纯深度绘制及双视图四组输入的容量分批。标准制品已通过双端像素回读 |
+| 123–126 | material_template、material、material_instance | 已验证指定材质组与外部组协作。四组探针已按双目标反射生成绑定，待验通用材质打包 |
 | 127–129 | prepared_material、migration_policy | 同族模板支持资源换槽、多入口一起发布。待验资产重载和设备重建后的完整场景读回 |
 | 130 | draw_pipeline_request | 模拟设备已核对材质重发布、代码、附件格式和深度状态。待验 Slang 双端制品与真实设备管线复用 |
 
-资源持有沿用设备域内的独立身份。生产编译仍使用 HLSL。[四组绘制](../records/acceptance.md#四组材质与实例分批)使用手工声明的探针接口，尚未接入生产编译器。
+资源持有沿用设备域内的独立身份。生产编译使用 Slang。[四组绘制](../records/acceptance.md#四组材质与实例分批)使用 Slang CLI 验证专用布局。标准制品经[宿主 SDK 直接编译](../records/acceptance.md#slang-双目标迁移)。
 
 ## Tracy 专题 v0.1.2
 
@@ -134,9 +134,9 @@ M0–M2 的 43 项已有[分阶段记录](../records/acceptance.md)，M3–M9 �
 | GRANIT-085 | Warmup | 分开验证驱动预热与驻留预热，容量受限时逐项报告，普通创建与预热共享设施且不重复创建。 | 083 | — |
 | GRANIT-086 | Reflection | GSH11–15：独立不可变 Reflection、Entry/Binding/Layout，不替代 Access Tracking。 | 004 | — |
 | GRANIT-087 | Shader Library | 无 Device 加载 CPU Library，验证多设备 Module Cache 隔离，更新失败不替换可用版本。 | 086, 033 | — |
-| GRANIT-088 | Compiler | GSH01–08/GSL：按[HLSL 编译基线](../design/rendering/shader.md#语言与编译)实现独立于 Device 的宿主编译器，注入 Include Resolver，验证实际目标格式。 | 003 | — |
+| GRANIT-088 | Compiler | GSH01–08/GSL：按[Slang 编译基线](../design/rendering/shader.md#语言与编译)实现独立于 Device 的宿主编译器，注入 Include Resolver，验证实际目标格式。 | 003 | — |
 | GRANIT-089 | Definition IR | 从 Definition IR 验证 pass、property、variant 与 state 的关联。错误引用给出可定位诊断，避免依赖特定文件语法。 | 003 | — |
-| GRANIT-090 | Portable Profile | 用同一份 HLSL 源码在声明的 Native 与 Web 目标编译并核对反射和布局。越过 portable 限制应诊断，未运行目标单列。对照 Native Vulkan 的 SPIR-V 与浏览器 WebGPU 的 WGSL 实际输出。 | 086, 088, 089 | — |
+| GRANIT-090 | Portable Profile | 用同一份 Slang 源码在声明的 Native 与 Web 目标编译并核对反射和布局。越过 portable 限制应诊断，未运行目标单列。对照 Native Vulkan 的 SPIR-V 与浏览器 WebGPU 的 WGSL 实际输出。 | 086, 088, 089 | — |
 | GRANIT-091 | Resource Table | GBP18–29：可选 Resource Table，版本保活、容量、Slot Generation 与保守访问。不阻塞 Explicit Binding。 | 035, 020 | — |
 | GRANIT-092 | Timestamp | 可选。验证时间戳支持探测、可用性和时钟域。不可用时继续渲染，不以 CPU 时间填补 GPU 结果。 | 039, 019 | — |
 | GRANIT-093 | Profiler | 可选。延迟查询结果并关闭分析，验证异步交付和安全回收，不强制普通帧等待。缺失样本明确标识。 | 092, 076 | — |

@@ -137,7 +137,7 @@ Feature 在 prepare/build 阶段解析本次所需的兼容组合，record 只�
 ## 153–156 米制世界与直接光照
 
 标准渲染统一 **1 世界单位 = 1 米**。宿主在场景提取时统一换算位置、模型尺寸、包围体、
-LOD 距离、相机裁剪距离、光源范围与阴影距离。方向和法线无量纲。自定义 HLSL 使用相同约定。
+LOD 距离、相机裁剪距离、光源范围与阴影距离。方向和法线无量纲。自定义 Slang 使用相同约定。
 采用右手坐标，视图朝负 Z，普通投影近面深度为 0，远面为 1。
 
 调用 `forward_lighting::pack(eye, lights)` 创建拥有型视图常量。颜色为非负线性 sRGB 乘数，
@@ -159,9 +159,9 @@ lux，点光和聚光用轴向光强 candela。局部光距离以米计，照度
 粗糙度下限 0.045。遮蔽参数留给间接光，直接光不乘环境遮蔽。自发光只加一次。
 参考 [Filament 材质模型](https://google.github.io/filament/Filament.html)。
 
-使用示例可参照[计算点光照的入口](../../../tests/shader_tools/lit.hlsl)，包含
-[直接光照函数](../../../include/granit/standard/hlsl/pbr.hlsli)后传入表面的世界位置与法线。
-[光源声明](../../../include/granit/standard/hlsl/lighting.hlsli)与材质声明可分别复用。
+使用示例可参照[计算点光照的入口](../../../tests/shader_tools/lit.slang)，包含
+[直接光照函数](../../../include/granit/standard/slang/pbr.slangh)后传入表面的世界位置与法线。
+[光源声明](../../../include/granit/standard/slang/lighting.slangh)与材质声明可分别复用。
 片元制品须保留三个标准材质成员和第二个 Uniform 的 rows 数组反射。
 
 ```cpp

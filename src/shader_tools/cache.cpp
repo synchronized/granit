@@ -7,7 +7,7 @@
 
 namespace granit::shader_tools {
 caors::result<caors::sha256_digest>
-hlsl_build::input_digest(const caors::sha256_digest& toolchain) const noexcept {
+slang_build::input_digest(const caors::sha256_digest& toolchain) const noexcept {
   caors::sha256_hasher hash;
   // 长度前缀和数值均按小端 64 位编码，不依赖宿主字长或对象布局。
   auto number = [&](std::uint64_t value) {
@@ -22,7 +22,7 @@ hlsl_build::input_digest(const caors::sha256_digest& toolchain) const noexcept {
     return number(value.size()) && hash.update(std::as_bytes(std::span(value))).ok();
   };
   // 改变编译选项、阶段编码或依赖解析规则时同步升级此标识。
-  if (!text("granit.hlsl.spirv.v1/vulkan1.1/sm6.0/WX") || !hash.update(toolchain).ok() ||
+  if (!text("granit.slang.dual.v1/spirv_1_3/wgsl/entry/WX") || !hash.update(toolchain).ok() ||
       !text(path) || !text(source) || !text(entry) || !number(static_cast<unsigned>(target)) ||
       !number(macros.size()))
     return caors::unexpected{caors::error{caors::errc::invalid_argument}};
@@ -37,8 +37,8 @@ hlsl_build::input_digest(const caors::sha256_digest& toolchain) const noexcept {
   return hash.digest();
 }
 
-caors::result<hlsl_build_result, diagnostic> hlsl_cache::compile(compile_input input,
-                                                                 const include_resolver& resolve) {
+caors::result<slang_build_result, diagnostic>
+slang_cache::compile(compile_input input, const include_resolver& resolve) {
   std::vector<shader_macro> macros(input.macros.begin(), input.macros.end());
   std::ranges::sort(macros, {}, &shader_macro::name);
   auto prior = std::ranges::find_if(entries_, [&](const auto& build) {
@@ -65,20 +65,20 @@ caors::result<hlsl_build_result, diagnostic> hlsl_cache::compile(compile_input i
       std::ranges::all_of((*prior)->shader.includes,
                           [&](const dependency& file) { return read(file.path) == file.text; })) {
     entries_.splice(entries_.begin(), entries_, prior);
-    return hlsl_build_result{entries_.front(), true};
+    return slang_build_result{entries_.front(), true};
   }
   if (error)
     return caors::unexpected{*error};
 
   input.macros = macros;
-  auto result = compile_hlsl(input, read);
+  auto result = compile_slang(input, read);
   if (error)
     return caors::unexpected{*error};
   if (result.failed())
     return caors::unexpected{result.error()};
-  auto build = std::make_shared<hlsl_build>(
-      hlsl_build{std::string(input.path), std::string(input.source), std::string(input.entry),
-                 input.target, std::move(macros), std::move(result).value()});
+  auto build = std::make_shared<slang_build>(
+      slang_build{std::string(input.path), std::string(input.source), std::string(input.entry),
+                  input.target, std::move(macros), std::move(result).value()});
   // 可选文件探测失败时，已加载文件清单不能完整描述输入，不缓存该结果。
   if (capacity_ &&
       std::ranges::all_of(files, [](const auto& item) { return item.second.has_value(); })) {
@@ -88,6 +88,6 @@ caors::result<hlsl_build_result, diagnostic> hlsl_cache::compile(compile_input i
     if (entries_.size() > capacity_)
       entries_.pop_back();
   }
-  return hlsl_build_result{std::move(build), false};
+  return slang_build_result{std::move(build), false};
 }
 } // namespace granit::shader_tools

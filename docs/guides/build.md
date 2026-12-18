@@ -162,7 +162,7 @@ target_link_libraries(app PRIVATE granit::standard)
 
 请使用干净的安装前缀。标准材质包含
 `<granit/standard/material/surface.h>`，Forward 配方包含
-`<granit/standard/forward/forward.h>`，着色器包含路径为 `granit/standard/hlsl/`。
+`<granit/standard/forward/forward.h>`，着色器包含路径为 `granit/standard/slang/`。
 通用头路径和 C++ 命名空间保持不变。具体目录见[目标布局](../design/architecture.md#目标目录与实际依赖)。
 
 ### 验证无窗口设备
@@ -215,10 +215,11 @@ target_link_libraries(app PRIVATE granit::standard)
 ## 宿主着色器工具
 
 [Shader Tools](../../src/shader_tools/CMakeLists.txt) 是独立宿主静态库。
-准备包含 `base` 和 `identity` 组件的宿主版 Caors 及 CaorsBuild、锁定的 DXC/Tint 工具包
-和与宿主匹配的 DXC 开发文件（`dxcapi.h` 与 `dxcompiler` 链接库）。
-Windows 可通过 `VULKAN_SDK` 指定开发文件，运行时使用工具包的 `dxcompiler.dll`。
-测试还需要 Python 3 和 `spirv-val`。下例的 `package` 为解包根目录。
+宿主使用 Caors 的 `base`、`identity` 组件与 CaorsBuild。Slang SDK 锁定为
+2026.24.1，Windows 和 Linux x86_64 可按[锁定摘要](../../cmake/dependencies/slang.cmake)
+下载到 CaorsBuild 缓存。离线时复用缓存，或用 `GRANIT_SLANG_ROOT` 指定解包根目录。
+SDK 采用 Apache-2.0 WITH LLVM-exception 许可。
+构建测试还需要 Python 3、`spirv-val` 和 Tint。下例的 `package` 为 Tint 工具包根目录。
 
 ```sh
 cmake -S src/shader_tools -B build/host -G Ninja -DCMAKE_BUILD_TYPE=Release \
@@ -231,21 +232,23 @@ cmake --install build/host --prefix build/host-sdk
 ```
 
 安装消费者用 `find_package(GranitShaderTools CONFIG REQUIRED)` 和 `granit::shader_tools`。
-需要自行提供 DXC 库和运行时。工具包不复制到 GPU Core 或浏览器。
-用 `python src/shader_tools/translate.py input.spv output.wgsl --tint <路径> --validator <路径>`
-执行翻译和验证，安装后脚本位置由 `GRANIT_TRANSLATE_SCRIPT` 给出。
+消费者通过 `GRANIT_SLANG_ROOT` 或 CMake 包路径提供相同版本的宿主 Slang SDK，并确保
+运行时能找到 Slang 动态库。目标 GPU 库和浏览器无需安装编译器。
+用 `python src/shader_tools/validate.py input.spv input.wgsl --tint <路径> --validator <路径>`
+独立验证两个目标。安装后脚本位置由 `GRANIT_VALIDATE_SCRIPT` 给出。
 [样例检查](../../tests/shader_tools/portable.py)默认不写源码树。需要更新时按
 `ctest --test-dir build/host -N -V` 列出的 portable 命令追加 `--write`，
 核对生成差异，再运行两个后端的独立消费者。
 
-复验安装交付时，宿主工具使用宿主版 Caors，标准 HLSL 从待验收的目标 SDK 读取。
+复验安装交付时，宿主工具使用宿主版 Caors，标准 Slang 从待验收的目标 SDK 读取。
 以下示例假设目标 SDK 已安装到 `build/gpu-sdk`，宿主工具已安装到 `build/host-sdk`。
-保持宿主工具的构建类型和链接方式与安装的宿主库匹配。
+将 `slang_sdk` 设为 Slang SDK 根目录。保持宿主工具的构建类型和链接方式与安装的宿主库匹配。
 
 ```sh
 cmake -S tests/shader_tools -B build/shader-consumer -G Ninja -DCMAKE_BUILD_TYPE=Release \
   "-DCMAKE_PREFIX_PATH=$PWD/build/host-sdk;$PWD/build/caors-sdk" \
   "-DGRANIT_SHADER_TOOLCHAIN_ROOT=$package" \
+  "-DGRANIT_SLANG_ROOT=$slang_sdk" \
   "-DGRANIT_TEST_STANDARD_INCLUDE_DIR=$PWD/build/gpu-sdk/include"
 cmake --build build/shader-consumer
 ctest --test-dir build/shader-consumer --output-on-failure
@@ -269,5 +272,5 @@ cmake --build build/asset-client
 ctest --test-dir build/asset-client --output-on-failure
 ```
 
-未指定制品时沿用仓库样例。指定文件不存在时配置失败。修改 HLSL 后需要重新执行
+未指定制品时沿用仓库样例。指定文件不存在时配置失败。修改 Slang 后需要重新执行
 资源构建目标并重新构建消费者。

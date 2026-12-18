@@ -5,7 +5,7 @@
 #include <granit/rendering/material.h>
 
 namespace granit::rendering {
-/** 标准颜色材质。逻辑 ID 与 HLSL 成员偏移独立，供标准或用户片元入口使用。 */
+/** 标准颜色材质。逻辑 ID 与 Slang 成员偏移独立，供标准或用户片元入口使用。 */
 struct standard_surface {
   static constexpr parameter_id base_color = 1, emission_metallic = 2, surface_factors = 3;
   [[nodiscard]] static bool matches(const material_template&) noexcept;

@@ -25,7 +25,7 @@ struct dependency {
 };
 /** 同步查询逻辑路径。空值表示缺失，成功后本次编译固定该路径的文本。 */
 using include_resolver = std::function<std::optional<std::string>(std::string_view)>;
-/** 宿主传给 DXC 的整数宏，不接受任意编译选项。 */
+/** 宿主传给 Slang 的整数宏，不接受任意编译选项。 */
 struct shader_macro {
   std::string name;
   std::uint32_t value;
@@ -40,39 +40,41 @@ struct compile_input {
 };
 struct compiled_shader {
   std::vector<std::uint32_t> spirv;
+  std::string wgsl;
+  /** 已读取的 include 和 import 源码，按首次读取顺序保存。 */
   std::vector<dependency> includes;
 };
-/** 在调用线程同步编译 HLSL。输入只借用至返回。失败不交付部分制品。
+/** 在调用线程同步编译 Slang。输入只借用至返回。失败不交付部分制品。
  * 独立调用可并发，复用同一解析器时由调用方保证其并发安全。
  */
 [[nodiscard]] caors::result<compiled_shader, diagnostic>
-compile_hlsl(compile_input input, const include_resolver& resolve = {});
+compile_slang(compile_input input, const include_resolver& resolve = {});
 
-/** 固定 DXC 配置下的一次成功构建。源码、宏和 shader.includes 均由快照持有。 */
-struct hlsl_build {
+/** 固定 Slang 配置下的一次成功构建。源码、宏和 shader.includes 均由快照持有。 */
+struct slang_build {
   std::string path, source, entry;
   stage target;
   std::vector<shader_macro> macros;
   compiled_shader shader;
-  /** 传入实际宿主工具链摘要，计算 DXC 阶段的物理输入摘要，不包含资产身份或 WGSL 翻译。 */
+  /** 传入实际宿主工具链摘要，计算双目标物理输入摘要，不包含资产身份。 */
   [[nodiscard]] caors::result<caors::sha256_digest>
   input_digest(const caors::sha256_digest& toolchain) const noexcept;
 };
-struct hlsl_build_result {
-  std::shared_ptr<const hlsl_build> build;
+struct slang_build_result {
+  std::shared_ptr<const slang_build> build;
   bool reused;
 };
 /** 单宿主线程使用，不可重入。按最近使用顺序保留指定数量的成功变体。
- * 仅复用当前进程的 DXC 输出。淘汰不影响外部快照，容量为零时始终编译。 */
-class hlsl_cache {
+ * 仅复用当前进程的 Slang 输出。淘汰不影响外部快照，容量为零时始终编译。 */
+class slang_cache {
   std::size_t capacity_;
-  std::list<std::shared_ptr<const hlsl_build>> entries_;
+  std::list<std::shared_ptr<const slang_build>> entries_;
 
 public:
-  explicit hlsl_cache(std::size_t capacity) : capacity_(capacity) {}
+  explicit slang_cache(std::size_t capacity) : capacity_(capacity) {}
   /** 按路径、入口、阶段与整数宏定位，复核主源码和实际依赖。失败不替换旧快照。
    * 输入仅借用至返回。每条逻辑路径在一次调用中至多查询一次。 */
-  [[nodiscard]] caors::result<hlsl_build_result, diagnostic>
+  [[nodiscard]] caors::result<slang_build_result, diagnostic>
   compile(compile_input input, const include_resolver& resolve = {});
 };
 
@@ -96,7 +98,7 @@ struct portable_interface {
   bool operator==(const portable_interface&) const = default;
 };
 /** 从已验证的单入口 SPIR-V 读取物理绑定与字节布局。仅覆盖首版可移植子集。
- * 可用于比较 DXC 输出和由 Tint 从交付 WGSL 回译的检查制品。失败附带位置。
+ * 可用于比较 Slang 输出和由 Tint 从交付 WGSL 回译的检查制品。失败附带位置。
  */
 [[nodiscard]] caors::result<portable_interface, diagnostic>
 reflect_portable(std::span<const std::uint32_t> words);

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Granit contributors
 
-"""由同一次 DXC 编译生成两种制品。默认只核对，显式指定 --write 才更新样例。"""
+"""由同一次 Slang 编译生成两种制品。默认只核对，显式指定 --write 才更新样例。"""
 
 from pathlib import Path
 import argparse
@@ -14,6 +14,22 @@ import tempfile
 
 def run(*args):
     subprocess.run(args, check=True)
+
+
+def locations(path):
+    # spirv-val 已验证指令边界。只比较带 Location 的输入和输出，排除内建变量。
+    data = path.read_bytes()
+    words = struct.unpack(f"<{len(data) // 4}I", data)
+    slots, storage = {}, {}
+    i = 5
+    while i < len(words):
+        op, size = words[i] & 0xffff, words[i] >> 16
+        if op == 71 and words[i + 2] == 30:  # OpDecorate Location
+            slots[words[i + 1]] = words[i + 3]
+        elif op == 59:  # OpVariable
+            storage[words[i + 2]] = words[i + 3]
+        i += size
+    return sorted((storage[k], v) for k, v in slots.items() if storage.get(k) in (1, 3))
 
 
 def emit(name, spv, wgsl):
@@ -45,7 +61,7 @@ def main():
     mode.add_argument("--output", type=Path)
     args = parser.parse_args(sys.argv[6:])
     host, tint, validator = sys.argv[1:4]
-    translate = runpy.run_path(sys.argv[4])["translate"]
+    validate = runpy.run_path(sys.argv[4])["validate"]
     headers = Path(sys.argv[5])
     source = Path(__file__).resolve().parent
     fixture = source.parents[1] / "examples/common/portable.h"
@@ -59,24 +75,26 @@ def main():
             spv = Path(temp, name + ".spv")
             wgsl = spv.with_suffix(".wgsl")
             back = spv.with_suffix(".rt.spv")
-            back.write_bytes(translate(spv, wgsl, tint, validator))
+            back.write_bytes(validate(spv, wgsl, tint, validator))
+            if locations(spv) != locations(back):
+                sys.exit(f"{name} 输入输出槽位不一致 {locations(spv)} / {locations(back)}")
             if name not in ("strides", "unsupported"):
                 parts.append(emit(name, spv, wgsl))
         # 变体只验证实际双端编译，不写入面向示例的固定制品。
         for i in range(8):
             variant = Path(temp, f"leaf_{i}.spv")
-            translate(variant, variant.with_suffix(".wgsl"), tint, validator)
+            validate(variant, variant.with_suffix(".wgsl"), tint, validator)
         run(host, "--compare", temp)
         # 输入验证通过后让 Tint 启动失败，既有交付文件仍须可用。
         saved = wgsl.read_bytes()
         try:
-            translate(spv, wgsl, Path(temp, "missing-tint"), validator)
+            validate(spv, wgsl, Path(temp, "missing-tint"), validator)
         except FileNotFoundError:
             pass
         else:
             sys.exit("缺失 Tint 时未报告失败")
         if wgsl.read_bytes() != saved:
-            sys.exit("翻译失败时覆盖了既有 WGSL")
+            sys.exit("校验失败时覆盖了既有 WGSL")
     parts.append("} // namespace portable\n// clang-format on\n")
     data = "\n\n".join(parts).encode()
     if args.write or args.output:
@@ -84,7 +102,7 @@ def main():
         if args.output and target.resolve() == fixture.resolve():
             parser.error("更新源码基准需要 --write")
         target.parent.mkdir(parents=True, exist_ok=True)
-        # 编译、翻译和反射比对全部成功后才替换目标文件。
+        # 编译、校验和反射比对全部成功后才替换目标文件。
         with tempfile.TemporaryDirectory(dir=target.parent) as staging:
             pending = Path(staging, "portable.h")
             pending.write_bytes(data)

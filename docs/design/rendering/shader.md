@@ -127,19 +127,16 @@ auto module = device.request_shader_module(item->code);
 
 ## 语言与编译
 
-088–090 使用同一份 HLSL 源码。由 DXC 生成 SPIR-V，供 Vulkan 使用，
-再由 Tint 将 SPIR-V 转成 WebGPU 所需的 WGSL。GPU Core 仍可直接加载这两种目标制品。
-Definition IR 描述通道、属性、变体与状态，首版无需设计新的源码语法。
+088–090 使用同一份 Slang 源码，由宿主直接生成 Vulkan SPIR-V 和 WebGPU WGSL。
+Definition IR 描述通道、属性、变体与状态。目标运行库只消费制品。
+顶点接口用显式位置声明，避免与语义编号混用导致两个目标分配不同的输入槽位。
 
-只有后期出现 HLSL 路线难以满足的实际需求时，才评估 Slang 或自定义着色器语言。
-两者都不纳入本阶段依赖、公共 API 或验收条件。
-
-- GSL01：首版只接受 HLSL 作为用户着色器源码
+- GSL01：只接受 Slang 作为用户着色器源码
 - GSL02：不按 Backend 重复维护完整源码
 - GSL03：Source 与 Target 分离
 - GSL04：Portable 与 Native Extended Profile
-- GSL05：HLSL/DXC/Tint 基线
-- GSL06：后期按需评估 Slang
+- GSL05：Slang 双目标编译，Tint 只用于独立验证
+- GSL06：锁定宿主工具版本并复验双目标布局
 - GSL07：不长期维护两套主力源码
 - GSL08：窄编译边界
 - GSL09：首版不自研通用编译器
@@ -159,10 +156,10 @@ Definition IR 描述通道、属性、变体与状态，首版无需设计新的
 
 ## 宿主编译与定义
 
-宿主在创建设备前调用 `shader_tools::compile_hlsl`，传入逻辑源文件名、HLSL 文本、
+宿主在创建设备前调用 `shader_tools::compile_slang`，传入逻辑源文件名、Slang 文本、
 阶段、入口和 Include Resolver。解析器同步返回文本，缺失时返回空值，不回退到宿主文件系统。
-一次编译固定每个逻辑路径的内容，返回实际依赖和独立的 SPIR-V 字序列。诊断保留文件位置。
-Web 交付由离线步骤使用 Tint 翻译同一份 SPIR-V。运行库只消费制品。
+一次编译固定每个逻辑路径的内容，跟踪 include 和 import，诊断保留文件位置。
+成功结果同时包含 `spirv` 字序列与 `wgsl` 文本。任一目标失败时返回诊断。
 
 `shader_tools::validate_definition` 检查内存中的 Pass、属性、状态、Program 与离线 Feature
 关联。调用方提供定位信息、已解析的目标约束和入口配对。工具不解析资产文件。
@@ -173,8 +170,8 @@ Web 交付由离线步骤使用 Tint 翻译同一份 SPIR-V。运行库只消费
 
 ```cpp
 namespace tools = granit::shader_tools;
-auto shader = tools::compile_hlsl(
-    {"sample.hlsl", source, tools::stage::fragment},
+auto shader = tools::compile_slang(
+    {"sample.slang", source, tools::stage::fragment},
     [&](std::string_view path) -> std::optional<std::string> {
       auto it = sources.find(std::string(path));
       if (it == sources.end()) return std::nullopt;
@@ -187,12 +184,12 @@ auto interface_info = tools::reflect_portable(shader.value().spirv);
 可移植检查针对单入口制品。宿主用 Tint 从实际交付的 WGSL 回译检查用 SPIR-V，
 比较入口、阶段、计算工作组、组与绑定、资源种类和 Uniform 字节布局。
 回译允许物理标量表示变化，不能由相同偏移推断逻辑类型完全一致。
-首版范围为第零组、平铺标量或向量及其一维定长数组、二维颜色纹理和普通采样器。
-计算阶段还允许第零组的可写 [RWStructuredBuffer](../../../tests/shader_tools/dynamic.hlsl)。
+支持多个绑定组、平铺标量或向量及其一维定长数组、二维颜色纹理和普通采样器。
+计算阶段还允许可写 [RWStructuredBuffer](../../../tests/shader_tools/dynamic.slang)。
 块内仅含一个从零偏移开始的运行时数组，元素限紧排的 32 位标量、二或四分量向量。
 反射用 count 为零表示运行时长度，size 和 stride 均为单元素字节数。布局最小范围
 至少覆盖一个元素。着色器用 GetDimensions 查询有效绑定范围内的完整元素数。
-[结构体元素](../../../tests/shader_tools/unsupported.hlsl)在两个目标都应定位到 `main [0][0]`。
+[结构体元素](../../../tests/shader_tools/unsupported.slang)在两个目标都应定位到 `main [0][0]`。
 
 [消费样例](../../../tests/packaging/gpu/lifecycle.cpp)使用同源生成的顶点、片元、无绑定
 计算与 Storage 制品，验证颜色、采样、动态偏移、计算回写和绑定范围外的数据。
@@ -207,7 +204,7 @@ CPU library 拥有 shared_byte_buffer，Device cache 独立。编译输入与异
 引用程序，取代原来的 Pass 变体名列表。一个 Shader 定义只声明一次离线 Feature 的
 `caors::guid`、供值来源、合法逻辑值到整数宏的映射，以及可选默认值。
 程序用局部名称引用这些声明。完整样例见[宿主测试](../../../tests/shader_tools/host.cpp)
-和[叶片着色器](../../../tests/shader_tools/leaf.hlsl)。
+和[叶片着色器](../../../tests/shader_tools/leaf.slang)。
 
 ```cpp
 namespace tools = granit::shader_tools;
@@ -216,8 +213,8 @@ tools::feature_input values[] = {
     {detail_id, tools::feature_source::material, detail ? 1u : 0u, "leaf.detail"}};
 auto choice = tools::project_variant(desc, {"depth", "leaf.depth"}, values);
 if (choice.failed()) return report(choice.error());
-auto depth = tools::compile_hlsl(
-    {"leaf.hlsl", source, tools::stage::fragment, "depth", choice.value().macros}, resolve);
+auto depth = tools::compile_slang(
+    {"leaf.slang", source, tools::stage::fragment, "depth", choice.value().macros}, resolve);
 ```
 
 - `exact` 声明准确的消费集合，允许显式空集合。`conservative` 声明经调用方确认完整的
@@ -225,7 +222,7 @@ auto depth = tools::compile_hlsl(
   阻止投影。不可从一次编译中某个字段未使用推断它永远无关。
 - 显式输入在当前 Shader 范围内校验来源、唯一性和值域。只对选中程序消费的维度
   补默认值，缺失必填输入时报错。选择结果独立持有逻辑键和宏。
-- 同一 Shader 内的逻辑键由程序键和按 GUID 排序的逻辑值组成。宏编码独立传入 DXC。
+- 同一 Shader 内的逻辑键由程序键和按 GUID 排序的逻辑值组成。宏编码独立传入 Slang。
   构建缓存还须区分 Shader、目标、实际宏、入口、工具版本、选项及依赖。
   逻辑键相同不足以复用编译制品或设备管线。
 - 叶片样例中 Detail 只影响颜色，AlphaTest 影响颜色、深度和阴影，阈值仍是普通参数。
@@ -234,15 +231,15 @@ auto depth = tools::compile_hlsl(
 
 ## 宿主增量编译
 
-在同一宿主线程和固定工具链下，跨多次构建保留 `hlsl_cache`。
+在同一宿主线程和固定工具链下，跨多次构建保留 `slang_cache`。
 下面沿用[程序投影](#按-program-投影离线-feature)的输入，`toolchain` 是调用方核对过的
 工具链 SHA-256 摘要。
 
 ```cpp
-tools::hlsl_cache cache(64);
+tools::slang_cache cache(64);
 // 每次重建时重新投影，复用同一 cache。
 auto result = cache.compile(
-    {"leaf.hlsl", source, tools::stage::fragment, "depth", choice.value().macros}, resolve);
+    {"leaf.slang", source, tools::stage::fragment, "depth", choice.value().macros}, resolve);
 if (result.failed()) return report(result.error());
 auto snapshot = result.value().build;
 auto digest = snapshot->input_digest(toolchain);
@@ -252,21 +249,20 @@ if (digest.failed()) return report(digest.error());
 
 - 路径、入口、阶段和按名称排序的整数宏定位一个变体。命中前逐字节核对主源码和历史
   include。未读取的条件分支文件不参与。已读内容在复核和编译之间共享，每条路径只查询一次。
-  `reused` 为真表示未调用 DXC。直接调用 `compile_hlsl` 仍逐次编译。
+  `reused` 为真表示未调用 Slang。直接调用 `compile_slang` 仍逐次编译。
 - 同一变体保留最近一次成功构建。失败返回诊断，调用方可保留上一个已发布快照。
   容量按变体数限制，超限时先淘汰最久未使用的项。外部快照不计入容量，零容量禁用复用。
   工具链或解析策略变化时更换缓存。解析器应返回确定内容，不可重入同一缓存。
-- `input_digest` 覆盖工具链摘要、DXC 编译策略、阶段、入口、源路径和正文、实际宏及依赖
-  路径和正文。Gneiss 组合资产身份、目标和交付策略后管理持久化缓存。Tint 翻译另计版本和选项。
+- `input_digest` 覆盖工具链摘要、Slang 编译策略、阶段、入口、源路径和正文、实际宏及依赖
+  路径和正文。Gneiss 组合资产身份、目标和交付策略后管理持久化缓存。
   此摘要只描述成功构建的输入，不能代替下一次命中前的依赖复核。
 - 设备管线复用遵循[创建与缓存职责](../gpu/binding-pipeline.md#基础创建与缓存职责)。
   只改普通参数或兼容纹理时，已有管线仍可复用。调用方需持有管线，设备缓存只保留弱引用。
 
-## Slang 候选方案 v0.59
+## Slang 专题 v0.59
 
-交接包 `gneiss-granit-slang-codex-v0.59` 的增量只涉及 Shader 与材质。
-按 GSL06 评估 Slang 作为唯一主力前端，保留可复用的 HLSL 函数库。
-现行 GSL05 保持有效。替换前需锁定工具版本并通过[专项验收](../../plans/implementation.md#slang-专题-v059)。
+宿主前端已切换到 Slang。交接包中的材质、泛型特化和资产重载按
+[专项验收](../../plans/implementation.md#slang-专题-v059)分别推进。
 
 ### 调用方契约草案
 
@@ -289,7 +285,7 @@ if (digest.failed()) return report(digest.error());
 
 | 调用场景 | 现有接口边界 | 候选调整 |
 |---|---|---|
-| 同一 Program 同时交付两端 | `compile_input` 表达单入口，`compiled_shader` 返回 SPIR-V 和 include 清单 | 宿主按会话提交 Program、目标集合与策略，按目标取代码及布局。失败时保留上版并返回入口和依赖链 |
+| 同一 Program 同时交付两端 | `compile_input` 表达单入口，`compiled_shader` 同时返回 SPIR-V、WGSL 和实际读取的 include、import 清单 | 宿主按会话提交 Program、目标集合与策略，按目标取代码及布局。失败时保留上版并返回入口和依赖链 |
 | 编辑材质后撤销局部覆盖 | [数值覆盖](material.md#123–126-从参数到-uniform)和[持续资源选择](material.md#持续资源选择)支持查询和清除 | 验证资产重载后覆盖状态 |
 | 同时切换阈值和贴图 | `edit` 批量提交数值和资源，同族迁移按参数 ID 和类型保留资源 | [多个 Program 共用参数](material.md#多个-program-共用一份材质参数)，待验 Feature 与资产重载 |
 | 多视图分批 | `geometry_input::first` 指向顶点或索引，后端固定首实例为零 | 保持首实例为零。按每个视图的可见顺序打包对象表，绑定起点承担基址，着色器只用批内序号 |

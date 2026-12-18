@@ -265,9 +265,9 @@ Definition → CPU Instance → Prepared Material → immutable Binding。参数
 [独立消费者](../../../tests/packaging/gpu/material_case.h)用两份绑定先后录制红色与蓝色，
 在新版本发布后统一检查两个回读结果，覆盖过期候选、交叉设备和撤回管线请求。
 
-## 150 标准材质与自定义 HLSL
+## 150 标准材质与自定义 Slang
 
-标准渲染向用户开放 HLSL 接入。满足相应技术约定的入口可以替换默认着色器，
+标准渲染向用户开放 Slang 接入。满足相应技术约定的入口可以替换默认着色器，
 复用材质、视图及该技术提供的场景和光照数据。每种技术明确可用输入，离线检查
 逻辑接口及双目标布局，运行时按目标反射复核。约定只在标准渲染层生效。
 通用 GPU 与自定义 Feature 保留显式布局。首个配置为无光照、无纹理的颜色输出。
@@ -275,12 +275,12 @@ Definition → CPU Instance → Prepared Material → immutable Binding。参数
 包含 `<granit/standard/material/surface.h>`，链接 `granit::standard`。
 `standard_surface::create` 在创建模板时声明透明度和阈值来源。
 `standard_surface` 约定片元第 0 组第 0 项为 48 字节 Uniform。使用安装包的
-[共享声明](../../../include/granit/standard/hlsl/surface.hlsli)，将宿主编译器的 include
-解析器指向安装的 include 目录。直接编译[默认入口](../../../include/granit/standard/hlsl/unlit.hlsl)
-或按[自定义样例](../../../tests/shader_tools/custom.hlsl)编写片元函数。
+[共享声明](../../../include/granit/standard/slang/surface.slangh)，将宿主编译器的 include
+解析器指向安装的 include 目录。直接编译[默认入口](../../../include/granit/standard/slang/unlit.slang)
+或按[自定义样例](../../../tests/shader_tools/custom.slang)编写片元函数。
 
-```hlsl
-#include "granit/standard/hlsl/surface.hlsli"
+```slang
+#include "granit/standard/slang/surface.slangh"
 
 float4 main() : SV_Target0 {
   return granit_surface.base_color;

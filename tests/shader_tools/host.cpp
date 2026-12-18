@@ -48,9 +48,9 @@ void compare(const fs::path& root) {
       continue;
     }
     if (a.failed())
-      throw std::runtime_error(a.error().message);
+      throw std::runtime_error(std::string(name) + ": " + a.error().message);
     if (b.failed())
-      throw std::runtime_error(b.error().message);
+      throw std::runtime_error(std::string(name) + " WGSL: " + b.error().message);
     auto& info = a.value();
     std::string_view id = name;
     if (id.ends_with("_blend"))
@@ -152,21 +152,60 @@ void compare(const fs::path& root) {
     }
   }
 }
+void slang_contract() {
+  const char* source = R"(
+import palette;
+struct Block { float4 value; };
+[vk::binding(0, 2)] ConstantBuffer<Block> material;
+[vk::binding(0, 1)] ConstantBuffer<Block> light;
+float4 paint() : SV_Target0 { return shade(material.value * light.value); }
+)";
+  std::string module = "public float4 shade(float4 v) { return v; }";
+  auto resolve = [&](std::string_view name) -> std::optional<std::string> {
+    if (name == "palette.slang")
+      return module;
+    return {};
+  };
+  slang_cache cache(2);
+  compile_input input{"shade.slang", source, stage::fragment, "paint"};
+  auto result = cache.compile(input, resolve);
+  if (result.failed())
+    throw std::runtime_error(result.error().message);
+  auto& shader = result.value().build->shader;
+  check(shader.includes.size() == 1 && shader.includes.front().path == "palette.slang",
+        "未跟踪 import");
+  auto reflected = reflect_portable(shader.spirv);
+  check(reflected.ok() && reflected.value().entry == "paint" &&
+            reflected.value().resources.size() == 2 && reflected.value().resources[0].group == 1 &&
+            reflected.value().resources[1].group == 2 &&
+            shader.wgsl.find("fn paint(") != shader.wgsl.npos,
+        "多组绑定或入口名不一致");
+  check(cache.compile(input, resolve).value().reused, "未复用 import");
+  module = "public float4 shade(float4 v) { return 1-v; }";
+  auto changed = cache.compile(input, resolve).value();
+  check(!changed.reused && changed.build->shader.wgsl != shader.wgsl &&
+            changed.build->shader.spirv != shader.spirv,
+        "import 变化未更新双目标");
+  check(cache.compile(input).failed(), "缺失模块仍然成功");
+  check(compile_slang({"../bad.slang", source, stage::fragment, "paint"}, resolve).failed(),
+        "根路径越界");
+}
 void cache_contract() {
-  hlsl_cache cache(2);
-  std::string source = "#include \"parent.hlsli\"\nfloat4 main() : SV_Target0 { return shade(); }";
-  std::string parent = "#include \"nested.hlsli\"";
+  slang_cache cache(2);
+  std::string source = "#include \"parent.slangh\"\n[shader(\"fragment\")] float4 main() : "
+                       "SV_Target0 { return shade(); }";
+  std::string parent = "#include \"nested.slangh\"";
   std::optional<std::string> nested = "float4 shade() { return 1; }";
   unsigned calls = 0;
   auto read_file = [&](std::string_view name) -> std::optional<std::string> {
     ++calls;
-    if (name == "parent.hlsli")
+    if (name == "parent.slangh")
       return parent;
-    if (name == "nested.hlsli")
+    if (name == "nested.slangh")
       return nested;
     return {};
   };
-  compile_input input{"a.hlsl", source, stage::fragment};
+  compile_input input{"a.slang", source, stage::fragment};
   auto build = [&] { return cache.compile(input, read_file); };
   auto first = build().value();
   check(!first.reused && first.build->shader.includes.size() == 2, "缺少嵌套依赖");
@@ -183,7 +222,7 @@ void cache_contract() {
   check(cache.compile(input).failed(), "未提供解析器时使用了旧依赖");
   auto broken =
       cache.compile(input, [](std::string_view) -> std::optional<std::string> { throw 1; });
-  check(broken.failed() && broken.error().location == "parent.hlsli", "解析异常缺少依赖位置");
+  check(broken.failed() && broken.error().location == "parent.slangh", "解析异常缺少依赖位置");
   nested = "float4 shade() { return 0; }";
   calls = 0;
   auto changed = build().value();
@@ -196,19 +235,19 @@ void cache_contract() {
   input.target = stage::compute;
   check(build().failed(), "不同阶段错误命中");
   input.target = stage::fragment;
-  input.path = "b.hlsl";
+  input.path = "b.slang";
   auto second = build().value();
   check(!second.reused, "不同路径错误命中");
-  auto other = hlsl_cache(1).compile(input, read_file).value();
+  auto other = slang_cache(1).compile(input, read_file).value();
   check(second.build->input_digest(tools).value() == other.build->input_digest(tools).value(),
         "相同输入跨缓存摘要不同");
-  input.path = "a.hlsl";
+  input.path = "a.slang";
   check(build().value().reused, "第二个变体导致提前淘汰");
-  input.path = "c.hlsl";
+  input.path = "c.slang";
   check(!build().value().reused, "新路径错误命中");
-  input.path = "b.hlsl";
-  check(!build().value().reused && first.build->path == "a.hlsl", "淘汰顺序或快照寿命错误");
-  hlsl_cache disabled(0);
+  input.path = "b.slang";
+  check(!build().value().reused && first.build->path == "a.slang", "淘汰顺序或快照寿命错误");
+  slang_cache disabled(0);
   check(!disabled.compile(input, read_file).value().reused &&
             !disabled.compile(input, read_file).value().reused,
         "容量为零仍复用");
@@ -232,12 +271,12 @@ void definitions(const fs::path& root, const fs::path& output) {
   auto project = [&](std::size_t index) {
     return project_variant(desc, programs[index].id, values);
   };
-  hlsl_cache cache(8);
+  slang_cache cache(8);
   unsigned reads = 0;
-  auto source = read(root / "leaf.hlsl");
-  auto include = read(root / "mask.hlsli");
+  auto source = read(root / "leaf.slang");
+  auto include = read(root / "mask.slangh");
   auto resolve = [&](std::string_view name) -> std::optional<std::string> {
-    if (name == "mask.hlsli") {
+    if (name == "mask.slangh") {
       ++reads;
       return include;
     }
@@ -264,7 +303,7 @@ void definitions(const fs::path& root, const fs::path& output) {
                   (!color || selection.macros[1] == shader_macro{"LEAF_DETAIL", d}),
               "宏编码错误");
         auto artifact = cache.compile(
-            {"leaf.hlsl", source, stage::fragment, program.id.name, selection.macros}, resolve);
+            {"leaf.slang", source, stage::fragment, program.id.name, selection.macros}, resolve);
         if (artifact.failed())
           throw std::runtime_error(artifact.error().message);
         bool repeated = std::ranges::find(seen, key) != seen.end();
@@ -282,6 +321,11 @@ void definitions(const fs::path& root, const fs::path& output) {
                   static_cast<std::streamsize>(compiled.spirv.size() * 4));
           f.close();
           check(f.good(), "写入变体失败");
+          std::ofstream web(output / ("leaf_" + std::to_string(seen.size()) + ".wgsl"),
+                            std::ios::binary);
+          web << compiled.wgsl;
+          web.close();
+          check(web.good(), "写入 WGSL 变体失败");
         }
         seen.push_back(key);
         if (color)
@@ -301,7 +345,7 @@ void definitions(const fs::path& root, const fs::path& output) {
           std::ranges::reverse(choice.macros);
           reads = 0;
           auto built = cache.compile(
-              {"leaf.hlsl", source, stage::fragment, program.id.name, choice.macros}, resolve);
+              {"leaf.slang", source, stage::fragment, program.id.name, choice.macros}, resolve);
           check(built.ok() && reads == a, "条件依赖漏读或重复读取");
           if (!built.value().reused)
             ++count;
@@ -363,11 +407,11 @@ void definitions(const fs::path& root, const fs::path& output) {
   check(validate_definition(desc).failed(), "未确认的消费范围");
   programs[0].scope = feature_scope::exact;
   shader_macro macros[] = {{"TEST", 0}, {"TEST", 0}};
-  compile_input invalid{"test.hlsl", "float4 main():SV_Target0{return 0;}", stage::fragment, "main",
-                        macros};
-  check(compile_hlsl(invalid).failed(), "重复宏");
+  compile_input invalid{"test.slang", "float4 main():SV_Target0{return 0;}", stage::fragment,
+                        "main", macros};
+  check(compile_slang(invalid).failed(), "重复宏");
   macros[1].name = "x -E other";
-  check(compile_hlsl(invalid).failed(), "非法宏名");
+  check(compile_slang(invalid).failed(), "非法宏名");
   check(validate_definition(desc).ok(), "合法定义失败");
   symbol missing[] = {{"unknown", "line 8"}};
   auto reject = [&] {
@@ -398,29 +442,32 @@ int main(int argc, char** argv) try {
   }
   check(argc == 3 || argc == 4, "需要输入目录、标准着色器根目录及可选的输出目录");
   fs::path root = argv[1];
+  slang_contract();
   cache_contract();
   definitions(root, argc == 4 ? fs::path(argv[3]) : fs::path{});
-  check(compile_hlsl({"-help", "void main() {}", stage::compute}).failed(), "文件名被解释为选项");
-  auto broken = compile_hlsl({"broken.hlsl", "float4 main( {", stage::vertex});
-  check(broken.failed() && broken.error().message.find("broken.hlsl") != std::string::npos,
+  check(compile_slang({"-help", "void main() {}", stage::compute}).failed(), "文件名被解释为选项");
+  auto broken = compile_slang({"broken.slang", "float4 main( {", stage::vertex});
+  check(broken.failed() && broken.error().message.find("broken.slang") != std::string::npos,
         "缺少源位置");
-  auto source = read(root / "triangle.hlsl");
-  auto missing = compile_hlsl({"triangle.hlsl", source, stage::vertex});
-  check(missing.failed() && missing.error().message.find("color.hlsli") != std::string::npos,
+  auto source = read(root / "triangle.slang");
+  auto missing = compile_slang({"triangle.slang", source, stage::vertex});
+  check(missing.failed() && missing.error().message.find("color.slangh") != std::string::npos,
         "未报告缺失依赖");
   fs::path headers = argv[2];
   int calls = 0;
   auto resolve = [&](std::string_view name) -> std::optional<std::string> {
     ++calls;
 
-    if (name == "granit/standard/hlsl/environment.hlsli" ||
-        name == "granit/standard/hlsl/shadow_filter.hlsli" ||
-        name == "granit/standard/hlsl/ibl.hlsli" || name == "granit/standard/hlsl/surface.hlsli" ||
-        name == "granit/standard/hlsl/lighting.hlsli" || name == "granit/standard/hlsl/pbr.hlsli")
+    if (name == "granit/standard/slang/environment.slangh" ||
+        name == "granit/standard/slang/shadow_filter.slangh" ||
+        name == "granit/standard/slang/ibl.slangh" ||
+        name == "granit/standard/slang/surface.slangh" ||
+        name == "granit/standard/slang/lighting.slangh" ||
+        name == "granit/standard/slang/pbr.slangh")
       return read(headers / name);
-    if (name == "granit/standard/hlsl/cast.hlsl")
+    if (name == "granit/standard/slang/cast.slang")
       return read(headers / name);
-    if (name != "color.hlsli" && name != "mask.hlsli")
+    if (name != "color.slangh" && name != "mask.slangh")
       return {};
     return read(root / name);
   };
@@ -460,37 +507,37 @@ int main(int argc, char** argv) try {
                               {"strides", stage::compute},
                               {"unsupported", stage::compute},
                               {"dynamic", stage::compute}}) {
-    auto file = std::string(name) + ".hlsl";
-    auto text =
-        read(file == "pick_vertex.hlsl" || file.starts_with("canvas_") || file == "fxaa.hlsl" ||
-                     file == "encode_srgb.hlsl" || file == "filmic.hlsl" ||
-                     file == "fullscreen.hlsl" || file.ends_with("_blend.hlsl") ||
-                     file == "sky_vertex.hlsl" || file == "sky.hlsl" || file == "ibl.hlsl" ||
-                     file == "shadow_ibl.hlsl" || file == "cast.hlsl" || file == "shadowed.hlsl" ||
-                     file == "mesh.hlsl" || file == "forward.hlsl" || file == "unlit.hlsl"
-                 ? headers / "granit/standard/hlsl" / file
-                 : root / file);
-    auto result = compile_hlsl({file, text, target}, resolve);
+    auto file = std::string(name) + ".slang";
+    auto text = read(
+        file == "pick_vertex.slang" || file.starts_with("canvas_") || file == "fxaa.slang" ||
+                file == "encode_srgb.slang" || file == "filmic.slang" ||
+                file == "fullscreen.slang" || file.ends_with("_blend.slang") ||
+                file == "sky_vertex.slang" || file == "sky.slang" || file == "ibl.slang" ||
+                file == "shadow_ibl.slang" || file == "cast.slang" || file == "shadowed.slang" ||
+                file == "mesh.slang" || file == "forward.slang" || file == "unlit.slang"
+            ? headers / "granit/standard/slang" / file
+            : root / file);
+    auto result = compile_slang({file, text, target}, resolve);
     if (result.failed())
       throw std::runtime_error(result.error().message);
     auto& output = result.value();
-    if (file.ends_with("_blend.hlsl"))
-      file.erase(file.size() - 11, 6);
+    if (file.ends_with("_blend.slang"))
+      file.erase(file.size() - 12, 6);
     check(output.includes.size() ==
-              (file == "pick_vertex.hlsl" || file.starts_with("canvas_") ||
-                       file == "sky_vertex.hlsl" || file == "fullscreen.hlsl"
+              (file == "pick_vertex.slang" || file.starts_with("canvas_") ||
+                       file == "sky_vertex.slang" || file == "fullscreen.slang"
                    ? 0u
-               : file == "mask_shadow.hlsl"                             ? 2u
-               : file == "mask_color.hlsl" || file == "mask_depth.hlsl" ? 1u
-               : file == "sky.hlsl"                                     ? 1u
-               : file == "shadow_ibl.hlsl"                              ? 6u
-               : file == "ibl.hlsl"                                     ? 5u
-               : file == "shadowed.hlsl"
+               : file == "mask_shadow.slang"                              ? 2u
+               : file == "mask_color.slang" || file == "mask_depth.slang" ? 1u
+               : file == "sky.slang"                                      ? 1u
+               : file == "shadow_ibl.slang"                               ? 6u
+               : file == "ibl.slang"                                      ? 5u
+               : file == "shadowed.slang"
                    ? 4u
-                   : (file == "lit.hlsl" || file == "forward.hlsl"
+                   : (file == "lit.slang" || file == "forward.slang"
                           ? 3u
-                          : ((target == stage::vertex && file != "mesh.hlsl") ||
-                                     file == "unlit.hlsl" || file == "custom.hlsl"
+                          : ((target == stage::vertex && file != "mesh.slang") ||
+                                     file == "unlit.slang" || file == "custom.slang"
                                  ? 1u
                                  : 0u))),
           "依赖数量错误");
@@ -500,6 +547,10 @@ int main(int argc, char** argv) try {
               static_cast<std::streamsize>(output.spirv.size() * 4));
       f.close();
       check(f.good(), "写入失败");
+      std::ofstream web(fs::path(argv[3]) / (std::string(name) + ".wgsl"), std::ios::binary);
+      web << output.wgsl;
+      web.close();
+      check(web.good(), "写入 WGSL 失败");
     }
   }
   check(calls == 48, "重复查询或访问未启用的依赖");

@@ -5,6 +5,23 @@
 
 [实施计划](../plans/implementation.md) · [交付缺口](../plans/implementation.md#gneiss-交付缺口核对)
 
+## Slang 双目标迁移
+
+[宿主契约](../design/rendering/shader.md#语言与编译) · [复验步骤](../guides/build.md#宿主着色器工具)
+
+- Windows x64 使用 Slang 2026.24.1。联网冷配置下载并校验 SDK，离线配置复用缓存。
+  共享与静态 Caors 下宿主及其独立安装消费者各通过 2/2，Tint 单工具包通过清单校验。
+  [宿主测试](../../tests/shader_tools/host.cpp)覆盖受控 import、依赖失效、阶段冲突及跨组绑定。
+  [制品检查](../../tests/shader_tools/portable.py)对 36 组制品和 8 个叶片变体执行独立验证。
+- 实测同时指定位置和旧语义会使 WebGPU Mesh 顶点槽位偏移。改为只指定位置后，
+  对比原生与 WGSL 回译制品的输入输出槽位。Chrome WebGPU 通过图像回归、前向光照和
+  材质遮罩回读。Vulkan 验证层下完成真实设备生命周期，未报告验证错误。
+  Windows Clang Debug 的 model_viewer 通过模型、相机和像素测试。
+- Windows Clang Release 共享 10/10、Debug 静态 11/11、Emscripten Release 9/9。
+  [专项探针](../../tests/shader_tools/slang/probe.py)另用 slangc 检查 25 组双目标入口，
+  对 Mesh 与材质从两端反射生成一致的绑定表。Vulkan、Chrome 均通过双视图分批绘制。
+  专项生成器只覆盖连续 float4 记录。未验 Linux 和远端工作流。
+
 ## HLSL 增量编译和材质管线复用
 
 [调用契约](../design/rendering/shader.md#宿主增量编译) · [宿主测试](../../tests/shader_tools/host.cpp)
@@ -22,7 +39,7 @@
 
 ## Program 离线 Feature 投影
 
-[使用契约](../design/rendering/shader.md#按-program-投影离线-feature) · [样例](../../tests/shader_tools/leaf.hlsl)
+[使用契约](../design/rendering/shader.md#按-program-投影离线-feature) · [样例](../../tests/shader_tools/leaf.slang)
 
 - 叶片的 AlphaTest、Detail 各取两个值，三个程序共请求 12 次。测试调用方按逻辑键去重，
   实际编译颜色 4 个、深度 2 个、阴影 2 个。8 份 SPIR-V 均由 Tint 翻译为 WGSL，
@@ -634,10 +651,10 @@ Vulkan 另测映射写入、GPU 复制、冲突拒绝与映射读取。WebGPU �
 
 ## M7 标准渲染与示例 · GRP/GMS/GSC
 
-150–151 已接入[标准颜色材质](../design/rendering/material.md#150-标准材质与自定义-hlsl)
+150–151 已接入[标准颜色材质](../design/rendering/material.md#150-标准材质与自定义-slang)
 和[独立无光照特性](../design/rendering/render-pipeline.md#151-独立无光照输出)。
-[宿主](../../tests/shader_tools/host.cpp)校验[默认](../../include/granit/standard/hlsl/unlit.hlsl)
-与[自定义](../../tests/shader_tools/custom.hlsl)入口的双目标布局。
+[宿主](../../tests/shader_tools/host.cpp)校验[默认](../../include/granit/standard/slang/unlit.slang)
+与[自定义](../../tests/shader_tools/custom.slang)入口的双目标布局。
 [独立消费者](../../tests/packaging/gpu/unlit_case.h)复用同一组参数，组合绘制与回读并核对像素。
 无光照配置使用程序化三角形和只读常量。
 
@@ -650,7 +667,7 @@ Vulkan 另测映射写入、GPU 复制、冲突拒绝与映射读取。WebGPU �
 
 153–156 已接入[米制世界、光源打包和直接光照](../design/rendering/render-pipeline.md#153156-米制世界与直接光照)。
 [打包测试](../../tests/standard/lighting/lighting_test.cpp)核对容量、单位、方向和非法参数。
-[自定义 HLSL 入口](../../tests/shader_tools/lit.hlsl)调用安装的光照函数，
+[自定义 HLSL 入口](../../tests/shader_tools/lit.slang)调用安装的光照函数，
 [独立消费者](../../tests/packaging/gpu/unlit_case.h)在固定着色点验证方向光、点光、聚光、
 多光源、无光照自发光和金属响应。验证使用线性 UNORM 目标，这些直接光照用例未覆盖 IBL 或 HDR。
 

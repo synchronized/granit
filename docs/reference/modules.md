@@ -32,8 +32,8 @@ GPU 关闭时读取 `close_status()`。可选的 [format_fault](../design/diagno
 ## 宿主工具与可选集成
 
 - [Shader Tools](../../src/shader_tools/CMakeLists.txt)使用独立的 `GranitShaderTools` 包与
-  `granit::shader_tools` 目标。以 HLSL 为源码入口，在宿主构建 SPIR-V 与 WGSL 制品。
-  [工具链配置](../guides/build.md#宿主着色器工具)说明 DXC、Tint 和目标 SDK 的关系。
+  `granit::shader_tools` 目标。以 Slang 为源码入口，在宿主构建 SPIR-V 与 WGSL 制品。
+  [工具链配置](../guides/build.md#宿主着色器工具)说明 Slang、Tint 和目标 SDK 的关系。
 - SDL3 和 ImGui 由宿主选择。复用宿主已有目标的步骤见[第三方依赖](../guides/third-party-dependencies.md)。
 - [独立消费者工程](../../tests/packaging/gpu/CMakeLists.txt)同时演示安装包和源码接入。
   当前源码处于 0.x 开发期，更新后应使用配套头文件、库和依赖重新构建。

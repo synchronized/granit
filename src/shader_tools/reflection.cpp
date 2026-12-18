@@ -50,8 +50,8 @@ reflect_portable(std::span<const std::uint32_t> words) {
       auto& b = *set.bindings[j];
       auto location =
           out.entry + " [" + std::to_string(b.set) + "][" + std::to_string(b.binding) + "]";
-      if (b.set || b.count != 1 || b.array.dims_count)
-        return fail("仅支持第零组的单资源绑定", location);
+      if (b.count != 1 || b.array.dims_count)
+        return fail("仅支持单资源绑定", location);
       resource_layout item{b.set, b.binding, resource_kind::uniform, {}};
       switch (b.descriptor_type) {
       case SPV_REFLECT_DESCRIPTOR_TYPE_SAMPLER:
@@ -64,13 +64,18 @@ reflect_portable(std::span<const std::uint32_t> words) {
         break;
       case SPV_REFLECT_DESCRIPTOR_TYPE_UNIFORM_BUFFER:
         for (unsigned k = 0; k < b.block.member_count; ++k) {
-          auto& f = b.block.members[k];
+          auto& member = b.block.members[k];
+          // Slang 的 std140 数组可能包在等大小的单字段结构中，只解开这一层。
+          bool wrapped = member.member_count == 1 && !member.array.dims_count &&
+                         member.members[0].array.dims_count == 1 && member.members[0].offset == 0 &&
+                         member.members[0].size == member.size;
+          auto& f = wrapped ? member.members[0] : member;
           if (f.member_count || !f.size || f.array.dims_count > 1 || f.numeric.matrix.column_count)
             return fail("仅支持平铺标量、向量和一维定长数组", location);
           auto count = f.array.dims_count ? f.array.dims[0] : 1u;
           if (!count || (f.array.dims_count && !f.array.stride))
             return fail("数组布局不确定", location);
-          item.fields.push_back({f.offset, f.size, count, f.array.stride});
+          item.fields.push_back({member.offset, f.size, count, f.array.stride});
         }
         break;
       case SPV_REFLECT_DESCRIPTOR_TYPE_STORAGE_BUFFER: {
@@ -87,7 +92,9 @@ reflect_portable(std::span<const std::uint32_t> words) {
       out.resources.push_back(std::move(item));
     }
   }
-  std::ranges::sort(out.resources, {}, &resource_layout::binding);
+  std::ranges::sort(out.resources, {}, [](const auto& resource) {
+    return std::pair{resource.group, resource.binding};
+  });
   return out;
 }
 } // namespace granit::shader_tools

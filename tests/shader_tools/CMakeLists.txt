@@ -8,36 +8,37 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
   find_package(CaorsBuild 0.1.0 EXACT CONFIG REQUIRED)
   set(granit_caors_runtime caors_runtime::caors)
   find_package(GranitShaderTools CONFIG REQUIRED)
-  find_program(GRANIT_TINT_EXECUTABLE tint HINTS "${GRANIT_SHADER_TOOLCHAIN_ROOT}/bin" REQUIRED)
 endif()
 find_program(spirv_val spirv-val HINTS "$ENV{VULKAN_SDK}/Bin" REQUIRED)
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
+include("../../cmake/toolchain/granit_shader_toolchain.cmake")
+granit_find_shader_toolchain()
 if(NOT GRANIT_TINT_EXECUTABLE)
-  message(FATAL_ERROR "双目标验收需要 Tint")
+  message(FATAL_ERROR "宿主双目标验收需要 Tint，请设置 GRANIT_SHADER_TOOLCHAIN_ROOT")
 endif()
 add_executable(host_contract host.cpp)
 target_link_libraries(host_contract PRIVATE granit::shader_tools)
 caors_target_warnings(host_contract LEVEL STRICT WARNINGS_AS_ERRORS ON)
 if(WIN32)
   add_custom_command(TARGET host_contract POST_BUILD COMMAND "${CMAKE_COMMAND}" -E copy_if_different
-    "${GRANIT_SHADER_TOOLCHAIN_ROOT}/bin/dxcompiler.dll" "$<TARGET_FILE_DIR:host_contract>")
+    "$<TARGET_FILE:slang::slang>" "$<TARGET_FILE_DIR:host_contract>")
   get_target_property(runtime ${granit_caors_runtime} TYPE)
   if(runtime STREQUAL "SHARED_LIBRARY")
     add_custom_command(TARGET host_contract POST_BUILD COMMAND "${CMAKE_COMMAND}" -E copy_if_different
       "$<TARGET_FILE:${granit_caors_runtime}>" "$<TARGET_FILE_DIR:host_contract>")
   endif()
 endif()
-# 宿主编译器和目标 SDK 可来自不同平台，只传标准 HLSL 根目录，不链接目标库。
+# 宿主编译器和目标 SDK 可来自不同平台，只传标准 Slang 根目录，不链接目标库。
 set(GRANIT_TEST_STANDARD_INCLUDE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../include" CACHE PATH
   "待验收的标准着色器 include 目录")
-if(NOT EXISTS "${GRANIT_TEST_STANDARD_INCLUDE_DIR}/granit/standard/hlsl/surface.hlsli")
+if(NOT EXISTS "${GRANIT_TEST_STANDARD_INCLUDE_DIR}/granit/standard/slang/surface.slangh")
   message(FATAL_ERROR "标准着色器目录无效：${GRANIT_TEST_STANDARD_INCLUDE_DIR}")
 endif()
 add_test(NAME granit.shader.host COMMAND host_contract "${CMAKE_CURRENT_SOURCE_DIR}"
   "${GRANIT_TEST_STANDARD_INCLUDE_DIR}")
 set(portable_command "${Python3_EXECUTABLE}"
   "${CMAKE_CURRENT_SOURCE_DIR}/portable.py" "$<TARGET_FILE:host_contract>"
-  "${GRANIT_TINT_EXECUTABLE}" "${spirv_val}" "${GRANIT_TRANSLATE_SCRIPT}"
+  "${GRANIT_TINT_EXECUTABLE}" "${spirv_val}" "${GRANIT_VALIDATE_SCRIPT}"
   "${GRANIT_TEST_STANDARD_INCLUDE_DIR}")
 add_test(NAME granit.shader.portable COMMAND ${portable_command})
 add_custom_target(granit_test_assets

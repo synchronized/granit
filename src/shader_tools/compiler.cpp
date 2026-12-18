@@ -2,166 +2,170 @@
 // Copyright (c) 2026 Granit contributors
 
 #include "macro.h"
-#include <granit/shader_tools/compiler.h>
-#include <unordered_set>
-#ifdef _WIN32
-#define NOMINMAX
-#include <windows.h>
-#include <winrt/base.h>
-#endif
 #include <algorithm>
-#include <atomic>
 #include <cstring>
-#include <dxcapi.h>
-#include <filesystem>
+#include <granit/shader_tools/compiler.h>
+#include <slang-com-ptr.h>
+#include <slang.h>
+#include <unordered_set>
 
 namespace granit::shader_tools {
 namespace {
-// DXC 在 Windows 通过编译器扩展为接口提供 GUID。
-#if defined(_WIN32)
-#define GRANIT_DXC_IID(type) static_cast<REFIID>(winrt::guid_of<type>())
-#else
-#define GRANIT_DXC_IID(type) __uuidof(type)
-#endif
-template <class T> struct handle {
-  T* ptr{};
-  handle() = default;
-  handle(const handle&) = delete;
-  handle& operator=(const handle&) = delete;
-  ~handle() {
-    if (ptr)
-      ptr->Release();
-  }
-  void** output() { return reinterpret_cast<void**>(&ptr); }
-  T* operator->() const { return ptr; }
-};
-class includes final : public IDxcIncludeHandler {
-  std::atomic<ULONG> refs{1};
-  IDxcUtils& utils;
-  const include_resolver& resolve;
-  std::vector<dependency>& files;
+using Slang::ComPtr;
 
-public:
-  includes(IDxcUtils& u, const include_resolver& r, std::vector<dependency>& f)
-      : utils(u), resolve(r), files(f) {}
-  HRESULT STDMETHODCALLTYPE QueryInterface(REFIID id, void** out) override {
-    if (!out)
-      return E_POINTER;
-    *out = nullptr;
-    if (id != GRANIT_DXC_IID(IUnknown) && id != GRANIT_DXC_IID(IDxcIncludeHandler))
-      return E_NOINTERFACE;
-    *out = static_cast<IDxcIncludeHandler*>(this);
-    AddRef();
-    return S_OK;
+bool logical(std::string_view path) {
+  return !path.empty() && path.front() != '/' && path.front() != '-' && path.front() != '@' &&
+         path.find_first_of(":\\") == path.npos && path.find('\0') == path.npos && path != ".." &&
+         !path.starts_with("../") && !path.ends_with("/..") && path.find("/../") == path.npos;
+}
+
+// 会话及其所有编译对象都在本次调用内释放，文件系统借用至会话销毁。
+struct sources final : ISlangFileSystem {
+  const include_resolver& resolve;
+  std::vector<dependency> files;
+  bool failed{};
+  explicit sources(const include_resolver& r) : resolve(r) {}
+  uint32_t SLANG_MCALL addRef() noexcept override { return 1; }
+  uint32_t SLANG_MCALL release() noexcept override { return 1; }
+  void* SLANG_MCALL castAs(const SlangUUID& id) noexcept override {
+    if (id == ISlangUnknown::getTypeGuid() || id == ISlangCastable::getTypeGuid() ||
+        id == ISlangFileSystem::getTypeGuid())
+      return static_cast<ISlangFileSystem*>(this);
+    return nullptr;
   }
-  ULONG STDMETHODCALLTYPE AddRef() override { return ++refs; }
-  ULONG STDMETHODCALLTYPE Release() override {
-    auto left = --refs;
-    if (!left)
-      delete this;
-    return left;
+  SlangResult SLANG_MCALL queryInterface(const SlangUUID& id, void** out) noexcept override {
+    *out = castAs(id);
+    return *out ? SLANG_OK : SLANG_E_NO_INTERFACE;
   }
-  HRESULT STDMETHODCALLTYPE LoadSource(LPCWSTR requested, IDxcBlob** out) override {
+  SlangResult SLANG_MCALL loadFile(const char* path, ISlangBlob** out) noexcept override {
     *out = nullptr;
     try {
-      if (!resolve)
-        return E_FAIL;
-      auto path = std::filesystem::path(requested).lexically_normal().generic_u8string();
-      std::string name(reinterpret_cast<const char*>(path.data()), path.size());
-      auto found = std::ranges::find(files, name, &dependency::path);
-      if (found == files.end()) {
+      std::string name(path);
+      std::ranges::replace(name, '\\', '/');
+      while (name.starts_with("./"))
+        name.erase(0, 2);
+      // import 只接受受控源码，不探测或加载宿主的预编译模块。
+      if (!logical(name) || name.ends_with(".slang-module") || !resolve)
+        return SLANG_E_NOT_FOUND;
+      auto it = std::ranges::find(files, name, &dependency::path);
+      if (it == files.end()) {
         auto text = resolve(name);
-        if (!text || text->size() > UINT32_MAX || text->find(char{}) != text->npos)
-          return E_FAIL;
-        files.push_back({name, std::move(*text)});
-        found = files.end() - 1;
+        if (!text)
+          return SLANG_E_NOT_FOUND;
+        files.push_back({std::move(name), std::move(*text)});
+        it = files.end() - 1;
       }
-      IDxcBlobEncoding* blob{};
-      auto hr = utils.CreateBlob(found->text.data(), static_cast<UINT32>(found->text.size()),
-                                 DXC_CP_UTF8, &blob);
-      *out = blob;
-      return hr;
+      *out = slang_createBlob(it->text.data(), it->text.size());
+      return *out ? SLANG_OK : SLANG_FAIL;
     } catch (...) {
-      // 用户解析器的异常不能穿越 DXC 回调边界。
-      return E_FAIL;
+      failed = true;
+      return SLANG_FAIL;
     }
   }
 };
+std::string text(ISlangBlob* blob) {
+  if (!blob || !blob->getBufferSize())
+    return {};
+  return {static_cast<const char*>(blob->getBufferPointer()), blob->getBufferSize()};
 }
-caors::result<compiled_shader, diagnostic> compile_hlsl(compile_input input,
-                                                        const include_resolver& resolve) {
+}
+caors::result<compiled_shader, diagnostic> compile_slang(compile_input input,
+                                                         const include_resolver& resolve) {
   auto fail = [&](std::string message) {
     return caors::unexpected{diagnostic{std::string(input.path), std::move(message)}};
   };
-  auto valid = [](std::string_view s) { return !s.empty() && s.find(char{}) == s.npos; };
-  if (!valid(input.path) || input.path.find_first_of("-/@\\") == 0 ||
-      input.path.find(':') != input.path.npos || !valid(input.source) || !valid(input.entry) ||
-      (input.entry.front() >= '0' && input.entry.front() <= '9') ||
-      input.entry.find_first_not_of(
-          "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_0123456789") != input.entry.npos)
-    return fail("无效 HLSL 输入或入口");
-  LPCWSTR profile{};
+  if (!logical(input.path) || !detail::valid_macro(input.entry) || input.source.empty() ||
+      input.source.find('\0') != input.source.npos)
+    return fail("无效 Slang 输入或入口");
+  SlangStage stage_id;
   switch (input.target) {
   case stage::vertex:
-    profile = L"vs_6_0";
+    stage_id = SLANG_STAGE_VERTEX;
     break;
   case stage::fragment:
-    profile = L"ps_6_0";
+    stage_id = SLANG_STAGE_FRAGMENT;
     break;
   case stage::compute:
-    profile = L"cs_6_0";
+    stage_id = SLANG_STAGE_COMPUTE;
     break;
   default:
     return fail("未知阶段");
   }
-  handle<IDxcUtils> utils;
-  handle<IDxcCompiler3> compiler;
-  if (FAILED(DxcCreateInstance(CLSID_DxcUtils, GRANIT_DXC_IID(IDxcUtils), utils.output())) ||
-      FAILED(
-          DxcCreateInstance(CLSID_DxcCompiler, GRANIT_DXC_IID(IDxcCompiler3), compiler.output())))
-    return fail("无法创建 DXC 编译器");
-  compiled_shader output;
-  handle<IDxcIncludeHandler> resolver;
-  resolver.ptr = new includes(*utils.ptr, resolve, output.includes);
-  std::wstring entry(input.entry.begin(), input.entry.end());
-  auto path = std::filesystem::path(std::u8string(input.path.begin(), input.path.end())).wstring();
-  std::vector<LPCWSTR> args = {path.c_str(),  L"-spirv", L"-fspv-target-env=vulkan1.1",
-                               L"-T",         profile,   L"-E",
-                               entry.c_str(), L"-WX"};
   std::unordered_set<std::string_view> seen;
-  std::vector<std::wstring> definitions;
-  // DXC 在 Compile 返回前借用各字符串的地址。避免扩容移动短字符串。
-  definitions.reserve(input.macros.size());
-  for (const auto& macro : input.macros) {
+  std::vector<std::string> values;
+  std::vector<slang::PreprocessorMacroDesc> macros;
+  values.reserve(input.macros.size());
+  for (auto& macro : input.macros) {
     if (!detail::valid_macro(macro.name) || !seen.insert(macro.name).second)
       return fail("无效或重复的宏名称 " + macro.name);
-    auto& value = definitions.emplace_back(macro.name.begin(), macro.name.end());
-    value += L"=" + std::to_wstring(macro.value);
-    args.push_back(L"-D");
-    args.push_back(value.c_str());
+    macros.push_back(
+        {macro.name.c_str(), values.emplace_back(std::to_string(macro.value)).c_str()});
   }
-  DxcBuffer source{input.source.data(), input.source.size(), DXC_CP_UTF8};
-  handle<IDxcResult> result;
-  if (FAILED(compiler->Compile(&source, args.data(), static_cast<UINT32>(std::size(args)),
-                               resolver.ptr, GRANIT_DXC_IID(IDxcResult), result.output())))
-    return fail("DXC 调用失败");
-  HRESULT status{};
-  if (FAILED(result->GetStatus(&status)) || FAILED(status)) {
-    handle<IDxcBlobUtf8> log;
-    if (SUCCEEDED(result->GetOutput(DXC_OUT_ERRORS, GRANIT_DXC_IID(IDxcBlobUtf8), log.output(),
-                                    nullptr)) &&
-        log.ptr && log->GetStringLength())
-      return fail(std::string(log->GetStringPointer(), log->GetStringLength()));
-    return fail("HLSL 编译失败");
+
+  // 仅复用线程内的编译器基础状态。独立会话隔离宏、导入和失败结果。
+  thread_local ComPtr<slang::IGlobalSession> global;
+  if (!global && SLANG_FAILED(slang::createGlobalSession(global.writeRef())))
+    return fail("无法创建 Slang 编译器");
+  sources files(resolve);
+  slang::TargetDesc targets[2];
+  targets[0].format = SLANG_SPIRV;
+  targets[0].profile = global->findProfile("spirv_1_3");
+  targets[1].format = SLANG_WGSL;
+  using option = slang::CompilerOptionName;
+  using kind = slang::CompilerOptionValueKind;
+  slang::CompilerOptionEntry options[] = {{option::VulkanUseEntryPointName, {kind::Int, 1}},
+                                          {option::WarningsAsErrors, {kind::String, 0, 0, "all"}}};
+  slang::SessionDesc config;
+  config.fileSystem = &files;
+  config.targets = targets;
+  config.targetCount = 2;
+  config.compilerOptionEntries = options;
+  config.compilerOptionEntryCount = std::size(options);
+  config.preprocessorMacros = macros.data();
+  config.preprocessorMacroCount = static_cast<SlangInt>(macros.size());
+  ComPtr<slang::ISession> session;
+  if (SLANG_FAILED(global->createSession(config, session.writeRef())))
+    return fail("无法创建 Slang 会话");
+  ComPtr<slang::IBlob> log;
+  auto error = [&] {
+    auto message = text(log);
+    return fail(message.empty() ? "Slang 编译失败" : std::move(message));
+  };
+  std::string path(input.path), source(input.source), entry(input.entry);
+  auto* module = session->loadModuleFromSourceString("granit_input", path.c_str(), source.c_str(),
+                                                     log.writeRef());
+  if (!module || files.failed)
+    return error();
+  ComPtr<slang::IEntryPoint> point;
+  if (SLANG_FAILED(module->findAndCheckEntryPoint(entry.c_str(), stage_id, point.writeRef(),
+                                                  log.writeRef())))
+    return error();
+  slang::IComponentType* parts[] = {module, point};
+  ComPtr<slang::IComponentType> program, linked;
+  if (SLANG_FAILED(
+          session->createCompositeComponentType(parts, 2, program.writeRef(), log.writeRef())) ||
+      SLANG_FAILED(program->link(linked.writeRef(), log.writeRef())))
+    return error();
+  for (int index : {0, 1}) {
+    auto* layout = linked->getLayout(index, log.writeRef());
+    if (!layout || layout->getEntryPointCount() != 1)
+      return error();
+    if (layout->getEntryPointByIndex(0)->getStage() != stage_id)
+      return fail("入口声明阶段与请求不一致");
   }
-  handle<IDxcBlob> blob;
-  if (FAILED(result->GetResult(&blob.ptr)) || !blob.ptr || blob->GetBufferSize() < 20 ||
-      blob->GetBufferSize() % 4)
-    return fail("SPIR-V 输出无效");
-  output.spirv.resize(blob->GetBufferSize() / 4);
-  std::memcpy(output.spirv.data(), blob->GetBufferPointer(), blob->GetBufferSize());
+  ComPtr<slang::IBlob> binary, web;
+  if (SLANG_FAILED(linked->getEntryPointCode(0, 0, binary.writeRef(), log.writeRef())) ||
+      SLANG_FAILED(linked->getEntryPointCode(0, 1, web.writeRef(), log.writeRef())) || files.failed)
+    return error();
+  compiled_shader output;
+  output.wgsl = text(web);
+  if (!binary || binary->getBufferSize() < 20 || binary->getBufferSize() % 4 || output.wgsl.empty())
+    return fail("双目标输出无效");
+  output.spirv.resize(binary->getBufferSize() / 4);
+  std::memcpy(output.spirv.data(), binary->getBufferPointer(), binary->getBufferSize());
   if (output.spirv.front() != 0x07230203u)
     return fail("目标格式错误");
+  output.includes = std::move(files.files);
   return output;
 }
 } // namespace granit::shader_tools
