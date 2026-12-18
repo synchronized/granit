@@ -46,6 +46,39 @@ struct material_template::data {
   std::vector<std::size_t> offsets;
   std::optional<alpha_parameters> alpha;
 };
+struct material_template::programs {
+  std::vector<std::pair<std::string, material_template>> entries;
+  const material_template* find(std::string_view usage) const {
+    for (auto& [name, layout] : entries)
+      if (name == usage)
+        return &layout;
+    return nullptr;
+  }
+};
+material_result<material_template>
+material_template::with_program(std::string_view usage, const material_template& layout) const {
+  if (!valid_name(usage) || (programs_ && programs_->find(usage)) || layout.programs_)
+    return caors::unexpected{invalid_definition};
+  if (family() != layout.family())
+    return caors::unexpected{incompatible};
+  for (auto& field : layout.parameters()) {
+    auto i = locate(parameters(), field.id);
+    if (i == parameters().size() || parameters()[i].initial.index() != field.initial.index())
+      return caors::unexpected{incompatible};
+  }
+  for (auto& field : layout.resource_parameters()) {
+    auto* source = data_->resource(field.id);
+    if (!source || source->kind != field.kind)
+      return caors::unexpected{incompatible};
+  }
+  auto list = std::make_shared<programs>();
+  if (programs_)
+    list->entries = programs_->entries;
+  list->entries.emplace_back(usage, layout);
+  auto result = *this;
+  result.programs_ = std::move(list);
+  return result;
+}
 material_result<material_template> material_template::create(
     std::string_view family, gpu::shader_library library, std::string_view shader,
     std::string_view entry, std::uint32_t binding, std::span<const parameter_desc> parameters,
@@ -282,13 +315,24 @@ material_result<void> material_instance::clear_resource(parameter_id id) {
   return {};
 }
 material_result<caors::shared_byte_buffer> material_instance::pack() const {
-  auto& d = *definition_.data_;
+  return pack_layout(definition_);
+}
+material_result<caors::shared_byte_buffer> material_instance::pack(std::string_view usage) const {
+  auto* layout = definition_.programs_ ? definition_.programs_->find(usage) : nullptr;
+  if (!layout)
+    return caors::unexpected{invalid_definition};
+  return pack_layout(*layout);
+}
+material_result<caors::shared_byte_buffer>
+material_instance::pack_layout(const material_template& layout) const {
+  auto& d = *layout.data_;
   caors::byte_buffer bytes;
   if (!bytes.try_reserve(d.bytes))
     return caors::unexpected{allocation_failed};
   bytes.resize(d.bytes);
-  for (std::size_t i = 0; i < overrides_.size(); ++i) {
-    auto& value = overrides_[i] ? *overrides_[i] : d.parameters[i].initial;
+  for (std::size_t i = 0; i < d.parameters.size(); ++i) {
+    auto index = &layout == &definition_ ? i : locate(definition_.parameters(), d.parameters[i].id);
+    auto& value = overrides_[index] ? *overrides_[index] : definition_.parameters()[index].initial;
     std::visit([&](auto& x) { std::memcpy(bytes.data() + d.offsets[i], &x, sizeof x); }, value);
   }
   auto frozen = std::move(bytes).freeze();
@@ -360,7 +404,17 @@ struct material::data {
   gpu::buffer parameters;
   alpha_mode alpha;
   bool discarded;
+  std::vector<material> projections;
 };
+material_result<material> material::program(std::string_view usage) const {
+  auto& list = data_->definition.programs_;
+  if (list) {
+    for (std::size_t i = 0; i < list->entries.size(); ++i)
+      if (list->entries[i].first == usage)
+        return data_->projections[i];
+  }
+  return caors::unexpected{invalid_definition};
+}
 alpha_mode material::alpha() const noexcept { return data_->alpha; }
 bool material::discarded() const noexcept { return data_->discarded; }
 gpu::buffer_ref material::parameters() const noexcept { return data_->parameters.ref(); }
@@ -406,6 +460,7 @@ struct prepared_material::state {
   gpu::buffer buffer;
   gpu::bind_group group;
   std::optional<gpu::submission> submission;
+  std::vector<std::unique_ptr<state>> projections;
   bool ready{};
   material_result<bool> advance(const gpu::device& d) {
     if (ticket.expired())
@@ -465,6 +520,11 @@ material_result<bool> prepared_material::poll(const gpu::device& device) {
   if (!state_)
     return caors::unexpected{stale};
   auto result = state_->advance(device);
+  for (auto& projection : state_->projections) {
+    if (result.failed() || !result.value())
+      break;
+    result = projection->advance(device);
+  }
   if (result.failed())
     state_.reset();
   return result;
@@ -474,15 +534,10 @@ material_instance::prepare(const gpu::device& d, std::span<const material_resour
   if (selected_ && !selected_->valid_for(d))
     return caors::unexpected{device_mismatch};
   auto& schema = *definition_.data_;
-  if (schema.bytes > d.binding_limits().max_uniform_binding_size)
-    return caors::unexpected{incompatible};
   auto count = selected_ ? selected_->entries.size() : 0;
   if (inputs.size() != schema.resources.size() - count)
     return caors::unexpected{invalid_resource};
-  std::vector<gpu::binding_layout> layout;
-  for (const auto& b : schema.entry->bindings)
-    layout.push_back({b.binding, b.kind, b.visibility, b.min_size});
-  std::vector<prepared_material::state::resolved_resource> resolved;
+  std::vector<const material_resources*> sources;
   for (const auto& field : schema.resources) {
     const material_resources* source = nullptr;
     if (selected_) {
@@ -500,23 +555,51 @@ material_instance::prepare(const gpu::device& d, std::span<const material_resour
         return caors::unexpected{invalid_resource};
       source = &*it;
     }
-    for (auto slot : field.bindings)
-      resolved.push_back({slot, source->resource});
+    sources.push_back(source);
   }
-  auto bytes = pack();
-  if (bytes.failed())
-    return caors::unexpected{bytes.error()};
-  auto state = std::make_unique<prepared_material::state>();
-  pending_ = std::make_shared<const int>(0);
-  state->ticket = pending_;
-  state->revision = revision_;
-  state->queue = d.default_queue();
-  state->binding = schema.binding;
-  state->bytes = std::move(bytes).value();
-  state->resources = std::move(resolved);
-  state->layout_request = d.request_bind_group_layout(layout);
-  state->buffer_request =
-      d.request_buffer({schema.bytes, gpu::buffer_usage::uniform | gpu::buffer_usage::copy_dst});
+  // 先校验所有逻辑输入。各用途复用同一票据，整批成功接纳后才替换旧候选。
+  auto ticket = std::make_shared<const int>(0);
+  using pending = prepared_material::state;
+  auto build = [&](const material_template& target) -> material_result<std::unique_ptr<pending>> {
+    auto& program = *target.data_;
+    if (program.bytes > d.binding_limits().max_uniform_binding_size)
+      return caors::unexpected{incompatible};
+    auto bytes = pack_layout(target);
+    if (bytes.failed())
+      return caors::unexpected{bytes.error()};
+    auto part = std::make_unique<pending>();
+    part->ticket = ticket;
+    part->revision = revision_;
+    part->queue = d.default_queue();
+    part->binding = program.binding;
+    part->bytes = std::move(bytes).value();
+    for (const auto& field : program.resources) {
+      auto src = schema.resource(field.id);
+      auto& resource = sources[static_cast<std::size_t>(src - schema.resources.data())]->resource;
+      for (auto slot : field.bindings)
+        part->resources.push_back({slot, resource});
+    }
+    std::vector<gpu::binding_layout> layout;
+    for (const auto& b : program.entry->bindings)
+      layout.push_back({b.binding, b.kind, b.visibility, b.min_size});
+    part->layout_request = d.request_bind_group_layout(layout);
+    part->buffer_request =
+        d.request_buffer({program.bytes, gpu::buffer_usage::uniform | gpu::buffer_usage::copy_dst});
+    return part;
+  };
+  auto main = build(definition_);
+  if (main.failed())
+    return caors::unexpected{main.error()};
+  auto state = std::move(main).value();
+  if (definition_.programs_) {
+    for (auto& entry : definition_.programs_->entries) {
+      auto part = build(entry.second);
+      if (part.failed())
+        return caors::unexpected{part.error()};
+      state->projections.push_back(std::move(part).value());
+    }
+  }
+  pending_ = std::move(ticket);
   return prepared_material(std::move(state));
 }
 material_result<void> material_instance::publish(const gpu::device& d,
@@ -524,7 +607,7 @@ material_result<void> material_instance::publish(const gpu::device& d,
   auto& s = candidate.state_;
   if (!s || !pending_ || s->ticket.lock() != pending_ || s->revision != revision_)
     return caors::unexpected{stale};
-  if (!s->ready)
+  if (!s->ready || std::ranges::any_of(s->projections, [](auto& p) { return !p->ready; }))
     return caors::unexpected{not_ready};
   auto valid = candidate.poll(d);
   if (valid.failed())
@@ -536,9 +619,20 @@ material_result<void> material_instance::publish(const gpu::device& d,
     auto factors = std::get<float4>(get(definition_.data_->alpha->cutoff).value());
     discarded = std::clamp(color[3], 0.f, 1.f) < std::clamp(factors[3], 0.f, 1.f);
   }
-  auto next = std::make_shared<material::data>(
-      material::data{definition_, revision_, std::move(s->layout), std::move(s->group),
-                     std::move(s->buffer), alpha_, discarded});
+  auto snapshot = [&](const material_template& target, prepared_material::state& part) {
+    return std::make_shared<material::data>(material::data{target,
+                                                           revision_,
+                                                           std::move(part.layout),
+                                                           std::move(part.group),
+                                                           std::move(part.buffer),
+                                                           alpha_,
+                                                           discarded,
+                                                           {}});
+  };
+  auto next = snapshot(definition_, *s);
+  for (std::size_t i = 0; i < s->projections.size(); ++i)
+    next->projections.push_back(
+        material(snapshot(definition_.programs_->entries[i].second, *s->projections[i])));
   current_ = material(std::move(next));
   pending_.reset();
   s.reset();

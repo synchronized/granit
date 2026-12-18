@@ -47,13 +47,15 @@ struct alpha_parameters {
   parameter_id opacity, cutoff;
 };
 
-/** 单个片元接口的不可变参数模板，副本共享着色器库和布局。 */
+/** 主片元接口和可选附加 Program 的不可变参数模板，副本共享着色器库和布局。 */
 class material_template {
   friend class draw_pipeline_request;
   friend struct detail::draw_access;
 
   struct data;
   std::shared_ptr<const data> data_;
+  struct programs;
+  std::shared_ptr<const programs> programs_;
   explicit material_template(std::shared_ptr<const data> data) : data_(std::move(data)) {}
   friend class material_instance;
   friend class material;
@@ -66,6 +68,10 @@ public:
          std::string_view entry, std::uint32_t binding, std::span<const parameter_desc> parameters,
          std::span<const resource_parameter_desc> resources = {},
          std::optional<alpha_parameters> alpha = {});
+  /** 返回追加指定用途的新模板。布局须为同族单入口，按 ID 读取主模板的参数子集。
+   * 默认值和覆盖模式由主模板决定。用途非空、区分大小写且唯一。 */
+  [[nodiscard]] material_result<material_template>
+  with_program(std::string_view usage, const material_template& layout) const;
   [[nodiscard]] std::string_view family() const noexcept;
   /** 借用至最后一份模板释放。 */
   [[nodiscard]] std::span<const parameter_desc> parameters() const noexcept;
@@ -99,6 +105,8 @@ class material {
   explicit material(std::shared_ptr<const data> data) : data_(std::move(data)) {}
 
 public:
+  /** 获取同一次发布的附加用途快照。未知用途返回 invalid_definition。 */
+  [[nodiscard]] material_result<material> program(std::string_view usage) const;
   [[nodiscard]] alpha_mode alpha() const noexcept;
   /** 仅常量裁剪材质可能完全不可见。 */
   [[nodiscard]] bool discarded() const noexcept;
@@ -131,6 +139,7 @@ class material_instance {
   std::optional<material> current_;
   struct selection;
   std::unique_ptr<selection> selected_;
+  material_result<caors::shared_byte_buffer> pack_layout(const material_template&) const;
 
 public:
   explicit material_instance(material_template);
@@ -156,10 +165,12 @@ public:
   [[nodiscard]] material_result<void> clear_resource(parameter_id id);
   /** 返回独立的只读 Uniform 字节快照。 */
   [[nodiscard]] material_result<caors::shared_byte_buffer> pack() const;
+  /** 按附加用途的布局打包同一份数值。未知用途返回 invalid_definition。 */
+  [[nodiscard]] material_result<caors::shared_byte_buffer> pack(std::string_view usage) const;
   /** 按同族稳定 ID 重映射显式覆盖，不自动发布。 */
   [[nodiscard]] material_result<migration_report>
   migrate(material_template next, migration_policy policy = migration_policy::preserve_all);
-  /** 沿用持续选择，临时输入仅补足未选资源参数。成功发起新准备才撤销旧候选。 */
+  /** 沿用持续选择，临时输入仅补足未选资源参数。全部用途一起准备和发布。 */
   [[nodiscard]] material_result<prepared_material>
   prepare(const gpu::device&, std::span<const material_resources> resources = {});
   /** 只允许发布最新就绪候选。失败保留原快照。 */

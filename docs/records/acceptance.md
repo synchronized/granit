@@ -5,6 +5,21 @@
 
 [实施计划](../plans/implementation.md) · [交付缺口](../plans/implementation.md#gneiss-交付缺口核对)
 
+## 多个片元入口共用材质参数
+
+[调用契约](../design/rendering/material.md#多个-program-共用一份材质参数)
+
+- CPU 测试用模拟反射将主模板的裁剪阈值映射到深度与阴影布局的不同位置，
+  检查默认值、覆盖和清除，拒绝未知 ID、类型冲突、重复用途、嵌套及跨族组合。
+- 模拟设备在主入口完成、附加入口仍上传时拒绝部分发布。重新编辑使整批候选过期，
+  两个旧绑定都保持可用。静态 Debug 增补测试曾发生一次崩溃，修正测试对模拟命令
+  的重复访问后，原随机种子 104609759 通过，Windows 两个配置各连续通过 20 次生命周期测试。
+- Windows Vulkan 和 Chrome WebGPU 安装消费者均输出 `material-programs-ok`。
+  旧命令回读红色，新主入口和附加入口分别用双槽和单槽采样，均回读
+  `(0, 128, 127, 255)`。此项验证共享数据的两份颜色输出，未验证真实深度和阴影裁剪。
+- Windows Clang Release 共享库 10/10、Clang Debug 静态库 11/11、Emscripten Release 9/9。
+  增补模拟设备用例后单独复测三项配置的生命周期测试。未运行 Linux。
+
 ## 同族材质资源迁移
 
 [调用契约](../design/rendering/material.md#持续资源选择) · [Slang 专题](../plans/implementation.md#slang-专题-v059)

@@ -97,6 +97,36 @@ auto candidate = instance.prepare(device).value();
   成功后须重新准备和发布。显式丢弃最后一项选择也会解除设备关联。
   资源寿命见[采样资源持有](../gpu/resource-ownership.md#采样资源持有)。
 
+### 多个 Program 共用一份材质参数
+
+主模板声明完整的可编辑参数。附加用途由同族的单入口模板提供物理布局。
+例如主入口使用颜色和裁剪阈值，深度和阴影入口仅使用阈值。三个入口的阈值 ID
+均为 4，成员名、偏移和绑定号可以不同。以下省略错误处理和宿主推进循环。
+
+```cpp
+auto leaf = color_layout.with_program("depth", depth_layout).value()
+                .with_program("shadow", shadow_layout).value();
+rd::material_instance leaves(leaf);
+if (leaves.set(4, 0.4f).failed()) return;
+auto depth_bytes = leaves.pack("depth").value();
+auto pending = leaves.prepare(device).value();
+// 继续推进，直到 pending.poll(device) 成功且返回 true。
+if (leaves.publish(device, std::move(pending)).failed()) return;
+auto color = leaves.current(device).value();
+auto depth = color.program("depth").value();
+auto shadow = color.program("shadow").value();
+```
+
+- `with_program` 返回新模板，原模板不变。用途非空、区分大小写且不可重复。
+  附加入口不能再包含附加用途。按 ID 验证参数子集和类型，不按名称或槽位猜测来源。
+  调用方负责确认跨入口的语义对应。数值默认值、透明模式和常量裁剪判定沿用主模板。
+- `pack()` 打包主入口，`pack(usage)` 只写目标布局需要的数值。资源仍按主模板
+  提供一次，准备时展开到各入口。每个入口有独立的参数缓冲区和绑定组。
+- 所有入口共用一次修订和发布。任一入口未就绪或失败都不能部分替换已发布快照。
+  附加快照可独立持有，使用其自身布局解析绘制管线。未知用途返回 `invalid_definition`。
+- 当前只覆盖第零组、具有一个 Uniform 块的片元入口。用途由调用方选择，
+  此接口不自动调度 Pass，不推导 Feature，也不改变标准阴影路径。
+
 ## 130 绘制管线解析
 
 ```cpp

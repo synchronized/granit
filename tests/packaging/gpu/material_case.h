@@ -206,8 +206,8 @@ class scenario {
   std::optional<rd::prepared_material> candidate, late;
   std::optional<rd::draw_pipeline_request> resolving;
   gpu::graphics_pipeline pipeline;
-  gpu::command_buffer old;
-  std::optional<gpu::readback> red, blue;
+  gpu::command_buffer old, auxiliary;
+  std::optional<gpu::readback> red, blue, projected;
   template <class T> static bool collect(gpu::request<T>& request, T& owner) {
     if (!owner.empty())
       return true;
@@ -333,6 +333,11 @@ public:
         resolving = request();
         step = phase::pipeline;
       } else if (step == phase::second) {
+        // 附加入口沿用原布局，但读取本次发布的蓝色覆盖和新视图。
+        auto extra = active.program("auxiliary").value();
+        MATERIAL_CHECK(extra.revision() == active.revision());
+        MATERIAL_CHECK(extra.group() != active.group());
+        auxiliary = draw(d, extra);
         // 换槽后重新解析管线。旧命令仍保活原管线和原绑定。
         resolving = rd::draw_pipeline_request::begin(d, active, library(), "triangle", "main",
                                                      gpu::texture_format::rgba8_unorm)
@@ -451,10 +456,11 @@ public:
         late.reset();
         target.reset();
         pipeline.reset();
-        auto a = q.submit(old), b = q.submit(current);
-        MATERIAL_CHECK(a.download && b.download);
+        auto a = q.submit(old), b = q.submit(current), c = q.submit(auxiliary);
+        MATERIAL_CHECK(a.download && b.download && c.download);
         red = a.download;
         blue = b.download;
+        projected = c.download;
         step = phase::results;
       }
       break;
@@ -503,7 +509,8 @@ public:
       MATERIAL_CHECK(!d.contains(std::get<gpu::texture_view_ref>(resources[0].resource)));
       MATERIAL_CHECK(!d.contains(std::get<gpu::sampler_ref>(resources[1].resource)));
       MATERIAL_CHECK(other.prepare(d).ok());
-      auto migration = instance->migrate(surface(true)).value();
+      auto migration =
+          instance->migrate(surface(true).with_program("auxiliary", surface()).value()).value();
       MATERIAL_CHECK(migration.applied && migration.retained.size() == 3);
       MATERIAL_CHECK(instance->prepare(d).ok());
       MATERIAL_CHECK(instance->set(7, rd::float4{0, 0, 1, 1}).ok());
@@ -514,10 +521,10 @@ public:
       break;
     }
     case phase::results: {
-      auto a = red->status(), b = blue->status();
-      if (!a || !b)
+      auto a = red->status(), b = blue->status(), c = projected->status();
+      if (!a || !b || !c)
         return false;
-      MATERIAL_CHECK(a->ok() && b->ok());
+      MATERIAL_CHECK(a->ok() && b->ok() && c->ok());
       auto pixel = [](auto& result) {
         auto bytes = result.value().bytes.view();
         MATERIAL_CHECK(bytes.size() == 32 * 16 * 4);
@@ -527,6 +534,9 @@ public:
       MATERIAL_CHECK(std::ranges::equal(pixel(*a), rgba));
       rgba = {{std::byte{0}, std::byte{128}, std::byte{127}, std::byte{255}}};
       MATERIAL_CHECK(std::ranges::equal(pixel(*b), rgba));
+      MATERIAL_CHECK(std::ranges::equal(pixel(*c), rgba));
+      projected.reset();
+      std::puts("material-programs-ok");
       red.reset();
       blue.reset();
       step = phase::complete;

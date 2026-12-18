@@ -817,10 +817,11 @@ TEST_CASE("材质独立持有采样资源，混合修改失败回滚，最后一
     auto build = [&] {
       return rd::material_template::create("a", library, "sample", "main", 0, fields, mapped);
     };
-    auto compatible = build().value();
+    auto compatible = build().value().with_program("extra", definition).value();
     mapped[0].id = 101;
     mapped[1].id = 303;
     auto incompatible = build().value();
+    CHECK(definition.with_program("bad", incompatible).failed());
     auto original = b.revision();
     auto candidate = b.prepare(d).value();
     auto rejected = b.migrate(incompatible).value();
@@ -843,14 +844,43 @@ TEST_CASE("材质独立持有采样资源，混合修改失败回滚，最后一
       REQUIRE(ready.ok());
       if (ready.value())
         break;
-      if (task->submits > submitted)
+      // 仅在新提交产生时访问命令。下次推进可能已退休上一条命令。
+      if (task->submits > submitted) {
         impl::latest_commands->safe = true;
+        submitted = task->submits;
+      }
     }
     REQUIRE(b.publish(d, std::move(next)).ok());
     auto snapshot = b.current(d).value();
+    auto extra = snapshot.program("extra").value();
+    CHECK(extra.revision() == snapshot.revision());
+    CHECK(extra.group() != snapshot.group());
+    CHECK(snapshot.program("unknown").failed());
+    CHECK(extra.program("extra").failed());
+
+    // 主入口已完成，附加入口的上传仍在途。此时不能只发布主入口。
+    auto partial = b.prepare(d).value();
+    auto before = task->submits;
+    for (int i = 0; i < 12 && task->submits < before + 2; ++i) {
+      root.poll();
+      REQUIRE_FALSE(partial.poll(d).value());
+      if (task->submits == before + 1 && submitted == before) {
+        impl::latest_commands->safe = true;
+        submitted = task->submits;
+      }
+    }
+    REQUIRE(task->submits == before + 2);
+    CHECK(b.publish(d, std::move(partial)).error() == rd::material_issue::not_ready);
+    CHECK(b.current(d).value().group() == snapshot.group());
+    REQUIRE(b.set(1, rd::float4{0, 0, 1, 1}).ok());
+    impl::latest_commands->safe = true;
+    root.poll();
+    CHECK(partial.poll(d).error() == rd::material_issue::stale);
+    CHECK(b.current(d).value().program("extra").value().group() == extra.group());
     REQUIRE(b.migrate(incompatible, rd::migration_policy::drop_incompatible).value().applied);
     CHECK_FALSE(b.has_override(101).value());
     CHECK(b.current(d).value().group() == snapshot.group());
+    CHECK(b.current(d).value().program("extra").value().group() == extra.group());
     rd::material_resources peer_input[] = {{303, peer_view.ref()}};
     REQUIRE(b.edit(peer, peer_input).ok());
     REQUIRE(b.clear_resource(303).ok());

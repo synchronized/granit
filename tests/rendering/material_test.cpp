@@ -68,6 +68,54 @@ TEST_CASE("资源参数映射验证命名、类型和完整覆盖，允许一源
   CHECK(material_template::create("surface", library, "f", "main", 0, fields).failed());
 }
 
+TEST_CASE("多用途布局读取主模板的参数子集、默认值和覆盖", "[lifecycle]") {
+  parameter_desc fields[] = {{3, "color", "color", float4{1, 0, 0, 1}},
+                             {4, "cutoff", "factor", 0.5f}};
+  auto main = material_template::create("leaf", fixture(), "f", "main", 0, fields).value();
+  gpu::shader_binding slots[] = {
+      {0, 2, gpu::binding_kind::uniform_buffer, gpu::shader_stage::fragment, 16}};
+  gpu::shader_member members[] = {{"limit", 0, 2, 8, 4, 4}};
+  gpu::reflected_entry entries[] = {{"main", gpu::shader_stage::fragment, slots, members}};
+  auto info = gpu::shader_reflection::create(entries).value();
+  gpu::shader_artifact code[] = {
+      {"depth", gpu::shader_code::wgsl(portable::sample_text), info},
+      {"depth", gpu::shader_code::validated_spirv(portable::sample_words), info}};
+  auto library = gpu::shader_library::load(code).value();
+  parameter_desc subset[] = {{4, "threshold", "limit", 0.1f}};
+  auto make = [&](std::string_view family) {
+    return material_template::create(family, library, "depth", "main", 2, subset).value();
+  };
+  auto depth = make("leaf");
+  CHECK(main.with_program("", depth).failed());
+  CHECK(main.with_program("depth", make("other")).failed());
+  subset[0].id = 3;
+  CHECK(main.with_program("depth", make("leaf")).failed());
+  subset[0].id = 99;
+  CHECK(main.with_program("depth", make("leaf")).failed());
+  std::string name = "depth";
+  auto combined = main.with_program(name, depth).value();
+  name.clear();
+  CHECK(combined.with_program("depth", depth).failed());
+  CHECK(main.with_program("nested", combined).failed());
+  material_instance leaf(combined.with_program("shadow", depth).value());
+  CHECK(leaf.pack("missing").failed());
+  CHECK(material_instance(main).pack("depth").failed());
+  auto check = [&](float expected) {
+    for (auto usage : {"depth", "shadow"}) {
+      auto bytes = leaf.pack(usage).value();
+      REQUIRE(bytes.view().size() == 16);
+      float actual{};
+      std::memcpy(&actual, bytes.view().data() + 8, sizeof actual);
+      CHECK(actual == expected);
+    }
+  };
+  check(0.5f);
+  REQUIRE(leaf.set(4, 0.8f).ok());
+  check(0.8f);
+  REQUIRE(leaf.clear_override(4).ok());
+  check(0.5f);
+}
+
 TEST_CASE("材质模板复制参数并校验逻辑类型、目标入口与布局", "[lifecycle]") {
   auto library = fixture();
   std::string name = "color";
