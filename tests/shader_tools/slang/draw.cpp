@@ -70,11 +70,9 @@ const sample samples[] = {
 };
 
 gpu::shader_library mesh_library() {
-  gpu::reflected_entry v[] = {{"meshVS", gpu::shader_stage::vertex, meshVS_bindings}};
-  gpu::reflected_entry f[] = {
-      {"shadeFS", gpu::shader_stage::fragment, shadeFS_bindings, shadeFS_fields}};
-  gpu::shader_artifact code[] = {{"mesh", meshVS, gpu::shader_reflection::create(v).value()},
-                                 {"shade", shadeFS, gpu::shader_reflection::create(f).value()}};
+  gpu::shader_artifact code[] = {
+      {"mesh", meshVS, gpu::shader_reflection::create(meshVS_entries).value()},
+      {"shade", shadeFS, gpu::shader_reflection::create(shadeFS_entries).value()}};
   return gpu::shader_library::load(code).value();
 }
 

@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Granit contributors
 
 #pragma once
-#include "../../../examples/common/portable.h"
+#include "../../../examples/common/shaders.h"
 #include <array>
 #include <cstdio>
 #include <cstdlib>
@@ -21,27 +21,10 @@ namespace rd = granit::rendering;
   } while (false)
 
 inline gpu::shader_library library() {
-  constexpr auto fs = gpu::shader_stage::fragment;
-  gpu::shader_binding bindings[] = {{0, 0, gpu::binding_kind::uniform_buffer, fs, 32},
-                                    {0, 1, gpu::binding_kind::texture_2d, fs}};
-  gpu::shader_member fields[] = {{"opacity", 0, 0, 0, 16, 16}, {"cutoff", 0, 0, 16, 16, 16}};
-  gpu::reflected_entry entries[] = {{"main", fs, bindings, fields}};
-  auto mask = gpu::shader_reflection::create(entries).value();
-  bindings[0].min_size = 16;
-  gpu::reflected_entry probe[] = {{"main", fs, {bindings, 1}, {fields, 1}}};
-  gpu::reflected_entry vs[] = {{"main", gpu::shader_stage::vertex}};
-#ifdef __EMSCRIPTEN__
-#define MASK_CODE(name) gpu::shader_code::wgsl(portable::name##_text)
-#else
-#define MASK_CODE(name) gpu::shader_code::validated_spirv(portable::name##_words)
-#endif
   gpu::shader_artifact artifacts[] = {
-      {"fullscreen", MASK_CODE(fullscreen), gpu::shader_reflection::create(vs).value()},
-      {"color", MASK_CODE(mask_color), mask},
-      {"depth", MASK_CODE(mask_depth), mask},
-      {"shadow", MASK_CODE(mask_shadow), mask},
-      {"probe", MASK_CODE(mask_probe), gpu::shader_reflection::create(probe).value()}};
-#undef MASK_CODE
+      portable::fullscreen_artifact(), portable::mask_color_artifact("color"),
+      portable::mask_depth_artifact("depth"), portable::mask_shadow_artifact("shadow"),
+      portable::mask_probe_artifact("probe")};
   return gpu::shader_library::load(artifacts).value();
 }
 inline rd::material_template definition(const gpu::shader_library& lib) {

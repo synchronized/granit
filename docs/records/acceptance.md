@@ -5,6 +5,23 @@
 
 [实施计划](../plans/implementation.md) · [交付缺口](../plans/implementation.md#gneiss-交付缺口核对)
 
+## Slang 双目标反射与制品打包
+
+[使用契约](../design/rendering/shader.md#语言与编译) ·
+[混合字段](../../tests/shader_tools/mixed.slang) · [宿主消费](../../tests/shader_tools/host.cpp)
+
+- 37 组输入中，34 组将入口、绑定、成员及目标代码一起生成至示例头。另三组分别核对
+  混合字段、计算步长和不受支持的结构体。8 个叶片变体单独验证。
+  混合用例的最后一个标量结束于第 68 字节，最小绑定覆盖尾部填充后为 80 字节。
+  异阶段、绑定数量不符、同槽异长和非浮点顶点对象表均被拒绝。
+- 标准示例、材质换槽、遮罩和计算消费者使用生成的接口。四组探针经相同宿主入口核对
+  Mesh 和材质，组 3 的只读对象表步长为 80 字节。Vulkan 与 Chrome WebGPU 均通过
+  双视图分批、覆盖和像素回读。Model Viewer 通过模型、相机与像素检查。
+- Windows 共享及静态 Caors 独立安装消费者各通过 2/2。Windows Clang Release 共享
+  10/10、Debug 静态 11/11、Emscripten Release 9/9。首次并行复验中共享库压力测试在
+  关闭阶段超过 30 秒。保留原限制，单项连续两次及整套重跑通过，超时原因未确认。
+  未验 Linux、远端 CI 及 Gneiss 资产导入。
+
 ## Slang 双目标迁移
 
 [宿主契约](../design/rendering/shader.md#语言与编译) · [复验步骤](../guides/build.md#宿主着色器工具)
@@ -212,12 +229,14 @@ Windows Clang 共享 Release 10/10、静态 Debug 11/11、Emscripten Release 9/9
 
 ### 复现
 
-将 slangc、spirv-val、spirv-dis 加入 PATH。在仓库根目录执行以下命令。
+按[宿主工具指南](../guides/build.md#宿主着色器工具)构建 `host_contract`，用
+`host` 指向它的可执行文件。将 slangc、spirv-val、spirv-dis、tint 加入 PATH。
+在仓库根目录执行以下命令。
 固定版本直接使用原样输入。旧工具对照可显式传 `--version 2025.11-12-gc5295eae2`，
 输入改写另加 `--adapt-mesh`。不同实验使用不同目录，生成后重新构建对应消费者。
 
 ```sh
-python -B tests/shader_tools/slang/probe.py ../gneiss-granit-slang-codex-v0.59/validation/slang build/sl059/original
+python -B tests/shader_tools/slang/probe.py ../gneiss-granit-slang-codex-v0.59/validation/slang build/sl059/original --host "$host"
 cmake -S tests/shader_tools/slang -B build/sl059/native -G Ninja -DPROBE_DIR="$PWD/build/sl059/original" -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=clang++
 cmake --build build/sl059/native
 ```

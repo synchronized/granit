@@ -86,42 +86,12 @@ def compile_pair(root, out, source, entry, stage, flags=()):
     return key, words, text
 
 
-def bindings(out, entry, target):
-    # 此探针只允许连续 float4 记录。组、槽位、阶段和字段布局从目标反射读取。
-    path = out / f"{entry}.{target}.json"
-    layout = json.loads(path.read_bytes())
-    stage = layout["entryPoints"][0]["stage"]
-    slots, members = [], []
-    for param in layout["parameters"]:
-        slot, ty = param["binding"], param["type"]
-        group, index = slot.get("space", 0), slot["index"]
-        if ty["kind"] == "constantBuffer":
-            kind, record = "uniform_buffer", ty["elementType"]
-        else:
-            check(ty.get("baseShape") == "structuredBuffer" and
-                  ty.get("access", "read") == "read", path)
-            kind, record = "read_only_storage", ty["resultType"]
-        size = 0
-        for field in record["fields"]:
-            desc, loc = field["type"], field["binding"]
-            check(desc["kind"] == "vector" and desc["elementCount"] == 4 and
-                  desc["elementType"]["scalarType"] == "float32" and
-                  loc["offset"] == size and loc["size"] == 16, path)
-            if stage == "fragment":
-                members.append(f'{{"{field["name"]}",{group},{index},{size},16,16}}')
-            size += loc["size"]
-        slots.append(f"{{{group},{index},gpu::binding_kind::{kind},gpu::shader_stage::{stage},{size}}}")
-    lines = [f"constexpr gpu::shader_binding {entry}_bindings[] = {{" + ",".join(sorted(slots)) + "};"]
-    if members:
-        lines.append(f"constexpr gpu::shader_member {entry}_fields[] = {{" +
-                     ",".join(sorted(members)) + "};")
-    return lines
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("fixtures", type=Path)
     parser.add_argument("out", type=Path)
+    parser.add_argument("--host", required=True, type=Path, help="宿主 host_contract 路径")
+    parser.add_argument("--tint", default="tint", help="WGSL 回译工具路径")
     parser.add_argument("--adapt-mesh", action="store_true", help="在构建目录生成 Mesh 对照输入")
     parser.add_argument("--version", default="2026.24.1", help="指定对照实验的 slangc 版本")
     args = parser.parse_args()
@@ -193,9 +163,11 @@ def main():
     lines.extend(["#endif", "const gpu::shader_code modules[] = {",
                   ",".join(key for key, _, _ in cases), "};"])
     for entry in ("meshVS", "shadeFS"):
-        interface = bindings(out, entry, "spirv")
-        check(interface == bindings(out, entry, "wgsl"), f"{entry} 双目标布局不一致")
-        lines.extend(interface)
+        back = out / f"{entry}.rt.spv"
+        run(args.tint, "-f", "spirv", "-o", back, out / f"{entry}.wgsl")
+        run("spirv-val", "--target-env", "vulkan1.1", back)
+    run(args.host, "--mesh", out)
+    lines.append((out / "mesh_entries.h").read_text("utf8"))
     (out / "mesh.html").write_bytes(Path(__file__).with_name("mesh.html").read_bytes())
     header.write_text("\n".join(lines) + "\n", encoding="utf8")
     print(f"{len(cases)} stage pairs, leaf 4+2+2, negative diagnostic OK")

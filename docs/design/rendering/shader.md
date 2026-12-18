@@ -178,13 +178,27 @@ auto shader = tools::compile_slang(
       return it->second;
     });
 if (shader.failed()) return report(shader.error());
-auto interface_info = tools::reflect_portable(shader.value().spirv);
+// web_check 是本次 WGSL 经 Tint 回译并验证的 SPIR-V 字序列。
+auto interface_info = tools::reflect_portable_pair(shader.value().spirv, web_check);
+if (interface_info.failed()) return report(interface_info.error());
 ```
 
 可移植检查针对单入口制品。宿主用 Tint 从实际交付的 WGSL 回译检查用 SPIR-V，
 比较入口、阶段、计算工作组、组与绑定、资源种类和 Uniform 字节布局。
-回译允许物理标量表示变化，不能由相同偏移推断逻辑类型完全一致。
+单端检查调用 `reflect_portable`。双端核对成功后，`reflect_portable_pair` 返回自持有的
+原生名称和布局。锁定的 Tint 有时将整个 Uniform 块回译为单个 `inner` 字段，
+以连续 uint4 保存原始字节。此时只能核对块范围和步长，不能证明字段语义相同。
+调用方须使用同一次编译的两份目标制品，分别验证顶点槽位和实际绘制结果。
+
+按 `group` 和 `binding` 定位资源，`min_size` 包括 Uniform 尾部填充。字段的 `scalar`
+及 `lanes` 描述 32 位标量种类和分量数。`size` 是整段字节数，写入 GPU 成员描述时使用
+`element_size()` 和 `alignment()`，并保留 `offset`、`stride`、`count`。
+[生成示例](../../../tests/shader_tools/host.cpp)将接口与代码打包供
+[运行库消费者](../../../examples/common/shaders.h)使用。业务参数 ID、默认值和资源来源仍由材质指定。
+
 支持多个绑定组、平铺标量或向量及其一维定长数组、二维颜色纹理和普通采样器。
+顶点阶段允许只读对象表，元素须由紧排 float4 字段组成。`read_only_storage` 的
+`min_size` 是单条记录步长，`fields` 留空。批次负责保证实际索引有效。
 计算阶段还允许可写 [RWStructuredBuffer](../../../tests/shader_tools/dynamic.slang)。
 块内仅含一个从零偏移开始的运行时数组，元素限紧排的 32 位标量、二或四分量向量。
 反射用 count 为零表示运行时长度，size 和 stride 均为单元素字节数。布局最小范围

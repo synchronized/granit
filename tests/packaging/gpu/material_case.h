@@ -23,30 +23,9 @@ namespace gpu = granit::gpu;
   } while (false)
 
 inline gpu::shader_library library(bool moved = false) {
-  constexpr auto stage = gpu::shader_stage::fragment;
-  gpu::shader_binding bindings[] = {{0, 0, gpu::binding_kind::uniform_buffer, stage, 16},
-                                    {0, 1, gpu::binding_kind::texture_2d, stage},
-                                    {0, 2, gpu::binding_kind::sampler, stage}};
-  gpu::shader_binding relocated[] = {{0, 0, gpu::binding_kind::uniform_buffer, stage, 16},
-                                     {0, 3, gpu::binding_kind::texture_2d, stage},
-                                     {0, 4, gpu::binding_kind::texture_2d, stage},
-                                     {0, 5, gpu::binding_kind::sampler, stage}};
-  gpu::shader_member members[] = {{"tint", 0, 0, 0, 16, 16, 16, 1}};
-  gpu::reflected_entry entries[] = {{"main", stage, bindings, members}};
-  if (moved)
-    entries[0].bindings = relocated;
-  gpu::reflected_entry vertex[] = {{"main", gpu::shader_stage::vertex}};
-#ifdef __EMSCRIPTEN__
-  auto vs = gpu::shader_code::wgsl(portable::triangle_text);
-  auto fs = gpu::shader_code::wgsl(moved ? portable::sample_moved_text : portable::sample_text);
-#else
-  auto vs = gpu::shader_code::validated_spirv(portable::triangle_words);
-  auto fs = moved ? gpu::shader_code::validated_spirv(portable::sample_moved_words)
-                  : gpu::shader_code::validated_spirv(portable::sample_words);
-#endif
-  gpu::shader_artifact artifacts[] = {
-      {"triangle", vs, gpu::shader_reflection::create(vertex).value()},
-      {"sample", fs, gpu::shader_reflection::create(entries).value()}};
+  gpu::shader_artifact artifacts[] = {portable::triangle_artifact(),
+                                      moved ? portable::sample_moved_artifact("sample")
+                                            : portable::sample_artifact()};
   return gpu::shader_library::load(artifacts).value();
 }
 inline rd::material_template surface(bool moved = false) {

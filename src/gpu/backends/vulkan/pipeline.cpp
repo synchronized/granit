@@ -55,26 +55,6 @@ native_resource* create_shader(native_task& task, shader_code code) noexcept {
   return finish(out, result);
 }
 namespace {
-// 顶点对象表仅接受紧排的四分量浮点字段。布局至少容纳一条记录，批次负责索引范围。
-unsigned object_stride(const SpvReflectDescriptorBinding& binding) {
-  if (binding.block.member_count != 1)
-    return 0;
-  const auto& array = binding.block.members[0];
-  const auto* type = array.type_description;
-  if (array.offset || !array.member_count || !type || type->op != SpvOpTypeRuntimeArray ||
-      type->traits.array.dims_count != 1 || type->traits.array.dims[0] ||
-      type->traits.array.stride != std::uint64_t(array.member_count) * 16)
-    return 0;
-  for (unsigned i = 0; i < array.member_count; ++i) {
-    const auto& field = array.members[i];
-    if (field.offset != i * 16 || field.size != 16 || !field.type_description ||
-        field.type_description->op != SpvOpTypeVector ||
-        !(field.type_description->type_flags & SPV_REFLECT_TYPE_FLAG_FLOAT) ||
-        field.numeric.scalar.width != 32 || field.numeric.vector.component_count != 4)
-      return 0;
-  }
-  return type->traits.array.stride;
-}
 bool check_binding(const SpvReflectDescriptorBinding& b, const binding_data& layout,
                    shader_stage stage) {
   if (b.count != 1 || b.array.dims_count)
@@ -92,7 +72,7 @@ bool check_binding(const SpvReflectDescriptorBinding& b, const binding_data& lay
     if (!uniform && !readonly && stage != shader_stage::compute)
       return false;
     if (stage == shader_stage::vertex && !uniform && readonly) {
-      if (auto stride = object_stride(b)) {
+      if (auto stride = granit::detail::object_stride(b)) {
         req.min_size = stride;
         break;
       }

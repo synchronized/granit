@@ -78,16 +78,28 @@ public:
   compile(compile_input input, const include_resolver& resolve = {});
 };
 
-enum class resource_kind { uniform, texture_2d, sampler, storage };
-/** count 为零表示计算 Storage 运行时数组，size 和 stride 均为单元素字节数。 */
+enum class resource_kind { uniform, texture_2d, sampler, storage, read_only_storage };
+/** 物理字段类型。逻辑参数身份和类型转换由材质定义决定。 */
+enum class scalar_kind { float32, int32, uint32 };
+/** size 为整个字段的字节数。count 为零表示计算 Storage 运行时数组，此时 size 为步长。 */
 struct field_layout {
   std::uint32_t offset, size, count, stride;
+  std::string name{};
+  scalar_kind scalar{};
+  std::uint32_t lanes{1};
+  [[nodiscard]] std::uint32_t element_size() const noexcept { return lanes * 4; }
+  [[nodiscard]] std::uint32_t alignment() const noexcept {
+    return (count && stride) || lanes >= 3 ? 16u : element_size();
+  }
   bool operator==(const field_layout&) const = default;
 };
+/** min_size 为最小绑定字节数。顶点只读对象表用一个记录的步长，fields 留空。 */
 struct resource_layout {
   std::uint32_t group, binding;
   resource_kind kind;
   std::vector<field_layout> fields;
+  std::string name{};
+  std::uint32_t min_size{};
   bool operator==(const resource_layout&) const = default;
 };
 struct portable_interface {
@@ -98,10 +110,17 @@ struct portable_interface {
   bool operator==(const portable_interface&) const = default;
 };
 /** 从已验证的单入口 SPIR-V 读取物理绑定与字节布局。仅覆盖首版可移植子集。
- * 可用于比较 Slang 输出和由 Tint 从交付 WGSL 回译的检查制品。失败附带位置。
+ * 返回各自的物理类型与名称。跨目标比较使用 reflect_portable_pair。失败附带位置。
  */
 [[nodiscard]] caors::result<portable_interface, diagnostic>
 reflect_portable(std::span<const std::uint32_t> words);
+
+/** 核对已验证的 Slang SPIR-V 与同入口 WGSL 回译得到的 SPIR-V。
+ * 成功返回自持有的原生字段名、物理类型和两端通用的绑定布局。失败不返回部分接口。
+ * 调用方负责保证回译输入来自实际交付的 WGSL。此函数不检查顶点输入输出位置。
+ */
+[[nodiscard]] caors::result<portable_interface, diagnostic>
+reflect_portable_pair(std::span<const std::uint32_t> native, std::span<const std::uint32_t> web);
 
 /** 逻辑名称及调用方指定的诊断位置，定义与引用使用相同表示。 */
 struct symbol {

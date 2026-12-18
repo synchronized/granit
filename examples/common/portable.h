@@ -3,10 +3,12 @@
 
 #pragma once
 #include <cstdint>
+#include <granit/gpu/shader_library.h>
 
 // 由 tests/shader_tools/portable.py 生成。只在宿主机更新。
 // clang-format off
 namespace portable {
+namespace gpu = granit::gpu;
 
 inline constexpr std::uint32_t triangle_words[] = {
   0x07230203u, 0x00010300u, 0x00280000u, 0x00000029u, 0x00000000u, 0x00020011u, 0x0000114bu,
@@ -10092,6 +10094,574 @@ fn main(@builtin(global_invocation_id) id_0 : vec3<u32>)
 }
 
 )wgsl";
+
+inline constexpr gpu::reflected_entry triangle_entries[] = {
+  {"main", gpu::shader_stage::vertex}};
+inline gpu::shader_artifact triangle_artifact(std::string_view label = "triangle") {
+#ifdef __EMSCRIPTEN__
+  auto code = gpu::shader_code::wgsl(triangle_text);
+#else
+  auto code = gpu::shader_code::validated_spirv(triangle_words);
+#endif
+  return {label, code, gpu::shader_reflection::create(triangle_entries).value()};
+}
+inline constexpr gpu::reflected_entry mesh_entries[] = {
+  {"main", gpu::shader_stage::vertex}};
+inline gpu::shader_artifact mesh_artifact(std::string_view label = "mesh") {
+#ifdef __EMSCRIPTEN__
+  auto code = gpu::shader_code::wgsl(mesh_text);
+#else
+  auto code = gpu::shader_code::validated_spirv(mesh_words);
+#endif
+  return {label, code, gpu::shader_reflection::create(mesh_entries).value()};
+}
+inline constexpr gpu::shader_binding forward_bindings[] = {
+  {0, 0, gpu::binding_kind::uniform_buffer, gpu::shader_stage::fragment, 48},
+  {0, 1, gpu::binding_kind::uniform_buffer, gpu::shader_stage::fragment, 1040},
+};
+inline constexpr gpu::shader_member forward_members[] = {
+  {"base_color", 0, 0, 0, 16, 16, 0, 1},
+  {"emission_metallic", 0, 0, 16, 16, 16, 0, 1},
+  {"surface_factors", 0, 0, 32, 16, 16, 0, 1},
+  {"rows", 0, 1, 0, 16, 16, 16, 65},
+};
+inline constexpr gpu::reflected_entry forward_entries[] = {
+  {"main", gpu::shader_stage::fragment, forward_bindings, forward_members}};
+inline gpu::shader_artifact forward_artifact(std::string_view label = "forward") {
+#ifdef __EMSCRIPTEN__
+  auto code = gpu::shader_code::wgsl(forward_text);
+#else
+  auto code = gpu::shader_code::validated_spirv(forward_words);
+#endif
+  return {label, code, gpu::shader_reflection::create(forward_entries).value()};
+}
+inline constexpr gpu::reflected_entry pick_vertex_entries[] = {
+  {"main", gpu::shader_stage::vertex}};
+inline gpu::shader_artifact pick_vertex_artifact(std::string_view label = "pick_vertex") {
+#ifdef __EMSCRIPTEN__
+  auto code = gpu::shader_code::wgsl(pick_vertex_text);
+#else
+  auto code = gpu::shader_code::validated_spirv(pick_vertex_words);
+#endif
+  return {label, code, gpu::shader_reflection::create(pick_vertex_entries).value()};
+}
+inline constexpr gpu::reflected_entry canvas_world_entries[] = {
+  {"main", gpu::shader_stage::vertex}};
+inline gpu::shader_artifact canvas_world_artifact(std::string_view label = "canvas_world") {
+#ifdef __EMSCRIPTEN__
+  auto code = gpu::shader_code::wgsl(canvas_world_text);
+#else
+  auto code = gpu::shader_code::validated_spirv(canvas_world_words);
+#endif
+  return {label, code, gpu::shader_reflection::create(canvas_world_entries).value()};
+}
+inline constexpr gpu::reflected_entry canvas_vertex_entries[] = {
+  {"main", gpu::shader_stage::vertex}};
+inline gpu::shader_artifact canvas_vertex_artifact(std::string_view label = "canvas_vertex") {
+#ifdef __EMSCRIPTEN__
+  auto code = gpu::shader_code::wgsl(canvas_vertex_text);
+#else
+  auto code = gpu::shader_code::validated_spirv(canvas_vertex_words);
+#endif
+  return {label, code, gpu::shader_reflection::create(canvas_vertex_entries).value()};
+}
+inline constexpr gpu::shader_binding canvas_image_bindings[] = {
+  {0, 0, gpu::binding_kind::texture_2d, gpu::shader_stage::fragment, 0},
+  {0, 1, gpu::binding_kind::sampler, gpu::shader_stage::fragment, 0},
+};
+inline constexpr gpu::reflected_entry canvas_image_entries[] = {
+  {"main", gpu::shader_stage::fragment, canvas_image_bindings}};
+inline gpu::shader_artifact canvas_image_artifact(std::string_view label = "canvas_image") {
+#ifdef __EMSCRIPTEN__
+  auto code = gpu::shader_code::wgsl(canvas_image_text);
+#else
+  auto code = gpu::shader_code::validated_spirv(canvas_image_words);
+#endif
+  return {label, code, gpu::shader_reflection::create(canvas_image_entries).value()};
+}
+inline constexpr gpu::reflected_entry canvas_solid_entries[] = {
+  {"main", gpu::shader_stage::fragment}};
+inline gpu::shader_artifact canvas_solid_artifact(std::string_view label = "canvas_solid") {
+#ifdef __EMSCRIPTEN__
+  auto code = gpu::shader_code::wgsl(canvas_solid_text);
+#else
+  auto code = gpu::shader_code::validated_spirv(canvas_solid_words);
+#endif
+  return {label, code, gpu::shader_reflection::create(canvas_solid_entries).value()};
+}
+inline constexpr gpu::reflected_entry fullscreen_entries[] = {
+  {"main", gpu::shader_stage::vertex}};
+inline gpu::shader_artifact fullscreen_artifact(std::string_view label = "fullscreen") {
+#ifdef __EMSCRIPTEN__
+  auto code = gpu::shader_code::wgsl(fullscreen_text);
+#else
+  auto code = gpu::shader_code::validated_spirv(fullscreen_words);
+#endif
+  return {label, code, gpu::shader_reflection::create(fullscreen_entries).value()};
+}
+inline constexpr gpu::shader_binding fxaa_bindings[] = {
+  {0, 0, gpu::binding_kind::texture_2d, gpu::shader_stage::fragment, 0},
+  {0, 1, gpu::binding_kind::uniform_buffer, gpu::shader_stage::fragment, 16},
+};
+inline constexpr gpu::shader_member fxaa_members[] = {
+  {"settings", 0, 1, 0, 16, 16, 16, 1},
+};
+inline constexpr gpu::reflected_entry fxaa_entries[] = {
+  {"main", gpu::shader_stage::fragment, fxaa_bindings, fxaa_members}};
+inline gpu::shader_artifact fxaa_artifact(std::string_view label = "fxaa") {
+#ifdef __EMSCRIPTEN__
+  auto code = gpu::shader_code::wgsl(fxaa_text);
+#else
+  auto code = gpu::shader_code::validated_spirv(fxaa_words);
+#endif
+  return {label, code, gpu::shader_reflection::create(fxaa_entries).value()};
+}
+inline constexpr gpu::shader_binding encode_srgb_bindings[] = {
+  {0, 0, gpu::binding_kind::texture_2d, gpu::shader_stage::fragment, 0},
+  {0, 1, gpu::binding_kind::uniform_buffer, gpu::shader_stage::fragment, 16},
+};
+inline constexpr gpu::shader_member encode_srgb_members[] = {
+  {"settings", 0, 1, 0, 16, 16, 16, 1},
+};
+inline constexpr gpu::reflected_entry encode_srgb_entries[] = {
+  {"main", gpu::shader_stage::fragment, encode_srgb_bindings, encode_srgb_members}};
+inline gpu::shader_artifact encode_srgb_artifact(std::string_view label = "encode_srgb") {
+#ifdef __EMSCRIPTEN__
+  auto code = gpu::shader_code::wgsl(encode_srgb_text);
+#else
+  auto code = gpu::shader_code::validated_spirv(encode_srgb_words);
+#endif
+  return {label, code, gpu::shader_reflection::create(encode_srgb_entries).value()};
+}
+inline constexpr gpu::shader_binding filmic_bindings[] = {
+  {0, 0, gpu::binding_kind::texture_2d, gpu::shader_stage::fragment, 0},
+  {0, 1, gpu::binding_kind::uniform_buffer, gpu::shader_stage::fragment, 16},
+};
+inline constexpr gpu::shader_member filmic_members[] = {
+  {"settings", 0, 1, 0, 16, 16, 16, 1},
+};
+inline constexpr gpu::reflected_entry filmic_entries[] = {
+  {"main", gpu::shader_stage::fragment, filmic_bindings, filmic_members}};
+inline gpu::shader_artifact filmic_artifact(std::string_view label = "filmic") {
+#ifdef __EMSCRIPTEN__
+  auto code = gpu::shader_code::wgsl(filmic_text);
+#else
+  auto code = gpu::shader_code::validated_spirv(filmic_words);
+#endif
+  return {label, code, gpu::shader_reflection::create(filmic_entries).value()};
+}
+inline constexpr gpu::shader_binding forward_blend_bindings[] = {
+  {0, 0, gpu::binding_kind::uniform_buffer, gpu::shader_stage::fragment, 48},
+  {0, 1, gpu::binding_kind::uniform_buffer, gpu::shader_stage::fragment, 1040},
+};
+inline constexpr gpu::shader_member forward_blend_members[] = {
+  {"base_color", 0, 0, 0, 16, 16, 0, 1},
+  {"emission_metallic", 0, 0, 16, 16, 16, 0, 1},
+  {"surface_factors", 0, 0, 32, 16, 16, 0, 1},
+  {"rows", 0, 1, 0, 16, 16, 16, 65},
+};
+inline constexpr gpu::reflected_entry forward_blend_entries[] = {
+  {"main", gpu::shader_stage::fragment, forward_blend_bindings, forward_blend_members}};
+inline gpu::shader_artifact forward_blend_artifact(std::string_view label = "forward_blend") {
+#ifdef __EMSCRIPTEN__
+  auto code = gpu::shader_code::wgsl(forward_blend_text);
+#else
+  auto code = gpu::shader_code::validated_spirv(forward_blend_words);
+#endif
+  return {label, code, gpu::shader_reflection::create(forward_blend_entries).value()};
+}
+inline constexpr gpu::shader_binding shadowed_blend_bindings[] = {
+  {0, 0, gpu::binding_kind::uniform_buffer, gpu::shader_stage::fragment, 48},
+  {0, 1, gpu::binding_kind::uniform_buffer, gpu::shader_stage::fragment, 1040},
+  {0, 2, gpu::binding_kind::uniform_buffer, gpu::shader_stage::fragment, 320},
+  {0, 3, gpu::binding_kind::texture_2d, gpu::shader_stage::fragment, 0},
+  {0, 4, gpu::binding_kind::texture_2d, gpu::shader_stage::fragment, 0},
+  {0, 5, gpu::binding_kind::texture_2d, gpu::shader_stage::fragment, 0},
+  {0, 6, gpu::binding_kind::texture_2d, gpu::shader_stage::fragment, 0},
+};
+inline constexpr gpu::shader_member shadowed_blend_members[] = {
+  {"base_color", 0, 0, 0, 16, 16, 0, 1},
+  {"emission_metallic", 0, 0, 16, 16, 16, 0, 1},
+  {"surface_factors", 0, 0, 32, 16, 16, 0, 1},
+  {"rows", 0, 1, 0, 16, 16, 16, 65},
+  {"rows", 0, 2, 0, 16, 16, 16, 20},
+};
+inline constexpr gpu::reflected_entry shadowed_blend_entries[] = {
+  {"main", gpu::shader_stage::fragment, shadowed_blend_bindings, shadowed_blend_members}};
+inline gpu::shader_artifact shadowed_blend_artifact(std::string_view label = "shadowed_blend") {
+#ifdef __EMSCRIPTEN__
+  auto code = gpu::shader_code::wgsl(shadowed_blend_text);
+#else
+  auto code = gpu::shader_code::validated_spirv(shadowed_blend_words);
+#endif
+  return {label, code, gpu::shader_reflection::create(shadowed_blend_entries).value()};
+}
+inline constexpr gpu::shader_binding ibl_blend_bindings[] = {
+  {0, 0, gpu::binding_kind::uniform_buffer, gpu::shader_stage::fragment, 48},
+  {0, 1, gpu::binding_kind::uniform_buffer, gpu::shader_stage::fragment, 1040},
+  {0, 7, gpu::binding_kind::uniform_buffer, gpu::shader_stage::fragment, 96},
+  {0, 8, gpu::binding_kind::texture_2d, gpu::shader_stage::fragment, 0},
+};
+inline constexpr gpu::shader_member ibl_blend_members[] = {
+  {"base_color", 0, 0, 0, 16, 16, 0, 1},
+  {"emission_metallic", 0, 0, 16, 16, 16, 0, 1},
+  {"surface_factors", 0, 0, 32, 16, 16, 0, 1},
+  {"rows", 0, 1, 0, 16, 16, 16, 65},
+  {"rows", 0, 7, 0, 16, 16, 16, 6},
+};
+inline constexpr gpu::reflected_entry ibl_blend_entries[] = {
+  {"main", gpu::shader_stage::fragment, ibl_blend_bindings, ibl_blend_members}};
+inline gpu::shader_artifact ibl_blend_artifact(std::string_view label = "ibl_blend") {
+#ifdef __EMSCRIPTEN__
+  auto code = gpu::shader_code::wgsl(ibl_blend_text);
+#else
+  auto code = gpu::shader_code::validated_spirv(ibl_blend_words);
+#endif
+  return {label, code, gpu::shader_reflection::create(ibl_blend_entries).value()};
+}
+inline constexpr gpu::shader_binding shadow_ibl_blend_bindings[] = {
+  {0, 0, gpu::binding_kind::uniform_buffer, gpu::shader_stage::fragment, 48},
+  {0, 1, gpu::binding_kind::uniform_buffer, gpu::shader_stage::fragment, 1040},
+  {0, 2, gpu::binding_kind::uniform_buffer, gpu::shader_stage::fragment, 320},
+  {0, 3, gpu::binding_kind::texture_2d, gpu::shader_stage::fragment, 0},
+  {0, 4, gpu::binding_kind::texture_2d, gpu::shader_stage::fragment, 0},
+  {0, 5, gpu::binding_kind::texture_2d, gpu::shader_stage::fragment, 0},
+  {0, 6, gpu::binding_kind::texture_2d, gpu::shader_stage::fragment, 0},
+  {0, 7, gpu::binding_kind::uniform_buffer, gpu::shader_stage::fragment, 96},
+  {0, 8, gpu::binding_kind::texture_2d, gpu::shader_stage::fragment, 0},
+};
+inline constexpr gpu::shader_member shadow_ibl_blend_members[] = {
+  {"base_color", 0, 0, 0, 16, 16, 0, 1},
+  {"emission_metallic", 0, 0, 16, 16, 16, 0, 1},
+  {"surface_factors", 0, 0, 32, 16, 16, 0, 1},
+  {"rows", 0, 1, 0, 16, 16, 16, 65},
+  {"rows", 0, 2, 0, 16, 16, 16, 20},
+  {"rows", 0, 7, 0, 16, 16, 16, 6},
+};
+inline constexpr gpu::reflected_entry shadow_ibl_blend_entries[] = {
+  {"main", gpu::shader_stage::fragment, shadow_ibl_blend_bindings, shadow_ibl_blend_members}};
+inline gpu::shader_artifact shadow_ibl_blend_artifact(std::string_view label = "shadow_ibl_blend") {
+#ifdef __EMSCRIPTEN__
+  auto code = gpu::shader_code::wgsl(shadow_ibl_blend_text);
+#else
+  auto code = gpu::shader_code::validated_spirv(shadow_ibl_blend_words);
+#endif
+  return {label, code, gpu::shader_reflection::create(shadow_ibl_blend_entries).value()};
+}
+inline constexpr gpu::reflected_entry cast_entries[] = {
+  {"main", gpu::shader_stage::fragment}};
+inline gpu::shader_artifact cast_artifact(std::string_view label = "cast") {
+#ifdef __EMSCRIPTEN__
+  auto code = gpu::shader_code::wgsl(cast_text);
+#else
+  auto code = gpu::shader_code::validated_spirv(cast_words);
+#endif
+  return {label, code, gpu::shader_reflection::create(cast_entries).value()};
+}
+inline constexpr gpu::reflected_entry sky_vertex_entries[] = {
+  {"main", gpu::shader_stage::vertex}};
+inline gpu::shader_artifact sky_vertex_artifact(std::string_view label = "sky_vertex") {
+#ifdef __EMSCRIPTEN__
+  auto code = gpu::shader_code::wgsl(sky_vertex_text);
+#else
+  auto code = gpu::shader_code::validated_spirv(sky_vertex_words);
+#endif
+  return {label, code, gpu::shader_reflection::create(sky_vertex_entries).value()};
+}
+inline constexpr gpu::shader_binding sky_bindings[] = {
+  {0, 7, gpu::binding_kind::uniform_buffer, gpu::shader_stage::fragment, 96},
+  {0, 8, gpu::binding_kind::texture_2d, gpu::shader_stage::fragment, 0},
+};
+inline constexpr gpu::shader_member sky_members[] = {
+  {"rows", 0, 7, 0, 16, 16, 16, 6},
+};
+inline constexpr gpu::reflected_entry sky_entries[] = {
+  {"main", gpu::shader_stage::fragment, sky_bindings, sky_members}};
+inline gpu::shader_artifact sky_artifact(std::string_view label = "sky") {
+#ifdef __EMSCRIPTEN__
+  auto code = gpu::shader_code::wgsl(sky_text);
+#else
+  auto code = gpu::shader_code::validated_spirv(sky_words);
+#endif
+  return {label, code, gpu::shader_reflection::create(sky_entries).value()};
+}
+inline constexpr gpu::shader_binding ibl_bindings[] = {
+  {0, 0, gpu::binding_kind::uniform_buffer, gpu::shader_stage::fragment, 48},
+  {0, 1, gpu::binding_kind::uniform_buffer, gpu::shader_stage::fragment, 1040},
+  {0, 7, gpu::binding_kind::uniform_buffer, gpu::shader_stage::fragment, 96},
+  {0, 8, gpu::binding_kind::texture_2d, gpu::shader_stage::fragment, 0},
+};
+inline constexpr gpu::shader_member ibl_members[] = {
+  {"base_color", 0, 0, 0, 16, 16, 0, 1},
+  {"emission_metallic", 0, 0, 16, 16, 16, 0, 1},
+  {"surface_factors", 0, 0, 32, 16, 16, 0, 1},
+  {"rows", 0, 1, 0, 16, 16, 16, 65},
+  {"rows", 0, 7, 0, 16, 16, 16, 6},
+};
+inline constexpr gpu::reflected_entry ibl_entries[] = {
+  {"main", gpu::shader_stage::fragment, ibl_bindings, ibl_members}};
+inline gpu::shader_artifact ibl_artifact(std::string_view label = "ibl") {
+#ifdef __EMSCRIPTEN__
+  auto code = gpu::shader_code::wgsl(ibl_text);
+#else
+  auto code = gpu::shader_code::validated_spirv(ibl_words);
+#endif
+  return {label, code, gpu::shader_reflection::create(ibl_entries).value()};
+}
+inline constexpr gpu::shader_binding shadow_ibl_bindings[] = {
+  {0, 0, gpu::binding_kind::uniform_buffer, gpu::shader_stage::fragment, 48},
+  {0, 1, gpu::binding_kind::uniform_buffer, gpu::shader_stage::fragment, 1040},
+  {0, 2, gpu::binding_kind::uniform_buffer, gpu::shader_stage::fragment, 320},
+  {0, 3, gpu::binding_kind::texture_2d, gpu::shader_stage::fragment, 0},
+  {0, 4, gpu::binding_kind::texture_2d, gpu::shader_stage::fragment, 0},
+  {0, 5, gpu::binding_kind::texture_2d, gpu::shader_stage::fragment, 0},
+  {0, 6, gpu::binding_kind::texture_2d, gpu::shader_stage::fragment, 0},
+  {0, 7, gpu::binding_kind::uniform_buffer, gpu::shader_stage::fragment, 96},
+  {0, 8, gpu::binding_kind::texture_2d, gpu::shader_stage::fragment, 0},
+};
+inline constexpr gpu::shader_member shadow_ibl_members[] = {
+  {"base_color", 0, 0, 0, 16, 16, 0, 1},
+  {"emission_metallic", 0, 0, 16, 16, 16, 0, 1},
+  {"surface_factors", 0, 0, 32, 16, 16, 0, 1},
+  {"rows", 0, 1, 0, 16, 16, 16, 65},
+  {"rows", 0, 2, 0, 16, 16, 16, 20},
+  {"rows", 0, 7, 0, 16, 16, 16, 6},
+};
+inline constexpr gpu::reflected_entry shadow_ibl_entries[] = {
+  {"main", gpu::shader_stage::fragment, shadow_ibl_bindings, shadow_ibl_members}};
+inline gpu::shader_artifact shadow_ibl_artifact(std::string_view label = "shadow_ibl") {
+#ifdef __EMSCRIPTEN__
+  auto code = gpu::shader_code::wgsl(shadow_ibl_text);
+#else
+  auto code = gpu::shader_code::validated_spirv(shadow_ibl_words);
+#endif
+  return {label, code, gpu::shader_reflection::create(shadow_ibl_entries).value()};
+}
+inline constexpr gpu::shader_binding shadowed_bindings[] = {
+  {0, 0, gpu::binding_kind::uniform_buffer, gpu::shader_stage::fragment, 48},
+  {0, 1, gpu::binding_kind::uniform_buffer, gpu::shader_stage::fragment, 1040},
+  {0, 2, gpu::binding_kind::uniform_buffer, gpu::shader_stage::fragment, 320},
+  {0, 3, gpu::binding_kind::texture_2d, gpu::shader_stage::fragment, 0},
+  {0, 4, gpu::binding_kind::texture_2d, gpu::shader_stage::fragment, 0},
+  {0, 5, gpu::binding_kind::texture_2d, gpu::shader_stage::fragment, 0},
+  {0, 6, gpu::binding_kind::texture_2d, gpu::shader_stage::fragment, 0},
+};
+inline constexpr gpu::shader_member shadowed_members[] = {
+  {"base_color", 0, 0, 0, 16, 16, 0, 1},
+  {"emission_metallic", 0, 0, 16, 16, 16, 0, 1},
+  {"surface_factors", 0, 0, 32, 16, 16, 0, 1},
+  {"rows", 0, 1, 0, 16, 16, 16, 65},
+  {"rows", 0, 2, 0, 16, 16, 16, 20},
+};
+inline constexpr gpu::reflected_entry shadowed_entries[] = {
+  {"main", gpu::shader_stage::fragment, shadowed_bindings, shadowed_members}};
+inline gpu::shader_artifact shadowed_artifact(std::string_view label = "shadowed") {
+#ifdef __EMSCRIPTEN__
+  auto code = gpu::shader_code::wgsl(shadowed_text);
+#else
+  auto code = gpu::shader_code::validated_spirv(shadowed_words);
+#endif
+  return {label, code, gpu::shader_reflection::create(shadowed_entries).value()};
+}
+inline constexpr gpu::reflected_entry distant_entries[] = {
+  {"main", gpu::shader_stage::vertex}};
+inline gpu::shader_artifact distant_artifact(std::string_view label = "distant") {
+#ifdef __EMSCRIPTEN__
+  auto code = gpu::shader_code::wgsl(distant_text);
+#else
+  auto code = gpu::shader_code::validated_spirv(distant_words);
+#endif
+  return {label, code, gpu::shader_reflection::create(distant_entries).value()};
+}
+inline constexpr gpu::shader_binding sample_bindings[] = {
+  {0, 0, gpu::binding_kind::uniform_buffer, gpu::shader_stage::fragment, 16},
+  {0, 1, gpu::binding_kind::texture_2d, gpu::shader_stage::fragment, 0},
+  {0, 2, gpu::binding_kind::sampler, gpu::shader_stage::fragment, 0},
+};
+inline constexpr gpu::shader_member sample_members[] = {
+  {"tint", 0, 0, 0, 16, 16, 16, 1},
+};
+inline constexpr gpu::reflected_entry sample_entries[] = {
+  {"main", gpu::shader_stage::fragment, sample_bindings, sample_members}};
+inline gpu::shader_artifact sample_artifact(std::string_view label = "sample") {
+#ifdef __EMSCRIPTEN__
+  auto code = gpu::shader_code::wgsl(sample_text);
+#else
+  auto code = gpu::shader_code::validated_spirv(sample_words);
+#endif
+  return {label, code, gpu::shader_reflection::create(sample_entries).value()};
+}
+inline constexpr gpu::shader_binding sample_moved_bindings[] = {
+  {0, 0, gpu::binding_kind::uniform_buffer, gpu::shader_stage::fragment, 16},
+  {0, 3, gpu::binding_kind::texture_2d, gpu::shader_stage::fragment, 0},
+  {0, 4, gpu::binding_kind::texture_2d, gpu::shader_stage::fragment, 0},
+  {0, 5, gpu::binding_kind::sampler, gpu::shader_stage::fragment, 0},
+};
+inline constexpr gpu::shader_member sample_moved_members[] = {
+  {"tint", 0, 0, 0, 16, 16, 16, 1},
+};
+inline constexpr gpu::reflected_entry sample_moved_entries[] = {
+  {"main", gpu::shader_stage::fragment, sample_moved_bindings, sample_moved_members}};
+inline gpu::shader_artifact sample_moved_artifact(std::string_view label = "sample_moved") {
+#ifdef __EMSCRIPTEN__
+  auto code = gpu::shader_code::wgsl(sample_moved_text);
+#else
+  auto code = gpu::shader_code::validated_spirv(sample_moved_words);
+#endif
+  return {label, code, gpu::shader_reflection::create(sample_moved_entries).value()};
+}
+inline constexpr gpu::shader_binding mask_color_bindings[] = {
+  {0, 0, gpu::binding_kind::uniform_buffer, gpu::shader_stage::fragment, 32},
+  {0, 1, gpu::binding_kind::texture_2d, gpu::shader_stage::fragment, 0},
+};
+inline constexpr gpu::shader_member mask_color_members[] = {
+  {"opacity", 0, 0, 0, 16, 16, 0, 1},
+  {"cutoff", 0, 0, 16, 16, 16, 0, 1},
+};
+inline constexpr gpu::reflected_entry mask_color_entries[] = {
+  {"main", gpu::shader_stage::fragment, mask_color_bindings, mask_color_members}};
+inline gpu::shader_artifact mask_color_artifact(std::string_view label = "mask_color") {
+#ifdef __EMSCRIPTEN__
+  auto code = gpu::shader_code::wgsl(mask_color_text);
+#else
+  auto code = gpu::shader_code::validated_spirv(mask_color_words);
+#endif
+  return {label, code, gpu::shader_reflection::create(mask_color_entries).value()};
+}
+inline constexpr gpu::shader_binding mask_depth_bindings[] = {
+  {0, 0, gpu::binding_kind::uniform_buffer, gpu::shader_stage::fragment, 32},
+  {0, 1, gpu::binding_kind::texture_2d, gpu::shader_stage::fragment, 0},
+};
+inline constexpr gpu::shader_member mask_depth_members[] = {
+  {"opacity", 0, 0, 0, 16, 16, 0, 1},
+  {"cutoff", 0, 0, 16, 16, 16, 0, 1},
+};
+inline constexpr gpu::reflected_entry mask_depth_entries[] = {
+  {"main", gpu::shader_stage::fragment, mask_depth_bindings, mask_depth_members}};
+inline gpu::shader_artifact mask_depth_artifact(std::string_view label = "mask_depth") {
+#ifdef __EMSCRIPTEN__
+  auto code = gpu::shader_code::wgsl(mask_depth_text);
+#else
+  auto code = gpu::shader_code::validated_spirv(mask_depth_words);
+#endif
+  return {label, code, gpu::shader_reflection::create(mask_depth_entries).value()};
+}
+inline constexpr gpu::shader_binding mask_shadow_bindings[] = {
+  {0, 0, gpu::binding_kind::uniform_buffer, gpu::shader_stage::fragment, 32},
+  {0, 1, gpu::binding_kind::texture_2d, gpu::shader_stage::fragment, 0},
+};
+inline constexpr gpu::shader_member mask_shadow_members[] = {
+  {"opacity", 0, 0, 0, 16, 16, 0, 1},
+  {"cutoff", 0, 0, 16, 16, 16, 0, 1},
+};
+inline constexpr gpu::reflected_entry mask_shadow_entries[] = {
+  {"main", gpu::shader_stage::fragment, mask_shadow_bindings, mask_shadow_members}};
+inline gpu::shader_artifact mask_shadow_artifact(std::string_view label = "mask_shadow") {
+#ifdef __EMSCRIPTEN__
+  auto code = gpu::shader_code::wgsl(mask_shadow_text);
+#else
+  auto code = gpu::shader_code::validated_spirv(mask_shadow_words);
+#endif
+  return {label, code, gpu::shader_reflection::create(mask_shadow_entries).value()};
+}
+inline constexpr gpu::shader_binding mask_probe_bindings[] = {
+  {0, 0, gpu::binding_kind::uniform_buffer, gpu::shader_stage::fragment, 16},
+};
+inline constexpr gpu::shader_member mask_probe_members[] = {
+  {"opacity", 0, 0, 0, 16, 16, 0, 1},
+};
+inline constexpr gpu::reflected_entry mask_probe_entries[] = {
+  {"main", gpu::shader_stage::fragment, mask_probe_bindings, mask_probe_members}};
+inline gpu::shader_artifact mask_probe_artifact(std::string_view label = "mask_probe") {
+#ifdef __EMSCRIPTEN__
+  auto code = gpu::shader_code::wgsl(mask_probe_text);
+#else
+  auto code = gpu::shader_code::validated_spirv(mask_probe_words);
+#endif
+  return {label, code, gpu::shader_reflection::create(mask_probe_entries).value()};
+}
+inline constexpr gpu::shader_binding unlit_bindings[] = {
+  {0, 0, gpu::binding_kind::uniform_buffer, gpu::shader_stage::fragment, 48},
+};
+inline constexpr gpu::shader_member unlit_members[] = {
+  {"base_color", 0, 0, 0, 16, 16, 0, 1},
+  {"emission_metallic", 0, 0, 16, 16, 16, 0, 1},
+  {"surface_factors", 0, 0, 32, 16, 16, 0, 1},
+};
+inline constexpr gpu::reflected_entry unlit_entries[] = {
+  {"main", gpu::shader_stage::fragment, unlit_bindings, unlit_members}};
+inline gpu::shader_artifact unlit_artifact(std::string_view label = "unlit") {
+#ifdef __EMSCRIPTEN__
+  auto code = gpu::shader_code::wgsl(unlit_text);
+#else
+  auto code = gpu::shader_code::validated_spirv(unlit_words);
+#endif
+  return {label, code, gpu::shader_reflection::create(unlit_entries).value()};
+}
+inline constexpr gpu::shader_binding lit_bindings[] = {
+  {0, 0, gpu::binding_kind::uniform_buffer, gpu::shader_stage::fragment, 48},
+  {0, 1, gpu::binding_kind::uniform_buffer, gpu::shader_stage::fragment, 1040},
+};
+inline constexpr gpu::shader_member lit_members[] = {
+  {"base_color", 0, 0, 0, 16, 16, 0, 1},
+  {"emission_metallic", 0, 0, 16, 16, 16, 0, 1},
+  {"surface_factors", 0, 0, 32, 16, 16, 0, 1},
+  {"rows", 0, 1, 0, 16, 16, 16, 65},
+};
+inline constexpr gpu::reflected_entry lit_entries[] = {
+  {"main", gpu::shader_stage::fragment, lit_bindings, lit_members}};
+inline gpu::shader_artifact lit_artifact(std::string_view label = "lit") {
+#ifdef __EMSCRIPTEN__
+  auto code = gpu::shader_code::wgsl(lit_text);
+#else
+  auto code = gpu::shader_code::validated_spirv(lit_words);
+#endif
+  return {label, code, gpu::shader_reflection::create(lit_entries).value()};
+}
+inline constexpr gpu::shader_binding custom_bindings[] = {
+  {0, 0, gpu::binding_kind::uniform_buffer, gpu::shader_stage::fragment, 48},
+};
+inline constexpr gpu::shader_member custom_members[] = {
+  {"base_color", 0, 0, 0, 16, 16, 0, 1},
+  {"emission_metallic", 0, 0, 16, 16, 16, 0, 1},
+  {"surface_factors", 0, 0, 32, 16, 16, 0, 1},
+};
+inline constexpr gpu::reflected_entry custom_entries[] = {
+  {"main", gpu::shader_stage::fragment, custom_bindings, custom_members}};
+inline gpu::shader_artifact custom_artifact(std::string_view label = "custom") {
+#ifdef __EMSCRIPTEN__
+  auto code = gpu::shader_code::wgsl(custom_text);
+#else
+  auto code = gpu::shader_code::validated_spirv(custom_words);
+#endif
+  return {label, code, gpu::shader_reflection::create(custom_entries).value()};
+}
+inline constexpr gpu::reflected_entry empty_entries[] = {
+  {"main", gpu::shader_stage::compute}};
+inline gpu::shader_artifact empty_artifact(std::string_view label = "empty") {
+#ifdef __EMSCRIPTEN__
+  auto code = gpu::shader_code::wgsl(empty_text);
+#else
+  auto code = gpu::shader_code::validated_spirv(empty_words);
+#endif
+  return {label, code, gpu::shader_reflection::create(empty_entries).value()};
+}
+inline constexpr gpu::shader_binding dynamic_bindings[] = {
+  {0, 0, gpu::binding_kind::storage_buffer, gpu::shader_stage::compute, 16},
+};
+inline constexpr gpu::shader_member dynamic_members[] = {
+  {"dest", 0, 0, 0, 16, 16, 16, 0},
+};
+inline constexpr gpu::reflected_entry dynamic_entries[] = {
+  {"main", gpu::shader_stage::compute, dynamic_bindings, dynamic_members}};
+inline gpu::shader_artifact dynamic_artifact(std::string_view label = "dynamic") {
+#ifdef __EMSCRIPTEN__
+  auto code = gpu::shader_code::wgsl(dynamic_text);
+#else
+  auto code = gpu::shader_code::validated_spirv(dynamic_words);
+#endif
+  return {label, code, gpu::shader_reflection::create(dynamic_entries).value()};
+}
 
 } // namespace portable
 // clang-format on

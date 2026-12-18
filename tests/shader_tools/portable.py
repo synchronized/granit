@@ -66,25 +66,33 @@ def main():
     source = Path(__file__).resolve().parent
     fixture = source.parents[1] / "examples/common/portable.h"
     parts = ["// SPDX-License-Identifier: MIT\n// Copyright (c) 2026 Granit contributors",
-             "#pragma once\n#include <cstdint>",
+             "#pragma once\n#include <cstdint>\n#include <granit/gpu/shader_library.h>",
              "// 由 tests/shader_tools/portable.py 生成。只在宿主机更新。\n"
-             "// clang-format off\nnamespace portable {"]
+             "// clang-format off\nnamespace portable {\nnamespace gpu = granit::gpu;"]
     with tempfile.TemporaryDirectory() as temp:
         run(host, source, headers, temp)
-        for name in ("triangle", "pick_vertex", "canvas_world", "canvas_vertex", "canvas_image", "canvas_solid", "fullscreen", "fxaa", "encode_srgb", "filmic", "mesh", "forward", "forward_blend","shadowed_blend","ibl_blend","shadow_ibl_blend", "cast", "sky_vertex", "sky", "ibl", "shadow_ibl", "shadowed", "distant", "sample", "sample_moved", "mask_color", "mask_depth", "mask_shadow", "mask_probe", "unlit", "lit", "custom", "empty", "strides", "unsupported", "dynamic"):
+        for name in (
+            "triangle", "pick_vertex", "canvas_world", "canvas_vertex", "canvas_image",
+            "canvas_solid", "fullscreen", "fxaa", "encode_srgb", "filmic", "mesh", "forward",
+            "forward_blend", "shadowed_blend", "ibl_blend", "shadow_ibl_blend", "cast",
+            "sky_vertex", "sky", "ibl", "shadow_ibl", "shadowed", "distant", "sample",
+            "sample_moved", "mask_color", "mask_depth", "mask_shadow", "mask_probe", "unlit",
+            "lit", "custom", "empty", "mixed", "strides", "unsupported", "dynamic",
+        ):
             spv = Path(temp, name + ".spv")
             wgsl = spv.with_suffix(".wgsl")
             back = spv.with_suffix(".rt.spv")
             back.write_bytes(validate(spv, wgsl, tint, validator))
             if locations(spv) != locations(back):
                 sys.exit(f"{name} 输入输出槽位不一致 {locations(spv)} / {locations(back)}")
-            if name not in ("strides", "unsupported"):
+            if name not in ("mixed", "strides", "unsupported"):
                 parts.append(emit(name, spv, wgsl))
         # 变体只验证实际双端编译，不写入面向示例的固定制品。
         for i in range(8):
             variant = Path(temp, f"leaf_{i}.spv")
             validate(variant, variant.with_suffix(".wgsl"), tint, validator)
         run(host, "--compare", temp)
+        parts.append(Path(temp, "interfaces.h").read_text("utf8").rstrip())
         # 输入验证通过后让 Tint 启动失败，既有交付文件仍须可用。
         saved = wgsl.read_bytes()
         try:

@@ -300,19 +300,12 @@ struct pipeline_case {
     simple = d.request_shader_module(gpu::shader_code::wgsl(portable::empty_text));
     vs = d.request_shader_module(gpu::shader_code::wgsl(portable::triangle_text));
     fs = d.request_shader_module(gpu::shader_code::wgsl(portable::sample_text));
-    auto code = gpu::shader_code::wgsl(portable::dynamic_text);
 #else
     simple = d.request_shader_module(gpu::shader_code::validated_spirv(portable::empty_words));
     vs = d.request_shader_module(gpu::shader_code::validated_spirv(portable::triangle_words));
     fs = d.request_shader_module(gpu::shader_code::validated_spirv(portable::sample_words));
-    auto code = gpu::shader_code::validated_spirv(portable::dynamic_words);
 #endif
-    gpu::shader_binding requirements[] = {
-        {0, 0, gpu::binding_kind::storage_buffer, gpu::shader_stage::compute, 16}};
-    gpu::shader_member members[] = {{"dest", 0, 0, 0, 16, 16, 16, 0}};
-    gpu::reflected_entry entries[] = {{"main", gpu::shader_stage::compute, requirements, members}};
-    gpu::shader_artifact artifacts[] = {
-        {"scale", code, gpu::shader_reflection::create(entries).value()}};
+    gpu::shader_artifact artifacts[] = {portable::dynamic_artifact("scale")};
     auto library = gpu::shader_library::load(artifacts).value();
     auto* selected = library.find("scale", gpu::target_shader_format());
     CHECK_STEP(selected);

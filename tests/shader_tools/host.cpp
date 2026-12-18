@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <fstream>
 #include <granit/shader_tools/compiler.h>
+#include <iomanip>
 #include <iostream>
 #include <stdexcept>
 
@@ -22,14 +23,58 @@ std::string read(const fs::path& path) {
     throw std::runtime_error("无法读取测试输入 " + path.string());
   return {std::istreambuf_iterator<char>(input), {}};
 }
-auto inspect(const fs::path& path) {
+auto read_words(const fs::path& path) {
   auto bytes = read(path);
   check(bytes.size() % 4 == 0, "未对齐的 SPIR-V");
   std::vector<std::uint32_t> words(bytes.size() / 4);
   std::memcpy(words.data(), bytes.data(), bytes.size());
-  return reflect_portable(words);
+  return words;
+}
+// 将已经核对的接口写入与目标代码一起发布的示例头，运行时只复制所选入口。
+void emit(std::ostream& out, std::string_view name, const portable_interface& info,
+          bool entries_only = false) {
+  const char* stages[] = {"vertex", "fragment", "compute"};
+  const char* kinds[] = {"uniform_buffer", "texture_2d", "sampler", "storage_buffer",
+                         "read_only_storage"};
+  auto stage_name = stages[static_cast<unsigned>(info.target)];
+  if (!info.resources.empty()) {
+    out << "inline constexpr gpu::shader_binding " << name << "_bindings[] = {\n";
+    for (auto& r : info.resources)
+      out << "  {" << r.group << ", " << r.binding
+          << ", gpu::binding_kind::" << kinds[static_cast<unsigned>(r.kind)]
+          << ", gpu::shader_stage::" << stage_name << ", " << r.min_size << "},\n";
+    out << "};\n";
+  }
+  bool members =
+      std::ranges::any_of(info.resources, [](const auto& r) { return !r.fields.empty(); });
+  if (members) {
+    out << "inline constexpr gpu::shader_member " << name << "_members[] = {\n";
+    for (auto& r : info.resources)
+      for (auto& f : r.fields)
+        out << "  {" << std::quoted(f.name) << ", " << r.group << ", " << r.binding << ", "
+            << f.offset << ", " << f.element_size() << ", " << f.alignment() << ", " << f.stride
+            << ", " << f.count << "},\n";
+    out << "};\n";
+  }
+  out << "inline constexpr gpu::reflected_entry " << name << "_entries[] = {\n  {"
+      << std::quoted(info.entry) << ", gpu::shader_stage::" << stage_name;
+  if (!info.resources.empty())
+    out << ", " << name << "_bindings";
+  if (members)
+    out << ", " << name << "_members";
+  out << "}};\n";
+  if (entries_only)
+    return;
+  out << "inline gpu::shader_artifact " << name
+      << "_artifact(std::string_view label = " << std::quoted(name) << ") {\n"
+      << "#ifdef __EMSCRIPTEN__\n  auto code = gpu::shader_code::wgsl(" << name << "_text);\n"
+      << "#else\n  auto code = gpu::shader_code::validated_spirv(" << name << "_words);\n#endif\n"
+      << "  return {label, code, gpu::shader_reflection::create(" << name
+      << "_entries).value()};\n}\n";
 }
 void compare(const fs::path& root) {
+  std::ofstream out(root / "interfaces.h");
+  out.exceptions(std::ios::badbit | std::ios::failbit);
   for (auto name : {"triangle",      "mesh",           "forward",      "pick_vertex",
                     "canvas_world",  "canvas_vertex",  "canvas_image", "canvas_solid",
                     "fullscreen",    "fxaa",           "encode_srgb",  "filmic",
@@ -38,20 +83,53 @@ void compare(const fs::path& root) {
                     "shadow_ibl",    "shadowed",       "distant",      "sample",
                     "sample_moved",  "mask_color",     "mask_depth",   "mask_shadow",
                     "mask_probe",    "unlit",          "lit",          "custom",
-                    "empty",         "strides",        "unsupported",  "dynamic"}) {
-    auto a = inspect(root / (std::string(name) + ".spv"));
-    auto b = inspect(root / (std::string(name) + ".rt.spv"));
+                    "empty",         "strides",        "unsupported",  "dynamic",
+                    "mixed"}) {
+    auto native = read_words(root / (std::string(name) + ".spv"));
+    auto web = read_words(root / (std::string(name) + ".rt.spv"));
+    auto paired = reflect_portable_pair(native, web);
     if (std::string_view(name) == "unsupported") {
-      check(a.failed() && b.failed() && a.error().location == "main [0][0]" &&
-                b.error().location == a.error().location,
+      auto b = reflect_portable(web);
+      check(paired.failed() && b.failed() && paired.error().location == "main [0][0]" &&
+                b.error().location == paired.error().location,
             "缺少 Storage 位置诊断");
       continue;
     }
-    if (a.failed())
-      throw std::runtime_error(std::string(name) + ": " + a.error().message);
-    if (b.failed())
-      throw std::runtime_error(std::string(name) + " WGSL: " + b.error().message);
-    auto& info = a.value();
+    if (paired.failed())
+      throw std::runtime_error(std::string(name) + " " + paired.error().location + ": " +
+                               paired.error().message);
+    auto& info = paired.value();
+    if (std::string_view(name) == "mixed") {
+      check(info.resources.size() == 3 && info.resources[0].group == 1 &&
+                info.resources[0].name == "image" &&
+                info.resources[0].kind == resource_kind::texture_2d &&
+                info.resources[1].kind == resource_kind::sampler,
+            "跨组纹理或采样器错误");
+      auto& r = info.resources[2];
+      check(r.group == 2 && r.binding == 3 && r.min_size == 80 && r.name == "surface" &&
+                r.fields ==
+                    std::vector<field_layout>{{0, 16, 1, 0, "tint", scalar_kind::float32, 4},
+                                              {16, 4, 1, 0, "roughness", scalar_kind::float32, 1},
+                                              {20, 4, 1, 0, "mode", scalar_kind::int32, 1},
+                                              {24, 8, 1, 0, "flags", scalar_kind::uint32, 2},
+                                              {32, 32, 2, 16, "layers", scalar_kind::float32, 4},
+                                              {64, 4, 1, 0, "metallic", scalar_kind::float32, 1}},
+            "混合材质字段布局错误");
+      check(r.fields[1].alignment() == 4 && r.fields[3].alignment() == 8 &&
+                r.fields[4].element_size() == 16 && r.fields[4].alignment() == 16,
+            "元素对齐错误");
+      continue;
+    }
+    if (std::string_view(name) != "strides")
+      emit(out, name, info);
+    check(info.entry == "main", "入口不匹配");
+    // 下列固定用例独立核对绑定和字节范围，不依赖编译器生成的调试名称。
+    for (auto& resource : info.resources) {
+      resource.name.clear();
+      resource.min_size = 0;
+      for (auto& f : resource.fields)
+        f = {f.offset, f.size, f.count, f.stride};
+    }
     std::string_view id = name;
     if (id.ends_with("_blend"))
       id.remove_suffix(6);
@@ -90,14 +168,6 @@ void compare(const fs::path& root) {
         expected.push_back({0, 8, resource_kind::texture_2d, {}});
       }
       check(info.target == stage::fragment && info.resources == expected, "标准材质的布局不匹配");
-      // Tint 回译把三个连续向量表示为同一 48 字节块。只接受已核对的等距布局。
-      auto round_trip = b.value();
-      std::vector<resource_layout> packed = {{0, 0, resource_kind::uniform, {{0, 48, 3, 16}}}};
-      if (expected.size() > 1)
-        packed.insert(packed.end(), expected.begin() + 1, expected.end());
-      if (round_trip.resources == packed)
-        round_trip.resources = expected;
-      check(info == round_trip && info.entry == "main", "标准材质回译接口不一致");
       continue;
     }
     if (id.starts_with("mask_")) {
@@ -107,17 +177,8 @@ void compare(const fs::path& root) {
         expected.push_back({0, 1, resource_kind::texture_2d, {}});
       }
       check(info.target == stage::fragment && info.resources == expected, "裁剪接口不匹配");
-      // Tint 将连续 float4 回译为同一等距数组，核对完整布局后再比较其他字段。
-      auto packed = expected;
-      auto count = id == "mask_probe" ? 1u : 2u;
-      packed[0].fields = {{0, 16 * count, count, 16}};
-      auto reflected = b.value();
-      if (reflected.resources == packed)
-        reflected.resources = expected;
-      check(info == reflected && info.entry == "main", "裁剪回译接口不一致");
       continue;
     }
-    check(info == b.value() && info.entry == "main", "双目标接口不一致");
     if (std::string_view(name) == "mesh" || std::string_view(name) == "triangle" ||
         std::string_view(name) == "distant")
       check(info.target == stage::vertex && info.resources.empty(), "顶点接口不匹配");
@@ -151,6 +212,36 @@ void compare(const fs::path& root) {
       check(info.resources == expected, "颜色、纹理或采样器不匹配");
     }
   }
+  out.close();
+  auto mismatch = reflect_portable_pair(read_words(root / "sample.spv"),
+                                        read_words(root / "sample_moved.rt.spv"));
+  check(mismatch.failed(), "未拒绝不同目标的绑定差异");
+  auto wrong =
+      reflect_portable_pair(read_words(root / "unlit.spv"), read_words(root / "mask_probe.rt.spv"));
+  check(wrong.failed() && wrong.error().location == "main [0][0]", "同槽异长字段没有定位到绑定");
+  auto wrong_stage =
+      reflect_portable_pair(read_words(root / "triangle.spv"), read_words(root / "cast.rt.spv"));
+  check(wrong_stage.failed(), "未拒绝异阶段入口");
+}
+void object_table_contract() {
+  auto table = [](std::string_view type) {
+    std::string source = "struct Object { " + std::string(type) + R"( data; };
+[vk::binding(0, 3)] StructuredBuffer<Object> objects;
+float4 main() : SV_Position { return float4(objects[0].data); }
+)";
+    auto result = compile_slang({"objects.slang", source, stage::vertex});
+    if (result.failed())
+      throw std::runtime_error(result.error().message);
+    return reflect_portable(result.value().spirv);
+  };
+  auto valid = table("float4");
+  check(valid.ok() && valid.value().resources.size() == 1 &&
+            valid.value().resources[0].kind == resource_kind::read_only_storage &&
+            valid.value().resources[0].min_size == 16 &&
+            valid.value().resources[0].name == "objects",
+        "顶点对象表反射错误");
+  auto invalid = table("uint4");
+  check(invalid.failed() && invalid.error().location == "main [3][0]", "误接收非浮点对象表");
 }
 void slang_contract() {
   const char* source = R"(
@@ -436,12 +527,35 @@ void definitions(const fs::path& root, const fs::path& output) {
 }
 }
 int main(int argc, char** argv) try {
+  if (argc == 3 && std::string_view(argv[1]) == "--mesh") {
+    fs::path root = argv[2];
+    std::ofstream out(root / "mesh_entries.h");
+    out.exceptions(std::ios::badbit | std::ios::failbit);
+    for (std::string entry : {"meshVS", "shadeFS"}) {
+      auto paired = reflect_portable_pair(read_words(root / (entry + ".spirv")),
+                                          read_words(root / (entry + ".rt.spv")));
+      if (paired.failed())
+        throw std::runtime_error(paired.error().location + " " + paired.error().message);
+      auto& info = paired.value();
+      check(info.entry == entry && info.resources.size() == 2, "四组接口缺失");
+      if (entry == "meshVS") {
+        auto& objects = info.resources[1];
+        check(objects.group == 3 && objects.binding == 0 && objects.min_size == 80 &&
+                  objects.kind == resource_kind::read_only_storage && objects.fields.empty(),
+              "只读对象表布局错误");
+      }
+      emit(out, entry, info, true);
+    }
+    out.close();
+    return 0;
+  }
   if (argc == 3 && std::string_view(argv[1]) == "--compare") {
     compare(argv[2]);
     return 0;
   }
   check(argc == 3 || argc == 4, "需要输入目录、标准着色器根目录及可选的输出目录");
   fs::path root = argv[1];
+  object_table_contract();
   slang_contract();
   cache_contract();
   definitions(root, argc == 4 ? fs::path(argv[3]) : fs::path{});
@@ -506,6 +620,7 @@ int main(int argc, char** argv) try {
                               {"empty", stage::compute},
                               {"strides", stage::compute},
                               {"unsupported", stage::compute},
+                              {"mixed", stage::fragment},
                               {"dynamic", stage::compute}}) {
     auto file = std::string(name) + ".slang";
     auto text = read(
