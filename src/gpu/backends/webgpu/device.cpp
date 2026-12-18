@@ -171,6 +171,7 @@ progress advance(native_task& task, bool closing, bool&) noexcept {
   for (auto& count : caps.pipeline.max_workgroups)
     count = limits.maxComputeWorkgroupsPerDimension;
   caps.groups = limits.maxBindGroups;
+  caps.pipeline.max_bind_groups = caps.groups;
   caps.bindings = limits.maxBindingsPerBindGroup;
   caps.alignment[0] = limits.minUniformBufferOffsetAlignment;
   caps.alignment[1] = limits.minStorageBufferOffsetAlignment;

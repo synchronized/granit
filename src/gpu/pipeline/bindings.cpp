@@ -21,6 +21,10 @@ struct binding_access {
   }
 };
 
+retained retain_group(resources& table, bind_group_ref ref) noexcept {
+  return binding_access::get(table, ref);
+}
+
 namespace {
 using enum binding_kind;
 using caors::errc;
@@ -239,7 +243,8 @@ caors::errc prepare_bindings(native_task& task, resources& table,
     if (!layout)
       return invalid;
     const auto& groups = layout->bindings->dependencies;
-    if ((graphics && !caps.pipeline.graphics) || groups.size() > caps.pipeline.max_bind_groups)
+    if ((graphics && !caps.pipeline.graphics) ||
+        groups.size() > (graphics ? caps.pipeline.max_bind_groups : 1u))
       return errc::unsupported;
     for (auto& group : groups) {
       for (auto& field : group->bindings->fields) {

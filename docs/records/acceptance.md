@@ -153,6 +153,23 @@ Emscripten Release 9/9，含安装消费。覆盖纯深度加载前置、跨设�
 管线缓存隔离、数值等值覆盖迁移、清除后候选过期与已发布快照保留。
 浏览器绘制由独立探针执行。未覆盖 Linux。
 
+### 原始 Mesh 多组绘制
+
+使用 Slang 2026.24.1 对 v0.59 的 validation/slang 再生成 24 对阶段产物。
+[安装消费者](../../tests/shader_tools/slang/draw.cpp) 在 Windows Vulkan 和 Chrome WebGPU
+保留单组对照，另以原始 meshVS、meshFS 绘制。视图为组 0 的 64 字节 Uniform，
+对象表为组 3 的 160 字节只读 Storage，组 1、2 复用空组。首实例为零。
+
+- 逐字节检查 8 × 8 目标。一个实例全透明，两个实例全红。仅平移相机后全透明，
+  仅反向平移第二条对象记录后恢复全红。最后一轮在开始通道后释放输入组和缓冲区所有者。
+- 无效组在通道开始时被拒绝。缺组、组序错误在绘制时被拒绝，之后仍可正常录制。
+- Vulkan 对声明 DrawParameters 的模块要求设备支持 shaderDrawParameters。
+  本次设备支持该能力，未在缺少该能力的硬件上复验。
+- 安装包生命周期场景还覆盖两组复用同一采样视图、第二组与附件冲突、动态偏移越界和重试。
+  Vulkan 校验层曾发现采样布局转换漏掉部分 mip，修正去重条件后，两个消费者均无校验错误。
+  Chrome WebGPU 同样通过生命周期和图像读回。
+- 原始 Mesh 仅有两个有效输入组，未验证四组均有业务数据、材质多组反射或容量分批。
+
 ### 复现
 
 将 slangc、spirv-val、spirv-dis 加入 PATH。在仓库根目录执行以下命令。
@@ -166,7 +183,11 @@ cmake --build build/sl059/native
 ```
 
 配置前将 Granit 和 Caors 安装前缀加入 CMAKE_PREFIX_PATH 环境变量。
-运行 slang_draw。Web 使用独立目录、Emscripten 工具链和对应 Web 安装包，
+运行 slang_draw。Windows 上另设 `VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation`
+和 `VK_LOADER_DEBUG=layer`，对 slang_draw 和安装消费者的 `lifecycle --live` 核对校验层
+加载日志，并检查有无 Validation Error 和 VUID。仅核对读回颜色无法排除布局错误。
+
+Web 使用独立目录、Emscripten 工具链和对应 Web 安装包，
 省略原生编译器选项。通过本地 HTTP 服务打开 lifecycle.html，成功时显示
 `slang-draw-ok`。另从生成目录提供 HTTP 服务，打开 mesh.html 检查 `mesh-ok`。
 

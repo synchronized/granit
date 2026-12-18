@@ -180,10 +180,15 @@ VkResult native_task::create_device(VkDevice& created) {
   extra.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SWAPCHAIN_MAINTENANCE_1_FEATURES_KHR;
   if (gpu.swapchain && gpu.maintenance)
     dynamic.pNext = &extra;
-  features.pNext = &dynamic;
+  // 原始 Slang 实例索引会读取 BaseInstance，即使绘制的首实例固定为零。
+  VkPhysicalDeviceShaderDrawParametersFeatures draw{};
+  draw.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_DRAW_PARAMETERS_FEATURES;
+  draw.pNext = &dynamic;
+  features.pNext = &draw;
   gpu.functions.vkGetPhysicalDeviceFeatures2(gpu.physical, &features);
   rendering = dynamic.dynamicRendering != 0;
-  info.pNext = &dynamic;
+  draw_parameters = draw.shaderDrawParameters != 0;
+  info.pNext = &draw;
   const char* extensions[] = {VK_KHR_SWAPCHAIN_EXTENSION_NAME, gpu.maintenance};
   maintenance = extra.swapchainMaintenance1 != 0;
   if (!maintenance)

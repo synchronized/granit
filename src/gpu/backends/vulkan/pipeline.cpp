@@ -40,6 +40,14 @@ native_resource* create_shader(native_task& task, shader_code code) noexcept {
     return out;
   }
   out->reflected = true;
+  if (!task.draw_parameters) {
+    for (std::uint32_t i = 0; i < out->reflection.capability_count; ++i) {
+      if (out->reflection.capabilities[i].value == SpvCapabilityDrawParameters) {
+        out->code = caors::errc::unsupported;
+        return out;
+      }
+    }
+  }
   VkShaderModule module{};
   auto result = task.functions.vkCreateShaderModule(task.device, &info, nullptr, &module);
   if (result == VK_SUCCESS)

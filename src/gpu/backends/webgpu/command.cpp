@@ -412,10 +412,15 @@ bool command_execution::pass(pass_action action, const command_use* use, std::ui
       auto clip = use->clip;
       wgpuRenderPassEncoderSetScissorRect(render, clip.x, clip.y, clip.width, clip.height);
       wgpuRenderPassEncoderSetPipeline(render, static_cast<pipeline&>(*use->target->native).handle);
-      if (render_inputs)
-        wgpuRenderPassEncoderSetBindGroup(
-            render, 0, static_cast<group_object&>(*render_inputs->native).handle,
-            static_cast<std::uint32_t>(use->offsets.size()), use->offsets.data());
+      std::uint32_t index = 0;
+      std::span<const std::uint32_t> offsets = use->offsets;
+      for (auto& input : render_inputs()) {
+        auto count = input->bindings->dynamic.size();
+        wgpuRenderPassEncoderSetBindGroup(render, index++,
+                                          static_cast<group_object&>(*input->native).handle, count,
+                                          count ? offsets.data() : nullptr);
+        offsets = offsets.subspan(count);
+      }
       for (std::uint32_t i = 0; i < use->streams.size(); ++i) {
         auto& s = use->streams[i];
         wgpuRenderPassEncoderSetVertexBuffer(render, i,
@@ -478,6 +483,7 @@ std::unique_ptr<recorded_work> begin_commands(native_task& task) noexcept {
   auto limits = WGPU_LIMITS_INIT;
   if (wgpuDeviceGetLimits(task.device, &limits) != WGPUStatus_Success)
     return {};
+  work->max_bind_groups = limits.maxBindGroups;
   for (auto& n : work->max_groups)
     n = limits.maxComputeWorkgroupsPerDimension;
   work->encoder = wgpuDeviceCreateCommandEncoder(task.device, nullptr);

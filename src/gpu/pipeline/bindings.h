@@ -11,7 +11,7 @@
 
 namespace granit::gpu::detail {
 struct binding_limits {
-  pipeline_limits pipeline{1, true, true, {65535, 65535, 65535}};
+  pipeline_limits pipeline{4, true, true, {65535, 65535, 65535}};
   std::uint32_t groups{4}, bindings{1000};
   std::uint64_t alignment[2]{256, 256};
   std::uint64_t range[2]{16384, 134217728};
@@ -96,6 +96,7 @@ inline bool valid_sample(const resource_record& obj, request_stage kind) noexcep
 }
 
 class pipeline_cache;
+retained retain_group(resources&, bind_group_ref) noexcept;
 binding_limits query_binding_limits(native_task&) noexcept;
 bool compatible(const binding_data&, const shader_binding&);
 native_resource* create_pipeline(native_task&, const resource_record&, const resource_params&);

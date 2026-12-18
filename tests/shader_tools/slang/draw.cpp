@@ -85,6 +85,10 @@ struct scenario {
   gpu::buffer camera, objects, vertices;
   unsigned instances = 1;
   bool short_layout = true;
+  bool original{};
+  unsigned update{};
+  gpu::bind_group_layout empty_layout, object_layout;
+  gpu::bind_group empty_group, object_group;
   gpu::bind_group_layout schema;
   gpu::bind_group material;
   gpu::pipeline_layout leaf_layout;
@@ -123,6 +127,10 @@ struct scenario {
     mesh_fields,
     mesh_schema,
     mesh_group,
+    empty_schema,
+    empty_inputs,
+    object_schema,
+    object_inputs,
     mesh_layout,
     mesh_vertex,
     mesh_fragment,
@@ -365,7 +373,7 @@ struct scenario {
           {0, gpu::binding_kind::uniform_buffer, gpu::shader_stage::vertex, 64},
           {1, gpu::binding_kind::read_only_storage, gpu::shader_stage::vertex,
            short_layout ? 64u : 160u}};
-      fields = device->request_bind_group_layout(entries);
+      fields = device->request_bind_group_layout(std::span(entries).first(original ? 1 : 2));
       state = phase::mesh_schema;
       break;
     }
@@ -373,22 +381,59 @@ struct scenario {
       if (!take(fields, schema))
         break;
       const gpu::binding inputs[] = {{0, camera.ref(), 0, 64}, {1, objects.ref(), 0, 160}};
-      group = device->request_bind_group(schema.ref(), inputs);
+      group = device->request_bind_group(schema.ref(), std::span(inputs).first(original ? 1 : 2));
       state = phase::mesh_group;
       break;
     }
     case phase::mesh_group: {
       if (!take(group, material))
         break;
+      if (original) {
+        fields = device->request_bind_group_layout({});
+        state = phase::empty_schema;
+        break;
+      }
       auto ref = schema.ref();
       layout = device->request_pipeline_layout({&ref, 1});
+      state = phase::mesh_layout;
+      break;
+    }
+    case phase::empty_schema:
+      if (!take(fields, empty_layout))
+        break;
+      group = device->request_bind_group(empty_layout.ref(), {});
+      state = phase::empty_inputs;
+      break;
+    case phase::empty_inputs: {
+      if (!take(group, empty_group))
+        break;
+      const gpu::binding_layout entry{0, gpu::binding_kind::read_only_storage,
+                                      gpu::shader_stage::vertex, 160};
+      fields = device->request_bind_group_layout({&entry, 1});
+      state = phase::object_schema;
+      break;
+    }
+    case phase::object_schema: {
+      if (!take(fields, object_layout))
+        break;
+      const gpu::binding entry{0, objects.ref(), 0, 160};
+      group = device->request_bind_group(object_layout.ref(), {&entry, 1});
+      state = phase::object_inputs;
+      break;
+    }
+    case phase::object_inputs: {
+      if (!take(group, object_group))
+        break;
+      const gpu::bind_group_layout_ref layouts[] = {schema.ref(), empty_layout.ref(),
+                                                    empty_layout.ref(), object_layout.ref()};
+      layout = device->request_pipeline_layout(layouts);
       state = phase::mesh_layout;
       break;
     }
     case phase::mesh_layout:
       if (!take(layout, bindings))
         break;
-      pending = device->request_shader_module(meshSingleVS);
+      pending = device->request_shader_module(original ? meshVS : meshSingleVS);
       state = phase::mesh_vertex;
       break;
     case phase::mesh_vertex:
@@ -404,7 +449,7 @@ struct scenario {
       const gpu::vertex_attribute attributes[] = {{0, 0, 0, gpu::vertex_format::float3},
                                                   {1, 0, 12, gpu::vertex_format::float2}};
       gpu::graphics_pipeline_desc desc{
-          bindings.ref(), {vs.ref(), "meshSingleVS"}, {fs.ref(), "meshFS"}};
+          bindings.ref(), {vs.ref(), original ? "meshVS" : "meshSingleVS"}, {fs.ref(), "meshFS"}};
       desc.vertices = {streams, attributes};
       pipeline = device->request_graphics_pipeline(desc);
       state = phase::mesh_pipeline;
@@ -439,9 +484,43 @@ struct scenario {
             encoder.upload_buffer(vertices.ref(), 0, std::as_bytes(std::span(vertex_data))).ok());
       }
       const gpu::vertex_source sources[] = {{vertices.ref()}};
-      CHECK_STEP(
-          encoder.begin_render_pass(target.ref(), gpu::attachment_load::clear, material.ref())
-              .ok());
+      const gpu::bind_group_ref groups[] = {material.ref(), empty_group.ref(), empty_group.ref(),
+                                            object_group.ref()};
+      if (original && instances == 1) {
+        const gpu::bind_group_ref invalid[] = {material.ref(), {}};
+        CHECK_STEP(
+            encoder.begin_render_pass(target.ref(), gpu::attachment_load::clear, invalid).failed());
+        const gpu::bind_group_ref reversed[] = {object_group.ref(), empty_group.ref(),
+                                                empty_group.ref(), material.ref()};
+        for (auto wrong : {std::span<const gpu::bind_group_ref>(groups, 3),
+                           std::span<const gpu::bind_group_ref>(reversed)}) {
+          CHECK_STEP(
+              encoder.begin_render_pass(target.ref(), gpu::attachment_load::clear, wrong).ok());
+          CHECK_STEP(
+              encoder.draw_geometry(owner.ref(), {sources, {}, 3, 0, 3, instances}).failed());
+          CHECK_STEP(encoder.end_pass().ok());
+        }
+      }
+      // 先整体移出视野，再只把第二条对象记录移回。
+      if (update) {
+        const float shift[] = {update == 1 ? 8.f : -8.f};
+        CHECK_STEP(encoder
+                       .upload_buffer(update == 1 ? camera.ref() : objects.ref(),
+                                      update == 1 ? 12 : 92, std::as_bytes(std::span(shift)))
+                       .ok());
+      }
+      CHECK_STEP(encoder
+                     .begin_render_pass(
+                         target.ref(), gpu::attachment_load::clear,
+                         std::span<const gpu::bind_group_ref>(groups).first(original ? 4 : 1))
+                     .ok());
+      if (update == 2) {
+        material = {};
+        empty_group = {};
+        object_group = {};
+        camera = {};
+        objects = {};
+      }
       CHECK_STEP(encoder.draw_geometry(owner.ref(), {sources, {}, 3, 0, 3, instances}).ok());
       CHECK_STEP(encoder.end_pass().ok());
       CHECK_STEP(encoder.read_texture(target.ref()).ok());
@@ -459,13 +538,25 @@ struct scenario {
       auto bytes = ready->value().bytes.view();
       CHECK_STEP(bytes.size() == 256);
       for (unsigned i = 0; i < bytes.size(); ++i) {
-        unsigned expected = instances == 2 && (i % 4 == 0 || i % 4 == 3) ? 255 : 0;
+        unsigned expected = instances == 2 && update != 1 && (i % 4 == 0 || i % 4 == 3) ? 255 : 0;
         CHECK_STEP(std::to_integer<unsigned>(bytes[i]) == expected);
       }
-      std::printf("mesh-ok instances=%u\n", instances);
+      std::printf("mesh-ok instances=%u groups=%u update=%u\n", instances, original ? 4 : 1,
+                  update);
       result.reset();
       if (instances == 1) {
         ++instances;
+        state = phase::mesh_pipeline;
+        break;
+      }
+      if (!original) {
+        original = true;
+        instances = 1;
+        state = phase::mesh_fields;
+        break;
+      }
+      if (update < 2) {
+        ++update;
         state = phase::mesh_pipeline;
         break;
       }

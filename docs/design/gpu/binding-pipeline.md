@@ -61,7 +61,7 @@ auto for_pipeline = device.request_bind_group_layout(fields);
 ### 动态偏移与小常量
 
 在布局中为缓冲区设置 `dynamic = true`，绑定组给出固定基址和单条记录大小。
-`pipeline_limits().dynamic_offsets` 表示录制支持。按绑定编号升序为每个动态项提供一个
+`pipeline_limits().dynamic_offsets` 表示录制支持。按组号、组内绑定编号升序为每个动态项提供一个
 32 位无符号字节偏移，静态项不占位。每次调用复制数组。数量、对应类型对齐或
 基址加偏移后的完整范围不合法时返回 `invalid_argument`，可以修正后重新录制该次调用。
 
@@ -86,9 +86,21 @@ Storage 可按 `storage_offset_alignment` 切片，也可绑定固定长度数�
 ## 从入口创建管线
 
 先用 `device.pipeline_limits()` 查询当前能录制的管线。`graphics` 表示图形路径可用，
-`max_workgroups` 分别限制分派的三个轴。当前最多一组。
-独立布局仍按 `binding_limits()` 创建。多组、图形可写 Storage、
-计算纹理或采样器在创建管线时返回 `unsupported`。
+`max_bind_groups` 限制图形管线组数，`max_workgroups` 分别限制分派的三个轴。
+独立布局按 `binding_limits()` 创建。图形可写 Storage、计算多组、计算纹理或采样器
+在创建管线时返回 `unsupported`。
+
+图形通道接受单个 `bind_group_ref`、引用数组或 `std::span<const bind_group_ref>`。
+数组按管线布局的组号连续排列，未使用的中间组也要创建空布局和空组。
+例如相机在组 0，对象表在组 3，两个中间组可以复用同一空组。
+
+```cpp
+const gpu::bind_group_ref groups[] = {camera.ref(), empty.ref(), empty.ref(), objects.ref()};
+auto started = encoder.begin_render_pass(target.ref(), gpu::attachment_load::clear, groups);
+```
+
+录制成功后可以释放各组的公开所有者。绘制前检查组数和每组布局是否匹配，
+提交时检查所有输入范围是否已初始化。纯深度通道使用同一规则。
 
 无绑定计算入口使用零组布局，在计算通道内调用 `encoder.dispatch(kernel.ref(), 1)`。
 单组布局必须显式传入匹配的组。传错组数或超出任一轴限制时拒绝该次录制。
@@ -265,7 +277,7 @@ if (encoder.end_pass().failed()) return;
 
 ## 顶点流、索引与实例
 
-单组图形管线可将对象表作为顶点阶段的只读 Storage。Vulkan 对运行时结构数组
+图形管线可将对象表作为顶点阶段的只读 Storage。Vulkan 对运行时结构数组
 支持从偏移零开始的单个数组，每个元素由紧排的 float4 字段组成。
 布局的最小绑定范围至少容纳一条完整记录。调用方按实际实例数检查容量，
 绑定起点只应用一次。宿主 shader_tools 的通用反射仍有独立限制。

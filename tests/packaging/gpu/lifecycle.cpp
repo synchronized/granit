@@ -381,14 +381,14 @@ struct pipeline_case {
     }
     filter.reset();
     // 绑定组与实际绘制的管线分别使用顺序不同的等价布局。
-    gpu::bind_group_layout_ref refs[] = {inputs.ref()};
+    gpu::bind_group_layout_ref refs[] = {inputs.ref(), inputs.ref()};
     equivalent_request = d.request_pipeline_layout(refs);
     auto stale = inputs.ref();
     CHECK_STEP(stale != reordered.ref());
     inputs.reset();
     CHECK_STEP(!d.contains(stale) && d.contains(reordered.ref()));
     CHECK_STEP(d.request_pipeline_layout(refs).try_take()->failed());
-    refs[0] = reordered.ref();
+    refs[0] = refs[1] = reordered.ref();
     layouts[2] = d.request_pipeline_layout(refs);
     reordered.reset();
     return true;
@@ -528,14 +528,22 @@ struct pipeline_case {
       {
         GRANIT_GPU_SCOPE(encoder, "draw group");
         CHECK_STEP(encoder.insert_debug_marker("prepare").ok());
-        CHECK_STEP(encoder.begin_render_pass(view, load, sampling[i].ref()).ok());
+        // 第二组也必须排除附件别名。合法时两组复用同一视图，只转换一次。
+        gpu::bind_group_ref groups[] = {sampling[i].ref(), sampling[1 - i].ref()};
+        CHECK_STEP(encoder.begin_render_pass(view, load, groups).failed());
+        groups[1] = sampling[i].ref();
+        CHECK_STEP(encoder.begin_render_pass(view, load, groups).ok());
         CHECK_STEP(encoder.insert_debug_marker("draw").ok());
         CHECK_STEP(encoder.begin_compute_pass().failed());
         CHECK_STEP(encoder.clear_buffer(storage.ref(), 0, 16).failed());
         CHECK_STEP(encoder.dispatch(kernel.ref(), binding.ref(), 1).failed());
         CHECK_STEP(encoder.draw(mismatch.ref(), 3, tint_offset).failed());
         CHECK_STEP(encoder.draw(graphics.ref(), 3).failed());
-        std::uint32_t offsets[]{tint_offset[0] * 2};
+        CHECK_STEP(encoder.draw(graphics.ref(), 3, tint_offset).failed());
+        std::uint32_t offsets[]{0, tint_offset[0] * 2};
+        CHECK_STEP(encoder.draw(graphics.ref(), 3, offsets).failed());
+        offsets[1] = 0;
+        offsets[0] = tint_offset[0] * 2;
         CHECK_STEP(encoder.draw(graphics.ref(), 3, offsets).failed());
         offsets[0] = 0;
         CHECK_STEP(encoder.draw(graphics.ref(), 3, offsets).ok());
@@ -588,7 +596,7 @@ struct pipeline_case {
     CHECK_STEP(encoder.insert_debug_marker("dispatch").ok());
     CHECK_STEP(encoder.begin_compute_pass().failed());
     auto caps = d.pipeline_limits();
-    CHECK_STEP(caps.graphics && caps.max_bind_groups == 1 && caps.dynamic_offsets);
+    CHECK_STEP(caps.graphics && caps.max_bind_groups >= 4 && caps.dynamic_offsets);
     CHECK_STEP(encoder.dispatch(kernel.ref(), 1).failed());
     CHECK_STEP(encoder.dispatch(empty_kernel.ref(), binding.ref(), 1).failed());
     for (unsigned i = 0; i < 3; ++i) {
@@ -2120,11 +2128,12 @@ struct session {
         auto color = chain.configuration().value().color.format;
         auto pipeline =
             color == pipelines.format ? pipelines.graphics.ref() : pipelines.mismatch.ref();
-        CHECK_STEP(encoder
-                       .begin_render_pass(image.view(), gpu::attachment_load::clear,
-                                          pipelines.sampling[0].ref())
-                       .ok());
-        CHECK_STEP(encoder.draw(pipeline, 3, pipelines.tint_offset).ok());
+        const gpu::bind_group_ref groups[] = {pipelines.sampling[0].ref(),
+                                              pipelines.sampling[0].ref()};
+        const std::uint32_t offsets[] = {pipelines.tint_offset[0], 0};
+        CHECK_STEP(
+            encoder.begin_render_pass(image.view(), gpu::attachment_load::clear, groups).ok());
+        CHECK_STEP(encoder.draw(pipeline, 3, offsets).ok());
         CHECK_STEP(encoder.end_pass().ok());
         auto commands = std::move(encoder).finish().value();
 #ifdef __EMSCRIPTEN__

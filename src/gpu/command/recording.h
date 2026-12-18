@@ -28,6 +28,13 @@ struct draw_range {
   std::uint64_t offset{}, begin{}, size{};
 };
 struct command_use {
+  // 单组沿用 source，只有多组通道分配数组。
+  std::vector<retained> groups;
+  std::span<const retained> inputs() const noexcept {
+    if (source)
+      return {&source, 1};
+    return groups;
+  }
   std::vector<draw_range> streams;
   draw_range indices;
   index_format index_type{};
@@ -50,6 +57,9 @@ struct command_use {
   template <class F> bool visit_resources(F visit) const noexcept {
     if (!visit(source) || !visit(target) || !visit(depth))
       return false;
+    for (const auto& group : groups)
+      if (!visit(group))
+        return false;
     for (const auto& s : streams)
       if (!visit(s.buffer))
         return false;
@@ -121,11 +131,13 @@ struct recorded_work : execution {
   }
   pass_kind active{};
   // 由开始通道时的访问记录保活，后续绘制不得重新从公开身份查找。
-  const resource_record* render_inputs{};
+  std::size_t render_start{};
+  std::span<const retained> render_inputs() const noexcept { return uses[render_start].inputs(); }
   resource_record* acquired{};
   texture_format attachment_format{};
   scissor_rect bounds{};
   bool has_depth{};
+  std::uint32_t max_bind_groups{};
   std::uint32_t max_groups[3]{};
   bool rendering{};
   virtual bool stage(command_use&, const std::byte*) noexcept = 0;

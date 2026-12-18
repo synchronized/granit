@@ -89,8 +89,10 @@ struct simulated_commands final : recorded_work {
 simulated_commands* latest_commands{};
 std::unique_ptr<recorded_work> begin_commands(native_task&) noexcept {
   latest_commands = new (std::nothrow) simulated_commands;
-  if (latest_commands)
+  if (latest_commands) {
     latest_commands->rendering = true;
+    latest_commands->max_bind_groups = binding_limits{}.groups;
+  }
   return std::unique_ptr<recorded_work>(latest_commands);
 }
 native_resource* create_buffer(native_task&, buffer_desc d, memory_account& account) noexcept {
@@ -2813,6 +2815,48 @@ TEST_CASE("管线索引碰撞仍需比较模块原文与固定状态", "[lifecyc
   CHECK_FALSE(cache.reuse_or_track(42, changed));
   CHECK(cache.reuse_or_track(42, same));
   CHECK(a == same);
+}
+
+TEST_CASE("图形输入按组检查设备、失效身份与组数上限，失败后仍可录制", "[lifecycle]") {
+  auto root = create_instance().value();
+  {
+    auto d = open_ready(root);
+    auto peer = open_ready(root);
+    auto resolve = [&](auto r) {
+      root.poll();
+      auto v = r.try_take();
+      REQUIRE(v);
+      REQUIRE(v->ok());
+      return std::move(*v).value();
+    };
+    auto make = [&](device& owner) {
+      auto layout = resolve(owner.request_bind_group_layout({}));
+      return resolve(owner.request_bind_group(layout.ref(), {}));
+    };
+    auto a = make(d);
+    auto b = make(d);
+    auto other = make(peer);
+    auto image = resolve(d.request_texture(
+        {8, 8, 1, 1, texture_format::depth32_float, texture_usage::render_attachment}));
+    auto z = resolve(d.request_texture_view(image.ref()));
+    auto e = d.create_command_encoder().value();
+    bind_group_ref inputs[]{a.ref(), other.ref()};
+    CHECK(e.begin_depth_pass({z.ref()}, inputs).failed());
+    inputs[1] = b.ref();
+    b.reset();
+    CHECK(e.begin_depth_pass({z.ref()}, inputs).failed());
+    REQUIRE(d.pipeline_limits().max_bind_groups == 4);
+    bind_group_ref many[]{a.ref(), a.ref(), a.ref(), a.ref(), a.ref()};
+    CHECK(e.begin_depth_pass({z.ref()}, many).failed());
+    REQUIRE(e.begin_depth_pass({z.ref()}, std::span<const bind_group_ref>(many, 4)).ok());
+    a.reset();
+    REQUIRE(e.end_pass().ok());
+    REQUIRE(std::move(e).finish().ok());
+  }
+  root.request_close();
+  for (int i = 0; i < 8; ++i)
+    root.poll();
+  CHECK(root.close_status().drained());
 }
 
 TEST_CASE("顶点输入按真实范围验证布局、初始化、跨设备与退休", "[lifecycle]") {

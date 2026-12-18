@@ -15,6 +15,7 @@ binding_limits query_binding_limits(native_task& task) noexcept {
   caps.pipeline.driver_cache = task.cache != VK_NULL_HANDLE;
   std::copy_n(p.maxComputeWorkGroupCount, 3, caps.pipeline.max_workgroups);
   caps.groups = p.maxBoundDescriptorSets;
+  caps.pipeline.max_bind_groups = caps.groups;
   caps.alignment[0] = p.minUniformBufferOffsetAlignment;
   caps.alignment[1] = p.minStorageBufferOffsetAlignment;
   caps.range[0] = p.maxUniformBufferRange;

@@ -280,6 +280,25 @@ public:
 };
 using bind_group_layout_ref = resource_ref<request_stage::bind_group_layout>;
 using bind_group_ref = resource_ref<request_stage::bind_group>;
+/** 通道只读输入，按组号从零连续排列。空布局也需提供对应的空组。
+ * 多组数组借用至开始通道调用返回，成功后命令保活所有组及其资源。
+ */
+class render_bindings {
+  bind_group_ref single_{};
+  std::span<const bind_group_ref> groups_{};
+
+public:
+  render_bindings() = default;
+  render_bindings(bind_group_ref group) noexcept : single_(group) {}
+  render_bindings(std::span<const bind_group_ref> groups) noexcept : groups_(groups) {}
+  template <std::size_t N>
+  render_bindings(const bind_group_ref (&groups)[N]) noexcept : groups_(groups) {}
+  [[nodiscard]] std::span<const bind_group_ref> groups() const noexcept {
+    if (single_ == bind_group_ref{})
+      return groups_;
+    return {&single_, 1};
+  }
+};
 using compute_pipeline_ref = resource_ref<request_stage::compute_pipeline>;
 using graphics_pipeline_ref = resource_ref<request_stage::graphics_pipeline>;
 using pipeline_layout_ref = resource_ref<request_stage::pipeline_layout>;
@@ -371,6 +390,7 @@ struct binding_limits {
 };
 /** 录制器当前可用的管线能力。工作组上限按 X、Y、Z 排列，区别于着色器局部大小。 */
 struct pipeline_limits {
+  /** 图形管线支持的组数上限。计算管线最多使用第零组。 */
   std::uint32_t max_bind_groups{};
   bool dynamic_offsets{};
   bool graphics{};
@@ -626,7 +646,8 @@ GRANIT_GPU_API caors::errc record_pass(recording*, pass_action, resource_id = {}
                                        std::span<const std::uint32_t> = {}, resource_id depth = {},
                                        attachment_load depth_load = {}, float depth_clear = 1,
                                        const geometry_input* geometry = nullptr,
-                                       std::string_view name = {}) noexcept;
+                                       std::string_view name = {},
+                                       std::span<const bind_group_ref> inputs = {}) noexcept;
 GRANIT_GPU_API caors::errc end_recording(recording*) noexcept;
 struct timeline;
 struct observation;
@@ -1105,7 +1126,7 @@ public:
   /** 开始单颜色附件渲染，结束时保存。单层单 mip，输入组仅支持只读资源。 */
   [[nodiscard]] caors::result<void> begin_render_pass(texture_view_ref view,
                                                       attachment_load load = attachment_load::clear,
-                                                      bind_group_ref inputs = {},
+                                                      render_bindings inputs = {},
                                                       depth_attachment depth = {},
                                                       std::string_view debug_name = {}) noexcept {
     if (view.id_ == detail::resource_id{} || load > attachment_load::load)
@@ -1113,19 +1134,19 @@ public:
     return checked(detail::record_pass(work_.ptr_,
                                        load == attachment_load::clear ? detail::pass_action::clear
                                                                       : detail::pass_action::load,
-                                       view.id_, inputs.id_, 1, 1, 1, {}, depth.view.id_,
-                                       depth.load, depth.clear, nullptr, debug_name));
+                                       view.id_, {}, 1, 1, 1, {}, depth.view.id_, depth.load,
+                                       depth.clear, nullptr, debug_name, inputs.groups()));
   }
   /** 仅绑定单层单 mip 的 depth32_float 附件。输入组只读，结束时保存深度。 */
   [[nodiscard]] caors::result<void> begin_depth_pass(depth_attachment depth,
-                                                     bind_group_ref inputs = {},
+                                                     render_bindings inputs = {},
                                                      std::string_view debug_name = {}) noexcept {
-    return checked(detail::record_pass(work_.ptr_, detail::pass_action::clear, {}, inputs.id_, 1, 1,
-                                       1, {}, depth.view.id_, depth.load, depth.clear, nullptr,
-                                       debug_name));
+    return checked(detail::record_pass(work_.ptr_, detail::pass_action::clear, {}, {}, 1, 1, 1, {},
+                                       depth.view.id_, depth.load, depth.clear, nullptr, debug_name,
+                                       inputs.groups()));
   }
-  /** 使用通道声明的第零组绘制三角列表，顶点编号从零开始。
-   * 按绑定编号升序传入所有动态字节偏移，返回前复制。数量、对齐或范围错误可修正重试。
+  /** 使用通道声明的所有组绘制三角列表，顶点编号从零开始。
+   * 按组号、组内绑定编号升序传入所有动态字节偏移，返回前复制。数量、对齐或范围错误可修正重试。
    */
   [[nodiscard]] caors::result<void> draw(graphics_pipeline_ref pipeline, std::uint32_t vertices,
                                          std::span<const std::uint32_t> offsets = {}) noexcept {
