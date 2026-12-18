@@ -255,6 +255,7 @@ struct inspection {
 namespace detail {
 class link;
 struct binding_access;
+struct sample_access;
 struct resource_id {
   std::uint64_t data[2]{};
   friend bool operator==(resource_id, resource_id) noexcept = default;
@@ -267,6 +268,7 @@ template <request_stage Kind> class resource_ref {
   friend class upload_batch;
   friend class acquired_image;
   friend struct detail::binding_access;
+  friend struct detail::sample_access;
   friend class device;
   template <class> friend class resource;
   detail::resource_id id_{};
@@ -716,6 +718,8 @@ public:
 
 private:
   friend struct timeline;
+  friend struct sample_access;
+  caors::errc retain_sample(resource_id, request_stage, link&) const noexcept;
   explicit link(state* ptr) noexcept : ptr_(ptr) {}
   state* ptr_{};
   caors::errc immediate_{caors::errc::invalid_argument};
@@ -1374,6 +1378,8 @@ private:
 
 /** 唯一设备所有者。由创建实例的宿主线程使用。销毁请求局部关闭，不等待。 */
 class device {
+  friend struct detail::sample_access;
+
 public:
   /** 以下采集操作在宿主协调线程串行调用。关闭或无时间戳能力时拒绝启动。 */
   [[nodiscard]] profile_capabilities profiling_capabilities() const noexcept {

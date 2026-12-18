@@ -86,6 +86,15 @@ struct resource_record : publication_count {
 };
 using resources = resource_table<resource_record>;
 
+inline bool valid_sample(const resource_record& obj, request_stage kind) noexcept {
+  if (obj.kind != kind || obj.chain)
+    return false;
+  if (kind == request_stage::sampler)
+    return obj.sampling.compare == compare_mode::disabled;
+  return kind == request_stage::texture_view && obj.view.layer_count == 1 &&
+         (obj.image.usage | texture_usage::sampled) == obj.image.usage;
+}
+
 class pipeline_cache;
 binding_limits query_binding_limits(native_task&) noexcept;
 bool compatible(const binding_data&, const shader_binding&);

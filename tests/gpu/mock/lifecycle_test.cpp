@@ -726,6 +726,97 @@ TEST_CASE("管线实例独立准备，历史只发布已完成的同代输出", 
     root.poll();
   CHECK(root.close_status().drained());
 }
+TEST_CASE("材质独立持有采样资源，混合修改失败回滚，最后一次清除解除设备关联", "[lifecycle]") {
+  namespace rd = granit::rendering;
+  auto root = create_instance().value();
+  std::optional<rd::material_instance> survivor;
+  {
+    auto d = open_ready(root);
+    auto peer = open_ready(root);
+    auto resolve = [&](auto request) {
+      root.poll();
+      auto result = request.try_take();
+      REQUIRE(result);
+      REQUIRE(result->ok());
+      return std::move(*result).value();
+    };
+    shader_binding bindings[] = {{0, 0, binding_kind::uniform_buffer, shader_stage::fragment, 16},
+                                 {0, 1, binding_kind::texture_2d, shader_stage::fragment},
+                                 {0, 2, binding_kind::sampler, shader_stage::fragment}};
+    shader_member members[] = {{"tint", 0, 0, 0, 16, 16}};
+    reflected_entry entries[] = {{"main", shader_stage::fragment, bindings, members}};
+    shader_artifact code[] = {{"sample", shader_code::validated_spirv(portable::sample_words),
+                               shader_reflection::create(entries).value()}};
+    rd::parameter_desc fields[] = {{1, "color", "tint", rd::float4{1, 0, 0, 1}}};
+    auto definition = rd::material_template::create("a", shader_library::load(code).value(),
+                                                    "sample", "main", 0, fields)
+                          .value();
+    rd::material_instance a(definition), b(definition);
+    auto view = [&](device& device, texture_usage usage) {
+      auto image = resolve(device.request_texture({4, 4, 1, 1, {}, usage}));
+      return resolve(device.request_texture_view(image.ref()));
+    };
+    auto texture = view(d, texture_usage::sampled);
+    auto invalid = view(d, texture_usage::render_attachment);
+    auto filter = resolve(d.request_sampler());
+    auto foreign = resolve(peer.request_sampler());
+    rd::material_resources inputs[] = {{1, texture.ref()}, {2, filter.ref()}};
+    rd::material_resources mixed[] = {{1, texture.ref()}, {2, foreign.ref()}};
+    rd::material_resources unavailable[] = {{1, invalid.ref()}};
+    rd::parameter_edit values[] = {{1, rd::float4{0, 0, 1, 1}}};
+    auto revision = a.revision();
+    CHECK(a.edit(d, mixed, values).error() == rd::material_issue::invalid_resource);
+    CHECK(a.edit(d, unavailable).failed());
+    rd::material_resources duplicate[] = {inputs[0], inputs[0]};
+    rd::parameter_edit repeated[] = {values[0], values[0]};
+    rd::parameter_edit wrong_type[] = {{1, 1.0f}};
+    CHECK(a.edit(d, duplicate).failed());
+    CHECK(a.edit(d, inputs, repeated).failed());
+    CHECK(a.edit(d, inputs, wrong_type).failed());
+    CHECK_FALSE(a.has_override(1).value());
+    CHECK(a.revision() == revision);
+    REQUIRE(a.edit(d, inputs, values).ok());
+    REQUIRE(b.edit(d, inputs).ok());
+    CHECK(a.revision() == revision + 1);
+    REQUIRE(a.has_override(1).value());
+    REQUIRE(a.prepare(d).ok());
+    auto pending = a.prepare(d).value();
+    CHECK(a.edit(d, mixed, values).failed());
+    CHECK(a.prepare(d, inputs).failed());
+    CHECK(a.prepare(peer).error() == rd::material_issue::device_mismatch);
+    CHECK(pending.poll(d).ok());
+    texture.reset();
+    filter.reset();
+    CHECK_FALSE(d.contains(std::get<texture_view_ref>(inputs[0].resource)));
+    CHECK_FALSE(d.contains(std::get<sampler_ref>(inputs[1].resource)));
+    CHECK(a.edit(d, inputs).failed());
+    CHECK(b.edit(d, inputs).failed());
+    CHECK(a.clear_resource(0).failed());
+    REQUIRE(a.clear_resource(1).ok());
+    CHECK(pending.poll(d).error() == rd::material_issue::stale);
+    CHECK(a.prepare(d).failed());
+    CHECK(a.edit(peer, {mixed + 1, 1}).error() == rd::material_issue::device_mismatch);
+    REQUIRE(a.clear_resource(2).ok());
+    REQUIRE(a.edit(peer, {mixed + 1, 1}).ok());
+    auto peer_view = view(peer, texture_usage::sampled);
+    rd::material_resources temporary[] = {{1, peer_view.ref()}};
+    REQUIRE(a.prepare(peer, temporary).ok());
+    REQUIRE(b.prepare(d).ok());
+    REQUIRE(b.clear_resource(2).ok());
+    REQUIRE(b.clear_resource(1).ok());
+    auto last = b.revision();
+    CHECK(b.clear_resource(1).ok());
+    CHECK(b.revision() == last);
+    CHECK(a.migrate(definition).value().applied);
+    survivor.emplace(std::move(a));
+  }
+  root.request_close();
+  for (int i = 0; i < 12; ++i)
+    root.poll();
+  CHECK(root.close_status().drained());
+  REQUIRE(survivor->clear_resource(2).ok());
+}
+
 TEST_CASE("材质失败和迟到候选不撤回有效快照，设备预算按实际绑定寿命归还", "[lifecycle]") {
   namespace rd = granit::rendering;
   auto root = create_instance().value();

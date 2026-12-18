@@ -59,13 +59,33 @@ auto snapshot = instance.current(device).value();
 报告列出保留、删除和类型冲突的 ID。默认遇到不兼容覆盖整批拒绝，调用方可显式
 指定 `migration_policy::drop_incompatible` 后重新迁移。迁移不隐式发布新绑定。
 
-### 持续资源选择的候选边界
+### 持续资源选择
 
-现有 `prepare` 路径由宿主保活资源。若需两个材质从同一个 View 建立选择，并在宿主释放
-Owner 后各自重新准备，需在 Owner 有效期间先取得可跨准备复用的依赖。候选方案由设备验证
-View、Sampler、用途及代次，材质只保存已取得的依赖。后续替换与清除不影响已提交命令。
-每批修改先校验全部输入，失败时保留修订、既有选择及发布资格。普通 Ref 在 Owner 重置后
-仍不能新建依赖。该方案改变了可以从既有依赖建立新绑定的范围，尚未启用。
+同一设备上的多个材质可在设备线程分别选择同一个纹理视图和采样器。以下示例省略
+错误恢复，沿用上面的参数 7、纹理绑定 1 和采样器绑定 2。
+
+```cpp
+rd::material_resources selected[] = {{1, image.ref()}, {2, sampler.ref()}};
+rd::parameter_edit values[] = {{7, rd::float4{0, 0, 1, 1}}};
+if (instance.edit(device, selected, values).failed()) return;
+if (other.edit(device, selected).failed()) return;
+image.reset();
+sampler.reset();
+auto candidate = instance.prepare(device).value();
+// 继续轮询并发布。下次只修改参数时无需再传纹理或采样器。
+```
+
+- `edit` 同步捕获输入。每个绑定号和参数 ID 在各自列表内只能出现一次。
+  资源必须匹配当前模板、设备和采样用途。数值可写入新值或用 `std::nullopt`
+  清除显式覆盖。整批有改动时只递增一次修订，撤销旧候选。校验失败保留原状态。
+- 未指定的绑定沿用已有选择。只改数值也可直接用 `set`。
+  `prepare(device, resources)` 仅补齐缺少的绑定，临时输入仍须保活至发布。
+  重复提供已选择的绑定、缺项或设备不匹配均会失败。放弃候选不会清除持续选择。
+- `clear_resource(binding)` 清除单项。重复清除已声明的空槽成功且不改变修订。
+  最后一项清除后可关联新设备。原设备关闭后仍可清除。已发布快照及已录制命令各自保活。
+- 目前资源按物理绑定号选择。迁移到另一模板前须清空持续选择，再按新布局提供资源。
+  即使两个模板使用相同编号，也不能推断参数语义相同。
+  资源寿命见[采样资源持有](../gpu/resource-ownership.md#采样资源持有)。
 
 ## 130 绘制管线解析
 

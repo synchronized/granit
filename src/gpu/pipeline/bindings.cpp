@@ -69,10 +69,9 @@ bool matches(const binding_limits& caps, const binding_layout& field, const bind
   if (index >= 2 && (value.offset || value.size))
     return false;
   if (index == 3)
-    return obj.kind == request_stage::sampler && obj.sampling.compare == compare_mode::disabled;
+    return valid_sample(obj, request_stage::sampler);
   if (index == 2)
-    return obj.kind == request_stage::texture_view && obj.view.layer_count == 1 &&
-           (obj.image.usage | texture_usage::sampled) == obj.image.usage;
+    return valid_sample(obj, request_stage::texture_view);
   if (obj.kind != request_stage::buffer)
     return false;
   auto usage = index == 0 ? buffer_usage::uniform : buffer_usage::storage;

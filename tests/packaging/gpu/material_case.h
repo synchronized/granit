@@ -403,8 +403,8 @@ public:
         std::memcpy(&x, packed.view().data() + 64, 4);
         MATERIAL_CHECK(x == 1 && packed.view()[0] == std::byte{});
         auto current = draw(d, list.packets()[0].binding);
-        sampler.reset();
-        source.reset();
+        MATERIAL_CHECK(instance->clear_resource(1).ok());
+        MATERIAL_CHECK(instance->clear_resource(2).ok());
         instance.reset();
         candidate.reset();
         late.reset();
@@ -450,8 +450,23 @@ public:
       source = std::move(expanded);
       texture.reset();
       resources[0] = {1, source.ref()};
+      // 两个材质独立捕获同一视图。第一次准备放弃后，原所有者释放不妨碍重试。
+      rd::material_instance other(surface());
+      MATERIAL_CHECK(other.edit(d, resources).ok());
+      const rd::parameter_edit tint[] = {{7, rd::float4{0, 0, 1, 1}}};
+      auto before = instance->revision();
+      MATERIAL_CHECK(instance->edit(d, resources, tint).ok());
+      MATERIAL_CHECK(instance->revision() == before + 1);
+      source.reset();
+      sampler.reset();
+      MATERIAL_CHECK(!d.contains(std::get<gpu::texture_view_ref>(resources[0].resource)));
+      MATERIAL_CHECK(!d.contains(std::get<gpu::sampler_ref>(resources[1].resource)));
+      MATERIAL_CHECK(other.prepare(d).ok());
+      MATERIAL_CHECK(instance->prepare(d).ok());
       MATERIAL_CHECK(instance->set(7, rd::float4{0, 0, 1, 1}).ok());
-      candidate = instance->prepare(d, resources).value();
+      candidate = instance->prepare(d).value();
+      MATERIAL_CHECK(instance->edit(d, resources).failed());
+      MATERIAL_CHECK(instance->prepare(peer).failed());
       step = phase::second;
       break;
     }

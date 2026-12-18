@@ -5,6 +5,20 @@
 
 [实施计划](../plans/implementation.md) · [交付缺口](../plans/implementation.md#gneiss-交付缺口核对)
 
+## 材质持续资源选择
+
+[调用契约](../design/rendering/material.md#持续资源选择) · [资源保活](../design/gpu/resource-ownership.md#采样资源持有)
+
+- 设备生命周期测试验证同一 View 和 Sampler 的独立捕获、公开 Ref 失效、
+  资源权限与类型、参数和绑定重复、跨设备整批拒绝及失败后旧候选仍可轮询。
+  部分清除保持设备关联，清空后可改用另一设备。持有选择不阻止设备关闭。
+- 安装消费者先录制旧绑定，再由两个材质捕获同一组资源。释放原 Owner 后放弃准备，
+  只改数值再准备并发布。清除选择、释放材质后才提交两份命令，分别检查旧、新像素。
+- Windows Clang Release 共享库 10/10、Clang Debug 静态库 11/11、Emscripten Release 9/9，
+  包括安装与父工程集成。Chrome 运行安装版 WebGPU 消费者得到
+  `material-publication-ok` 和 `gpu-live-ok`。未运行 Linux。
+- 未验证跨模板资源语义映射。资源选择仅使用当前模板的物理绑定号。
+
 ## Slang 专题 v0.59
 
 Windows，安装版 Granit GPU，Clang Release 共享库及 Emscripten Release 静态库。

@@ -951,6 +951,28 @@ retained lookup(const state* device, resource_id ref, request_stage kind) noexce
   return item;
 }
 }
+caors::errc link::retain_sample(resource_id ref, request_stage kind, link& out) const noexcept {
+  auto record = lookup(ptr_, ref, kind);
+  if (!record || !valid_sample(*record, kind))
+    return caors::errc::invalid_argument;
+  auto held = std::unique_ptr<state>(new (std::nothrow) state);
+  if (!held)
+    return caors::errc::out_of_memory;
+  // 与首次发布共享底层记录，但独立分配槽位，绝不延长传入 Ref 的有效期。
+#if defined(__cpp_exceptions)
+  try {
+#endif
+    held->owned = resource_owner<resource_record>::create(ptr_->table, std::move(record));
+#if defined(__cpp_exceptions)
+  } catch (...) {
+    return caors::errc::out_of_memory;
+  }
+#endif
+  if (held->owned.empty())
+    return caors::errc::out_of_memory;
+  out = link(held.release());
+  return caors::errc::success;
+}
 bool link::contains(resource_id ref, request_stage kind) const noexcept {
   return lookup(ptr_, ref, kind) != nullptr;
 }
