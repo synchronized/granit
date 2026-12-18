@@ -81,7 +81,12 @@ jobs:
       - name: 在 Weston 和 Lavapipe 上验证独立桌面消费者
         if: inputs.preset == 'linux-clang-release' && inputs.desktop
         shell: bash
-        run: bash scripts/check_wayland.sh
+        run: |
+          if ! command -v spirv-val >/dev/null; then
+            apt-get update
+            apt-get install --no-install-recommends -y spirv-tools
+          fi
+          bash scripts/check_wayland.sh
       - uses: actions/upload-artifact@v6
         if: inputs.candidate
         with:

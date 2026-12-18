@@ -21,7 +21,7 @@ def classify(paths):
             continue
         if path.startswith(("src/gpu/backends/webgpu/", "tests/web/")) or path == ".github/workflows/emscripten.yml":
             checks.add("webgpu")
-        elif path.startswith(("examples/", "tests/packaging/imgui/", "scripts/check_desktop",
+        elif path.startswith(("examples/", "tests/examples/", "tests/packaging/imgui/", "scripts/check_desktop",
                               "scripts/check_wayland", "src/integrations/")):
             checks.add("desktop")
         elif path.startswith(("include/", "cmake/", "tests/packaging/", "tests/cmake/")) or (
@@ -40,6 +40,11 @@ def classify(paths):
             checks.update(("native", "webgpu"))
         if path.startswith(("include/granit/integrations/", "cmake/dependencies/integrations")):
             checks.add("desktop")
+        if path.startswith(("tools/shader_compiler/", "include/granit/standard/slang/",
+                            "src/shader_tools/")):
+            checks.add("desktop")
+        if path.startswith("tests/support/shaders/"):
+            checks.update(FULL)
         if path.startswith(("src/shader_tools/", "tests/shader_tools/")):
             checks.add("native")
     return checks

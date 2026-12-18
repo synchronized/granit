@@ -7,7 +7,9 @@
 
 在仓库根目录使用 Windows Clang Debug preset 时，首次配置显式打开示例。
 [查看器](../../examples/model_viewer/main.cpp)通过 `granit::imgui` 使用当前构建的 `granit::standard`，
-无需安装 SDK。首次配置可能下载 SDL3、ImGui 和 cgltf。
+无需安装 SDK。首次配置可能下载 SDL3、ImGui、cgltf 和宿主 Slang SDK。
+请确保 PATH 或 Vulkan SDK 的 Bin 目录中有 `spirv-val`。
+默认由[宿主工具](build.md#宿主着色器工具)生成 Vulkan 标准库，查看器无需 Tint。
 
 ```powershell
 cmake --preset windows-clang-debug -DGRANIT_BUILD_EXAMPLES=ON
@@ -24,15 +26,20 @@ cmake --build --preset windows-clang-debug
 在仓库根目录执行，以下为 Ninja 单配置示例。
 
 ```sh
-cmake -S examples/model_viewer -B build/viewer -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="/path/to/granit;/path/to/caors" -DGRANIT_GPU_TEST_LIVE=ON
+cmake -S src/shader_tools -B build/host -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
+cmake --build build/host --target granit_shader_compiler
+build/host/compiler/granit_shader_compiler /path/to/granit/include build/generated "$(command -v spirv-val)"
+cmake -S examples/model_viewer -B build/viewer -G Ninja -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_PREFIX_PATH="/path/to/granit;/path/to/caors" \
+  "-DGRANIT_STANDARD_SHADER_HEADER=$PWD/build/generated/standard.h"
 cmake --build build/viewer
-ctest --test-dir build/viewer --output-on-failure
 ./build/viewer/granit_model_viewer
 ```
 
 单独取出示例源码时，保留 `examples/model_viewer`、`examples/common` 以及
 `cmake/dependencies/` 下的 `caors_build.cmake`、`catalog.cmake` 和
 `integrations.cmake` 的相对位置。渲染库由安装包提供。
+传入预生成头后无需携带宿主工具、测试源码或回归基准。升级 SDK 后需重新生成。
 
 构建时将 [Suzanne](../../examples/model_viewer/assets/Suzanne/README.md) 复制到
 可执行文件旁的 `assets/Suzanne/`。移动程序时连同运行库和该目录一起复制。
@@ -51,13 +58,19 @@ ctest --test-dir build/viewer --output-on-failure
 图完成异步准备后才取得本帧图像，最后一个通道按窗口格式执行 sRGB 编码。
 其他未适配的桌面驱动沿用 SDL3 回读显示。
 
+## 查看器回归
+
+根工程同时启用 `BUILD_TESTING` 和 `GRANIT_BUILD_EXAMPLES` 时构建
+[granit_viewer_tests](../../tests/examples/model_viewer/main.cpp)。下列选项只适用于测试程序。
+交互示例只接受可选的模型路径。
+
 `--present-smoke` 打开 768×512 和 512×384 两个窗口，使用同一设备与场景快照、
 不同相机和独立阴影缓存。左窗暂停时右窗呈现，恢复左窗并再呈现一次，排空左侧
 Surface 并销毁左窗后再向右窗呈现。测试还拒绝错误尺寸、已取消图像和重复提交。
 Windows 打开 `GRANIT_GPU_TEST_LIVE` 后可用 `ctest --preset windows-clang-debug -R viewer`
 运行。Linux 在可用的 Wayland 桌面下同时配置 `-DGRANIT_GPU_TEST_LIVE=ON` 和
 `-DGRANIT_VIEWER_TEST_WAYLAND=ON`，再运行
-`ctest --test-dir build/viewer -R '^viewer[.]present$' --no-tests=error -V`。
+`ctest --preset linux-clang-debug -R '^viewer[.]present$' --no-tests=error -V`。
 该用例强制 SDL3 选择 Wayland，需要真正取得并呈现两张窗口表面的图像。
 [无桌面的复验方式](ci.md#桌面安装消费者)使用 Weston。该测试不捕获桌面像素。
 

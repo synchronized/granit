@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Granit contributors
 
-#include "../../../examples/common/portable.h"
 #include "../../packaging/gpu/pipeline_words.h"
+#include "../../support/shaders/portable.h"
 #include "command/recording.h"
 #include "command/timeline.h"
 #include "pipeline/pipeline_cache.h"

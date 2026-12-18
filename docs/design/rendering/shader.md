@@ -222,8 +222,8 @@ if (interface_info.failed()) return report(interface_info.error());
 按 `group` 和 `binding` 定位资源，`min_size` 包括 Uniform 尾部填充。字段的 `scalar`
 及 `lanes` 描述 32 位标量种类和分量数。`size` 是整段字节数，写入 GPU 成员描述时使用
 `element_size()` 和 `alignment()`，并保留 `offset`、`stride`、`count`。
-[生成示例](../../../tests/shader_tools/host.cpp)将接口与代码打包供
-[运行库消费者](../../../examples/common/shaders.h)使用。业务参数 ID、默认值和资源来源仍由材质指定。
+[宿主工具](../../../tools/shader_compiler/main.cpp)将接口与代码打包供
+[查看器](../../../examples/model_viewer/viewer.h)使用。业务参数 ID、默认值和资源来源仍由材质指定。
 
 支持多个绑定组、平铺标量或向量及其一维定长数组、二维颜色纹理和普通采样器。
 顶点阶段允许只读对象表，元素须由紧排 float4 字段组成。`read_only_storage` 的

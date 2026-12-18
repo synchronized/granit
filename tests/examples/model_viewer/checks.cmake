@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Granit contributors
+
+granit_add_viewer(granit_viewer_tests "${CMAKE_CURRENT_LIST_DIR}/main.cpp")
+add_test(NAME viewer.model COMMAND granit_viewer_tests --check)
+add_test(NAME viewer.camera COMMAND granit_viewer_tests --camera-check)
+if(GRANIT_GPU_TEST_LIVE)
+  add_test(NAME viewer.live COMMAND granit_viewer_tests --smoke)
+  add_test(NAME viewer.cancel COMMAND granit_viewer_tests --cancel)
+  if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    option(GRANIT_VIEWER_TEST_WAYLAND "使用 Wayland 验证双窗口直接呈现" OFF)
+  endif()
+  if(WIN32 OR (CMAKE_SYSTEM_NAME STREQUAL "Linux" AND GRANIT_VIEWER_TEST_WAYLAND))
+    add_test(NAME viewer.present COMMAND granit_viewer_tests --present-smoke)
+    set_tests_properties(viewer.present PROPERTIES TIMEOUT 60)
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+      set_tests_properties(viewer.present PROPERTIES ENVIRONMENT "SDL_VIDEO_DRIVER=wayland")
+    endif()
+  endif()
+  set_tests_properties(viewer.live viewer.cancel PROPERTIES TIMEOUT 60)
+endif()

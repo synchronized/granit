@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Granit contributors
 
 #pragma once
-#include "../../../examples/common/shaders.h"
+#include "../../support/shaders/shaders.h"
 #include <array>
 #include <cstdio>
 #include <cstdlib>

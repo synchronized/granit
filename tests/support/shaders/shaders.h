@@ -9,7 +9,7 @@
 #endif
 #include <granit/gpu/shader_library.h>
 
-namespace granit_examples {
+namespace granit_tests {
 namespace gpu = granit::gpu;
 // 宿主工具已逐项比较两种目标的实际布局。制品携带原始逻辑名称。
 inline gpu::shader_library library() {
@@ -41,4 +41,4 @@ inline gpu::shader_library library() {
                                       portable::custom_artifact()};
   return gpu::shader_library::load(artifacts).value();
 }
-} // namespace granit_examples
+} // namespace granit_tests

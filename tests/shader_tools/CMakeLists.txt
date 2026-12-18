@@ -16,6 +16,9 @@ granit_find_shader_toolchain()
 if(NOT GRANIT_TINT_EXECUTABLE)
   message(FATAL_ERROR "宿主双目标验收需要 Tint，请设置 GRANIT_SHADER_TOOLCHAIN_ROOT")
 endif()
+if(NOT TARGET granit_shader_compiler)
+  add_subdirectory("../../tools/shader_compiler" compiler)
+endif()
 add_executable(host_contract host.cpp)
 target_link_libraries(host_contract PRIVATE granit::shader_tools)
 caors_target_warnings(host_contract LEVEL STRICT WARNINGS_AS_ERRORS ON)
@@ -41,8 +44,8 @@ add_test(NAME granit.shader.program COMMAND host_contract --program
 set(portable_command "${Python3_EXECUTABLE}"
   "${CMAKE_CURRENT_SOURCE_DIR}/portable.py" "$<TARGET_FILE:host_contract>"
   "${GRANIT_TINT_EXECUTABLE}" "${spirv_val}" "${GRANIT_VALIDATE_SCRIPT}"
-  "${GRANIT_TEST_STANDARD_INCLUDE_DIR}")
+  "${GRANIT_TEST_STANDARD_INCLUDE_DIR}" "$<TARGET_FILE:granit_shader_compiler>")
 add_test(NAME granit.shader.portable COMMAND ${portable_command})
 add_custom_target(granit_test_assets
   COMMAND ${portable_command} --output "${CMAKE_CURRENT_BINARY_DIR}/assets/portable.h"
-  DEPENDS host_contract VERBATIM)
+  DEPENDS host_contract granit_shader_compiler VERBATIM)

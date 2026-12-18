@@ -36,8 +36,9 @@ GPU Core 提供设备、队列、资源和命令。上传、回读、帧资源�
 它们沿用 `granit::rendering` 命名空间，链接入口见[构建指南](../guides/build.md)。
 标准层内部的 Canvas 和 Text 不要求构建 PBR 场景。库间私有访问只在源码树可见。
 
-`examples/` 保存宿主和示例资产处理代码，`examples/common/` 共享由 Slang 生成的
-示例制品，均不安装。跨领域使用路径由 `tests/packaging/` 验证，构建逻辑由
+`examples/` 保存宿主和示例资产处理代码，`examples/common/` 共享相机等辅助代码。
+宿主工具在构建目录生成示例制品，回归基准归 `tests/support/` 管理，均不安装。
+跨领域使用路径由 `tests/packaging/` 验证，构建逻辑由
 `cmake/` 管理。旧实现和第三方副本见[归档](reconstruction.md)。
 
 ### GPU Core 源码布局

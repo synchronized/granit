@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Granit contributors
 
+#include "../../tools/shader_compiler/emit.h"
 #include <algorithm>
 #include <cstring>
 #include <filesystem>
@@ -494,110 +495,6 @@ std::string read(const fs::path& path) {
     throw std::runtime_error("无法读取测试输入 " + path.string());
   return {std::istreambuf_iterator<char>(input), {}};
 }
-void standard_programs(const fs::path& headers, const fs::path& output, validation_tools tools) {
-  // 与实际绘制用途一致。最后一列为除两个根模块外的预期依赖数量。
-  struct combination {
-    std::string vertex, fragment;
-    std::size_t includes;
-  };
-  const combination programs[] = {{"mesh", "forward", 3},
-                                  {"mesh", "forward_blend", 3},
-                                  {"mesh", "shadowed", 4},
-                                  {"mesh", "shadowed_blend", 4},
-                                  {"mesh", "ibl", 5},
-                                  {"mesh", "ibl_blend", 5},
-                                  {"mesh", "shadow_ibl", 6},
-                                  {"mesh", "shadow_ibl_blend", 6},
-                                  {"mesh", "cast", 0},
-                                  {"mesh", "unlit", 1},
-                                  {"sky_vertex", "sky", 1},
-                                  {"fullscreen", "filmic", 0},
-                                  {"fullscreen", "fxaa", 0},
-                                  {"fullscreen", "encode_srgb", 0},
-                                  {"canvas_vertex", "canvas_image", 0},
-                                  {"canvas_vertex", "canvas_solid", 0},
-                                  {"canvas_world", "canvas_solid", 0},
-                                  {"pick_vertex", "canvas_solid", 0}};
-  std::map<std::string, std::string, std::less<>> sources;
-  auto directory = headers / "granit/standard/slang";
-  for (auto& p : programs) {
-    for (auto& name : {p.vertex, p.fragment}) {
-      auto file = name + ".slang";
-      if (!sources.contains(file))
-        sources.emplace(file, read(directory / file));
-    }
-  }
-  for (auto name : {"environment", "shadow_filter", "ibl", "surface", "lighting", "pbr"}) {
-    auto file = std::string("granit/standard/slang/") + name + ".slangh";
-    sources.emplace(file, read(headers / file));
-  }
-  caors::sha256_hasher hash;
-  for (auto& [path, text] : sources) {
-    check(hash.update(std::as_bytes(std::span(path.c_str(), path.size() + 1))).ok() &&
-              hash.update(std::as_bytes(std::span(text.c_str(), text.size() + 1))).ok(),
-          "标准源码摘要");
-  }
-  auto opened =
-      build_session::open({hash.digest(),
-                           [&](std::string_view path) -> build_result<std::optional<std::string>> {
-                             auto found = sources.find(path);
-                             if (found == sources.end())
-                               return std::optional<std::string>{};
-                             return std::optional{found->second};
-                           }},
-                          tools);
-  check(opened.ok(), "标准着色器会话");
-  auto& session = opened.value();
-  target_profile targets[] = {{target::spirv, "portable"}, {target::wgsl, "portable"}};
-  std::map<std::string, entry_artifact> generated;
-  for (auto& p : programs) {
-    auto vs = p.vertex + ".slang", fs_name = p.fragment + ".slang";
-    auto key = p.vertex + "_" + p.fragment;
-    auto require = [&](auto& result) -> auto& {
-      if (result.failed())
-        throw std::runtime_error(key + " " + result.error().detail.location + " " +
-                                 result.error().detail.message);
-      return result.value();
-    };
-    std::string_view roots[] = {vs, fs_name};
-    entry_request entries[] = {{vs, "main", stage::vertex}, {fs_name, "main", stage::fragment}};
-    analysis_case cases[] = {{"standard", {}, entries}};
-    auto catalog = session.analyze(roots, cases);
-    auto points = require(catalog).entries();
-    program_selection selected[] = {{key, {points.begin(), points.end()}}};
-    program_definition rules[] = {{{key, key}, {}, feature_scope::exact}};
-    auto shader = session.resolve(
-        catalog.value(),
-        {import_kind::initial, pairing_source::settings, selected, {}, {{}, {}, {}, {}, rules}});
-    auto plan = session.plan(require(shader), {key, {}, targets});
-    auto artifact = session.compile(require(plan));
-    auto& result = require(artifact);
-    check(result.dependencies.size() == p.includes + 2 && result.targets.size() == 2,
-          "标准 Program 依赖或目标数量错误");
-    for (auto& target_result : result.targets) {
-      check(target_result.entries.size() == 2, "缺少标准阶段");
-      for (auto& entry : target_result.entries) {
-        check(entry.emitted_name == "main", "标准入口名变化");
-        auto name = entry.source.execution == stage::vertex ? p.vertex : p.fragment;
-        auto file = name + (target_result.profile.format == target::spirv ? ".spv" : ".wgsl");
-        auto [pos, added] = generated.try_emplace(file, std::move(entry));
-        if (!added && (pos->second.code != entry.code || pos->second.layout != entry.layout))
-          throw std::runtime_error(key + " 共享阶段不一致 " + file);
-      }
-    }
-  }
-  check(generated.size() == 44, "标准库应交付 22 个入口的双目标代码");
-  for (auto& [file, entry] : generated) {
-    std::ofstream out(output / file, std::ios::binary);
-    out.exceptions(std::ios::badbit | std::ios::failbit);
-    if (auto* words = std::get_if<0>(&entry.code))
-      out.write(reinterpret_cast<const char*>(words->data()),
-                static_cast<std::streamsize>(words->size() * 4));
-    else
-      out << std::get<1>(entry.code);
-    out.close();
-  }
-}
 auto read_words(const fs::path& path) {
   auto bytes = read(path);
   check(bytes.size() % 4 == 0, "未对齐的 SPIR-V");
@@ -605,48 +502,7 @@ auto read_words(const fs::path& path) {
   std::memcpy(words.data(), bytes.data(), bytes.size());
   return words;
 }
-// 将已经核对的接口写入与目标代码一起发布的示例头，运行时只复制所选入口。
-void emit(std::ostream& out, std::string_view name, const portable_interface& info,
-          bool entries_only = false) {
-  const char* stages[] = {"vertex", "fragment", "compute"};
-  const char* kinds[] = {"uniform_buffer", "texture_2d", "sampler", "storage_buffer",
-                         "read_only_storage"};
-  auto stage_name = stages[static_cast<unsigned>(info.target)];
-  if (!info.resources.empty()) {
-    out << "inline constexpr gpu::shader_binding " << name << "_bindings[] = {\n";
-    for (auto& r : info.resources)
-      out << "  {" << r.group << ", " << r.binding
-          << ", gpu::binding_kind::" << kinds[static_cast<unsigned>(r.kind)]
-          << ", gpu::shader_stage::" << stage_name << ", " << r.min_size << "},\n";
-    out << "};\n";
-  }
-  bool members =
-      std::ranges::any_of(info.resources, [](const auto& r) { return !r.fields.empty(); });
-  if (members) {
-    out << "inline constexpr gpu::shader_member " << name << "_members[] = {\n";
-    for (auto& r : info.resources)
-      for (auto& f : r.fields)
-        out << "  {" << std::quoted(f.name) << ", " << r.group << ", " << r.binding << ", "
-            << f.offset << ", " << f.element_size() << ", " << f.alignment() << ", " << f.stride
-            << ", " << f.count << "},\n";
-    out << "};\n";
-  }
-  out << "inline constexpr gpu::reflected_entry " << name << "_entries[] = {\n  {"
-      << std::quoted(info.entry) << ", gpu::shader_stage::" << stage_name;
-  if (!info.resources.empty())
-    out << ", " << name << "_bindings";
-  if (members)
-    out << ", " << name << "_members";
-  out << "}};\n";
-  if (entries_only)
-    return;
-  out << "inline gpu::shader_artifact " << name
-      << "_artifact(std::string_view label = " << std::quoted(name) << ") {\n"
-      << "#ifdef __EMSCRIPTEN__\n  auto code = gpu::shader_code::wgsl(" << name << "_text);\n"
-      << "#else\n  auto code = gpu::shader_code::validated_spirv(" << name << "_words);\n#endif\n"
-      << "  return {label, code, gpu::shader_reflection::create(" << name
-      << "_entries).value()};\n}\n";
-}
+using granit_codegen::emit;
 void compare(const fs::path& root) {
   std::ofstream out(root / "interfaces.h");
   out.exceptions(std::ios::badbit | std::ios::failbit);
@@ -1132,8 +988,7 @@ int main(int argc, char** argv) try {
     compare(argv[2]);
     return 0;
   }
-  check(argc == 3 || argc == 6,
-        "需要输入目录、标准着色器根目录，可追加输出目录、spirv-val 和 Tint 路径");
+  check(argc == 3 || argc == 4, "需要输入目录、标准着色器根目录，可追加输出目录");
   fs::path root = argv[1];
   object_table_contract();
   slang_contract();
@@ -1141,7 +996,7 @@ int main(int argc, char** argv) try {
   discovery();
   pairings();
   planning();
-  definitions(root, argc == 6 ? fs::path(argv[3]) : fs::path{});
+  definitions(root, argc == 4 ? fs::path(argv[3]) : fs::path{});
   check(compile_slang({"-help", "void main() {}", stage::compute}).failed(), "文件名被解释为选项");
   auto broken = compile_slang({"broken.slang", "float4 main( {", stage::vertex});
   check(broken.failed() && broken.error().message.find("broken.slang") != std::string::npos,
@@ -1151,8 +1006,6 @@ int main(int argc, char** argv) try {
   check(missing.failed() && missing.error().message.find("color.slangh") != std::string::npos,
         "未报告缺失依赖");
   fs::path headers = argv[2];
-  if (argc == 6)
-    standard_programs(headers, argv[3], {argv[4], argv[5]});
   // 非标准样例保留单入口接口回归，覆盖不支持的物理布局等负例。
   std::size_t calls = 0;
   auto resolve = [&](std::string_view name) -> std::optional<std::string> {
@@ -1197,7 +1050,7 @@ int main(int argc, char** argv) try {
                                      ? 1u
                                      : 0u);
     check(output.includes.size() == expected && calls == expected, "依赖数量错误或重复查询");
-    if (argc == 6) {
+    if (argc == 4) {
       std::ofstream f(fs::path(argv[3]) / (std::string(name) + ".spv"), std::ios::binary);
       f.write(reinterpret_cast<const char*>(output.spirv.data()),
               static_cast<std::streamsize>(output.spirv.size() * 4));

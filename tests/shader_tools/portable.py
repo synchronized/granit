@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Granit contributors
 
-"""由同一次 Slang 编译生成两种制品。默认只核对，显式指定 --write 才更新样例。"""
+"""由同一次 Slang 编译生成两种制品。默认只核对，显式指定 --write 才更新回归基准。"""
 
 from pathlib import Path
 import argparse
@@ -59,18 +59,47 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--write", action="store_true")
     mode.add_argument("--output", type=Path)
-    args = parser.parse_args(sys.argv[6:])
+    args = parser.parse_args(sys.argv[7:])
     host, tint, validator = sys.argv[1:4]
     validate = runpy.run_path(sys.argv[4])["validate"]
     headers = Path(sys.argv[5])
     source = Path(__file__).resolve().parent
-    fixture = source.parents[1] / "examples/common/portable.h"
+    fixture = source.parent / "support/shaders/portable.h"
     parts = ["// SPDX-License-Identifier: MIT\n// Copyright (c) 2026 Granit contributors",
              "#pragma once\n#include <cstdint>\n#include <granit/gpu/shader_library.h>",
              "// 由 tests/shader_tools/portable.py 生成。只在宿主机更新。\n"
              "// clang-format off\nnamespace portable {\nnamespace gpu = granit::gpu;"]
     with tempfile.TemporaryDirectory() as temp:
-        run(host, source, headers, temp, validator, tint)
+        run(sys.argv[6], headers, temp, validator, tint)
+        # 依赖计数包含两个根模块。共享阶段在多个组合中只写出一份代码。
+        expected = {
+            "mesh_forward": 5,
+            "mesh_forward_blend": 5,
+            "mesh_shadowed": 6,
+            "mesh_shadowed_blend": 6,
+            "mesh_ibl": 7,
+            "mesh_ibl_blend": 7,
+            "mesh_shadow_ibl": 8,
+            "mesh_shadow_ibl_blend": 8,
+            "mesh_cast": 2,
+            "mesh_unlit": 3,
+            "sky_vertex_sky": 3,
+            "fullscreen_filmic": 2,
+            "fullscreen_fxaa": 2,
+            "fullscreen_encode_srgb": 2,
+            "canvas_vertex_canvas_image": 2,
+            "canvas_vertex_canvas_solid": 2,
+            "canvas_world_canvas_solid": 2,
+            "pick_vertex_canvas_solid": 2,
+        }
+        manifest = Path(temp, "dependencies.txt").read_text("utf8").splitlines()
+        actual = {key: int(count) for key, count in (line.split() for line in manifest)}
+        if actual != expected:
+            sys.exit(f"标准 Program 依赖变化 {actual}")
+        for ext in ("spv", "wgsl"):
+            if len(list(Path(temp).glob(f"*.{ext}"))) != 22:
+                sys.exit(f"标准库应输出 22 个 {ext} 入口")
+        run(host, source, headers, temp)
         for name in (
             "triangle", "pick_vertex", "canvas_world", "canvas_vertex", "canvas_image",
             "canvas_solid", "fullscreen", "fxaa", "encode_srgb", "filmic", "mesh", "forward",
@@ -87,7 +116,7 @@ def main():
                 sys.exit(f"{name} 输入输出槽位不一致 {locations(spv)} / {locations(back)}")
             if name not in ("mixed", "strides", "unsupported"):
                 parts.append(emit(name, spv, wgsl))
-        # 变体只验证实际双端编译，不写入面向示例的固定制品。
+        # 变体只验证实际双端编译，不写入固定回归基准。
         for i in range(8):
             variant = Path(temp, f"leaf_{i}.spv")
             validate(variant, variant.with_suffix(".wgsl"), tint, validator)
@@ -116,7 +145,7 @@ def main():
             pending.write_bytes(data)
             pending.replace(target)
     elif fixture.read_bytes() != data:
-        sys.exit("交付样例与工具输出不一致，请检查工具版本和源码差异")
+        sys.exit("回归基准与工具输出不一致，请检查工具版本和源码差异")
 
 
 if __name__ == "__main__":

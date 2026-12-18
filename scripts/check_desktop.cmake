@@ -29,7 +29,23 @@ set(options -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=clang++
   "-DCMAKE_PREFIX_PATH=${sdk}" -DCMAKE_FIND_USE_PACKAGE_REGISTRY=OFF
   -DCMAKE_FIND_USE_SYSTEM_PACKAGE_REGISTRY=OFF -DGRANIT_GPU_TEST_LIVE=ON
   "-DCAORS_BUILD_CACHE_DIR=${root}/vendor/cache" "-DCAORS_BUILD_OFFLINE=${offline}")
-set(viewer -DCMAKE_C_COMPILER=clang)
+# 由宿主工具读取本轮 SDK 的标准源码，独立示例只接收生成头。
+find_program(validator spirv-val HINTS "$ENV{VULKAN_SDK}/Bin" REQUIRED)
+set(host "${work}/host")
+set(host_options ${options})
+list(REMOVE_ITEM host_options -DGRANIT_GPU_TEST_LIVE=ON)
+run("${CMAKE_COMMAND}" -S "${root}/src/shader_tools" -B "${host}" ${host_options}
+  -DCMAKE_C_COMPILER=clang -DBUILD_TESTING=OFF)
+run("${CMAKE_COMMAND}" --build "${host}" --target granit_shader_compiler --parallel 4)
+set(compiler "${host}/compiler/granit_shader_compiler")
+if(CMAKE_HOST_WIN32)
+  string(APPEND compiler ".exe")
+endif()
+run("${compiler}" "${sdk}/include" "${sample}/generated" "${validator}")
+file(COPY "${root}/tests/examples/model_viewer" DESTINATION "${sample}/tests/examples")
+set(viewer -DCMAKE_C_COMPILER=clang
+  "-DGRANIT_STANDARD_SHADER_HEADER=${sample}/generated/standard.h"
+  "-Dgranit_viewer_checks=${sample}/tests/examples/model_viewer")
 if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux")
   list(APPEND viewer -DGRANIT_VIEWER_TEST_WAYLAND=ON)
   set(imgui -DGRANIT_GPU_TEST_XCB=ON)

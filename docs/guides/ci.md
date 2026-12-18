@@ -88,7 +88,7 @@ Linux 的 `viewer.present` 必须单独运行并输出 `viewer-dual-present-ok`�
 
 Linux 桌面作业在构建测试库时启用 `GRANIT_GPU_TEST_RETIREMENT_TRACE`。
 本地在 Vulkan 构建中设置 `-DBUILD_TESTING=ON -DGRANIT_GPU_TEST_RETIREMENT_TRACE=ON`，
-重建后运行查看器的 `--present-smoke`。只依据实际成功的后端调用区分两条路径。
+重建后运行 `granit_viewer_tests` 的 `--present-smoke`。只依据实际成功的后端调用区分两条路径。
 
 - `retire-queue-idle-ok` 表示基础路径等待呈现队列空闲成功。
 - `retire-release-ok` 表示取消的图像已显式归还，`retire-present-fence-ok` 表示

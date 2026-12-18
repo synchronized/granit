@@ -32,6 +32,7 @@ RUN apt-get update \
       mesa-vulkan-drivers \
       ninja-build \
       pkg-config \
+      spirv-tools \
       vulkan-tools \
       vulkan-validationlayers \
       wayland-protocols \

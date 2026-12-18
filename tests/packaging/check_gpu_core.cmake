@@ -98,8 +98,8 @@ foreach(mode IN ITEMS installed parent)
     set(client "${work}/fixture/tests/packaging/gpu")
     set(dir "${work}/isolated")
     file(COPY "${fixture}/" DESTINATION "${client}")
-    file(COPY "${fixture}/../../../examples/common/shaders.h"
-      "${fixture}/../../../examples/common/portable.h" DESTINATION "${work}/fixture/examples/common")
+    file(COPY "${fixture}/../../support/shaders/shaders.h"
+      "${fixture}/../../support/shaders/portable.h" DESTINATION "${work}/fixture/tests/support/shaders")
     set(inputs "-DGranitGPU_DIR=${prefix}/${libdir}/cmake/GranitGPU"
       -DCMAKE_FIND_USE_PACKAGE_REGISTRY=OFF -DCMAKE_FIND_USE_SYSTEM_PACKAGE_REGISTRY=OFF)
   else()

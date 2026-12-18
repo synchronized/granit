@@ -42,7 +42,8 @@ GPU 关闭时读取 `close_status()`。可选的 [format_fault](../design/diagno
 
 [模型查看器](../../examples/model_viewer/CMakeLists.txt)是当前独立桌面示例。
 按[构建与运行指南](../guides/model-viewer.md)构建 `granit_model_viewer`。
-[主循环](../../examples/model_viewer/main.cpp)展示从设备初始化、场景准备到呈现和关闭的调用顺序。
+[程序入口](../../examples/model_viewer/main.cpp)与[主循环](../../examples/model_viewer/viewer.h)
+展示从设备初始化、场景准备到呈现和关闭的调用顺序。
 `examples/common/` 存放示例共享代码。
 
 查看器取得 `standard` 组件后，若尚无适配器，就调用

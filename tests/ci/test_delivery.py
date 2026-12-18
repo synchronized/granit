@@ -30,6 +30,9 @@ class Scope(unittest.TestCase):
         self.assertEqual(jobs("src/gpu/backends/webgpu/x.cpp", "src/rendering/a.cpp"),
                          {"webgpu", "native", "unit"})
         self.assertEqual(jobs("examples/model_viewer/main.cpp"), {"native", "desktop"})
+        self.assertEqual(jobs("tests/examples/model_viewer/main.cpp"), {"native", "desktop"})
+        self.assertEqual(jobs("tools/shader_compiler/main.cpp"), {"native", "desktop", "webgpu"})
+        self.assertEqual(jobs("tests/support/shaders/portable.h"), ci_scope.FULL)
         self.assertEqual(jobs("cmake/granit_version.cmake"), ci_scope.FULL)
         self.assertEqual(jobs("include/api.h", "docs/api.md"), ci_scope.FULL)
         self.assertEqual(jobs("unknown"), {"native", "webgpu"})

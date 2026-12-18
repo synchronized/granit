@@ -236,7 +236,14 @@ cmake --install build/host --prefix build/host-sdk
 运行时能找到 Slang 动态库。目标 GPU 库和浏览器无需安装编译器。
 用 `python src/shader_tools/validate.py input.spv input.wgsl --tint <路径> --validator <路径>`
 独立验证两个目标。安装后脚本位置由 `GRANIT_VALIDATE_SCRIPT` 给出。
-[样例检查](../../tests/shader_tools/portable.py)默认不写源码树。需要更新时按
+[granit_shader_compiler](../../tools/shader_compiler/main.cpp) 是构建树中的标准着色器工具。
+参数依次为 SDK 的 include 目录、输出目录和 spirv-val 绝对路径，生成带反射的 Vulkan
+`standard.h`。追加 Tint 绝对路径时输出双端 .spv、.wgsl 和各 Program 的依赖计数，
+供离线核对。
+[查看器](model-viewer.md)使用前一种模式。宿主静态库的安装导出不包含工具可执行文件。
+
+[双端检查](../../tests/shader_tools/portable.py)默认核对 `tests/support/shaders/portable.h`。
+该基准让交叉编译和独立安装测试无需运行宿主编译器。需要更新时按
 `ctest --test-dir build/host -N -V` 列出的 portable 命令追加 `--write`，
 核对生成差异，再运行两个后端的独立消费者。
 

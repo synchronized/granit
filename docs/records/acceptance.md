@@ -5,10 +5,23 @@
 
 [实施计划](../plans/implementation.md) · [交付缺口](../plans/implementation.md#gneiss-交付缺口核对)
 
+## 查看器和回归测试分离
+
+- Windows Clang Debug 根工程 12 项测试通过。分别运行查看器测试程序的隐藏窗口回读、
+  设备初始化取消和双窗口呈现，确认相机输入、像素变化和交换链生命周期。
+- Windows Release 离线执行 [桌面安装验证](../../scripts/check_desktop.cmake)，
+  查看器 5 项、ImGui 3 项通过。使用本轮安装目录的标准源码重新生成 Vulkan 头，
+  关闭测试入口重建示例，确认 Ninja 构建图未引用测试目标或回归目录。
+  恢复测试入口后查看器 5 项复验通过。
+- [标准编译工具](../../tools/shader_compiler/main.cpp)在共享和静态 Caors 下分别从源码、
+  已安装的 Shader Tools 构建，各通过 3 项检查。生成的双端头与迁移后的基准逐字节一致。
+  Vulkan 和 Chrome WebGPU 消费者均通过图像、Forward 和材质遮罩回读。
+- 未在本机执行 Linux Wayland 验证。查看器使用 Vulkan 制品，浏览器覆盖来自独立消费者。
+
 ## 标准 Program 双端像素验收
 
 [生成与安装步骤](../guides/build.md#宿主着色器工具) ·
-[组合清单](../../tests/shader_tools/host.cpp) ·
+[组合清单](../../tools/shader_compiler/main.cpp) ·
 [设备消费者](../../tests/packaging/gpu/lifecycle.cpp)
 
 - Windows Clang Release 复用[源码分析](#shader-tools-源码分析)的工具配置。

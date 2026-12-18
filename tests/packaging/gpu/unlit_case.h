@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Granit contributors
 
 #pragma once
-#include "../../../examples/common/shaders.h"
+#include "../../support/shaders/shaders.h"
 #include "image_regression.h"
 #include <cmath>
 #include <cstdio>
@@ -30,7 +30,7 @@ namespace gpu = granit::gpu;
     }                                                                                              \
   } while (false)
 
-using granit_examples::library;
+using granit_tests::library;
 struct download {
   rd::key<rg::version> input;
   rd::readiness prepare(const rd::feature_input& ctx) const {
