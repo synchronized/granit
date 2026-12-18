@@ -11,6 +11,8 @@ Windows，安装版 Granit GPU，Clang Release 共享库及 Emscripten Release �
 外部输入为 `gneiss-granit-slang-codex-v0.59/validation`，未随仓库分发。
 交接包的 33 个 Python 模型和 12 个 C++20 探针通过。以下为独立实验，未接入默认构建。
 
+### 首轮对照（36912658）
+
 使用 Vulkan SDK 的 `slangc 2025.11-12-gc5295eae2`。默认生成的 SPIR-V 1.5
 及入口 main 与本次消费条件不符，显式指定 `-profile spirv_1_3 -fvk-use-entrypoint-name`。
 原样组和对照组各有 23 对阶段产物，均通过 Vulkan 1.1 spirv-val、入口、Mesh 绑定和
@@ -29,10 +31,30 @@ Windows，安装版 Granit GPU，Clang Release 共享库及 Emscripten Release �
 后三组使用自制顶点入口传入 0.25。尚未绘制 Mesh、完整叶片深度和阴影，
 也未验证真实泛型特化、Linux 或生产编译器集成。
 
+### 固定版本复验
+
+使用 [Slang v2026.24.1](https://github.com/shader-slang/slang/releases/tag/v2026.24.1)
+的 `slang-2026.24.1-windows-x86_64.zip`，下载后校验 SHA-256
+`ce59e80bc83f2d7356e77ee5bb91ba28fa22efed293c1215e1cf3ed99c2a4cd2`。
+探针默认检查工具版本，未将编译器加入 Granit 安装依赖。
+
+- 原样 Mesh 无需修改。Windows Vulkan 与 Chrome WebGPU 均加载 25 个模块，
+  各通过 10 组像素读回并正常排空。包含首轮四组以及颜色、深度、阴影各两组。
+- 输入透明度 0.25，绑定阈值 0.25 时保留，0.5 时丢弃。直接创建无颜色输出的
+  depthFS 管线时两端均失败。新增两个片段包装入口调用原深度或阴影函数并补颜色输出，
+  随后清除颜色、加载深度、等深重绘，验证实际深度写入。未验证纯深度管线。
+- 独立 WebGPU 页面使用原样 Mesh、64 字节视图和步长 80 的两条对象记录。
+  首实例为零时，绘制一个实例得到透明黑，两个实例得到红色。
+  对照绘制从实例一开始也得到红色。该页面直接使用浏览器设备，未通过 Granit 绘制 Mesh。
+- 原样 SPIR-V 反汇编仍含 InstanceIndex 减 BaseInstance，WGSL 直接使用 instance_index。
+  v0.59 规定首实例为零，两个后端均固定传零。非零值只用于观察差异，
+  未在 Vulkan 实测。尚需验证 Granit 多组绑定绘制、泛型特化和其他宿主平台。
+
 ### 复现
 
 将 slangc、spirv-val、spirv-dis 加入 PATH。在仓库根目录执行以下命令。
-对照组另选输出目录并追加 `--adapt-mesh`。每次生成后重新构建对应消费者。
+固定版本直接使用原样输入。旧工具对照可显式传 `--version 2025.11-12-gc5295eae2`，
+输入改写另加 `--adapt-mesh`。不同实验使用不同目录，生成后重新构建对应消费者。
 
 ```sh
 python -B tests/shader_tools/slang/probe.py ../gneiss-granit-slang-codex-v0.59/validation/slang build/sl059/original
@@ -43,7 +65,7 @@ cmake --build build/sl059/native
 配置前将 Granit 和 Caors 安装前缀加入 CMAKE_PREFIX_PATH 环境变量。
 运行 slang_draw。Web 使用独立目录、Emscripten 工具链和对应 Web 安装包，
 省略原生编译器选项。通过本地 HTTP 服务打开 lifecycle.html，成功时显示
-`slang-draw-ok`，原样组预期复现上述失败。
+`slang-draw-ok`。另从生成目录提供 HTTP 服务，打开 mesh.html 检查 `mesh-ok`。
 
 ## Gneiss 交付核对
 

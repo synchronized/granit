@@ -30,7 +30,7 @@ def compile_pair(root, out, source, entry, stage, flags=()):
         reflection = Path(str(binary) + ".json")
         deps = Path(str(binary) + ".d")
         options = ["-profile", "spirv_1_3", "-fvk-use-entrypoint-name"] if target == "spirv" else []
-        run("slangc", root / source, "-entry", entry, "-target", target, *options,
+        run("slangc", root / source, "-I", root, "-entry", entry, "-target", target, *options,
             *("-D" + flag for flag in flags), "-reflection-json", reflection,
             "-depfile", deps, "-o", binary)
         layout = json.loads(reflection.read_bytes())
@@ -73,12 +73,16 @@ def main():
     parser.add_argument("fixtures", type=Path)
     parser.add_argument("out", type=Path)
     parser.add_argument("--adapt-mesh", action="store_true", help="在构建目录生成 Mesh 对照输入")
+    parser.add_argument("--version", default="2026.24.1", help="指定对照实验的 slangc 版本")
     args = parser.parse_args()
     root, out = args.fixtures, args.out
     out.mkdir(parents=True, exist_ok=True)
     header = out / "cases.h"
     header.unlink(missing_ok=True)
-    subprocess.run(["slangc", "-version"], check=True)
+    tool = subprocess.run(["slangc", "-version"], check=True, capture_output=True, text=True)
+    version = (tool.stdout + tool.stderr).strip()
+    check(version == args.version, f"需要 slangc {args.version}，当前为 {version}")
+    print(f"slangc {version}")
     cases = []
     def add(*args):
         cases.append(compile_pair(root, out, *args))
@@ -113,6 +117,9 @@ def main():
                     flags.append(f"DETAIL={detail}")
                 add("leaf.slang", "leafVS", "vertex", flags)
                 add("leaf.slang", program + "FS", "fragment", flags)
+    for flag in ("DEPTH_PASS", "SHADOW_PASS"):
+        add(Path(__file__).resolve().with_name("coverage.slang"), "probeCoverage", "fragment",
+            [flag, "ALPHA_TEST"])
     for entry in ("ref_clip", "ref_detail"):
         add("values.slang", entry, "fragment")
     add(Path(__file__).resolve().with_name("opacity.slang"), "opacityVS", "vertex")
@@ -129,6 +136,7 @@ def main():
         lines.append(f'constexpr auto {key} = gpu::shader_code::validated_spirv({key}_data);')
     lines.extend(["#endif", "const gpu::shader_code modules[] = {",
                   ",".join(key for key, _, _ in cases), "};"])
+    (out / "mesh.html").write_bytes(Path(__file__).with_name("mesh.html").read_bytes())
     header.write_text("\n".join(lines) + "\n", encoding="utf8")
     print(f"{len(cases)} stage pairs, leaf 4+2+2, negative diagnostic OK")
 
