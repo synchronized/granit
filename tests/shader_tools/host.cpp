@@ -132,6 +132,126 @@ void pairings() {
             shader.rules().passes[0].properties[0].name == "albedo",
         "规则与嵌套引用寿命");
 }
+void planning() {
+  static_assert(!std::is_default_constructible_v<program_plan>);
+  const std::string source = R"(
+#ifndef DETAIL
+#define DETAIL 0
+#endif
+[shader("vertex")] float4 vs():SV_Position {return 0;}
+#if DETAIL != 2
+[shader("fragment")] float4 fs():SV_Target {return DETAIL;}
+#endif
+)";
+  auto open = [&](unsigned revision) {
+    source_snapshot snapshot{
+        {}, [text = source](std::string_view path) -> build_result<std::optional<std::string>> {
+          if (path == "root.slang")
+            return std::optional{text};
+          return std::optional<std::string>{};
+        }};
+    snapshot.revision[0] = static_cast<std::byte>(revision);
+    auto created = build_session::open(std::move(snapshot));
+    check(created.ok(), "打开计划会话");
+    return std::move(created.value());
+  };
+  constexpr auto guid = caors::guid::from_bytes({3});
+  auto resolve = [&](build_session& session, bool conditional = false) {
+    std::string_view roots[] = {"root.slang"};
+    shader_macro macros[] = {{"DETAIL", 0}};
+    analysis_case cases[] = {{"base", macros}};
+    auto catalog = conditional ? session.analyze(roots, cases) : session.analyze(roots);
+    if (catalog.failed())
+      throw std::runtime_error(catalog.error().detail.message);
+    auto entries = catalog.value().entries();
+    auto vs = std::ranges::find(entries, stage::vertex, &entry_ref::execution);
+    check(vs != entries.end(), "顶点入口");
+    feature_encoding domain[] = {{0, 0}, {1, 1}, {2, 2}};
+    feature_definition f{
+        {"detail", "feature"}, guid, feature_source::material, "DETAIL", domain, 0};
+    program_selection selected[] = {{"surface", {entries.begin(), entries.end()}},
+                                    {"depth", {*vs}}};
+    program_definition rules[] = {{{"surface", "lit"}, {&f.id, 1}, feature_scope::exact},
+                                  {{"depth", "depth"}, {}, feature_scope::exact}};
+    auto shader = session.resolve(catalog.value(), {import_kind::initial,
+                                                    pairing_source::settings,
+                                                    selected,
+                                                    {},
+                                                    {{}, {&f, 1}, {}, {}, rules}});
+    if (shader.failed())
+      throw std::runtime_error(shader.error().detail.message);
+    return std::move(shader.value());
+  };
+  target_profile both[] = {{target::wgsl, "portable"}, {target::spirv, "portable"}};
+  target_profile duplicate[] = {both[0], both[0]}, invalid[] = {{target::spirv, "unknown"}};
+  feature_input detail[] = {{guid, feature_source::material, 1, "material"}};
+  auto session = open(1);
+  auto shader = resolve(session);
+  auto initial = session.plan(shader, {"surface", detail, both});
+  if (initial.failed())
+    throw std::runtime_error(initial.error().detail.message);
+  auto plan = std::move(initial.value());
+  check(session.owns(plan) && plan.targets()[0].format == target::spirv &&
+            plan.key().features.size() == 1 && plan.key().features[0].value == 1,
+        "目标规范化与投影");
+  std::ranges::reverse(both);
+  auto reordered = session.plan(shader, {"surface", detail, both});
+  check(reordered.ok() && reordered.value().fingerprint() == plan.fingerprint(), "目标顺序无关");
+  feature_input zero[] = {{guid, feature_source::material, 0, "zero"}};
+  auto defaulted = session.plan(shader, {"surface", {}, both});
+  auto explicit_zero = session.plan(shader, {"surface", zero, both});
+  check(defaulted.ok() && explicit_zero.ok() &&
+            defaulted.value().fingerprint() == explicit_zero.value().fingerprint() &&
+            defaulted.value().fingerprint() != plan.fingerprint(),
+        "默认值、显式零与有效变化");
+  auto single = session.plan(shader, {"surface", detail, {both, 1}});
+  check(single.ok() && single.value().key() == plan.key() &&
+            single.value().fingerprint() != plan.fingerprint(),
+        "目标不影响逻辑键");
+  check(session.plan(shader, {"surface", {}, duplicate}).failed() &&
+            session.plan(shader, {"surface", {}, invalid}).failed() &&
+            session.plan(shader, {"surface", {}, {}}).failed() &&
+            session.plan(shader, {"missing", {}, both}).failed(),
+        "非法计划");
+  auto depth = session.plan(shader, {"depth", detail, both});
+  auto empty = session.plan(shader, {"depth", {}, both});
+  check(depth.ok() && empty.ok() && depth.value().key().features.empty() &&
+            depth.value().fingerprint() == empty.value().fingerprint(),
+        "未消费维度不影响指纹");
+  auto conditional = resolve(session, true);
+  check(session.plan(conditional, {"surface", {}, both}).ok() &&
+            session.plan(conditional, {"surface", detail, both}).failed(),
+        "条件宏冲突");
+  detail[0].value = 2;
+  auto missing = session.plan(shader, {"surface", detail, both});
+  check(missing.failed() && missing.error().where == step::plan, "宏投影后入口消失");
+  detail[0].value = 3;
+  check(session.plan(shader, {"depth", detail, both}).failed(), "先检查完整输入再投影");
+  detail[0].value = 1;
+  auto moved = std::move(session);
+  auto same = open(1);
+  auto other = open(2);
+  check(!session.owns(plan) && moved.owns(plan) && !same.owns(plan) &&
+            other.plan(shader, {"surface", detail, both}).failed(),
+        "会话身份与快照");
+  auto updated = other.plan(resolve(other), {"surface", detail, both});
+  check(updated.ok() && updated.value().fingerprint() != plan.fingerprint(), "快照变化");
+  auto worker = std::async(std::launch::async, [&] {
+    if (moved.owns(plan) || moved.plan(shader, {"surface", detail, both}).ok())
+      return false;
+    auto local = open(1);
+    auto built = local.plan(resolve(local), {"surface", detail, both});
+    return built.ok() && !local.owns(plan) && local.owns(built.value()) &&
+           built.value().fingerprint() == plan.fingerprint();
+  });
+  check(worker.get(), "跨线程独立重建与身份隔离");
+  auto replacement = same.plan(shader, {"surface", detail, both});
+  check(replacement.ok(), "创建替代会话计划");
+  moved = std::move(same);
+  check(moved.owns(replacement.value()) && !same.owns(replacement.value()), "移动赋值转移计划身份");
+  check(!moved.owns(plan) && plan.key().program == "surface" && plan.targets().size() == 2,
+        "会话覆盖与计划寿命");
+}
 void discovery() {
   static_assert(!std::is_copy_constructible_v<build_session>);
   static_assert(!std::is_default_constructible_v<source_catalog>);
@@ -783,6 +903,7 @@ int main(int argc, char** argv) try {
   cache_contract();
   discovery();
   pairings();
+  planning();
   definitions(root, argc == 4 ? fs::path(argv[3]) : fs::path{});
   check(compile_slang({"-help", "void main() {}", stage::compute}).failed(), "文件名被解释为选项");
   auto broken = compile_slang({"broken.slang", "float4 main( {", stage::vertex});

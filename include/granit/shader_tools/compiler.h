@@ -6,7 +6,7 @@
 #include <caors/identity/guid.h>
 #include <cstdint>
 #include <functional>
-#include <granit/shader_tools/program.h>
+#include <granit/shader_tools/variant.h>
 #include <list>
 #include <memory>
 #include <optional>
@@ -106,31 +106,4 @@ reflect_portable(std::span<const std::uint32_t> words);
  */
 [[nodiscard]] caors::result<portable_interface, diagnostic>
 reflect_portable_pair(std::span<const std::uint32_t> native, std::span<const std::uint32_t> web);
-
-struct feature_input {
-  caors::guid guid;
-  feature_source source{};
-  std::uint32_t value;
-  std::string_view location;
-};
-struct feature_value {
-  caors::guid guid;
-  std::uint32_t value;
-  bool operator==(const feature_value&) const = default;
-};
-/** 单个 Shader 内的逻辑选择。目标、宏编码、工具版本和依赖另计入构建指纹。 */
-struct variant_key {
-  std::string program;
-  std::vector<feature_value> features;
-  bool operator==(const variant_key&) const = default;
-};
-struct projected_variant {
-  variant_key key;
-  std::vector<shader_macro> macros;
-};
-/** 只读检查重名、域、供值规则及引用，返回首个错误。所有视图仅在调用期间借用。 */
-[[nodiscard]] caors::result<void, diagnostic> validate_definition(definition input);
-/** 校验整份输入，只投影指定程序的离线维度。按 GUID 排序，返回值不借用输入。 */
-[[nodiscard]] caors::result<projected_variant, diagnostic>
-project_variant(definition input, symbol program, std::span<const feature_input> values);
 } // namespace granit::shader_tools

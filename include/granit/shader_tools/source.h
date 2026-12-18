@@ -32,8 +32,8 @@ struct shader_macro {
   bool operator==(const shader_macro&) const = default;
 };
 
-/** 分析错误所属步骤。 */
-enum class step { read, analyze, resolve };
+/** 宿主构建错误所属步骤。 */
+enum class step { read, analyze, resolve, plan };
 struct build_error {
   step where;
   diagnostic detail;
@@ -74,6 +74,17 @@ struct entry_ref {
 class source_catalog {
   friend class build_session;
   source_catalog() = default;
+  friend class shader_definition;
+  struct condition_input {
+    std::string key;
+    std::vector<shader_macro> macros;
+    struct explicit_entry {
+      std::string module, function;
+      stage execution;
+    };
+    std::vector<explicit_entry> requests;
+  };
+  std::vector<condition_input> conditions_;
   std::vector<std::string> modules_;
   std::vector<declaration> declarations_;
   std::vector<entry_ref> entries_;
@@ -99,14 +110,16 @@ public:
 
 class shader_definition;
 struct import_request;
+struct program_request;
+class program_plan;
 
 /** 同步宿主会话。仅限创建线程，禁止从读取回调重入、移动或销毁会话。 */
 class build_session {
-  std::unique_ptr<source_snapshot> snapshot_;
+  std::shared_ptr<source_snapshot> snapshot_;
   std::thread::id thread_ = std::this_thread::get_id();
   bool active_{};
   explicit build_session(source_snapshot snapshot)
-      : snapshot_(std::make_unique<source_snapshot>(std::move(snapshot))) {}
+      : snapshot_(std::make_shared<source_snapshot>(std::move(snapshot))) {}
 
 public:
   build_session(build_session&&) noexcept = default;
@@ -118,5 +131,9 @@ public:
                                        std::span<const analysis_case> cases = {});
   /** 在相同快照上复核全部配对及规则。请求与结果类型见 program.h。 */
   build_result<shader_definition> resolve(const source_catalog& catalog, import_request request);
+  /** 投影逻辑变体并复核入口。请求与结果见 variant.h。 */
+  build_result<program_plan> plan(const shader_definition& shader, program_request request);
+  /** 仅在创建线程且计划属于当前有效会话时为真。移动会话会转移身份。 */
+  [[nodiscard]] bool owns(const program_plan& plan) const noexcept;
 };
 } // namespace granit::shader_tools

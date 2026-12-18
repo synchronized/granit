@@ -3,7 +3,7 @@
 
 # Shader Tools 公共 API 草案
 
-**已提供源码分析、自动和显式设置配对。计划和制品接口仍为候选。** 评审重点是独立应用能否直接构建一个 Program，
+**已提供源码分析、自动和显式设置配对。已提供构建计划，联合编译及制品接口仍为候选。** 评审重点是独立应用能否直接构建一个 Program，
 以及 Gneiss 能否在导入时保存选择、在烘焙时按冻结的请求构建。今天可用的接口见
 [宿主编译与定义](shader.md#宿主编译与定义)和[安装指南](../../guides/build.md#宿主着色器工具)。
 
@@ -61,7 +61,6 @@ Slang 前端和 Caors 类型。原设计规定数据交接，下面的文件切�
 namespace candidate {
 using namespace granit::shader_tools;
 class build_session;
-enum class target { spirv, wgsl };
 enum class step { read, analyze, resolve, plan, compile, validate };
 struct build_error {
   step where;
@@ -111,28 +110,12 @@ template<class T> using build_result = caors::result<T, build_error>;
 
 ### 计划、结果与会话
 
+已提供的请求、目标和只读计划见[变体接口](../../../include/granit/shader_tools/variant.h)，
+调用约束见[构建计划](shader.md#构建计划)。下例继续使用这些类型。
+
 ```cpp
 namespace candidate {
 using namespace granit::shader_tools;
-struct target_profile {
-  target format;
-  std::string profile;
-};
-struct program_request {
-  std::string_view program;
-  std::span<const feature_input> inputs;
-  std::span<const target_profile> targets;
-};
-class program_plan {
-  friend class build_session;
-  program_plan();
-public:
-  const variant_key& key() const &;
-  const variant_key& key() const && = delete;
-  std::span<const target_profile> targets() const &;
-  std::span<const target_profile> targets() const && = delete;
-  caors::sha256_digest fingerprint() const;
-};
 struct entry_artifact {
   entry_ref source;
   std::string emitted_name;
@@ -337,10 +320,11 @@ Gneiss 按目标、Shader 身份、Program 键和规范变体键去重，保留�
 | `slang_cache` 缓存单入口 | 先做会话内复用，跨会话缓存按实际输入重验 | 变更 import、条件、工具版本和缺失文件后重新生成 |
 
 [会话原型](../../records/acceptance.md#shader-tools-会话原型)已验证单模块条件隔离、
-固定签名配对和工作线程重建。正式实现还须验证跨模块依赖变动、完整指纹与目标配置、
+固定签名配对和工作线程重建。[计划验收](../../records/acceptance.md#shader-tools-构建计划)已覆盖单模块投影与目标集合。
+后续还须验证跨模块依赖变动、
 真实 Sidecar 的重导入证据以及队列中嵌套视图的深拷贝。
 
-后续实施顺序为计划与 Program 联合验证、目标制品与缓存、双端安装消费者。
+后续实施顺序为 Program 联合验证、目标制品与缓存、双端安装消费者。
 每步先验证独立工具与 Cooker 两种调用，然后迁移现有调用方并删除已取代入口。
 后续变更按 [公共 API 验收](../public-api.md)
 和[实施计划](../../plans/implementation.md#slang-专题-v059)推进。

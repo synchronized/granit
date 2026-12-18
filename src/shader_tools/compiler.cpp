@@ -388,6 +388,9 @@ build_result<source_catalog> build_session::analyze(std::span<const std::string_
     return bad_hash;
   for (auto& item : cases) {
     condition = item.key;
+    auto& retained = result.conditions_.emplace_back();
+    retained.key = condition;
+    retained.macros.assign(item.macros.begin(), item.macros.end());
     if (!digest.text(item.key) || !digest.number(item.macros.size()))
       return bad_hash;
     for (auto& m : item.macros)
@@ -399,6 +402,7 @@ build_result<source_catalog> build_session::analyze(std::span<const std::string_
       if (std::ranges::find(roots, e.module) == roots.end() || !detail::valid_macro(e.function) ||
           native_stage(e.execution) == SLANG_STAGE_NONE)
         return fail(e.module, "无效显式入口");
+      retained.requests.push_back({std::string(e.module), std::string(e.function), e.execution});
       if (!digest.text(e.module) || !digest.text(e.function) ||
           !digest.number(static_cast<unsigned>(e.execution)))
         return bad_hash;

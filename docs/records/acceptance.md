@@ -5,6 +5,22 @@
 
 [实施计划](../plans/implementation.md) · [交付缺口](../plans/implementation.md#gneiss-交付缺口核对)
 
+## Shader Tools 构建计划
+
+[计划接口](../design/rendering/shader.md#构建计划) · [宿主消费](../../tests/shader_tools/host.cpp)
+
+使用[源码分析](#shader-tools-源码分析)的 Windows 配置。共享和静态 Caors 的源码构建、
+安装后独立消费均通过 `granit.shader.host` 与 `granit.shader.portable`。
+
+- 交换目标顺序、用显式零代替默认零、提供合法但未消费的维度均保持原指纹。
+  目标集合变化只影响指纹，快照变更后旧定义被拒绝，重建定义产生新指纹。
+- 拒绝空目标、重复目标、未知配置、非法供值及条件宏冲突。真实 Slang 片元入口
+  被投影宏移除时，计划失败。
+- 同输入在独立工作线程重建后指纹一致。跨线程使用原会话、跨会话认领计划均被拒绝。
+  移动构造和赋值转移身份，原会话被覆盖后仍可读取旧计划。
+
+未覆盖 Linux、真实 Cooker 队列、联合链接或计划到双目标制品的端到端交付。
+
 ## Shader Tools Program 配对
 
 沿用[源码分析](#shader-tools-源码分析)的 Windows 宿主环境，静态和共享 Caors 的

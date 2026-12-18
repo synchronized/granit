@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <deque>
 #include <granit/shader_tools/compiler.h>
+#include <slang.h>
 
 namespace granit::shader_tools {
 namespace {
@@ -48,7 +49,8 @@ build_result<selections> normalize(std::span<const program_selection> input,
 struct shader_definition::storage {
   pairing_source authority;
   selections programs;
-  caors::sha256_digest revision;
+  caors::sha256_digest revision, snapshot_revision;
+  std::vector<source_catalog::condition_input> conditions;
   std::deque<std::string> strings;
   std::deque<std::vector<symbol>> lists;
   std::deque<std::vector<feature_encoding>> domains;
@@ -193,10 +195,118 @@ build_result<shader_definition> build_session::resolve(const source_catalog& cat
       return fail(p.key, "缺少匹配的 Program 规则");
   auto data = std::make_shared<shader_definition::storage>();
   data->authority = authority;
+  data->conditions = catalog.conditions_;
+  data->snapshot_revision = catalog.snapshot_revision_;
   data->programs = std::move(resolved.value());
   data->copy_rules(rules);
   if (!data->fingerprint(catalog.revision()))
     return fail({}, "无法计算定义摘要");
   return shader_definition(std::move(data));
+}
+
+bool build_session::owns(const program_plan& plan) const noexcept {
+  return snapshot_ && thread_ == std::this_thread::get_id() && plan.creator_.lock() == snapshot_;
+}
+
+build_result<program_plan> build_session::plan(const shader_definition& shader,
+                                               program_request request) {
+  auto reject = [&](std::string reason, std::string condition = {}) {
+    return caors::unexpected{build_error{
+        step::plan, {std::string(request.program), std::move(reason)}, std::move(condition)}};
+  };
+  if (!snapshot_ || thread_ != std::this_thread::get_id() || active_)
+    return reject("会话失效、跨线程或重入");
+  if (!shader.data_ || shader.data_->snapshot_revision != snapshot_->revision)
+    return reject("定义失效或快照修订不符");
+  if (request.targets.empty() || request.targets.size() > 2)
+    return reject("需要一个或两个目标");
+  program_plan result;
+  for (auto& profile : request.targets) {
+    if ((profile.format != target::spirv && profile.format != target::wgsl) ||
+        profile.profile != "portable")
+      return reject("未知目标或能力配置");
+    if (!result.targets_.empty() && result.targets_.front().format == profile.format)
+      return reject("重复目标");
+    result.targets_.push_back(profile);
+  }
+  std::ranges::sort(result.targets_, {}, &target_profile::format);
+  auto projection =
+      project_variant(shader.rules(), {request.program, request.program}, request.inputs);
+  if (projection.failed())
+    return caors::unexpected{build_error{step::plan, projection.error(), {}}};
+  result.variant_ = std::move(projection.value());
+  auto selected = std::ranges::find(shader.programs(), request.program, &program_selection::key);
+  if (selected == shader.programs().end())
+    return reject("缺少已验证的入口组合");
+  result.entries_ = selected->entries;
+  auto& key = result.entries_.front().condition;
+  auto& conditions = shader.data_->conditions;
+  auto found = std::ranges::find(conditions, key, &source_catalog::condition_input::key);
+  if (found == conditions.end())
+    return reject("缺少分析条件", key);
+
+  // 分析条件固定入口可见性，Feature 不能静默覆盖同名条件宏。
+  auto macros = found->macros;
+  for (auto& macro : result.variant_.macros) {
+    auto old = std::ranges::find(macros, macro.name, &shader_macro::name);
+    if (old == macros.end())
+      macros.push_back(macro);
+    else if (old->value != macro.value)
+      return reject("离线编码与分析条件冲突 " + macro.name, key);
+  }
+  caors::sha256_digest effective = shader.revision();
+  if (macros.size() != found->macros.size()) {
+    std::vector<std::string_view> roots;
+    std::vector<entry_request> explicit_entries;
+    for (auto& entry : result.entries_) {
+      if (std::ranges::find(roots, entry.module) == roots.end())
+        roots.push_back(entry.module);
+      if (std::ranges::any_of(found->requests, [&](const auto& r) {
+            return r.module == entry.module && r.function == entry.function &&
+                   r.execution == entry.execution;
+          }))
+        explicit_entries.push_back({entry.module, entry.function, entry.execution});
+    }
+    // 默认条件没有键。临时命名只用于显式传递投影后的宏，不修改保存的入口身份。
+    std::string_view name = key.empty() ? std::string_view("projected") : std::string_view(key);
+    const analysis_case cases[] = {{name, macros, explicit_entries}};
+    auto actual = analyze(roots, cases);
+    if (actual.failed()) {
+      auto error = std::move(actual.error());
+      error.condition = key;
+      return caors::unexpected{std::move(error)};
+    }
+    for (auto entry : result.entries_) {
+      entry.condition = name;
+      if (std::ranges::count(actual.value().entries(), entry) != 1)
+        return reject("投影后入口缺失或签名变化 " + entry.module + " / " + entry.function, key);
+    }
+    effective = actual.value().revision();
+  }
+  result.variant_.macros = std::move(macros);
+  detail::input_hash hash;
+  auto failed = [&] { return reject("无法计算计划指纹", key); };
+  const char* version = spGetBuildTagString();
+  if (!version || !*version || !hash.text("granit.plan.v1/spirv_1_3/wgsl/entry/WX") ||
+      !hash.text(version) || !hash.hash.update(shader.revision()).ok() ||
+      !hash.hash.update(effective).ok() || !hash.text(request.program) ||
+      !hash.number(result.key().features.size()))
+    return failed();
+  for (auto& f : result.key().features)
+    if (!hash.hash.update(std::as_bytes(std::span(f.guid.bytes()))).ok() || !hash.number(f.value))
+      return failed();
+  if (!hash.number(result.variant_.macros.size()))
+    return failed();
+  for (auto& m : result.variant_.macros)
+    if (!hash.text(m.name) || !hash.number(m.value))
+      return failed();
+  if (!hash.number(result.targets_.size()))
+    return failed();
+  for (auto& t : result.targets_)
+    if (!hash.number(static_cast<unsigned>(t.format)) || !hash.text(t.profile))
+      return failed();
+  result.fingerprint_ = hash.hash.digest();
+  result.creator_ = snapshot_;
+  return result;
 }
 } // namespace granit::shader_tools

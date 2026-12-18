@@ -241,6 +241,34 @@ if (interface_info.failed()) return report(interface_info.error());
 
 CPU library 拥有 shared_byte_buffer，Device cache 独立。编译输入与异步描述拥有实际所需数据。Definition IR 表达 pass/property/variant/state。Interface IR 表达 entry/binding/offset/stride/alignment。通用编译 IR 交给工具链。逻辑接口、物理绑定、buffer layout、代码分别计算身份。哈希相同仍须满足兼容契约。Include 由固定 build session 解析，记录依赖。Gneiss 管理 GUID/CAS/package。Granit 提供领域 codec。候选热重载验证后发布，旧命令保活旧资源。
 
+## 构建计划
+
+宿主用 [`build_session::plan`](../../../include/granit/shader_tools/variant.h) 将一个
+已解析的定义、Program 键、完整输入和目标集合组合为只读计划。只支持 `portable`，
+可选 SPIR-V、WGSL 或两者。空目标、重复格式及未知配置均失败。
+
+```cpp
+namespace st = granit::shader_tools;
+st::build_result<st::program_plan> plan_surface(
+    st::build_session& session, const st::shader_definition& shader,
+    std::span<const st::feature_input> values) {
+  st::target_profile targets[] = {{st::target::spirv, "portable"},
+                                  {st::target::wgsl, "portable"}};
+  return session.plan(shader, {"surface", values, targets});
+}
+```
+
+- `key()` 只包含 Program 键和它消费的规范逻辑值。未消费的输入仍须合法。
+  `targets()` 按格式排序。两者都借用计划，须先保存返回值。
+- 计划将投影宏并入入口所在的条件。同名同值只保留一次，值冲突则拒绝。
+  新增宏时重新分析所选模块，复核入口可见性、阶段和签名。读取或分析失败保留原诊断。
+- `fingerprint()` 覆盖定义修订、投影、有效宏、重新分析结果、目标集合、Slang 构建标识
+  和编译策略版本。目标输入顺序和会话身份不参与。该摘要只用于核对计划，
+  不能证明已生成或验证最终制品。
+- `session.owns(plan)` 在创建线程检查会话身份。移动会话转移身份，覆盖或销毁会话后
+  仍可读取计划。工作线程用自己的会话在同一输入快照重建计划，核对指纹后再继续。
+  请求中的视图只借用到调用返回，跨线程排队前由宿主复制嵌套字符串与数组。
+
 ## 按 Program 投影离线 Feature
 
 宿主先选择 Program，再调用 `project_variant`。Pass 通过 `pass_definition::program`
