@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Granit contributors
 
+#include "input_hash.h"
 #include <algorithm>
 #include <granit/shader_tools/compiler.h>
 #include <map>
@@ -8,33 +9,22 @@
 namespace granit::shader_tools {
 caors::result<caors::sha256_digest>
 slang_build::input_digest(const caors::sha256_digest& toolchain) const noexcept {
-  caors::sha256_hasher hash;
-  // 长度前缀和数值均按小端 64 位编码，不依赖宿主字长或对象布局。
-  auto number = [&](std::uint64_t value) {
-    std::array<std::byte, 8> bytes{};
-    for (auto& b : bytes) {
-      b = static_cast<std::byte>(value & 255);
-      value >>= 8;
-    }
-    return hash.update(bytes).ok();
-  };
-  auto text = [&](std::string_view value) {
-    return number(value.size()) && hash.update(std::as_bytes(std::span(value))).ok();
-  };
+  detail::input_hash digest;
   // 改变编译选项、阶段编码或依赖解析规则时同步升级此标识。
-  if (!text("granit.slang.dual.v1/spirv_1_3/wgsl/entry/WX") || !hash.update(toolchain).ok() ||
-      !text(path) || !text(source) || !text(entry) || !number(static_cast<unsigned>(target)) ||
-      !number(macros.size()))
+  if (!digest.text("granit.slang.dual.v1/spirv_1_3/wgsl/entry/WX") ||
+      !digest.hash.update(toolchain).ok() || !digest.text(path) || !digest.text(source) ||
+      !digest.text(entry) || !digest.number(static_cast<unsigned>(target)) ||
+      !digest.number(macros.size()))
     return caors::unexpected{caors::error{caors::errc::invalid_argument}};
   for (auto& macro : macros)
-    if (!text(macro.name) || !number(macro.value))
+    if (!digest.text(macro.name) || !digest.number(macro.value))
       return caors::unexpected{caors::error{caors::errc::invalid_argument}};
-  if (!number(shader.includes.size()))
+  if (!digest.number(shader.includes.size()))
     return caors::unexpected{caors::error{caors::errc::invalid_argument}};
   for (auto& file : shader.includes)
-    if (!text(file.path) || !text(file.text))
+    if (!digest.text(file.path) || !digest.text(file.text))
       return caors::unexpected{caors::error{caors::errc::invalid_argument}};
-  return hash.digest();
+  return digest.hash.digest();
 }
 
 caors::result<slang_build_result, diagnostic>

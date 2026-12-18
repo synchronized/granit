@@ -3,7 +3,7 @@
 
 # Shader Tools 公共 API 草案
 
-**状态为候选，尚未提供这些新签名。** 评审重点是独立应用能否直接构建一个 Program，
+**源码分析已提供，Program 解析、计划和制品接口仍为候选。** 评审重点是独立应用能否直接构建一个 Program，
 以及 Gneiss 能否在导入时保存选择、在烘焙时按冻结的请求构建。今天可用的接口见
 [宿主编译与定义](shader.md#宿主编译与定义)和[安装指南](../../guides/build.md#宿主着色器工具)。
 
@@ -51,55 +51,27 @@ Slang 前端和 Caors 类型。原设计规定数据交接，下面的文件切�
 以下 C++20 片段按顺序连读。为精简篇幅，复用[现有声明](../../../include/granit/shader_tools/compiler.h)
 中的 `stage`、`shader_macro`、`feature_input`、`variant_key`、`portable_interface` 等。
 私有存储和实现省略。不同于当前 `compile_input::target`，阶段用 `stage` 表达，
-目标格式用 `target` 表达。全部新签名只用于验证调用关系。
+目标格式用 `target` 表达。以下用独立的 `candidate` 命名空间演示后续会话扩展，避免与已安装声明重名。
+正式入口保持 `granit::shader_tools`。读取器、条件、声明与目录以
+[源码接口](../../../include/granit/shader_tools/source.h)为准。
 
 ### 源码与 Program
 
 ```cpp
-namespace granit::shader_tools {
+namespace candidate {
+using namespace granit::shader_tools;
+class build_session;
 enum class target { spirv, wgsl };
 enum class step { read, analyze, resolve, plan, compile, validate };
 struct build_error {
   step where;
   diagnostic detail;
+  std::string condition;
   std::vector<std::string> dependency_chain;
   std::string program, entry;
   std::optional<target> backend;
 };
 template<class T> using build_result = caors::result<T, build_error>;
-using source_reader = std::function<build_result<std::optional<std::string>>(std::string_view)>;
-
-struct source_snapshot {
-  caors::sha256_digest revision;
-  source_reader read;
-};
-struct analysis_case {
-  std::string_view key;
-  std::span<const shader_macro> macros;
-};
-struct entry_ref {
-  std::string module, function, signature, condition;
-  stage execution;
-};
-enum class declaration_kind { function, resource, type, specialization };
-struct declaration {
-  declaration_kind kind;
-  std::string module, path, signature, condition, location;
-};
-class source_catalog {
-  friend class build_session;
-  source_catalog();
-public:
-  std::span<const std::string> modules() const &;
-  std::span<const std::string> modules() const && = delete;
-  std::span<const declaration> declarations() const &;
-  std::span<const declaration> declarations() const && = delete;
-  std::span<const entry_ref> entries() const &;
-  std::span<const entry_ref> entries() const && = delete;
-  std::span<const dependency> dependencies() const &;
-  std::span<const dependency> dependencies() const && = delete;
-  caors::sha256_digest revision() const;
-};
 struct program_selection {
   std::string key;
   std::vector<entry_ref> entries;
@@ -161,7 +133,8 @@ public:
 ### 计划、结果与会话
 
 ```cpp
-namespace granit::shader_tools {
+namespace candidate {
+using namespace granit::shader_tools;
 struct target_profile {
   target format;
   std::string profile;
@@ -238,7 +211,7 @@ Pipeline 创建时的特化值、运行时阈值不混入离线键。
 验证环境。独立应用只传一个含唯一图形组合的根模块，无需创建 Device 或资产数据库。
 
 ```cpp
-namespace st = granit::shader_tools;
+namespace st = candidate;
 
 st::build_result<st::program_artifact> build_triangle(st::source_snapshot snapshot) {
   auto session = st::build_session::open(std::move(snapshot));
@@ -326,7 +299,7 @@ st::build_result<std::vector<st::program_artifact>> cook_shader(
     if (next.failed()) return caors::unexpected{next.error()};
     if (next.value().fingerprint() != item.expected)
       return caors::unexpected{st::build_error{
-          st::step::plan, {"", "冻结计划已过期"}, {}, item.program, {}, {}}};
+          st::step::plan, {"", "冻结计划已过期"}, {}, {}, item.program, {}, {}}};
     plans.push_back(std::move(next.value()));
   }
   std::vector<st::program_artifact> candidate;
@@ -390,5 +363,5 @@ Gneiss 按目标、Shader 身份、Program 键和规范变体键去重，保留�
 
 实施顺序为声明发现与恢复、Program 联合验证、目标制品与缓存、双端安装消费者。
 每步先验证独立工具与 Cooker 两种调用，然后迁移现有调用方并删除已取代入口。
-已提供的 API 在本轮文档评审中保持原样。后续变更按 [公共 API 验收](../public-api.md)
+后续变更按 [公共 API 验收](../public-api.md)
 和[实施计划](../../plans/implementation.md#slang-专题-v059)推进。

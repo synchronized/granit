@@ -17,7 +17,8 @@ add_library(granit::shader_tools ALIAS granit_shader_tools)
 target_compile_features(granit_shader_tools PUBLIC cxx_std_20)
 set_target_properties(granit_shader_tools PROPERTIES EXPORT_NAME shader_tools)
 target_sources(granit_shader_tools PUBLIC FILE_SET HEADERS BASE_DIRS "${root}/include"
-  FILES "${root}/include/granit/shader_tools/compiler.h")
+  FILES "${root}/include/granit/shader_tools/compiler.h"
+        "${root}/include/granit/shader_tools/source.h")
 target_link_libraries(granit_shader_tools PUBLIC caors::base caors::identity PRIVATE slang::slang)
 caors_target_warnings(granit_shader_tools LEVEL STRICT WARNINGS_AS_ERRORS ON)
 install(TARGETS granit_shader_tools EXPORT GranitShaderTools FILE_SET HEADERS)

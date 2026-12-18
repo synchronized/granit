@@ -3,10 +3,10 @@
 
 #pragma once
 #include <caors/base/result.h>
-#include <caors/base/sha256.h>
 #include <caors/identity/guid.h>
 #include <cstdint>
 #include <functional>
+#include <granit/shader_tools/source.h>
 #include <list>
 #include <memory>
 #include <optional>
@@ -16,21 +16,6 @@
 #include <vector>
 
 namespace granit::shader_tools {
-enum class stage { vertex, fragment, compute };
-struct diagnostic {
-  std::string location, message;
-};
-struct dependency {
-  std::string path, text;
-};
-/** 同步查询逻辑路径。空值表示缺失，成功后本次编译固定该路径的文本。 */
-using include_resolver = std::function<std::optional<std::string>(std::string_view)>;
-/** 宿主传给 Slang 的整数宏，不接受任意编译选项。 */
-struct shader_macro {
-  std::string name;
-  std::uint32_t value;
-  bool operator==(const shader_macro&) const = default;
-};
 /** UTF-8 逻辑文件名与源码，入口为 ASCII 标识符。使用相对路径，不能传编译选项。 */
 struct compile_input {
   std::string_view path, source;

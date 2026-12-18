@@ -5,10 +5,12 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <granit/shader_tools/compiler.h>
 #include <iomanip>
 #include <iostream>
 #include <stdexcept>
+#include <type_traits>
 
 namespace {
 using namespace granit::shader_tools;
@@ -16,6 +18,113 @@ namespace fs = std::filesystem;
 void check(bool ok, const char* message) {
   if (!ok)
     throw std::runtime_error(message);
+}
+void discovery() {
+  static_assert(!std::is_copy_constructible_v<build_session>);
+  static_assert(!std::is_default_constructible_v<source_catalog>);
+  check(build_session::open({}).failed(), "空读取器");
+  std::string_view roots[] = {"demo.slang", "library.slang"};
+  const shader_macro on[] = {{"VERT", 1}}, off[] = {{"VERT", 0}};
+  const analysis_case cases[] = {{"vertex", on}, {"fragment", off}};
+  int hits = 0;
+  build_session* current = nullptr;
+  bool blocked = false;
+  auto reader = [&](std::string_view path) -> build_result<std::optional<std::string>> {
+    if (path == "demo.slang") {
+      blocked = current->analyze(roots).failed();
+      return std::optional<std::string>{R"(
+#include "shared.slangh"
+#ifndef VERT
+#define VERT 0
+#endif
+#if VERT
+[shader("vertex")] float4 vs(uint index:SV_VertexID):SV_Position {return color();}
+#else
+[shader("fragment")] float4 fs():SV_Target {return color();}
+#endif
+)"};
+    }
+    if (path == "shared.slangh") {
+      ++hits;
+      return std::optional<std::string>{"float4 color(){ return 1; }"};
+    }
+    if (path == "library.slang")
+      return std::optional<std::string>{"float4 plain():SV_Target {return 1;}"};
+    if (path == "compute.slang")
+      return std::optional<std::string>{R"([shader("compute")][numthreads(1,1,1)] void cs(){})"};
+    if (path == "bad.slang")
+      return std::optional<std::string>{"#include \"broken.slangh\"\n"};
+    if (path == "broken.slangh")
+      return caors::unexpected{build_error{step::read, {"", "不可读"}, {}}};
+    return std::optional<std::string>{};
+  };
+  auto run = [&] {
+    auto opened = build_session::open({{}, reader});
+    check(opened.ok(), "打开会话");
+    auto session = std::move(opened.value());
+    current = &session;
+    check(std::async(std::launch::async, [&] { return session.analyze(roots).failed(); }).get(),
+          "跨线程拒绝");
+    check(opened.value().analyze(roots).failed(), "移动后失效");
+    auto found = session.analyze(roots, cases);
+    if (found.failed())
+      throw std::runtime_error(found.error().detail.message);
+    check(blocked && hits == 1 && found.value().dependencies().size() == 3, "依赖快照");
+    auto repeated = session.analyze(roots, cases);
+    check(repeated.ok() && repeated.value().revision() == found.value().revision(), "重复分析");
+    auto single = session.analyze(roots);
+    if (single.failed())
+      throw std::runtime_error(single.error().detail.message);
+    check(single.value().revision() != found.value().revision(), "条件摘要");
+    std::string_view library[] = {"library.slang"};
+    auto functions = session.analyze(library);
+    check(functions.ok() && functions.value().entries().empty() &&
+              std::ranges::any_of(functions.value().declarations(),
+                                  [](const declaration& d) {
+                                    return d.kind == declaration_kind::function &&
+                                           d.name == "plain";
+                                  }),
+          "普通函数库声明");
+    entry_request requested[] = {{"library.slang", "plain", stage::fragment}};
+    const analysis_case manual[] = {{"manual", {}, requested}};
+    auto explicit_result = session.analyze(library, manual);
+    if (explicit_result.failed())
+      throw std::runtime_error(explicit_result.error().detail.message);
+    auto points = explicit_result.value().entries();
+    check(points.size() == 1 && points[0].function == "plain" &&
+              points[0].execution == stage::fragment,
+          "未标注函数");
+    requested[0].function = "missing";
+    check(session.analyze(library, manual).failed(), "显式入口缺失");
+    const analysis_case dup[] = {{"a", on}, {"a", off}};
+    check(session.analyze(roots, dup).failed(), "重复条件");
+    std::string_view invalid[] = {"../demo.slang"}, bad[] = {"bad.slang"},
+                     compute[] = {"compute.slang"};
+    check(session.analyze(invalid).failed() && session.analyze({}).failed(), "非法根模块");
+    const shader_macro invalid_macros[] = {{"VERT", 1}, {"VERT", 0}};
+    const analysis_case invalid_case[] = {{"invalid", invalid_macros}};
+    auto rejected = session.analyze(roots, invalid_case);
+    check(rejected.failed() && rejected.error().where == step::analyze &&
+              rejected.error().condition == "invalid",
+          "宏诊断");
+    auto failure = session.analyze(bad, cases);
+    check(failure.failed() && failure.error().where == step::read &&
+              failure.error().detail.location == "broken.slangh" &&
+              failure.error().condition == "vertex",
+          "依赖读取诊断");
+    auto cs = session.analyze(compute);
+    check(cs.ok() && cs.value().entries().size() == 1 &&
+              cs.value().entries()[0].execution == stage::compute,
+          "失败后恢复");
+    return std::move(found.value());
+  };
+  auto catalog = run();
+  auto entries = catalog.entries();
+  check(catalog.modules().size() == 2 && entries.size() == 2 && entries[0].module == "demo.slang" &&
+            entries[0].execution == stage::vertex && entries[0].function == "vs" &&
+            entries[0].condition == "vertex" && !entries[0].signature.empty() &&
+            entries[1].execution == stage::fragment && entries[1].condition == "fragment",
+        "条件入口及目录寿命");
 }
 std::string read(const fs::path& path) {
   std::ifstream input(path, std::ios::binary);
@@ -558,6 +667,7 @@ int main(int argc, char** argv) try {
   object_table_contract();
   slang_contract();
   cache_contract();
+  discovery();
   definitions(root, argc == 4 ? fs::path(argv[3]) : fs::path{});
   check(compile_slang({"-help", "void main() {}", stage::compute}).failed(), "文件名被解释为选项");
   auto broken = compile_slang({"broken.slang", "float4 main( {", stage::vertex});

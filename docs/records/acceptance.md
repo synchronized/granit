@@ -5,6 +5,21 @@
 
 [实施计划](../plans/implementation.md) · [交付缺口](../plans/implementation.md#gneiss-交付缺口核对)
 
+## Shader Tools 源码分析
+
+[源码接口](../../include/granit/shader_tools/source.h) ·
+[独立消费者](../../tests/shader_tools/host.cpp) ·
+[构建方法](../guides/build.md#宿主着色器工具)
+
+Windows Clang 23.1.7 Release、Slang 2026.24.1。宿主工具为静态库，分别搭配
+Caors 0.18.0 共享库与静态库。源码构建与安装后的独立消费均通过
+`granit.shader.host` 和 `granit.shader.portable`。安装消费时使用同一前缀下对应的
+Caors SDK 和 CaorsBuild 配置。
+
+覆盖普通函数库、显式片元入口、顶点与片元互斥条件、计算入口、重复分析修订、
+读取错误、失败后恢复、重入、移动、跨线程拒绝和会话销毁后的目录读取。
+本轮未验 Linux、完整 Program 解析或真实 Gneiss 导入流程。
+
 ## Shader Tools 会话原型
 
 [候选契约](../design/rendering/shader-tools-api.md) ·
