@@ -5,6 +5,19 @@
 
 [实施计划](../plans/implementation.md) · [交付缺口](../plans/implementation.md#gneiss-交付缺口核对)
 
+## Shader 资源预算
+
+[Portable 资源预算](../design/rendering/shader.md#portable-资源预算) ·
+[设备绑定预检](../design/gpu/binding-pipeline.md#设备绑定预检)
+
+- Windows 共享和静态 Shader Tools 的源码及安装消费者各通过 4 项测试。实际编译覆盖
+  跨组 12 与 13 个 uniform、顶点位置 16、256 次工作组调用和共享存储边界。
+  SPIR-V 和 WGSL 均接受 4096 个 `uint` 的共享数组，拒绝 4097 个。
+- Windows Clang Debug 根工程 12 项测试通过，模拟设备覆盖跨阶段绑定合并、冲突、
+  设备限额及关闭后调用。查看器通过隐藏窗口和双窗口呈现检查。
+- Windows Vulkan 共享 Release、静态 Debug 和 Chrome WebGPU 静态 Release 安装消费者
+  在创建模块前预检计算入口绑定，均通过图像、Forward、材质遮罩回读及 `gpu-live-ok`。
+
 ## 阶段制品交接
 
 [公共接口](../design/rendering/shader.md#从-program-到运行库) ·

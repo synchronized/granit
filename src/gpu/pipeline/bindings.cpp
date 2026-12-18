@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <bit>
 #include <functional>
+#include <granit/gpu/shader_library.h>
 
 namespace granit::gpu::detail {
 struct binding_access {
@@ -84,6 +85,54 @@ bool matches(const binding_limits& caps, const binding_layout& field, const bind
          (!index || value.size % 4 == 0) && value.offset <= obj.desc.size &&
          value.size <= obj.desc.size - value.offset;
 }
+}
+caors::errc check_shader_bindings(const binding_limits& caps,
+                                  std::span<const reflected_entry> entries) noexcept {
+  const bool compute = entries.size() == 1 && entries.front().stage == shader_stage::compute;
+  if (!compute) {
+    if (entries.size() != 2 ||
+        !((entries[0].stage == shader_stage::vertex &&
+           entries[1].stage == shader_stage::fragment) ||
+          (entries[1].stage == shader_stage::vertex && entries[0].stage == shader_stage::fragment)))
+      return invalid;
+    if (!caps.pipeline.graphics)
+      return errc::unsupported;
+  }
+  budget counts;
+  for (std::size_t i = 0; i < entries.size(); ++i) {
+    const auto& entry = entries[i];
+    for (std::size_t j = 0; j < entry.bindings.size(); ++j) {
+      const auto& b = entry.bindings[j];
+      auto same = [&](const shader_binding& other) {
+        return b.group == other.group && b.binding == other.binding;
+      };
+      if (b.visibility != entry.stage || b.kind > binding_kind::sampler ||
+          std::ranges::any_of(entry.bindings.first(j), same))
+        return invalid;
+      if (b.group >= caps.groups || (compute ? b.group != 0 || category(b.kind) >= 2
+                                             : b.group >= caps.pipeline.max_bind_groups ||
+                                                   b.kind == binding_kind::storage_buffer))
+        return errc::unsupported;
+      binding_layout field{b.binding, b.kind, b.visibility, b.min_size};
+      // 同一物理槽只计一次布局总量，同时计入两个阶段的可见额度。
+      if (!compute) {
+        auto other = entries[1 - i].bindings;
+        auto match = std::ranges::find_if(other, same);
+        if (match != other.end()) {
+          if (match->kind != b.kind)
+            return invalid;
+          if (i)
+            continue;
+          field.visibility = shader_stage::vertex | shader_stage::fragment;
+          field.min_size = std::max(b.min_size, match->min_size);
+        }
+      }
+      auto result = counts.add(caps, field);
+      if (result != errc::success)
+        return result;
+    }
+  }
+  return errc::success;
 }
 bool compatible(const binding_data& data, const shader_binding& req) {
   if (req.group >= data.dependencies.size() || !visible(req.visibility))

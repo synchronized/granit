@@ -310,6 +310,7 @@ struct pipeline_case {
     auto* selected = library.find("scale", gpu::target_shader_format());
     CHECK_STEP(selected);
     reflected = selected->reflection;
+    CHECK_STEP(d.check_shader_bindings(reflected.entries()).ok());
     cs = d.request_shader_module(selected->code);
     gpu::binding_layout field[] = {
         {0, gpu::binding_kind::uniform_buffer, gpu::shader_stage::compute, 16, true}};

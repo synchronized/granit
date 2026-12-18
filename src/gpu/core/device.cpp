@@ -1183,6 +1183,15 @@ gpu::pipeline_limits link::pipeline_caps() const noexcept {
     return {};
   return query_binding_limits(*ptr_->task).pipeline;
 }
+caors::result<void>
+link::check_shader_bindings(std::span<const reflected_entry> entries) const noexcept {
+  if (!ptr_ || ptr_->closing || !ptr_->task || !ptr_->ready)
+    return caors::unexpected{caors::error{caors::errc::cancelled}};
+  auto code = detail::check_shader_bindings(query_binding_limits(*ptr_->task), entries);
+  if (code != caors::errc::success)
+    return caors::unexpected{caors::error{code}};
+  return {};
+}
 gpu::binding_limits link::binding_caps() const noexcept {
   if (!ptr_ || ptr_->closing || !ptr_->task || !ptr_->ready)
     return {};

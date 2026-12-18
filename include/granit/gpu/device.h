@@ -23,6 +23,7 @@ struct device_limits {
   std::uint64_t max_buffer_size{};
 };
 class surface_ref;
+struct reflected_entry;
 enum class surface_kind : std::uint8_t { win32, xcb, wayland, canvas };
 /** 宿主对象只借用。平台工厂见 surface_source.h，选择器只借用到创建返回。 */
 class surface_source;
@@ -729,6 +730,7 @@ public:
   bool take(link& output, request_error& error) noexcept;
   device_limits limits() const noexcept;
   binding_limits binding_caps() const noexcept;
+  caors::result<void> check_shader_bindings(std::span<const reflected_entry>) const noexcept;
   pipeline_limits pipeline_caps() const noexcept;
   caors::result<void> import_cache(std::span<const std::byte>) const noexcept;
   caors::result<caors::byte_buffer> export_cache() const noexcept;
@@ -1527,6 +1529,13 @@ public:
   }
   /** 在分配子区间前读取设备对齐要求。关闭后返回零值。 */
   [[nodiscard]] gpu::binding_limits binding_limits() const noexcept { return link_.binding_caps(); }
+  /** 宿主线程同步预检一个计算入口或一对顶点和片元入口的静态绑定。输入仅借用至返回。
+   * 同槽跨阶段共享。声明冲突返回 invalid_argument，额度不足返回 unsupported。
+   * 不创建设备资源，不替代最终布局、动态偏移和管线验证。关闭后返回 cancelled。 */
+  [[nodiscard]] caors::result<void>
+  check_shader_bindings(std::span<const reflected_entry> entries) const noexcept {
+    return link_.check_shader_bindings(entries);
+  }
   /** 关闭后返回零能力。布局描述能力另见 binding_limits()。 */
   [[nodiscard]] gpu::pipeline_limits pipeline_limits() const noexcept {
     return link_.pipeline_caps();

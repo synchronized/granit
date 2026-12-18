@@ -14,7 +14,9 @@
 [宿主验收](../records/acceptance.md#shader-tools-联合编译)已覆盖双目标代码。标准着色器已通过
 [双端设备消费](../records/acceptance.md#标准-program-双端像素验收)。
 [Program 缓存](../records/acceptance.md#program-编译缓存)已验宿主复用，
-[阶段交接](../records/acceptance.md#阶段制品交接)已验两端独立消费者。Granit 待验完整设备预算，真实 Cooker 接入归 Gneiss。
+[阶段交接](../records/acceptance.md#阶段制品交接)已验两端独立消费者。
+[资源预算](../design/rendering/shader.md#portable-资源预算)已覆盖宿主阶段校验和设备静态绑定预检。
+实际布局、附件和偏移仍按设备检查。
 下表按现有任务编号核对增量，不改变原任务的验收状态。
 
 | GRANIT | 可复用入口 | 尚需验收 |

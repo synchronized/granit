@@ -35,6 +35,27 @@ auto pipeline_request = device.request_pipeline_layout(groups);
 [独立消费者](../../../tests/packaging/gpu/lifecycle.cpp)覆盖两组布局、交换组号、
 偏移对齐和跨设备拒绝。
 
+### 设备绑定预检
+
+应用拿到 [Shader Library](../rendering/shader.md#从-program-到运行库) 的入口后，可在宿主线程
+同步调用 `device.check_shader_bindings`。传一对顶点和片元入口，顺序不限，
+或传单个计算入口。此调用只借用输入到返回，不创建设备对象。
+
+```cpp
+// vertex 和 fragment 是从各自反射快照查到的入口。
+gpu::reflected_entry stages[] = {*vertex, *fragment};
+auto checked = device.check_shader_bindings(stages);
+if (checked.failed()) return report(checked.error());
+```
+
+预检按静态绑定计算。同组同槽跨阶段必须同类，取更大的最小范围，整条布局计一次，
+每个可见阶段各计一次。使用当前设备授予的组数、编号、范围、各类资源和累计额度。
+声明冲突返回 `invalid_argument`，设备或管线路径不支持返回 `unsupported`，
+关闭后返回 `cancelled`。
+
+预检只覆盖所选入口的绑定需求。最终布局可能有额外槽位、更宽的可见性或动态绑定，
+创建布局和管线时仍需检查。离线限制见 [Portable 资源预算](../rendering/shader.md#portable-资源预算)。
+
 ### 等价布局与独立所有权
 
 调用方直接使用描述数组，不需要计算键或管理缓存。同一设备上，以下两个请求可以分别取值、

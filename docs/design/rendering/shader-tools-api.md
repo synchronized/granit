@@ -95,7 +95,7 @@ Slang 前端和 Caors 类型。原设计规定数据交接，下面的文件切�
 [阶段编码和运行库加载](shader.md#从-program-到运行库)仅传递 GPU 消费所需的代码和反射。
 当前支持范围和验证工具见[联合编译](shader.md#program-联合编译)。
 
-`profile` 是宿主工具已知的能力配置标识。草案首个配置为 `portable`，分别约束 Vulkan
+`profile` 是宿主工具已知的能力配置标识。首个配置为 [portable](shader.md#portable-资源预算)，分别约束 Vulkan
 和浏览器 WebGPU。未知标识、重复目标、空目标或超预算须报告错误。不能根据宿主平台
 改变 Shader。按 v0.280 §8 核对四组资源、每阶段上限及对齐等联合限制，运行时仍核对
 实际设备授予的能力。能力配置扩展和 Native Extended 不在本轮定稿。

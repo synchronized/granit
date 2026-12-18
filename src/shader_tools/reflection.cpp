@@ -48,6 +48,78 @@ bool equivalent(const resource_layout& a, const resource_layout& b) {
   });
 }
 }
+caors::result<void, diagnostic> validate_portable_budget(const portable_interface& layout) {
+  auto reject = [&](std::string message) {
+    return caors::unexpected{diagnostic{layout.entry, std::move(message)}};
+  };
+  auto excess = [](std::string_view field, std::uint64_t actual, std::uint64_t limit) {
+    return std::string(field) + " " + std::to_string(actual) + " 超过 portable 上限 " +
+           std::to_string(limit);
+  };
+  const bool compute = layout.target == stage::compute;
+  if (compute) {
+    auto& size = layout.workgroup;
+    constexpr unsigned axes[] = {128, 128, 64};
+    constexpr const char* names[] = {"工作组 X", "工作组 Y", "工作组 Z"};
+    for (unsigned i = 0; i < 3; ++i) {
+      if (!size[i])
+        return reject("工作组各轴必须非零");
+      if (size[i] > axes[i])
+        return reject(excess(names[i], size[i], axes[i]));
+    }
+    // 先检查各轴，再求积，避免外部传入的超大尺寸溢出。
+    const auto invocations = size[0] * size[1] * size[2];
+    if (invocations > 128)
+      return reject(excess("工作组调用数", invocations, 128));
+  } else if (layout.target != stage::vertex && layout.target != stage::fragment)
+    return reject("未知着色器阶段");
+
+  unsigned uniforms = 0, storage = 0, textures = 0, samplers = 0;
+  for (auto& r : layout.resources) {
+    auto fail = [&](std::string message) {
+      return caors::unexpected{diagnostic{layout.entry + " [" + std::to_string(r.group) + "][" +
+                                              std::to_string(r.binding) + "]",
+                                          std::move(message)}};
+    };
+    if (r.group >= 4)
+      return fail(excess("组号", r.group, 3));
+    if (compute && r.group)
+      return fail("当前计算管线仅支持第零组");
+    switch (r.kind) {
+    case resource_kind::uniform:
+      if (++uniforms > 12)
+        return fail(excess("Uniform 数量", uniforms, 12));
+      if (r.min_size > 16384)
+        return fail(excess("Uniform 字节数", r.min_size, 16384));
+      break;
+    case resource_kind::storage:
+    case resource_kind::read_only_storage:
+      if (r.kind == resource_kind::storage && !compute)
+        return fail("当前图形管线不支持可写 Storage");
+      if (++storage > 4)
+        return fail(excess("Storage 数量", storage, 4));
+      if (r.min_size > 134217728)
+        return fail(excess("Storage 字节数", r.min_size, 134217728));
+      break;
+    case resource_kind::texture_2d:
+      if (compute)
+        return fail("当前计算管线不支持采样纹理");
+      if (++textures > 16)
+        return fail(excess("采样纹理数量", textures, 16));
+      break;
+    case resource_kind::sampler:
+      if (compute)
+        return fail("当前计算管线不支持采样器");
+      if (++samplers > 16)
+        return fail(excess("采样器数量", samplers, 16));
+      break;
+    default:
+      return fail("未知资源种类");
+    }
+  }
+  return {};
+}
+
 caors::result<portable_interface, diagnostic>
 reflect_portable(std::span<const std::uint32_t> words) {
   auto fail = [](std::string message, std::string where = "SPIR-V") {

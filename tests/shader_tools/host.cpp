@@ -145,7 +145,47 @@ import palette_color;
         "零容量缓存");
 }
 
+void portable_budget_contract() {
+  portable_interface layout{"main", stage::fragment, {}, {}};
+  for (auto [kind, limit] :
+       {std::pair{resource_kind::uniform, 12u}, std::pair{resource_kind::texture_2d, 16u},
+        std::pair{resource_kind::sampler, 16u}, std::pair{resource_kind::read_only_storage, 4u}}) {
+    layout.target = kind == resource_kind::read_only_storage ? stage::vertex : stage::fragment;
+    layout.resources.clear();
+    for (unsigned i = 0; i < limit; ++i)
+      layout.resources.push_back({i % 4, i, kind, {}});
+    check(validate_portable_budget(layout).ok(), "阶段额度边界");
+    layout.resources.push_back({0, limit, kind, {}});
+    auto excess = validate_portable_budget(layout);
+    check(excess.failed() && excess.error().location == "main [0][" + std::to_string(limit) + "]",
+          "跨组资源未累计或位置错误");
+  }
+  layout.target = stage::compute;
+  layout.workgroup[0] = 2;
+  layout.workgroup[1] = 1;
+  layout.workgroup[2] = 64;
+  layout.resources = {{0, 0, resource_kind::storage, {}, {}, 134217728},
+                      {0, 1, resource_kind::uniform, {}, {}, 16384}};
+  check(validate_portable_budget(layout).ok(), "计算范围上界");
+  for (auto& r : layout.resources) {
+    ++r.min_size;
+    check(validate_portable_budget(layout).failed(), "缓冲区超限");
+    --r.min_size;
+  }
+  layout.resources.front().group = 1;
+  check(validate_portable_budget(layout).failed(), "计算管线不能绑定第二组");
+  layout.resources.clear();
+  for (auto x : {0u, 3u, UINT32_MAX}) {
+    layout.workgroup[0] = x;
+    check(validate_portable_budget(layout).failed(), "工作组非法尺寸");
+  }
+  layout.workgroup[0] = 1;
+  layout.workgroup[2] = 65;
+  check(validate_portable_budget(layout).failed(), "工作组 Z 超限");
+}
+
 void artifacts(validation_tools tools) {
+  portable_budget_contract();
   const std::string vertex = R"(
 struct Out {float4 position:SV_Position; float2 uv:TEXCOORD0;};
 [shader("vertex")] Out vs(uint i:SV_VertexID){Out o;o.position=float4(i,0,0,1);o.uv=float2(i,1);return o;}
@@ -263,6 +303,53 @@ struct Data {float4 color;};
 )" + bound_vs + bound_fs,
                              "", both, tools);
   check(invalid_group.failed(), "超出组预算");
+  auto uniforms = [](unsigned count) {
+    std::string declarations = "struct Data {float4 value;};\n";
+    std::string body = "[shader(\"fragment\")] float4 fs():SV_Target {return 0";
+    for (unsigned i = 0; i < count; ++i) {
+      auto name = "data" + std::to_string(i);
+      declarations += "[[vk::binding(" + std::to_string(i) + "," + std::to_string(i % 4) +
+                      ")]] ConstantBuffer<Data> " + name + ";\n";
+      body += "+" + name + ".value";
+    }
+    return declarations + body + ";}";
+  };
+  const std::string plain_vs = R"([shader("vertex")] float4 vs():SV_Position {return 1;})";
+  require(build(plain_vs + uniforms(12), "", both, tools));
+  auto too_many = build(plain_vs + uniforms(13), "", both, tools);
+  check(too_many.failed() && too_many.error().where == step::validate &&
+            too_many.error().detail.message.find("Uniform") != std::string::npos,
+        "阶段预算未阻止交付");
+  auto wide = build(
+      R"([shader("vertex")] float4 vs([[vk::location(16)]] float4 p:POSITION):SV_Position {return p;})" +
+          uniforms(1),
+      "", both, tools);
+  check(wide.failed() && wide.error().where == step::validate &&
+            wide.error().detail.message.find("16") != std::string::npos,
+        "顶点位置超限");
+  for (const auto& profile : both) {
+    auto oversized =
+        build(R"([shader("compute")][numthreads(16,16,1)] void cs(){})", "", {&profile, 1}, tools);
+    check(oversized.failed() && oversized.error().where == step::validate &&
+              oversized.error().detail.message.find("128") != std::string::npos,
+          "计算工作组预算");
+  }
+  auto shared_memory = [](unsigned count) {
+    return "groupshared uint store[" + std::to_string(count) + R"(];
+[[vk::binding(0,0)]] RWStructuredBuffer<uint> dest;
+[shader("compute")][numthreads(8,1,1)] void cs(uint i:SV_GroupIndex) {
+  store[i] = i;
+  GroupMemoryBarrierWithGroupSync();
+  dest[i] = store[(i+1)%8];
+})";
+  };
+  require(build(shared_memory(4096), "", both, tools));
+  for (const auto& profile : both) {
+    auto excess = build(shared_memory(4097), "", {&profile, 1}, tools);
+    check(excess.failed() && excess.error().where == step::validate &&
+              excess.error().detail.message.find("16384") != std::string::npos,
+          "共享存储超限");
+  }
   auto no_validator = build(vertex, fragment, {both + 1, 1}, {});
   check(no_validator.failed() && no_validator.error().where == step::validate, "缺失验证器");
   auto no_tint = tools;

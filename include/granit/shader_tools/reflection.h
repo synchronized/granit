@@ -36,6 +36,11 @@ struct portable_interface {
   std::vector<resource_layout> resources;
   bool operator==(const portable_interface&) const = default;
 };
+/** 按 portable 配置核对单阶段反射的组号、资源数量、最小范围和工作组大小。
+ * 输入仅在调用期间借用。可并发调用。完整 Program 编译会自动执行此检查。 */
+[[nodiscard]] caors::result<void, diagnostic>
+validate_portable_budget(const portable_interface& layout);
+
 /** 从已验证的单入口 SPIR-V 读取物理绑定与字节布局。仅覆盖首版可移植子集。
  * 返回各自的物理类型与名称。跨目标比较使用 reflect_portable_pair。失败附带位置。
  */

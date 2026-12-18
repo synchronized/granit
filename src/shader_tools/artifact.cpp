@@ -74,7 +74,92 @@ struct reflected {
   SpvReflectShaderModule module{};
   ~reflected() { spvReflectDestroyShaderModule(&module); }
 };
-bool inspect(std::span<const uint32_t> words, stage execution, locations& vars) {
+// 只读已由 spirv-val 验证的单入口模块。SPIRV-Reflect 不提供工作组存储总量。
+// 对普通 32 位类型按自然对齐排布，独立变量按 16 字节规划。只在实际使用时拒绝未知类型。
+build_result<void> check_shared_storage(std::span<const uint32_t> words, const std::string& where) {
+  struct shape {
+    uint32_t size{}, alignment{};
+  };
+  constexpr uint32_t limit = 16384;
+  auto aligned = [](uint32_t value, uint32_t alignment) {
+    return (value + alignment - 1) / alignment * alignment;
+  };
+  std::map<uint32_t, shape> types;
+  std::map<uint32_t, uint32_t> constants;
+  uint32_t total = 0;
+  for (auto rest = words.subspan(5); !rest.empty();) {
+    auto count = rest.front() >> 16;
+    if (!count || count > rest.size())
+      return fail(where, "工作组存储指令截断");
+    auto op = rest.first(count);
+    rest = rest.subspan(count);
+    switch (op.front() & 0xffff) {
+    case SpvOpCapability:
+      if (op[1] == SpvCapabilityWorkgroupMemoryExplicitLayoutKHR)
+        return fail(where, "portable 不支持显式工作组存储布局");
+      break;
+    case SpvOpTypeInt:
+    case SpvOpTypeFloat:
+      if (op[2] == 32)
+        types[op[1]] = {4, 4};
+      break;
+    case SpvOpTypeVector:
+      if (types[op[2]].size == 4 && op[3] >= 2 && op[3] <= 4)
+        types[op[1]] = {4 * op[3], op[3] == 2 ? 8u : 16u};
+      break;
+    case SpvOpConstant:
+      if (count == 4)
+        constants[op[2]] = op[3];
+      break;
+    case SpvOpTypeMatrix:
+    case SpvOpTypeArray: {
+      auto element = types[op[2]];
+      auto n = (op.front() & 0xffff) == SpvOpTypeArray ? constants[op[3]] : op[3];
+      if (!element.size || !n)
+        break;
+      auto stride = aligned(element.size, element.alignment);
+      types[op[1]] = {n > limit / stride ? limit + 1 : stride * n, element.alignment};
+      break;
+    }
+    case SpvOpTypeStruct: {
+      shape block{0, 1};
+      for (auto member : op.subspan(2)) {
+        auto field = types[member];
+        if (!field.size) {
+          block = {};
+          break;
+        }
+        block.alignment = std::max(block.alignment, field.alignment);
+        block.size = aligned(block.size, field.alignment) + field.size;
+        if (block.size > limit)
+          break;
+      }
+      if (block.size)
+        types[op[1]] = {aligned(block.size, block.alignment), block.alignment};
+      break;
+    }
+    case SpvOpTypePointer:
+      if (op[2] == SpvStorageClassWorkgroup)
+        types[op[1]] = types[op[3]];
+      break;
+    case SpvOpVariable:
+      if (op[3] == SpvStorageClassWorkgroup) {
+        auto size = types[op[1]].size;
+        if (!size)
+          return fail(where, "无法确定工作组共享存储的静态大小");
+        total += aligned(size, 16);
+        if (total > limit)
+          return fail(where, "工作组共享存储超过 portable 上限 16384 字节");
+      }
+      break;
+    default:
+      break;
+    }
+  }
+  return {};
+}
+bool inspect(std::span<const uint32_t> words, stage execution, locations& vars,
+             std::string& reason) {
   if (execution == stage::compute)
     return true;
   reflected owner;
@@ -84,6 +169,26 @@ bool inspect(std::span<const uint32_t> words, stage execution, locations& vars) 
     return false;
   auto& e = module.entry_points[0];
   bool vertex = execution == stage::vertex;
+  if (vertex) {
+    unsigned occupied = 0;
+    for (unsigned i = 0; i < e.input_variable_count; ++i) {
+      auto& v = *e.input_variables[i];
+      if (v.decoration_flags & SPV_REFLECT_DECORATION_BUILT_IN)
+        continue;
+      if (v.location >= 16) {
+        reason = "顶点输入位置 " + std::to_string(v.location) + " 超过 portable 上限 15";
+        return false;
+      }
+      if ((occupied & (1u << v.location)) || v.member_count || v.array.dims_count ||
+          v.numeric.matrix.column_count || (v.component != UINT32_MAX && v.component != 0) ||
+          (v.format != SPV_REFLECT_FORMAT_R32_SFLOAT &&
+           v.format != SPV_REFLECT_FORMAT_R32G32_SFLOAT &&
+           v.format != SPV_REFLECT_FORMAT_R32G32B32_SFLOAT &&
+           v.format != SPV_REFLECT_FORMAT_R32G32B32A32_SFLOAT))
+        return false;
+      occupied |= 1u << v.location;
+    }
+  }
   auto list = vertex ? e.output_variables : e.input_variables;
   auto count = vertex ? e.output_variable_count : e.input_variable_count;
   // SPIRV-Reflect 不暴露 centroid 和 sample。仅在验证过的单入口模块中读取直接修饰。
@@ -197,10 +302,19 @@ build_result<void> validate_artifact(program_artifact& artifact, const validatio
         return fail(where, layout.error().location + " " + layout.error().message);
       entry.layout = std::move(layout.value());
       entry.emitted_name = entry.layout.entry;
+      auto budget = validate_portable_budget(entry.layout);
+      if (budget.failed())
+        return fail(where, budget.error().location + " " + budget.error().message);
       auto execution = entry.source.execution;
+      if (execution == stage::compute) {
+        auto shared = check_shared_storage(words, where);
+        if (shared.failed())
+          return shared;
+      }
+      std::string reason = "阶段、顶点位置或接口类型不支持";
       if (entry.layout.target != execution ||
-          !inspect(words, execution, execution == stage::vertex ? outputs : inputs))
-        return fail(where, "阶段、顶点位置或接口类型不支持");
+          !inspect(words, execution, execution == stage::vertex ? outputs : inputs, reason))
+        return fail(where, std::move(reason));
       if (!native && artifact.targets.size() == 2) {
         auto pair =
             reflect_portable_pair(std::get<0>(artifact.targets.front().entries[i].code), words);
@@ -214,8 +328,6 @@ build_result<void> validate_artifact(program_artifact& artifact, const validatio
         if (prior && prior->group == r.group && prior->binding == r.binding)
           return fail(where, "同阶段重复绑定");
         prior = &r;
-        if (r.group >= 4)
-          return fail(where, "超过四组资源限制");
         auto [it, added] = slots.try_emplace({r.group, r.binding}, &r, &entry);
         if (!added && !compatible(*it->second.first, r))
           return fail(where, "与 " + it->second.second->source.function + " 绑定冲突 [" +
