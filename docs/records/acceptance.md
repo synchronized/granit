@@ -5,6 +5,16 @@
 
 [实施计划](../plans/implementation.md) · [交付缺口](../plans/implementation.md#gneiss-交付缺口核对)
 
+## Shader Tools Program 配对
+
+沿用[源码分析](#shader-tools-源码分析)的 Windows 宿主环境，静态和共享 Caors 的
+源码构建及安装消费者均通过 `granit.shader.host` 和 `granit.shader.portable`。
+[消费用例](../../tests/shader_tools/host.cpp)使用 Slang 目录验证自动图形与计算组合、
+显式共享顶点与纯深度、函数体更新、新增入口不抢占、规则摘要和会话结束后的变体投影。
+
+缺失历史、切换来源、签名变化、快照不符、跨条件组合、孤立片元、重复键、
+同键换绑和孤立规则均拒绝。未覆盖源码内组合声明、联合链接或真实 Gneiss 持久化。
+
 ## Shader Tools 源码分析
 
 [源码接口](../../include/granit/shader_tools/source.h) ·

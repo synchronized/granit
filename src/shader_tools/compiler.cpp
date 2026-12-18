@@ -333,6 +333,7 @@ build_result<source_catalog> build_session::analyze(std::span<const std::string_
   if (roots.empty())
     return fail({}, "缺少根模块");
   source_catalog result;
+  result.snapshot_revision_ = snapshot_->revision;
   std::unordered_set<std::string_view> unique;
   for (auto root : roots) {
     if (!logical(root) || root.starts_with("./") || root.ends_with('/') || root == "." ||

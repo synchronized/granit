@@ -33,7 +33,7 @@ struct shader_macro {
 };
 
 /** 分析错误所属步骤。 */
-enum class step { read, analyze };
+enum class step { read, analyze, resolve };
 struct build_error {
   step where;
   diagnostic detail;
@@ -78,7 +78,7 @@ class source_catalog {
   std::vector<declaration> declarations_;
   std::vector<entry_ref> entries_;
   std::vector<dependency> dependencies_;
-  caors::sha256_digest revision_{};
+  caors::sha256_digest revision_{}, snapshot_revision_{};
 
 public:
   /** 分析的根模块，按请求顺序排列。 */
@@ -97,6 +97,9 @@ public:
   caors::sha256_digest revision() const { return revision_; }
 };
 
+class shader_definition;
+struct import_request;
+
 /** 同步宿主会话。仅限创建线程，禁止从读取回调重入、移动或销毁会话。 */
 class build_session {
   std::unique_ptr<source_snapshot> snapshot_;
@@ -113,5 +116,7 @@ public:
   /** 空条件列表按无宏分析一次。任一模块失败时不返回部分目录。 */
   build_result<source_catalog> analyze(std::span<const std::string_view> roots,
                                        std::span<const analysis_case> cases = {});
+  /** 在相同快照上复核全部配对及规则。请求与结果类型见 program.h。 */
+  build_result<shader_definition> resolve(const source_catalog& catalog, import_request request);
 };
 } // namespace granit::shader_tools

@@ -171,6 +171,20 @@ Definition IR 描述通道、属性、变体与状态。目标运行库只消费
   任一根或条件失败时整次分析失败。完整调用及失败路径见
   [宿主消费者](../../../tests/shader_tools/host.cpp)。
 
+使用 [Program 接口](../../../include/granit/shader_tools/program.h)时，在同一快照上调用
+`session.resolve(catalog, request)`。首次导入可传 `{}` 自动选择唯一顶点加片元或单个
+计算入口，键为 `default`。显式设置可共享顶点或指定纯深度组合。每个组合内条件必须一致。
+无条件自动配对且规则全空时合成空消费集合。其他情况须为每个键提供一条有效规则。
+
+成功后宿主保存 `authority()` 和 `programs()` 的完整副本。重导入传
+`import_kind::reimport` 和 `previous_import`，显式设置还要传当前配对。自动恢复只复核
+已保存的入口，新增入口不会抢占。缺失证据、签名变化、切换来源、同键换绑或增删组合
+均返回 `step::resolve` 诊断。迁移由宿主明确确认，工具不写入资产。
+
+`shader_definition` 持有嵌套规则与配对，可在会话结束后用 `rules()` 调用
+`project_variant`。定义修订覆盖分析修订、来源、排序后的配对及规则内容和顺序，
+不计诊断位置。配对检查只验证逻辑身份与阶段组合，尚未联合链接或验证阶段间布局。
+
 宿主在创建设备前调用 `shader_tools::compile_slang`，传入逻辑源文件名、Slang 文本、
 阶段、入口和 Include Resolver。解析器同步返回文本，缺失时返回空值，不回退到宿主文件系统。
 一次编译固定每个逻辑路径的内容，跟踪 include 和 import，诊断保留文件位置。

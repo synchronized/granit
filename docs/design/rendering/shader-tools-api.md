@@ -3,7 +3,7 @@
 
 # Shader Tools 公共 API 草案
 
-**源码分析已提供，Program 解析、计划和制品接口仍为候选。** 评审重点是独立应用能否直接构建一个 Program，
+**已提供源码分析、自动和显式设置配对。计划和制品接口仍为候选。** 评审重点是独立应用能否直接构建一个 Program，
 以及 Gneiss 能否在导入时保存选择、在烘焙时按冻结的请求构建。今天可用的接口见
 [宿主编译与定义](shader.md#宿主编译与定义)和[安装指南](../../guides/build.md#宿主着色器工具)。
 
@@ -34,8 +34,8 @@ Slang 前端和 Caors 类型。原设计规定数据交接，下面的文件切�
 |---|---|
 | `diagnostic.h` | `diagnostic`、错误阶段、依赖链与 Caors 结果 |
 | `source.h` | 读取器、模块、声明定位、源码清单，依赖诊断 |
-| `program.h` | 入口组合、选择来源、重导入证据，依赖源码声明 |
-| `definition.h` | 组合定义、Feature 域与来源，依赖 Program |
+| `program.h` | 入口组合、选择来源、重导入证据，依赖源码和规则声明 |
+| `definition.h` | 逻辑规则、Feature 域与来源，不依赖源码发现 |
 | `variant.h` | 逻辑输入、规范键、投影和计划，依赖定义 |
 | `reflection.h` | 字段、资源、阶段接口、目标布局与核对，依赖基础声明 |
 | `artifact.h` | 目标代码、实际入口、布局、摘要与依赖，依赖反射和变体 |
@@ -72,29 +72,6 @@ struct build_error {
   std::optional<target> backend;
 };
 template<class T> using build_result = caors::result<T, build_error>;
-struct program_selection {
-  std::string key;
-  std::vector<entry_ref> entries;
-};
-enum class pairing_source { automatic, settings, source };
-enum class import_kind { initial, reimport };
-struct import_request {
-  import_kind kind;
-  pairing_source authority;
-  std::span<const program_selection> settings;
-  std::span<const program_selection> previous;
-  definition rules;
-};
-class shader_definition {
-  friend class build_session;
-  shader_definition();
-public:
-  std::span<const program_selection> programs() const &;
-  std::span<const program_selection> programs() const && = delete;
-  definition rules() const &;
-  definition rules() const && = delete;
-  caors::sha256_digest revision() const;
-};
 }
 ```
 
@@ -108,13 +85,15 @@ public:
 
 `kind` 由宿主根据资产历史决定，不能根据缓存是否命中推断。首次导入要求
 `previous` 为空，已有 Program 的重导入要求提供上次成功保存的完整表。
-只有 `settings` 来源允许传非空设置表。设置与源码同时声明配对时拒绝解析。
+当前 [Program 接口](../../../include/granit/shader_tools/program.h) 用 `previous_import`
+一并传递上次来源与配对。只有 `settings` 来源允许传非空设置表。
+源码内的组合声明仍为候选，接入后必须拒绝设置与源码同时声明配对。
 
 | 配对来源 | 首次导入 | 重导入 |
 |---|---|---|
 | `automatic` | 唯一顶点加唯一片元或单个计算入口，生成局部键 `default` | 按原配对逐项复核，新增入口不参与竞争 |
 | `settings` | 校验显式设置表 | 校验当前设置并与历史表比较 |
-| `source` | 解析并校验源码组合声明 | 重新解析源码并与历史表比较 |
+| `source`（候选） | 解析并校验源码组合声明 | 重新解析源码并与历史表比较 |
 
 历史表是连续性证据。按区分大小写的 Program 键、阶段、模块、函数、签名和条件键
 比较，忽略行号、函数体和目标槽位。旧入口消失、歧义、同键换绑或历史缺失时失败。
@@ -126,7 +105,7 @@ public:
   GPU 所有者或释放操作。
 - `rules` 借用现有 Definition IR 中的 Feature、消费集合及可选的 Pass 关联。
   以区分大小写的局部键连接 `program_definition` 与入口表。缺少、重复、孤立或冲突的
-  关联均失败。首次自动组合且无 Feature 时可由工具合成已知空消费集合。
+  关联均失败。无条件自动组合且无规则时可由工具合成已知空消费集合。
   只有简单无条件样例允许这样推导，未知消费不能默认为空。
   模板的默认资产、公开参数 ID 和渲染状态归模板，不能从目标槽位反推。
 
@@ -257,7 +236,7 @@ st::build_result<st::shader_definition> restore_shader(
     std::span<const st::program_selection> settings,
     std::span<const st::program_selection> saved, st::definition rules) {
   return session.resolve(catalog, {st::import_kind::reimport, st::pairing_source::settings,
-                                   settings, saved, rules});
+                                   settings, st::previous_import{st::pairing_source::settings, saved}, rules});
 }
 
 st::build_result<std::vector<st::program_plan>> plan_shader(
@@ -359,9 +338,9 @@ Gneiss 按目标、Shader 身份、Program 键和规范变体键去重，保留�
 
 [会话原型](../../records/acceptance.md#shader-tools-会话原型)已验证单模块条件隔离、
 固定签名配对和工作线程重建。正式实现还须验证跨模块依赖变动、完整指纹与目标配置、
-真实重导入证据以及队列中嵌套视图的深拷贝。
+真实 Sidecar 的重导入证据以及队列中嵌套视图的深拷贝。
 
-实施顺序为声明发现与恢复、Program 联合验证、目标制品与缓存、双端安装消费者。
+后续实施顺序为计划与 Program 联合验证、目标制品与缓存、双端安装消费者。
 每步先验证独立工具与 Cooker 两种调用，然后迁移现有调用方并删除已取代入口。
 后续变更按 [公共 API 验收](../public-api.md)
 和[实施计划](../../plans/implementation.md#slang-专题-v059)推进。

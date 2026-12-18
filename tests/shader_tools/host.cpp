@@ -19,6 +19,119 @@ void check(bool ok, const char* message) {
   if (!ok)
     throw std::runtime_error(message);
 }
+void pairings() {
+  auto open = [](std::string source, unsigned revision) {
+    source_snapshot snapshot{{},
+                             [source = std::move(source)](std::string_view path)
+                                 -> build_result<std::optional<std::string>> {
+                               if (path == "root.slang")
+                                 return std::optional{source};
+                               return std::optional<std::string>{};
+                             }};
+    snapshot.revision[0] = static_cast<std::byte>(revision);
+    auto session = build_session::open(std::move(snapshot));
+    check(session.ok(), "打开配对会话");
+    return std::move(session.value());
+  };
+  std::string_view roots[] = {"root.slang"};
+  auto analyze = [&](build_session& session) {
+    auto catalog = session.analyze(roots);
+    if (catalog.failed())
+      throw std::runtime_error(catalog.error().detail.message);
+    return std::move(catalog.value());
+  };
+  const std::string vs = R"([shader("vertex")] float4 vs():SV_Position {return 0;}
+)";
+  const std::string fs = R"([shader("fragment")] float4 fs():SV_Target {return 1;}
+)";
+  auto first = open(vs + fs, 1);
+  auto catalog = analyze(first);
+  auto initial = first.resolve(catalog, {});
+  check(initial.ok() && initial.value().programs().size() == 1 &&
+            initial.value().programs()[0].key == "default" &&
+            initial.value().rules().programs[0].scope == feature_scope::exact,
+        "自动配对");
+  auto saved = initial.value().programs();
+  import_request restore{import_kind::reimport,
+                         pairing_source::automatic,
+                         {},
+                         previous_import{initial.value().authority(), saved}};
+  auto newer = open(vs + fs + R"([shader("fragment")] float4 other():SV_Target {return 2;})", 2);
+  auto expanded = analyze(newer);
+  check(newer.resolve(catalog, {}).failed(), "快照混用");
+  check(newer.resolve(expanded, {}).failed(), "多片元歧义");
+  auto restored = newer.resolve(expanded, restore);
+  check(restored.ok() && restored.value().programs()[0] == saved[0] &&
+            restored.value().revision() != initial.value().revision(),
+        "新增入口不抢占");
+  auto missing = open(vs, 3);
+  auto depth = analyze(missing);
+  check(missing.resolve(depth, restore).failed() && missing.resolve(depth, {}).failed(),
+        "旧入口消失及隐式纯深度");
+  check(first.resolve(catalog, {import_kind::reimport}).failed(), "缺失历史");
+  auto edited = open(vs + R"([shader("fragment")] float4 fs():SV_Target {return 2;})", 5);
+  auto same = edited.resolve(analyze(edited), restore);
+  check(same.ok() && same.value().programs()[0] == saved[0], "函数体变化保留配对");
+  auto changed_type = open(vs + R"([shader("fragment")] float2 fs():SV_Target {return 1;})", 6);
+  auto conflict = changed_type.resolve(analyze(changed_type), restore);
+  check(conflict.failed() && conflict.error().where == step::resolve &&
+            conflict.error().detail.location == "default",
+        "签名变化");
+  auto compute = open(R"([shader("compute")][numthreads(1,1,1)] void cs(){})", 4);
+  auto cs = compute.resolve(analyze(compute), {});
+  check(cs.ok() && cs.value().programs()[0].entries[0].execution == stage::compute, "单计算入口");
+
+  auto resolve_settings = [&] {
+    auto vertex = saved[0].entries[0], fragment = saved[0].entries[1];
+    auto added = std::ranges::find(expanded.entries(), "other", &entry_ref::function);
+    check(added != expanded.entries().end(), "新增入口");
+    std::string name = "material_feature_long_name", macro = "MATERIAL_FEATURE_LONG_MACRO";
+    feature_encoding domain[] = {{1, 9}};
+    feature_definition feature{
+        {name, "f"}, caors::guid::from_bytes({1}), feature_source::material, macro, domain, 1};
+    program_definition programs[] = {{{"lit", "l"}, {&feature.id, 1}, feature_scope::exact},
+                                     {{"depth", "d"}, {}, feature_scope::exact}};
+    symbol prop{"albedo", "a"}, state{"solid", "s"};
+    pass_definition pass{{"forward", "p"}, state, {&prop, 1}, programs[0].id};
+    definition rules{{&prop, 1}, {&feature, 1}, {&state, 1}, {&pass, 1}, programs};
+    program_selection settings[] = {{"lit", {fragment, vertex}}, {"depth", {vertex}}};
+    import_request request{import_kind::initial, pairing_source::settings, settings, {}, rules};
+    settings[1].key = "lit";
+    check(newer.resolve(expanded, request).failed(), "重复 Program 键");
+    settings[1].key = "depth";
+    settings[1].entries = {fragment};
+    check(newer.resolve(expanded, request).failed(), "孤立片元");
+    settings[1].entries = {vertex};
+    auto result = newer.resolve(expanded, request);
+    check(result.ok(), "显式共享顶点与纯深度");
+    request.kind = import_kind::reimport;
+    request.previous = previous_import{pairing_source::automatic, saved};
+    check(newer.resolve(expanded, request).failed(), "来源切换");
+    request.previous = previous_import{pairing_source::settings, result.value().programs()};
+    std::ranges::reverse(settings[0].entries);
+    auto repeated = newer.resolve(expanded, request);
+    check(repeated.ok() && repeated.value().revision() == result.value().revision(),
+          "配对顺序无关");
+    settings[0].entries[1] = *added;
+    check(newer.resolve(expanded, request).failed(), "同键换绑");
+    settings[0].entries[1] = fragment;
+    domain[0].macro_value = 10;
+    auto changed = newer.resolve(expanded, request);
+    check(changed.ok() && changed.value().revision() != result.value().revision(), "规则参与修订");
+    programs[0].id.name = "other";
+    request.rules.passes = {};
+    check(newer.resolve(expanded, request).failed(), "孤立规则");
+    return std::move(result.value());
+  };
+  auto shader = resolve_settings();
+  newer = std::move(first);
+  auto projected = project_variant(shader.rules(), {"lit", ""}, {});
+  check(projected.ok() && projected.value().macros.size() == 1 &&
+            projected.value().macros[0].value == 9 &&
+            projected.value().macros[0].name == "MATERIAL_FEATURE_LONG_MACRO" &&
+            shader.rules().passes[0].properties[0].name == "albedo",
+        "规则与嵌套引用寿命");
+}
 void discovery() {
   static_assert(!std::is_copy_constructible_v<build_session>);
   static_assert(!std::is_default_constructible_v<source_catalog>);
@@ -70,6 +183,7 @@ void discovery() {
     if (found.failed())
       throw std::runtime_error(found.error().detail.message);
     check(blocked && hits == 1 && found.value().dependencies().size() == 3, "依赖快照");
+    check(session.resolve(found.value(), {}).failed(), "互斥条件不得配对");
     auto repeated = session.analyze(roots, cases);
     check(repeated.ok() && repeated.value().revision() == found.value().revision(), "重复分析");
     auto single = session.analyze(roots);
@@ -668,6 +782,7 @@ int main(int argc, char** argv) try {
   slang_contract();
   cache_contract();
   discovery();
+  pairings();
   definitions(root, argc == 4 ? fs::path(argv[3]) : fs::path{});
   check(compile_slang({"-help", "void main() {}", stage::compute}).failed(), "文件名被解释为选项");
   auto broken = compile_slang({"broken.slang", "float4 main( {", stage::vertex});
