@@ -60,16 +60,18 @@ class material_template {
   friend class prepared_material;
 
 public:
-  /** 深复制声明并检查目标入口、Uniform 绑定和反射布局，无需设备。 */
+  /** 深复制声明，仅映射指定组的一个 Uniform 块和采样资源。其余组由绘制方提供。 */
   [[nodiscard]] static material_result<material_template>
   create(std::string_view family, gpu::shader_library library, std::string_view shader,
          std::string_view entry, std::uint32_t binding, std::span<const parameter_desc> parameters,
          std::span<const resource_parameter_desc> resources = {},
-         std::optional<alpha_parameters> alpha = {});
+         std::optional<alpha_parameters> alpha = {}, std::uint32_t group = 0);
   /** 返回追加指定用途的新模板。布局须为同族单入口，按 ID 读取主模板的参数子集。
    * 默认值和覆盖模式由主模板决定。用途非空、区分大小写且唯一。 */
   [[nodiscard]] material_result<material_template>
   with_program(std::string_view usage, const material_template& layout) const;
+  /** 当前片元入口的材质组号。 */
+  [[nodiscard]] std::uint32_t group_index() const noexcept;
   [[nodiscard]] std::string_view family() const noexcept;
   /** 借用至最后一份模板释放。 */
   [[nodiscard]] std::span<const parameter_desc> parameters() const noexcept;
@@ -176,7 +178,7 @@ public:
   /** 返回适用于该设备的最后成功快照，可能早于当前 CPU 修订。 */
   [[nodiscard]] material_result<material> current(const gpu::device&) const;
 };
-/** 使用设备管线服务解析无顶点流的三角列表。宿主线程调用，释放请求即取消观察。 */
+/** 使用设备管线服务解析三角列表。宿主线程调用，释放请求即取消观察。 */
 class draw_pipeline_request {
   friend struct detail::draw_access;
   struct state;
@@ -187,11 +189,14 @@ public:
   draw_pipeline_request(draw_pipeline_request&&) noexcept;
   draw_pipeline_request& operator=(draw_pipeline_request&&) noexcept;
   ~draw_pipeline_request();
-  /** 复制所需制品和绑定快照，拒绝跨设备和有资源绑定的顶点入口。
+  /** 复制所需制品、布局和绑定快照，拒绝跨设备。
+   * groups 按组号提供完整布局，材质槽传入该快照的 layout()。省略时仅使用第零组材质。
+   * 顶点布局与组数组借用到返回。
    * 纯深度使用 texture_format::none，须启用深度比较并提供无颜色输出的片元入口。 */
   [[nodiscard]] static material_result<draw_pipeline_request>
   begin(const gpu::device&, material, gpu::shader_library, std::string_view vertex,
-        std::string_view entry, gpu::texture_format, gpu::depth_state depth = {});
+        std::string_view entry, gpu::texture_format, gpu::depth_state depth = {},
+        std::span<const gpu::bind_group_layout_ref> groups = {}, gpu::vertex_layout vertices = {});
   /** 单次取值，空表示等待实例推进。 */
   [[nodiscard]] std::optional<material_result<gpu::graphics_pipeline>> try_take(const gpu::device&);
 };

@@ -5,7 +5,7 @@
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
-#include <granit/gpu/device.h>
+#include <granit/rendering/draw.h>
 #include <optional>
 #include <thread>
 #ifdef __EMSCRIPTEN__
@@ -14,6 +14,7 @@
 
 namespace {
 namespace gpu = granit::gpu;
+namespace rd = granit::rendering;
 #include "cases.h"
 
 void check(bool ok, int line) {
@@ -68,6 +69,55 @@ const sample samples[] = {
     {opacityVS, shadowFS_SHADOW_PASS_ALPHA_TEST, "opacityVS", "shadowFS", {}, 0.5f, true},
 };
 
+// 仅为固定探针声明目标接口，两个片元组有意共用绑定编号和字段名。
+gpu::shader_library mesh_library() {
+  constexpr auto vertex = gpu::shader_stage::vertex;
+  constexpr auto fragment = gpu::shader_stage::fragment;
+  using kind = gpu::binding_kind;
+  gpu::shader_binding vs[] = {{0, 0, kind::uniform_buffer, vertex, 64},
+                              {3, 0, kind::read_only_storage, vertex, 80}};
+  gpu::shader_binding fs[] = {{1, 0, kind::uniform_buffer, fragment, 16},
+                              {2, 0, kind::uniform_buffer, fragment, 16}};
+  gpu::shader_member fields[] = {{"color", 1, 0, 0, 16, 16}, {"color", 2, 0, 0, 16, 16}};
+  gpu::reflected_entry v[] = {{"meshVS", vertex, vs}};
+  gpu::reflected_entry f[] = {{"shadeFS", fragment, fs, fields}};
+  gpu::shader_artifact code[] = {{"mesh", meshVS, gpu::shader_reflection::create(v).value()},
+                                 {"shade", shadeFS, gpu::shader_reflection::create(f).value()}};
+  return gpu::shader_library::load(code).value();
+}
+
+std::array<rd::draw_list, 2> scene_packets(gpu::device& d, gpu::buffer&& vertices,
+                                           const rd::material& active) {
+  auto buffer = rd::geometry_buffer::adopt(d, std::move(vertices)).value();
+  rd::vertex_stream streams[] = {{buffer, 0, 20}};
+  rd::vertex_attribute attrs[] = {{0, 0, 0, rd::vertex_format::float3},
+                                  {1, 0, 12, rd::vertex_format::float2}};
+  auto geometry = rd::geometry::create(d, 3, streams, attrs).value();
+  rd::primitive parts[] = {{geometry, 0, 3, 0}};
+  auto model = rd::mesh::create(d, parts, 1).value();
+  rd::object item;
+  item.materials = {active};
+  item.levels = {{0, model}};
+  std::array items{item, item, item};
+  items[0].world[3][0] = 8.f;
+  items[1].world[3][0] = -8.f;
+  for (auto& obj : items)
+    obj.bounds = caors::math::sphere{{obj.world[3][0], 0, 0}, 4.f};
+  rd::scene world(1);
+  CHECK_STEP(world.replace({1, 0}, items).ok());
+  auto snapshot = world.publish().value();
+  // 首视图保守保留三条记录。第二视图只保留原来排在中间的对象。
+  auto collect = [&](float x, float radius) {
+    caors::math::frustum clip = {{{1, 0, 0}, radius - x}, {{-1, 0, 0}, radius + x},
+                                 {{0, 1, 0}, 1},          {{0, -1, 0}, 1},
+                                 {{0, 0, 1}, 1},          {{0, 0, -1}, 1}};
+    rd::view view;
+    CHECK_STEP(view.consume(snapshot, clip, {x, 0, 0}).ok());
+    return rd::draw_list::collect(d, view).value();
+  };
+  return {collect(0, 16), collect(-8, 1)};
+}
+
 struct scenario {
   gpu::instance root = gpu::create_instance().value();
   gpu::device_request opening = root.request_device();
@@ -83,6 +133,18 @@ struct scenario {
   gpu::bind_group_request group;
   gpu::buffer threshold;
   gpu::buffer camera, objects, vertices;
+  std::optional<rd::material_instance> surface;
+  std::optional<rd::prepared_material> preparing;
+  std::optional<rd::draw_pipeline_request> resolving;
+  gpu::bind_group_layout pass_layout;
+  gpu::bind_group pass_group, tail_group;
+  gpu::buffer light;
+  std::array<rd::draw_list, 2> lists;
+  unsigned camera_index{};
+  static constexpr rd::instance_layout limit{80, 0, 160, rd::matrix_order::rows};
+  std::vector<rd::draw_batch> batches;
+  std::uint64_t tail_offset{};
+  unsigned batch{};
   unsigned instances = 1;
   bool short_layout = true;
   bool original{};
@@ -136,6 +198,18 @@ struct scenario {
     mesh_fragment,
     mesh_pipeline,
     mesh_read,
+    prepare_surface,
+    pass_schema,
+    batch_camera,
+    batch_light,
+    batch_objects,
+    view_inputs,
+    light_inputs,
+    first_inputs,
+    tail_inputs,
+    batch_pipeline,
+    batch_draw,
+    batch_read,
     closing
   };
   phase state{};
@@ -408,7 +482,7 @@ struct scenario {
       if (!take(group, empty_group))
         break;
       const gpu::binding_layout entry{0, gpu::binding_kind::read_only_storage,
-                                      gpu::shader_stage::vertex, 160};
+                                      gpu::shader_stage::vertex, 80};
       fields = device->request_bind_group_layout({&entry, 1});
       state = phase::object_schema;
       break;
@@ -558,6 +632,175 @@ struct scenario {
       if (update < 2) {
         ++update;
         state = phase::mesh_pipeline;
+        break;
+      }
+      const rd::parameter_desc values[] = {{1, "tint", "color", caors::vec4{1, 1, 0, 1}}};
+      surface.emplace(rd::material_template::create("mesh", mesh_library(), "shade", "shadeFS", 0,
+                                                    values, {}, {}, 2)
+                          .value());
+      preparing.emplace(surface->prepare(*device).value());
+      state = phase::prepare_surface;
+      break;
+    }
+    case phase::prepare_surface: {
+      auto ready = preparing->poll(*device);
+      CHECK_STEP(ready.ok());
+      if (!ready.value())
+        break;
+      CHECK_STEP(surface->publish(*device, std::move(*preparing)).ok());
+      auto active = surface->current(*device).value();
+      lists = scene_packets(*device, std::move(vertices), active);
+      batches = lists[0].batches(limit).value();
+      CHECK_STEP(batches.size() == 2 && batches[0].count == 2 && batches[1].count == 1);
+      const gpu::binding_layout field{0, gpu::binding_kind::uniform_buffer,
+                                      gpu::shader_stage::fragment, 16};
+      fields = device->request_bind_group_layout({&field, 1});
+      state = phase::pass_schema;
+      break;
+    }
+    case phase::pass_schema:
+      if (!take(fields, pass_layout))
+        break;
+      buffer =
+          device->request_buffer({64, gpu::buffer_usage::uniform | gpu::buffer_usage::copy_dst});
+      state = phase::batch_camera;
+      break;
+    case phase::batch_camera:
+      if (!take(buffer, camera))
+        break;
+      buffer =
+          device->request_buffer({16, gpu::buffer_usage::uniform | gpu::buffer_usage::copy_dst});
+      state = phase::batch_light;
+      break;
+    case phase::batch_light: {
+      if (!take(buffer, light))
+        break;
+      const auto alignment = device->binding_limits().storage_offset_alignment;
+      tail_offset = (limit.budget + alignment - 1) / alignment * alignment;
+      buffer = device->request_buffer(
+          {tail_offset + limit.stride, gpu::buffer_usage::storage | gpu::buffer_usage::copy_dst});
+      state = phase::batch_objects;
+      break;
+    }
+    case phase::batch_objects: {
+      if (!take(buffer, objects))
+        break;
+      const gpu::binding input{0, camera.ref(), 0, 64};
+      group = device->request_bind_group(schema.ref(), {&input, 1});
+      state = phase::view_inputs;
+      break;
+    }
+    case phase::view_inputs: {
+      if (!take(group, material))
+        break;
+      const gpu::binding input{0, light.ref(), 0, 16};
+      group = device->request_bind_group(pass_layout.ref(), {&input, 1});
+      state = phase::light_inputs;
+      break;
+    }
+    case phase::light_inputs: {
+      if (!take(group, pass_group))
+        break;
+      const gpu::binding input{0, objects.ref(), 0, limit.budget};
+      group = device->request_bind_group(object_layout.ref(), {&input, 1});
+      state = phase::first_inputs;
+      break;
+    }
+    case phase::first_inputs: {
+      if (!take(group, object_group))
+        break;
+      const gpu::binding input{0, objects.ref(), tail_offset, limit.stride};
+      group = device->request_bind_group(object_layout.ref(), {&input, 1});
+      state = phase::tail_inputs;
+      break;
+    }
+    case phase::tail_inputs: {
+      if (!take(group, tail_group))
+        break;
+      auto active = surface->current(*device).value();
+      const gpu::bind_group_layout_ref layouts[] = {schema.ref(), pass_layout.ref(),
+                                                    active.layout(), object_layout.ref()};
+      const gpu::vertex_stream_layout streams[] = {{20}};
+      const gpu::vertex_attribute attrs[] = {{0, 0, 0, gpu::vertex_format::float3},
+                                             {1, 0, 12, gpu::vertex_format::float2}};
+      auto request = [&](std::span<const gpu::bind_group_layout_ref> groups) {
+        return rd::draw_pipeline_request::begin(*device, active, mesh_library(), "mesh", "meshVS",
+                                                gpu::texture_format::rgba8_unorm, {}, groups,
+                                                {streams, attrs});
+      };
+      CHECK_STEP(request({}).failed());
+      CHECK_STEP(request(std::span(layouts).first(2)).failed());
+      resolving.emplace(request(layouts).value());
+      state = phase::batch_pipeline;
+      break;
+    }
+    case phase::batch_pipeline: {
+      auto ready = resolving->try_take(*device);
+      if (!ready)
+        break;
+      CHECK_STEP(ready->ok());
+      owner = std::move(*ready).value();
+      state = phase::batch_draw;
+      break;
+    }
+    case phase::batch_draw: {
+      auto encoder = device->create_command_encoder().value();
+      if (!batch) {
+        constexpr float identity[] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+        constexpr float factor[] = {0, 1, 1, 1};
+        CHECK_STEP(encoder.upload_buffer(camera.ref(), 0, std::as_bytes(std::span(identity))).ok());
+        CHECK_STEP(encoder.upload_buffer(light.ref(), 0, std::as_bytes(std::span(factor))).ok());
+      }
+      if (camera_index) {
+        constexpr float shift[] = {8.f};
+        CHECK_STEP(encoder.upload_buffer(camera.ref(), 12, std::as_bytes(std::span(shift))).ok());
+      }
+      auto& packets = lists[camera_index];
+      auto part = batches[batch];
+      bool single = part.count == 1;
+      auto packed = packets.pack_instances(limit, part).value();
+      CHECK_STEP(
+          encoder.upload_buffer(objects.ref(), single ? tail_offset : 0, packed.view()).ok());
+      const auto& packet = packets.packets()[part.first];
+      const gpu::bind_group_ref groups[] = {material.ref(), pass_group.ref(),
+                                            packet.binding.group(),
+                                            single ? tail_group.ref() : object_group.ref()};
+      const gpu::vertex_source sources[] = {{packet.part.source.streams()[0].buffer.ref()}};
+      CHECK_STEP(encoder.begin_render_pass(target.ref(), gpu::attachment_load::clear, groups).ok());
+      CHECK_STEP(encoder.draw_geometry(owner.ref(), {sources, {}, 3, 0, 3, part.count}).ok());
+      CHECK_STEP(encoder.end_pass().ok());
+      CHECK_STEP(encoder.read_texture(target.ref()).ok());
+      auto cmd = std::move(encoder).finish().value();
+      result = device->default_queue().submit(cmd).download;
+      CHECK_STEP(result.has_value());
+      state = phase::batch_read;
+      break;
+    }
+    case phase::batch_read: {
+      auto ready = result->status();
+      if (!ready)
+        break;
+      CHECK_STEP(ready->ok());
+      auto bytes = ready->value().bytes.view();
+      CHECK_STEP(bytes.size() == 256);
+      for (unsigned i = 0; i < bytes.size(); ++i) {
+        unsigned expected = (batch || camera_index) && (i % 4 == 1 || i % 4 == 3) ? 255 : 0;
+        CHECK_STEP(std::to_integer<unsigned>(bytes[i]) == expected);
+      }
+      std::printf("material-batch-ok view=%u first=%zu count=%u\n", camera_index,
+                  batches[batch].first, batches[batch].count);
+      result.reset();
+      if (++batch < batches.size()) {
+        state = phase::batch_draw;
+        break;
+      }
+      if (!camera_index) {
+        ++camera_index;
+        batch = 0;
+        batches = lists[1].batches(limit).value();
+        CHECK_STEP(batches.size() == 1 && batches[0].first == 0 && batches[0].count == 1);
+        CHECK_STEP(lists[1].packets()[0].id == lists[0].packets()[1].id);
+        state = phase::batch_draw;
         break;
       }
       root.request_close();

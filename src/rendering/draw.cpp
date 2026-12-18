@@ -72,25 +72,53 @@ scene_result<std::vector<draw_batch>> draw_list::batches(std::uint32_t max_insta
   }
   return result;
 }
-scene_result<caors::shared_byte_buffer> draw_list::pack_instances(instance_layout layout) const {
-  if (layout.stride % 16 || layout.matrix_offset % 16 || layout.matrix_offset > layout.stride ||
-      layout.stride - layout.matrix_offset < 64)
+namespace {
+bool valid(instance_layout layout) {
+  return (layout.order == matrix_order::columns || layout.order == matrix_order::rows) &&
+         layout.stride % 16 == 0 && layout.matrix_offset % 16 == 0 &&
+         layout.matrix_offset <= layout.stride && layout.stride - layout.matrix_offset >= 64;
+}
+scene_result<caors::shared_byte_buffer> pack(std::span<const draw_packet> packets,
+                                             instance_layout layout) {
+  if (!valid(layout))
     return caors::unexpected{scene_issue::invalid_object};
-  if (packets_.size() > layout.budget / layout.stride)
+  if (packets.size() > layout.budget / layout.stride)
     return caors::unexpected{scene_issue::capacity};
   caors::byte_buffer bytes;
-  auto size = packets_.size() * layout.stride;
+  auto size = packets.size() * layout.stride;
   if (!bytes.try_reserve(size))
     return caors::unexpected{scene_issue::allocation_failed};
   bytes.resize(size);
-  for (std::size_t i = 0; i < packets_.size(); ++i) {
+  for (std::size_t i = 0; i < packets.size(); ++i) {
     auto* dst = bytes.data() + i * layout.stride + layout.matrix_offset;
-    for (int col = 0; col < 4; ++col)
-      std::memcpy(dst + 16 * col, &packets_[i].world[col][0], 16);
+    const auto& world = packets[i].world;
+    for (int col = 0; col < 4; ++col) {
+      if (layout.order == matrix_order::columns)
+        std::memcpy(dst + 16 * col, &world[col][0], 16);
+      else
+        for (int row = 0; row < 4; ++row)
+          std::memcpy(dst + 16 * row + 4 * col, &world[col][row], 4);
+    }
   }
   auto packed = std::move(bytes).freeze();
   if (packed.failed())
     return caors::unexpected{scene_issue::allocation_failed};
   return std::move(packed).value();
+}
+} // namespace
+scene_result<std::vector<draw_batch>> draw_list::batches(instance_layout layout) const {
+  if (!valid(layout))
+    return caors::unexpected{scene_issue::invalid_object};
+  return batches(
+      static_cast<std::uint32_t>(std::min<std::size_t>(UINT32_MAX, layout.budget / layout.stride)));
+}
+scene_result<caors::shared_byte_buffer> draw_list::pack_instances(instance_layout layout,
+                                                                  draw_batch batch) const {
+  if (!batch.count || batch.first > packets_.size() || batch.count > packets_.size() - batch.first)
+    return caors::unexpected{scene_issue::invalid_object};
+  return pack(packets().subspan(batch.first, batch.count), layout);
+}
+scene_result<caors::shared_byte_buffer> draw_list::pack_instances(instance_layout layout) const {
+  return pack(packets(), layout);
 }
 } // namespace granit::rendering

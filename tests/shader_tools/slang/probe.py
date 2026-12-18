@@ -47,6 +47,18 @@ def compile_pair(root, out, source, entry, stage, flags=()):
                 fields = param["type"][field]["fields"]
                 check([(f["binding"]["offset"], f["binding"]["size"]) for f in fields]
                       == [(16 * i, 16) for i in range(count)], reflection)
+        if entry == "shadeFS":
+            # 与消费者的两组同名字段逐项核对，避免只看像素漏掉布局变化。
+            params = {p["name"]: p for p in layout["parameters"]}
+            check(set(params) == {"light", "surface"}, reflection)
+            for name, group in (("light", 1), ("surface", 2)):
+                param = params[name]
+                slot = param["binding"]
+                check((slot["space"], slot["index"]) == (group, 0), reflection)
+                check(param["type"]["kind"] == "constantBuffer", reflection)
+                fields = param["type"]["elementType"]["fields"]
+                check([(f["name"], f["binding"]["offset"], f["binding"]["size"])
+                       for f in fields] == [("color", 0, 16)], reflection)
         check([(e["name"], e["stage"]) for e in entries] == [(entry, stage)], reflection)
         if str(source).startswith("mesh/"):
             depfile = deps.read_text("utf8")
@@ -134,6 +146,7 @@ def main():
     for entry in ("ref_clip", "ref_detail"):
         add("values.slang", entry, "fragment")
     add(Path(__file__).resolve().with_name("opacity.slang"), "opacityVS", "vertex")
+    add(Path(__file__).resolve().with_name("material.slang"), "shadeFS", "fragment")
     error = run("slangc", root / "leaf.slang", "-entry", "leafVS", "-target", "spirv",
                 "-o", out / "invalid.spv", fail=True)
     check("leaf.slang" in error and "Missing program selection" in error, error)

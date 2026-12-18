@@ -14,12 +14,12 @@
 |---|---|---|
 | 086、087 | shader_tools 的 portable_interface、gpu 的 shader_library | 对照最终两端布局、依赖变化后多设备模块隔离与失败回退 |
 | 088、089 | compile_hlsl、include_resolver、definition | [离线宏投影](../design/rendering/shader.md#按-program-投影离线-feature)和[宿主增量编译](../design/rendering/shader.md#宿主增量编译)已验证。待验宿主工具锁、受控 import、目标支持性和真实泛型特化 |
-| 090、094 | 安装包 GPU 消费者、离屏回读 | 已验证原始 Mesh 多组布局、单组对照和纯深度绘制。待测容量分批和正式工具链 |
-| 123–126 | material_template、material、material_instance | 同族片元入口按 ID 读取参数子集。待验多组布局和 Slang 双目标打包 |
+| 090、094 | 安装包 GPU 消费者、离屏回读 | 已验证原始 Mesh、纯深度绘制及双视图四组输入的容量分批。待验正式工具链 |
+| 123–126 | material_template、material、material_instance | 已验证指定材质组与外部组协作。待验 Slang 双目标自动打包 |
 | 127–129 | prepared_material、migration_policy | 同族模板支持资源换槽、多入口一起发布。待验资产重载和设备重建后的完整场景读回 |
 | 130 | draw_pipeline_request | 模拟设备已核对材质重发布、代码、附件格式和深度状态。待验 Slang 双端制品与真实设备管线复用 |
 
-资源持有沿用设备域内的独立身份。生产编译仍使用 HLSL。原始 Mesh 的 GPU 验收不覆盖材质多组打包与生产工具接入。
+资源持有沿用设备域内的独立身份。生产编译仍使用 HLSL。[四组绘制](../records/acceptance.md#四组材质与实例分批)使用手工声明的探针接口，尚未接入生产编译器。
 
 ## Tracy 专题 v0.1.2
 

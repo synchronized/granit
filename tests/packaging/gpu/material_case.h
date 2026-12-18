@@ -438,14 +438,28 @@ public:
         MATERIAL_CHECK(list.packets()[0].world[3][0] == 1 && list.packets()[1].world[3][0] == 0);
         MATERIAL_CHECK(list.packets()[2].world[3][0] == 2 && list.packets()[3].world[3][0] == 3);
         MATERIAL_CHECK(list.batches(0).failed());
-        auto groups = list.batches(2).value();
+        const rd::instance_layout limit{80, 16, 175};
+        auto groups = list.batches(limit).value();
+        MATERIAL_CHECK(list.batches(2).value().size() == groups.size());
         MATERIAL_CHECK(groups.size() == 3 && groups[0].count == 2 && groups[2].first == 4 &&
                        groups[2].count == 1);
+        MATERIAL_CHECK(list.pack_instances(limit, {0, 3}).failed());
+        MATERIAL_CHECK(list.pack_instances(limit, {4, 2}).failed());
         MATERIAL_CHECK(list.pack_instances({64, 0, 319}).failed());
         MATERIAL_CHECK(list.pack_instances({64, 16, 400}).failed());
         auto packed = list.pack_instances({80, 16, 400}).value();
         MATERIAL_CHECK(packed.view().size() == 400);
+        for (auto batch : groups) {
+          auto part = list.pack_instances(limit, batch).value();
+          MATERIAL_CHECK(part.view().size() == batch.count * limit.stride);
+          MATERIAL_CHECK(std::memcmp(part.view().data(),
+                                     packed.view().data() + batch.first * limit.stride,
+                                     part.view().size()) == 0);
+        }
         float x{};
+        auto rows = list.pack_instances({80, 0, 160, rd::matrix_order::rows}, groups[1]).value();
+        std::memcpy(&x, rows.view().data() + 12, 4);
+        MATERIAL_CHECK(x == 2);
         std::memcpy(&x, packed.view().data() + 64, 4);
         MATERIAL_CHECK(x == 1 && packed.view()[0] == std::byte{});
         auto current = draw(d, list.packets()[0].binding);

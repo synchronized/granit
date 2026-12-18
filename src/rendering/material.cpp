@@ -39,7 +39,7 @@ struct material_template::data {
   gpu::shader_library library;
   const gpu::shader_artifact* artifact{};
   const gpu::reflected_entry* entry{};
-  std::uint32_t binding{};
+  std::uint32_t binding{}, group{};
   std::size_t bytes{};
   std::deque<std::string> names;
   std::vector<parameter_desc> parameters;
@@ -84,10 +84,12 @@ material_template::with_program(std::string_view usage, const material_template&
   result.programs_ = std::move(list);
   return result;
 }
-material_result<material_template> material_template::create(
-    std::string_view family, gpu::shader_library library, std::string_view shader,
-    std::string_view entry, std::uint32_t binding, std::span<const parameter_desc> parameters,
-    std::span<const resource_parameter_desc> resources, std::optional<alpha_parameters> alpha) {
+material_result<material_template>
+material_template::create(std::string_view family, gpu::shader_library library,
+                          std::string_view shader, std::string_view entry, std::uint32_t binding,
+                          std::span<const parameter_desc> parameters,
+                          std::span<const resource_parameter_desc> resources,
+                          std::optional<alpha_parameters> alpha, std::uint32_t group) {
   if (!valid_name(family) || parameters.empty())
     return caors::unexpected{invalid_definition};
   auto d = std::make_shared<data>();
@@ -97,12 +99,14 @@ material_result<material_template> material_template::create(
   if (!d->artifact)
     return caors::unexpected{invalid_definition};
   d->entry = d->artifact->reflection.find(entry, gpu::shader_stage::fragment);
-  if (!d->entry || d->entry->members.size() != parameters.size())
+  if (!d->entry || std::ranges::count(d->entry->members, group, &gpu::shader_member::group) !=
+                       static_cast<std::ptrdiff_t>(parameters.size()))
     return caors::unexpected{incompatible};
+  d->group = group;
   d->binding = binding;
   for (auto& b : d->entry->bindings) {
-    if (b.group)
-      return caors::unexpected{incompatible};
+    if (b.group != group)
+      continue;
     if (b.binding == binding) {
       if (b.kind != gpu::binding_kind::uniform_buffer || !b.min_size || b.min_size % 4 ||
           b.min_size > SIZE_MAX)
@@ -120,7 +124,8 @@ material_result<material_template> material_template::create(
         }))
       return caors::unexpected{invalid_parameter};
     auto fields = d->entry->members;
-    auto f = std::ranges::find(fields, p.member, &gpu::shader_member::name);
+    auto f = std::ranges::find_if(
+        fields, [&](const auto& field) { return field.group == group && field.name == p.member; });
     auto bytes = std::visit([](auto& x) { return sizeof(x); }, p.initial);
     auto align = bytes == 12 ? 16u : bytes;
     if (f == fields.end() || f->binding != binding || f->count != 1 || f->size != bytes ||
@@ -144,7 +149,9 @@ material_result<material_template> material_template::create(
                             [&](auto& f) { return f.id == r.id || f.name == r.name; }))
       return caors::unexpected{invalid_parameter};
     for (auto slot : r.bindings) {
-      auto b = std::ranges::find(bindings, slot, &gpu::shader_binding::binding);
+      auto b = std::ranges::find_if(bindings, [&](const auto& field) {
+        return field.group == group && field.binding == slot;
+      });
       auto index = static_cast<std::size_t>(b - bindings.begin());
       if (b == bindings.end() || b->kind != r.kind || mapped[index])
         return caors::unexpected{incompatible};
@@ -153,7 +160,8 @@ material_result<material_template> material_template::create(
     }
     d->resources.push_back({r.id, d->names.emplace_back(r.name), r.kind, r.bindings});
   }
-  if (targets + 1 != bindings.size())
+  if (static_cast<std::ptrdiff_t>(targets + 1) !=
+      std::ranges::count(bindings, group, &gpu::shader_binding::group))
     return caors::unexpected{incompatible};
   if (alpha) {
     for (auto id : {alpha->opacity, alpha->cutoff}) {
@@ -169,6 +177,7 @@ material_result<material_template> material_template::create(
 const gpu::reflected_entry* detail::draw_access::reflection(const material_template& t) noexcept {
   return t.data_ ? t.data_->entry : nullptr;
 }
+std::uint32_t material_template::group_index() const noexcept { return data_->group; }
 std::string_view material_template::family() const noexcept { return data_->family; }
 std::span<const parameter_desc> material_template::parameters() const noexcept {
   return data_->parameters;
@@ -587,7 +596,8 @@ material_instance::prepare(const gpu::device& d, std::span<const material_resour
     }
     std::vector<gpu::binding_layout> layout;
     for (const auto& b : program.entry->bindings)
-      layout.push_back({b.binding, b.kind, b.visibility, b.min_size});
+      if (b.group == program.group)
+        layout.push_back({b.binding, b.kind, b.visibility, b.min_size});
     part->layout_request = d.request_bind_group_layout(layout);
     part->buffer_request =
         d.request_buffer({program.bytes, gpu::buffer_usage::uniform | gpu::buffer_usage::copy_dst});
@@ -664,19 +674,23 @@ draw_pipeline_request::draw_pipeline_request(std::unique_ptr<state> s) : state_(
 draw_pipeline_request::draw_pipeline_request(draw_pipeline_request&&) noexcept = default;
 draw_pipeline_request& draw_pipeline_request::operator=(draw_pipeline_request&&) noexcept = default;
 draw_pipeline_request::~draw_pipeline_request() = default;
-material_result<draw_pipeline_request>
-draw_pipeline_request::begin(const gpu::device& d, material m, gpu::shader_library library,
-                             std::string_view vertex, std::string_view entry,
-                             gpu::texture_format format, gpu::depth_state depth) {
+material_result<draw_pipeline_request> draw_pipeline_request::begin(
+    const gpu::device& d, material m, gpu::shader_library library, std::string_view vertex,
+    std::string_view entry, gpu::texture_format format, gpu::depth_state depth,
+    std::span<const gpu::bind_group_layout_ref> groups, gpu::vertex_layout vertices) {
   auto& fragment = *m.definition().data_;
+  if (groups.empty() ? fragment.group != 0
+                     : (fragment.group >= groups.size() || groups[fragment.group] != m.layout()))
+    return caors::unexpected{incompatible};
   return detail::draw_access::prepare(d, m, library, vertex, entry, format, depth, m.layout(),
-                                      *fragment.artifact, *fragment.entry);
+                                      *fragment.artifact, *fragment.entry, vertices, {}, groups);
 }
 material_result<draw_pipeline_request> detail::draw_access::prepare(
     const gpu::device& d, std::optional<material> m, const gpu::shader_library& library,
     std::string_view vertex, std::string_view entry, gpu::texture_format format,
     gpu::depth_state depth, gpu::bind_group_layout_ref layout, const gpu::shader_artifact& fragment,
-    const gpu::reflected_entry& fs, gpu::vertex_layout vertices, gpu::blend_mode blend) {
+    const gpu::reflected_entry& fs, gpu::vertex_layout vertices, gpu::blend_mode blend,
+    std::span<const gpu::bind_group_layout_ref> groups) {
   if (m && !d.contains(m->group()))
     return caors::unexpected{device_mismatch};
   auto* shader = library.find(vertex, gpu::target_shader_format());
@@ -686,7 +700,7 @@ material_result<draw_pipeline_request> detail::draw_access::prepare(
            : !gpu::is_color_format(format)))
     return caors::unexpected{incompatible};
   auto* info = shader->reflection.find(entry, gpu::shader_stage::vertex);
-  if (!info || !info->bindings.empty())
+  if (!info || (groups.empty() && !info->bindings.empty()))
     return caors::unexpected{incompatible};
   auto s = std::make_unique<draw_pipeline_request::state>(m, entry, format);
   s->streams.assign(vertices.streams.begin(), vertices.streams.end());
@@ -694,9 +708,14 @@ material_result<draw_pipeline_request> detail::draw_access::prepare(
   s->depth = depth;
   s->blend = blend;
   s->fragment_entry = fs.name;
-  gpu::bind_group_layout_ref groups[] = {layout};
-  s->layout = d.request_pipeline_layout(std::span(groups).first(fs.bindings.empty() ? 0u : 1u),
-                                        fs.bindings);
+  if (groups.empty()) {
+    s->layout = d.request_pipeline_layout({&layout, fs.bindings.empty() ? 0u : 1u}, fs.bindings);
+  } else {
+    // 同一槽可能被两个阶段读取，分别核对阶段可见性和最小范围。
+    std::vector<gpu::shader_binding> required(info->bindings.begin(), info->bindings.end());
+    required.insert(required.end(), fs.bindings.begin(), fs.bindings.end());
+    s->layout = d.request_pipeline_layout(groups, required);
+  }
   s->vs = d.request_shader_module(shader->code);
   s->fs = d.request_shader_module(fragment.code);
   return draw_pipeline_request(std::move(s));

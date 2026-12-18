@@ -134,6 +134,11 @@ TEST_CASE("空绘制批次及实例布局拒绝越界", "[lifecycle]") {
   CHECK(list.sort({}).ok());
   CHECK(list.batches(1).value().empty());
   CHECK(list.batches(0).failed());
+  CHECK(list.batches({80, 0, 79}).failed());
+  CHECK(list.batches({0, 0, 80}).failed());
+  CHECK(list.batches({80, 16, SIZE_MAX}).value().empty());
+  CHECK(list.pack_instances({}, {SIZE_MAX, 1}).failed());
+  CHECK(list.pack_instances({}, {0, 0}).failed());
   CHECK(list.pack_instances({0, 0, 0}).failed());
   CHECK(list.pack_instances({64, SIZE_MAX, 0}).failed());
   CHECK(list.pack_instances({65, 0, 65}).failed());

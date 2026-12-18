@@ -40,7 +40,7 @@ auto packed = instance.pack().value();
   数值和资源共用 ID 与公开名称空间，两者各自唯一。
   模板保存不可变制品和布局，实例单线程编辑，无需创建设备。未知 ID、类型不符、
   非有限浮点或修订耗尽时拒绝更新，原值与修订保持不变。
-- 首批处理第零组一个 Uniform 块中的 32 位浮点标量与向量、有符号和无符号整数标量。
+- 材质处理指定组一个 Uniform 块中的 32 位浮点标量与向量、有符号和无符号整数标量。
   每个参数对应一个成员，允许单元素数组。拒绝重复、缺失及布局不兼容。
   打包按反射偏移写入，填充清零。返回的字节快照不受后续编辑影响。
 - 逻辑类型由制品生产者和参数声明约定。当前物理反射只验证宽度、对齐和范围，
@@ -128,7 +128,7 @@ auto shadow = color.program("shadow").value();
   提供一次，准备时展开到各入口。每个入口有独立的参数缓冲区和绑定组。
 - 所有入口共用一次修订和发布。任一入口未就绪或失败都不能部分替换已发布快照。
   附加快照可独立持有，使用其自身布局解析绘制管线。未知用途返回 `invalid_definition`。
-- 当前只覆盖第零组、具有一个 Uniform 块的片元入口。用途由调用方选择，
+- 每个片元入口只选一个材质组，组内须有一个 Uniform 块。用途由调用方选择，
   此接口不自动调度 Pass，不推导 Feature，也不改变标准阴影路径。
 
 ## 130 绘制管线解析
@@ -140,10 +140,24 @@ auto request = rd::draw_pipeline_request::begin(device, snapshot, library,
 auto result = request.try_take(device);
 ```
 
-解析使用材质快照的片元代码、入口和绑定布局，调用方提供顶点制品与附件格式。
-首批处理按顶点编号绘制的单采样三角列表，顶点入口无绑定。调用 GPU Core 的模块、
-布局与图形管线请求，共用设备内创建和兼容性检查。释放请求仅撤回本次观察。
-材质不缓存唯一管线。几何输入布局将在接入索引绘制时加入解析条件。
+默认使用第零组材质和无绑定的顶点入口。多组时，`material_template::create` 的末个参数
+指定材质组号，`group_index()` 返回该值。同名字段和同号纹理、采样器只在该组内匹配。
+其他组由调用方提供，不进入材质的参数映射或发布快照。附加用途可以采用不同组号。
+
+以视图、光照、材质、对象表依次占用四组为例，组号由目标入口的反射确定。
+
+```cpp
+const gpu::bind_group_layout_ref groups[] = {
+    view_layout.ref(), light_layout.ref(), snapshot.layout(), objects_layout.ref()};
+auto request = rd::draw_pipeline_request::begin(
+    device, snapshot, library, "mesh", "meshVS", gpu::texture_format::rgba8_unorm,
+    {}, groups, {streams, attributes});
+```
+
+完整布局必须在材质组位置放入当前快照的布局。请求同时核对顶点和片元入口的资源要求，
+并复制顶点流和属性声明。释放请求只撤回本次观察。开始图形通道时按相同顺序提供
+[实际绑定组](../gpu/binding-pipeline.md#从入口创建管线)，材质槽传入 `snapshot.group()`。
+材质组由片元入口定义，顶点阶段的对象数据使用外部组。
 
 ### Alpha Mask 与纯深度绘制
 

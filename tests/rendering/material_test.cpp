@@ -22,6 +22,39 @@ gpu::shader_library fixture(std::uint64_t offset = 16) {
   return gpu::shader_library::load(artifacts).value();
 }
 }
+TEST_CASE("材质仅映射指定组，同名成员和同号资源不能跨组补足", "[lifecycle]") {
+  constexpr auto fs = gpu::shader_stage::fragment;
+  using kind = gpu::binding_kind;
+  gpu::shader_binding slots[] = {{1, 0, kind::uniform_buffer, fs, 16},
+                                 {1, 1, kind::texture_2d, fs},
+                                 {2, 0, kind::uniform_buffer, fs, 32},
+                                 {2, 1, kind::sampler, fs}};
+  gpu::shader_member members[] = {{"color", 1, 0, 0, 16, 16}, {"color", 2, 0, 16, 16, 16}};
+  gpu::reflected_entry entries[] = {{"main", fs, slots, members}};
+  auto info = gpu::shader_reflection::create(entries).value();
+  gpu::shader_artifact code[] = {
+      {"f", gpu::shader_code::wgsl(portable::sample_text), info},
+      {"f", gpu::shader_code::validated_spirv(portable::sample_words), info}};
+  auto library = gpu::shader_library::load(code).value();
+  parameter_desc values[] = {{1, "color", "color", caors::vec4{1, 0, 0, 1}}};
+  resource_parameter_desc resources[] = {{2, "filter", kind::sampler, {1}}};
+  auto create = [&](std::uint32_t group) {
+    return material_template::create("leaf", library, "f", "main", 0, values, resources, {}, group);
+  };
+  CHECK(create(0).failed());
+  CHECK(create(1).failed());
+  auto t = create(2).value();
+  CHECK(t.group_index() == 2);
+  auto bytes = material_instance(t).pack().value();
+  REQUIRE(bytes.view().size() == 32);
+  float red{};
+  std::memcpy(&red, bytes.view().data() + 16, 4);
+  CHECK(red == 1.f);
+  resources[0].kind = kind::texture_2d;
+  CHECK(create(2).failed());
+  CHECK(create(1).ok());
+}
+
 TEST_CASE("Caors 向量按反射偏移写入，紧凑 vec3 不改变 Uniform 对齐", "[lifecycle]") {
   constexpr auto stage = gpu::shader_stage::fragment;
   gpu::shader_binding bindings[] = {{0, 0, gpu::binding_kind::uniform_buffer, stage, 48}};
