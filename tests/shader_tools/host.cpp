@@ -19,6 +19,133 @@ void check(bool ok, const char* message) {
   if (!ok)
     throw std::runtime_error(message);
 }
+void artifacts(validation_tools tools) {
+  const std::string vertex = R"(
+struct Out {float4 position:SV_Position; float2 uv:TEXCOORD0;};
+[shader("vertex")] Out vs(uint i:SV_VertexID){Out o;o.position=float4(i,0,0,1);o.uv=float2(i,1);return o;}
+)";
+  const std::string fragment = R"(
+[shader("fragment")] float4 fs(float2 uv:TEXCOORD0):SV_Target{return float4(uv,0,1);}
+)";
+  const target_profile both[] = {{target::wgsl, "portable"}, {target::spirv, "portable"}};
+  auto build = [](std::string a, std::string b, std::span<const target_profile> targets,
+                  validation_tools validators) {
+    source_snapshot snapshot{
+        {}, [&](std::string_view path) -> build_result<std::optional<std::string>> {
+          if (path == "first.slang")
+            return std::optional{a};
+          if (path == "second.slang")
+            return std::optional{b};
+          return std::optional<std::string>{};
+        }};
+    auto opened = build_session::open(snapshot, validators);
+    auto& session = opened.value();
+    std::string_view roots[] = {"first.slang", "second.slang"};
+    auto catalog = session.analyze(std::span(roots).first(b.empty() ? 1 : 2));
+    if (catalog.failed())
+      throw std::runtime_error(catalog.error().detail.message);
+    auto shader = session.resolve(catalog.value(), {});
+    if (shader.failed())
+      throw std::runtime_error(shader.error().detail.message);
+    auto plan = session.plan(shader.value(), {"default", {}, targets});
+    if (plan.failed())
+      throw std::runtime_error(plan.error().detail.message);
+    auto foreign = build_session::open(snapshot, validators);
+    check(foreign.value().compile(plan.value()).failed(), "跨会话编译");
+    return session.compile(plan.value());
+  };
+  auto require = [](const auto& result) {
+    if (result.failed())
+      throw std::runtime_error(result.error().detail.location + " " +
+                               result.error().detail.message);
+  };
+  auto linked = build(vertex + fragment, "", both, tools);
+  require(linked);
+  auto& result = linked.value();
+  check(result.targets.size() == 2 && result.targets[0].entries.size() == 2 &&
+            result.targets[1].entries.size() == 2 &&
+            !std::get<0>(result.targets[0].entries[0].code).empty() &&
+            !std::get<1>(result.targets[1].entries[1].code).empty() &&
+            result.targets[0].entries[0].emitted_name == "vs" &&
+            result.targets[1].entries[1].emitted_name == "fs",
+        "双端图形输出");
+  auto separate = build(vertex, fragment, both, tools);
+  require(separate);
+  check(separate.value().dependencies.size() == 2, "跨模块依赖");
+  auto mismatch = build(
+      vertex,
+      R"([shader("fragment")] float4 fs(float3 uv:TEXCOORD0):SV_Target{return float4(uv,1);})",
+      both, tools);
+  check(mismatch.failed() && mismatch.error().where == step::validate, "阶段类型不一致");
+  auto flat = build(
+      vertex,
+      R"([shader("fragment")] float4 fs(nointerpolation float2 uv:TEXCOORD0):SV_Target{return float4(uv,0,1);})",
+      both, tools);
+  check(flat.failed() && flat.error().where == step::validate, "插值不匹配");
+  auto bad_location = build(
+      vertex,
+      R"([shader("fragment")] float4 fs([[vk::location(2)]] float2 uv:TEXCOORD0):SV_Target{return float4(uv,0,1);})",
+      both, tools);
+  check(bad_location.failed() && bad_location.error().where == step::validate, "位置不匹配");
+  const std::string uniform = R"(
+struct Data {float4 color;};
+[[vk::binding(0,0)]] ConstantBuffer<Data> params;
+)";
+  const std::string bound_vs =
+      R"([shader("vertex")] float4 vs():SV_Position {return params.color;})";
+  const std::string bound_fs =
+      R"([shader("fragment")] float4 fs():SV_Target {return params.color;})";
+  auto shared = build(uniform + bound_vs + bound_fs, "", both, tools);
+  require(shared);
+  check(shared.value().targets[0].entries[0].layout.resources.size() == 1 &&
+            shared.value().targets[1].entries[1].layout.resources.size() == 1,
+        "共享绑定");
+  auto conflict = build(uniform + bound_vs, R"(
+[[vk::binding(0,0)]] Texture2D<float4> image;
+[shader("fragment")] float4 fs():SV_Target {return image.Load(int3(0,0,0));}
+)",
+                        both, tools);
+  check(conflict.failed() && conflict.error().where == step::validate, "跨入口绑定类型冲突");
+  const std::string other = R"(
+struct Other { uint4 rgba; };
+[[vk::binding(0,0)]] ConstantBuffer<Other> data;
+[shader("fragment")] float4 fs():SV_Target {return float4(data.rgba);}
+)";
+  auto field_conflict = build(uniform + bound_vs, other, both, tools);
+  auto web = build(uniform + bound_vs + bound_fs, "", {both, 1}, tools);
+  require(web);
+  check(web.value().targets.size() == 1 &&
+            web.value().targets.front().profile.format == target::wgsl &&
+            web.value().targets.front().digest == shared.value().targets[1].digest,
+        "仅交付请求的 WGSL");
+  auto web_conflict = build(uniform + bound_vs, other, {both, 1}, tools);
+  check(web_conflict.failed() && web_conflict.error().where == step::validate,
+        "WGSL 等长异型字段冲突");
+  check(field_conflict.failed() && field_conflict.error().where == step::validate,
+        "等长异型字段冲突");
+  auto invalid_group = build(R"(
+struct Data {float4 color;};
+[[vk::binding(0,4)]] ConstantBuffer<Data> params;
+)" + bound_vs + bound_fs,
+                             "", both, tools);
+  check(invalid_group.failed(), "超出组预算");
+  auto no_validator = build(vertex, fragment, {both + 1, 1}, {});
+  check(no_validator.failed() && no_validator.error().where == step::validate, "缺失验证器");
+  auto no_tint = tools;
+  no_tint.tint.clear();
+  auto partial = build(vertex, fragment, both, no_tint);
+  check(partial.failed() && partial.error().where == step::validate, "第二目标失败");
+  auto native = build(vertex, fragment, {both + 1, 1}, no_tint);
+  require(native);
+  check(native.value().targets.size() == 1 &&
+            native.value().targets[0].digest == separate.value().targets[0].digest &&
+            native.value().fingerprint != separate.value().fingerprint,
+        "单目标输出");
+  auto compute =
+      build(R"([shader("compute")][numthreads(2,1,1)] void cs(){})", "", {both, 1}, tools);
+  require(compute);
+  check(compute.value().targets[0].entries[0].layout.workgroup[0] == 2, "WGSL 计算输出");
+}
 void pairings() {
   auto open = [](std::string source, unsigned revision) {
     source_snapshot snapshot{{},
@@ -870,6 +997,10 @@ void definitions(const fs::path& root, const fs::path& output) {
 }
 }
 int main(int argc, char** argv) try {
+  if (argc == 4 && std::string_view(argv[1]) == "--program") {
+    artifacts({argv[2], argv[3]});
+    return 0;
+  }
   if (argc == 3 && std::string_view(argv[1]) == "--mesh") {
     fs::path root = argv[2];
     std::ofstream out(root / "mesh_entries.h");

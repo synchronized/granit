@@ -3,7 +3,7 @@
 
 # Shader Tools 公共 API 草案
 
-**已提供源码分析、自动和显式设置配对。已提供构建计划，联合编译及制品接口仍为候选。** 评审重点是独立应用能否直接构建一个 Program，
+**已提供源码分析、配对、计划和首版 Program 联合编译。** 评审重点是独立应用能否直接构建一个 Program，
 以及 Gneiss 能否在导入时保存选择、在烘焙时按冻结的请求构建。今天可用的接口见
 [宿主编译与定义](shader.md#宿主编译与定义)和[安装指南](../../guides/build.md#宿主着色器工具)。
 
@@ -46,33 +46,11 @@ Slang 前端和 Caors 类型。原设计规定数据交接，下面的文件切�
 上述文件。构建时用现有 [宿主目标](../../../src/shader_tools/CMakeLists.txt) 的
 `FILE_SET` 安装，Slang、验证器和 SPIR-V 解析实现留在宿主。
 
-## 最小声明轮廓
+## 源码与 Program
 
-以下 C++20 片段按顺序连读。为精简篇幅，复用[现有声明](../../../include/granit/shader_tools/compiler.h)
-中的 `stage`、`shader_macro`、`feature_input`、`variant_key`、`portable_interface` 等。
-私有存储和实现省略。不同于当前 `compile_input::target`，阶段用 `stage` 表达，
-目标格式用 `target` 表达。以下用独立的 `candidate` 命名空间演示后续会话扩展，避免与已安装声明重名。
-正式入口保持 `granit::shader_tools`。读取器、条件、声明与目录以
-[源码接口](../../../include/granit/shader_tools/source.h)为准。
-
-### 源码与 Program
-
-```cpp
-namespace candidate {
-using namespace granit::shader_tools;
-class build_session;
-enum class step { read, analyze, resolve, plan, compile, validate };
-struct build_error {
-  step where;
-  diagnostic detail;
-  std::string condition;
-  std::vector<std::string> dependency_chain;
-  std::string program, entry;
-  std::optional<target> backend;
-};
-template<class T> using build_result = caors::result<T, build_error>;
-}
-```
+实际声明由[宿主公共入口](../../../include/granit/shader_tools/compiler.h)聚合，
+读取器、条件、声明与目录以[源码接口](../../../include/granit/shader_tools/source.h)为准。
+完整依赖链和结构化目标诊断仍是后续设计。
 
 `analyze` 只枚举指定的有限条件集。空集表示一次无宏分析，显式条件键须非空且唯一。
 按条件记录声明和实际依赖。不能跨互斥条件拼凑配对，计划须核对实际编码下的入口。
@@ -113,42 +91,8 @@ template<class T> using build_result = caors::result<T, build_error>;
 已提供的请求、目标和只读计划见[变体接口](../../../include/granit/shader_tools/variant.h)，
 调用约束见[构建计划](shader.md#构建计划)。下例继续使用这些类型。
 
-```cpp
-namespace candidate {
-using namespace granit::shader_tools;
-struct entry_artifact {
-  entry_ref source;
-  std::string emitted_name;
-  std::variant<std::vector<std::uint32_t>, std::string> code;
-  portable_interface layout;
-};
-struct target_artifact {
-  target_profile profile;
-  std::vector<entry_artifact> entries;
-  caors::sha256_digest digest;
-};
-struct program_artifact {
-  variant_key key;
-  std::vector<target_artifact> targets;
-  std::vector<dependency> dependencies;
-  caors::sha256_digest fingerprint;
-};
-class build_session {
-  build_session();
-public:
-  static build_result<build_session> open(source_snapshot snapshot);
-  build_session(build_session&&) noexcept;
-  build_session& operator=(build_session&&) noexcept;
-  ~build_session();
-
-  build_result<source_catalog> analyze(std::span<const std::string_view> roots,
-                                       std::span<const analysis_case> cases = {});
-  build_result<shader_definition> resolve(const source_catalog&, import_request);
-  build_result<program_plan> plan(const shader_definition&, program_request);
-  build_result<program_artifact> compile(const program_plan&);
-};
-}
-```
+[制品接口](../../../include/granit/shader_tools/artifact.h)给出逐目标、逐入口的数据结构。
+当前支持范围和验证工具见[联合编译](shader.md#program-联合编译)。
 
 `profile` 是宿主工具已知的能力配置标识。草案首个配置为 `portable`，分别约束 Vulkan
 和浏览器 WebGPU。未知标识、重复目标、空目标或超预算须报告错误。不能根据宿主平台
@@ -163,20 +107,21 @@ Pipeline 创建时的特化值、运行时阈值不混入离线键。
 `compile` 按目标联合验证入口、插值、位置、绑定种类、可见阶段及缓冲布局。
 同一槽位冲突时报告双方入口，不能按声明顺序覆盖。按实际目标记录入口名与布局，
 允许有证据的目标重映射。SPIR-V 用字序列，WGSL 用文本，格式与载荷不一致即失败。
-验证器由宿主适配，调用方不拼 Tint 命令。当前[物理核对](shader.md#宿主编译与定义)
-只覆盖单入口子集，不能单凭回译块大小推断业务字段一致。验证依赖缺失时返回诊断。
+验证器由宿主适配，调用方不拼 Tint 命令。不能单凭回译块大小推断业务字段一致。验证依赖缺失时返回诊断。
 所有请求目标通过后才返回结果。单目标请求不能声称已通过双端验收。
 
 ## 两条使用路径
 
-以下是候选签名的调用示意。为方便评审，例子显式传播失败。宿主提供读取器和可用的
+以下示例使用已安装的公共接口，Gneiss 调度部分为接入示意。为方便评审，例子显式传播失败。宿主提供读取器和可用的
 验证环境。独立应用只传一个含唯一图形组合的根模块，无需创建 Device 或资产数据库。
 
 ```cpp
-namespace st = candidate;
+#include <granit/shader_tools/compiler.h>
+namespace st = granit::shader_tools;
 
-st::build_result<st::program_artifact> build_triangle(st::source_snapshot snapshot) {
-  auto session = st::build_session::open(std::move(snapshot));
+st::build_result<st::program_artifact> build_triangle(
+    st::source_snapshot snapshot, st::validation_tools tools) {
+  auto session = st::build_session::open(std::move(snapshot), std::move(tools));
   if (session.failed()) return caors::unexpected{session.error()};
   std::string_view roots[] = {"triangle.slang"};
   auto catalog = session.value().analyze(roots);
@@ -261,7 +206,7 @@ st::build_result<std::vector<st::program_artifact>> cook_shader(
     if (next.failed()) return caors::unexpected{next.error()};
     if (next.value().fingerprint() != item.expected)
       return caors::unexpected{st::build_error{
-          st::step::plan, {"", "冻结计划已过期"}, {}, {}, item.program, {}, {}}};
+          st::step::plan, {item.program, "冻结计划已过期"}, {}}};
     plans.push_back(std::move(next.value()));
   }
   std::vector<st::program_artifact> candidate;
@@ -324,7 +269,7 @@ Gneiss 按目标、Shader 身份、Program 键和规范变体键去重，保留�
 后续还须验证跨模块依赖变动、
 真实 Sidecar 的重导入证据以及队列中嵌套视图的深拷贝。
 
-后续实施顺序为 Program 联合验证、目标制品与缓存、双端安装消费者。
+后续推进 Program 缓存、目标设备消费和双端像素验证。
 每步先验证独立工具与 Cooker 两种调用，然后迁移现有调用方并删除已取代入口。
 后续变更按 [公共 API 验收](../public-api.md)
 和[实施计划](../../plans/implementation.md#slang-专题-v059)推进。

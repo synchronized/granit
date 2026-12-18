@@ -269,6 +269,27 @@ st::build_result<st::program_plan> plan_surface(
   仍可读取计划。工作线程用自己的会话在同一输入快照重建计划，核对指纹后再继续。
   请求中的视图只借用到调用返回，跨线程排队前由宿主复制嵌套字符串与数组。
 
+## Program 联合编译
+
+宿主调用 `build_session::open(snapshot, {spirv_val, tint})`，传入可信的验证器绝对路径。
+只分析或制定计划可省略工具。调用 `session.compile(plan)` 时，所有目标需要
+`spirv-val`，WGSL 还需要 Tint 和可写的系统临时目录。会话同步启动外部工具，
+诊断输出继承宿主控制台。工具不可用、计划不属于本会话或任一阶段失败时，不交付部分结果。
+
+- 入口在同一个 Slang 会话中联合链接。顶点与片元可来自不同根模块。每个目标分别核对
+  顶点位置、片元输入所需的 location、32 位标量或向量类型及插值，拒绝同槽异型绑定
+  和组号大于 3 的资源。矩阵、数组和复合的阶段间变量不在首版范围。
+- WGSL 原文经 Tint 回译，再用 `spirv-val` 检查。回译可能抹去 Uniform 成员类型，
+  因此只请求 WGSL 的顶点加片元组合也会生成临时 SPIR-V 核对字段。该检查增加编译开销，
+  临时目标不交付。单目标成功只代表请求的目标通过宿主检查。
+- [Program 制品](../../../include/granit/shader_tools/artifact.h)按目标和阶段保存实际入口、
+  原始代码和各自的物理反射。WGSL 布局来自回译，可能呈现打包字段。每个目标有独立代码
+  摘要，整体指纹再覆盖计划和实际读取的依赖。结果可在会话结束后使用，包含源码依赖，
+  不能直接作为运行时分发包。
+
+[独立工具与 Cooker 调用示例](shader-tools-api.md#两条使用路径)。
+设备能力预算、实际管线创建和像素结果仍需在目标环境核对。
+
 ## 按 Program 投影离线 Feature
 
 宿主先选择 Program，再调用 `project_variant`。Pass 通过 `pass_definition::program`

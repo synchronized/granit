@@ -10,7 +10,8 @@
 [专题契约](../design/rendering/shader.md#slang-专题-v059) · [实验记录](../records/acceptance.md#slang-专题-v059)。
 宿主已接入[源码分析](../design/rendering/shader.md#宿主编译与定义)，见[消费验证](../records/acceptance.md#shader-tools-源码分析)。
 [自动配对、显式设置与历史恢复](../records/acceptance.md#shader-tools-program-配对)已接入。
-[构建计划](../design/rendering/shader.md#构建计划)已接入。联合编译和制品按 [v0.280 宿主 API 草案](../design/rendering/shader-tools-api.md)评审。
+[构建计划](../design/rendering/shader.md#构建计划)与[联合编译](../design/rendering/shader.md#program-联合编译)已接入。
+[宿主验收](../records/acceptance.md#shader-tools-联合编译)已覆盖双目标代码。待验 Program 缓存、完整设备预算与真实双端消费。
 下表按现有任务编号核对增量，不改变原任务的验收状态。
 
 | GRANIT | 可复用入口 | 尚需验收 |

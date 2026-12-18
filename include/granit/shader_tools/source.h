@@ -5,6 +5,7 @@
 #include <caors/base/result.h>
 #include <caors/base/sha256.h>
 #include <cstdint>
+#include <filesystem>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -33,7 +34,7 @@ struct shader_macro {
 };
 
 /** 宿主构建错误所属步骤。 */
-enum class step { read, analyze, resolve, plan };
+enum class step { read, analyze, resolve, plan, compile, validate };
 struct build_error {
   step where;
   diagnostic detail;
@@ -112,12 +113,18 @@ class shader_definition;
 struct import_request;
 struct program_request;
 class program_plan;
+struct program_artifact;
+/** 可信宿主工具的绝对路径。所有目标需要 spirv-val，WGSL 另需 Tint。 */
+struct validation_tools {
+  std::filesystem::path spirv_val, tint;
+};
 
 /** 同步宿主会话。仅限创建线程，禁止从读取回调重入、移动或销毁会话。 */
 class build_session {
   std::shared_ptr<source_snapshot> snapshot_;
   std::thread::id thread_ = std::this_thread::get_id();
   bool active_{};
+  validation_tools tools_;
   explicit build_session(source_snapshot snapshot)
       : snapshot_(std::make_shared<source_snapshot>(std::move(snapshot))) {}
 
@@ -125,7 +132,7 @@ public:
   build_session(build_session&&) noexcept = default;
   build_session& operator=(build_session&&) noexcept = default;
   /** 持有快照读取器。缺失读取器时失败。 */
-  static build_result<build_session> open(source_snapshot snapshot);
+  static build_result<build_session> open(source_snapshot snapshot, validation_tools tools = {});
   /** 空条件列表按无宏分析一次。任一模块失败时不返回部分目录。 */
   build_result<source_catalog> analyze(std::span<const std::string_view> roots,
                                        std::span<const analysis_case> cases = {});
@@ -133,6 +140,8 @@ public:
   build_result<shader_definition> resolve(const source_catalog& catalog, import_request request);
   /** 投影逻辑变体并复核入口。请求与结果见 variant.h。 */
   build_result<program_plan> plan(const shader_definition& shader, program_request request);
+  /** 同步联合链接并验证全部目标。仅接受本会话计划，失败不返回部分制品。 */
+  build_result<program_artifact> compile(const program_plan& plan);
   /** 仅在创建线程且计划属于当前有效会话时为真。移动会话会转移身份。 */
   [[nodiscard]] bool owns(const program_plan& plan) const noexcept;
 };

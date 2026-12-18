@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Granit contributors
 
+#include "artifact.h"
 #include "input_hash.h"
 #include "macro.h"
 #include <algorithm>
@@ -15,6 +16,38 @@ namespace granit::shader_tools {
 namespace {
 using Slang::ComPtr;
 
+struct snapshot_reads {
+  const source_snapshot& snapshot;
+  const std::string& condition;
+  snapshot_reads(const source_snapshot& source, const std::string& key)
+      : snapshot(source), condition(key) {}
+  // 记录缺失查询，避免不同根或宏条件在同一分析内看见相互矛盾的文件。
+  std::map<std::string, std::optional<std::string>, std::less<>> reads;
+  std::optional<build_error> failure;
+  std::optional<std::string> operator()(std::string_view path) {
+    if (failure)
+      return {};
+    auto [it, inserted] = reads.try_emplace(std::string(path));
+    if (inserted) {
+      try {
+        auto r = snapshot.read(path);
+        if (r.failed()) {
+          failure = std::move(r.error());
+          failure->where = step::read;
+          failure->condition = condition;
+          if (failure->detail.location.empty())
+            failure->detail.location = path;
+        } else if (r.value() && r.value()->find('\0') != std::string::npos) {
+          failure = build_error{step::read, {std::string(path), "源码含空字符"}, condition};
+        } else
+          it->second = std::move(r.value());
+      } catch (...) {
+        failure = build_error{step::read, {std::string(path), "快照读取异常"}, condition};
+      }
+    }
+    return it->second;
+  }
+};
 bool logical(std::string_view path) {
   return !path.empty() && path.front() != '/' && path.front() != '-' && path.front() != '@' &&
          path.find_first_of(":\\") == path.npos && path.find('\0') == path.npos && path != ".." &&
@@ -310,10 +343,12 @@ caors::result<void, diagnostic> discover(module_input input, const include_resol
 }
 }
 
-build_result<build_session> build_session::open(source_snapshot snapshot) {
+build_result<build_session> build_session::open(source_snapshot snapshot, validation_tools tools) {
   if (!snapshot.read)
     return caors::unexpected{build_error{step::read, {"", "缺少快照读取器"}, {}}};
-  return build_session(std::move(snapshot));
+  build_session session(std::move(snapshot));
+  session.tools_ = std::move(tools);
+  return session;
 }
 
 build_result<source_catalog> build_session::analyze(std::span<const std::string_view> roots,
@@ -350,32 +385,10 @@ build_result<source_catalog> build_session::analyze(std::span<const std::string_
   if (cases.empty())
     cases = implicit;
 
-  // 记录缺失查询，避免不同根或宏条件在同一分析内看见相互矛盾的文件。
-  std::map<std::string, std::optional<std::string>, std::less<>> reads;
-  std::optional<build_error> failure;
-  include_resolver read = [&](std::string_view path) -> std::optional<std::string> {
-    if (failure)
-      return {};
-    auto [it, inserted] = reads.try_emplace(std::string(path));
-    if (inserted) {
-      try {
-        auto r = snapshot_->read(path);
-        if (r.failed()) {
-          failure = std::move(r.error());
-          failure->where = step::read;
-          failure->condition = condition;
-          if (failure->detail.location.empty())
-            failure->detail.location = path;
-        } else if (r.value() && r.value()->find('\0') != std::string::npos) {
-          failure = build_error{step::read, {std::string(path), "源码含空字符"}, condition};
-        } else
-          it->second = std::move(r.value());
-      } catch (...) {
-        failure = build_error{step::read, {std::string(path), "快照读取异常"}, condition};
-      }
-    }
-    return it->second;
-  };
+  snapshot_reads batch{*snapshot_, condition};
+  include_resolver read = std::ref(batch);
+  auto& failure = batch.failure;
+  auto& reads = batch.reads;
   detail::input_hash digest;
   auto bad_hash = fail({}, "无法计算分析摘要");
   if (!digest.text("granit.catalog.v1") || !digest.hash.update(snapshot_->revision).ok() ||
@@ -430,5 +443,123 @@ build_result<source_catalog> build_session::analyze(std::span<const std::string_
   }
   result.revision_ = digest.hash.digest();
   return result;
+}
+build_result<program_artifact> build_session::compile(const program_plan& plan) {
+  auto fail = [&](step where, std::string location, std::string message) {
+    return caors::unexpected{
+        build_error{where,
+                    {std::move(location), std::move(message)},
+                    plan.entries_.empty() ? std::string{} : plan.entries_.front().condition}};
+  };
+  if (!owns(plan) || active_)
+    return fail(step::compile, plan.key().program, "计划不属于当前可用会话");
+  active_ = true;
+  struct guard {
+    bool& flag;
+    ~guard() { flag = false; }
+  } reset{active_};
+  snapshot_reads batch{*snapshot_, plan.entries_.front().condition};
+  include_resolver read = std::ref(batch);
+  auto& failure = batch.failure;
+  auto& inputs = batch.reads;
+  auto& root = plan.entries_.front().module;
+  auto source = read(root);
+  if (failure)
+    return caors::unexpected{std::move(*failure)};
+  if (!source)
+    return fail(step::read, root, "根模块不存在");
+  // Tint 可能将不同类型的等长 Uniform 都打包成 uint4 数组。双阶段 WGSL
+  // 额外生成同源 SPIR-V 核对字段，验证后丢弃，不计入请求目标或制品摘要。
+  auto profiles = plan.targets_;
+  bool witness =
+      profiles.size() == 1 && profiles[0].format == target::wgsl && plan.entries_.size() == 2;
+  if (witness)
+    profiles.insert(profiles.begin(), target_profile{target::spirv, "portable"});
+  auto output = with_module<program_artifact>(
+      {root, *source, plan.variant_.macros}, read,
+      [&](slang::IModule* first, slang::ISession* session, ComPtr<slang::IBlob>& log,
+          sources& files, auto error) -> caors::result<program_artifact, diagnostic> {
+        // 所有模块与入口共用一次链接，阶段顺序沿用规范化的 Program。
+        std::vector<slang::IComponentType*> parts{first};
+        std::vector<ComPtr<slang::IEntryPoint>> points;
+        for (auto& e : plan.entries_) {
+          auto* module = first;
+          if (e.module != root) {
+            auto extra = read(e.module);
+            if (!extra)
+              return caors::unexpected{diagnostic{e.module, "根模块不可用"}};
+            module = session->loadModuleFromSourceString("granit_fragment", e.module.c_str(),
+                                                         extra->c_str(), log.writeRef());
+            if (!module)
+              return error();
+            parts.push_back(module);
+          }
+          auto& point = points.emplace_back();
+          if (SLANG_FAILED(module->findAndCheckEntryPoint(e.function.c_str(),
+                                                          native_stage(e.execution),
+                                                          point.writeRef(), log.writeRef())) ||
+              !point)
+            return error();
+          auto* fn = point->getFunctionReflection();
+          if (!fn || signature(fn) != e.signature)
+            return caors::unexpected{diagnostic{e.function, "计划入口签名失效"}};
+        }
+        for (auto& p : points)
+          parts.push_back(p.get());
+        ComPtr<slang::IComponentType> composite, linked;
+        if (SLANG_FAILED(session->createCompositeComponentType(
+                parts.data(), static_cast<SlangInt>(parts.size()), composite.writeRef(),
+                log.writeRef())) ||
+            SLANG_FAILED(composite->link(linked.writeRef(), log.writeRef())))
+          return error();
+        program_artifact result;
+        result.key = plan.key();
+        for (auto& profile : profiles) {
+          auto index = profile.format == target::spirv ? 0 : 1;
+          auto* layout = linked->getLayout(index, log.writeRef());
+          if (!layout || layout->getEntryPointCount() != points.size())
+            return error();
+          auto& target_result = result.targets.emplace_back();
+          target_result.profile = profile;
+          for (std::size_t i = 0; i < points.size(); ++i) {
+            auto& e = plan.entries_[i];
+            if (layout->getEntryPointByIndex(static_cast<unsigned>(i))->getStage() !=
+                native_stage(e.execution))
+              return caors::unexpected{diagnostic{e.function, "链接入口阶段不符"}};
+            ComPtr<slang::IBlob> code;
+            if (SLANG_FAILED(linked->getEntryPointCode(static_cast<SlangInt>(i), index,
+                                                       code.writeRef(), log.writeRef())) ||
+                !code || !code->getBufferSize() || files.failed)
+              return error();
+            auto& entry = target_result.entries.emplace_back();
+            entry.source = e;
+            if (profile.format == target::wgsl)
+              entry.code = text(code);
+            else {
+              if (code->getBufferSize() % 4)
+                return caors::unexpected{diagnostic{e.function, "SPIR-V 未对齐"}};
+              auto& words = std::get<0>(entry.code);
+              words.resize(code->getBufferSize() / 4);
+              std::memcpy(words.data(), code->getBufferPointer(), code->getBufferSize());
+            }
+          }
+        }
+        return result;
+      });
+  if (failure)
+    return caors::unexpected{std::move(*failure)};
+  if (output.failed())
+    return fail(step::compile, plan.key().program,
+                output.error().location + " " + output.error().message);
+  auto& artifact = output.value();
+  for (auto& [path, value] : inputs)
+    if (value)
+      artifact.dependencies.push_back({path, std::move(*value)});
+  auto checked = detail::validate_artifact(artifact, tools_, plan.fingerprint(), witness);
+  if (checked.failed()) {
+    checked.error().condition = plan.entries_.front().condition;
+    return caors::unexpected{std::move(checked.error())};
+  }
+  return std::move(artifact);
 }
 } // namespace granit::shader_tools

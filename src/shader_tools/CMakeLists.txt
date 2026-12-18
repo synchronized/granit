@@ -11,7 +11,7 @@ endif()
 get_filename_component(root "${CMAKE_CURRENT_SOURCE_DIR}/../.." ABSOLUTE)
 include("../../cmake/dependencies/granit.cmake")
 include("${root}/cmake/dependencies/slang.cmake")
-add_library(granit_shader_tools STATIC compiler.cpp cache.cpp program.cpp definition.cpp reflection.cpp)
+add_library(granit_shader_tools STATIC artifact.cpp compiler.cpp cache.cpp program.cpp definition.cpp reflection.cpp)
 granit_use_spirv(granit_shader_tools GranitShaderTools)
 add_library(granit::shader_tools ALIAS granit_shader_tools)
 target_compile_features(granit_shader_tools PUBLIC cxx_std_20)
@@ -21,6 +21,8 @@ target_sources(granit_shader_tools PUBLIC FILE_SET HEADERS BASE_DIRS "${root}/in
         "${root}/include/granit/shader_tools/definition.h"
         "${root}/include/granit/shader_tools/program.h"
         "${root}/include/granit/shader_tools/variant.h"
+        "${root}/include/granit/shader_tools/reflection.h"
+        "${root}/include/granit/shader_tools/artifact.h"
         "${root}/include/granit/shader_tools/source.h")
 target_link_libraries(granit_shader_tools PUBLIC caors::base caors::identity PRIVATE slang::slang)
 caors_target_warnings(granit_shader_tools LEVEL STRICT WARNINGS_AS_ERRORS ON)

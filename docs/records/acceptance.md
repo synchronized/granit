@@ -5,6 +5,23 @@
 
 [实施计划](../plans/implementation.md) · [交付缺口](../plans/implementation.md#gneiss-交付缺口核对)
 
+## Shader Tools 联合编译
+
+[公共契约](../design/rendering/shader.md#program-联合编译) ·
+[宿主消费](../../tests/shader_tools/host.cpp) · [复验入口](../../tests/shader_tools/CMakeLists.txt)
+
+使用[源码分析](#shader-tools-源码分析)的 Windows 环境，静态及共享 Caors 的源码构建、
+安装后独立消费均通过 `granit.shader.host`、`granit.shader.program`、
+`granit.shader.portable`。带空格的临时目录也通过安装消费者的 Program 用例。
+
+- 同模块及跨模块图形组合均能输出两端代码。分别验证单目标图形、WGSL 计算、
+  共享 Uniform、实际入口、依赖和目标摘要。跨会话计划、缺失验证器及第二目标失败
+  不交付部分结果。
+- 拒绝 location、分量数、插值、资源类型与字段类型冲突，并拒绝组号 4。
+  单独请求 WGSL 时，回译曾漏检等长的 `float4` 与 `uint4` 冲突。
+  加入同源 SPIR-V 复核后原用例失败如预期，合法请求仍只返回 WGSL。
+- 本轮未验证 Linux、真实 Gneiss Cooker、完整设备预算或新制品的双端像素结果。
+
 ## Shader Tools 构建计划
 
 [计划接口](../design/rendering/shader.md#构建计划) · [宿主消费](../../tests/shader_tools/host.cpp)
