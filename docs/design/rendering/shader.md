@@ -89,7 +89,7 @@ auto module = device.request_shader_module(item->code);
 更新时单独加载候选，再核对入口、布局并在目标设备创建模块和管线。全部成功后由
 应用替换当前快照，任一步失败都可保留旧版本。加载只验证代码结构及反射内部一致性，
 不解析源语言或证明反射与代码相符。实际资源访问仍按录制和提交检查。
-当前输入为内存制品，文件编码、编译和双目标反射比对由后续工具链任务处理。
+当前输入为内存制品。编译和双目标反射比对见[宿主编译与定义](#宿主编译与定义)。
 
 ## 反射与布局
 
@@ -275,7 +275,8 @@ if (digest.failed()) return report(digest.error());
 
 ## Slang 专题 v0.59
 
-宿主前端已切换到 Slang。交接包中的材质、泛型特化和资产重载按
+宿主前端已切换到 Slang。v0.280 的导入和编译调用见
+[Shader Tools 公共 API 草案](shader-tools-api.md)。材质、泛型特化和资产重载按
 [专项验收](../../plans/implementation.md#slang-专题-v059)分别推进。
 
 ### 调用方契约草案
@@ -299,7 +300,7 @@ if (digest.failed()) return report(digest.error());
 
 | 调用场景 | 现有接口边界 | 候选调整 |
 |---|---|---|
-| 同一 Program 同时交付两端 | `compile_input` 表达单入口，`compiled_shader` 同时返回 SPIR-V、WGSL 和实际读取的 include、import 清单 | 宿主按会话提交 Program、目标集合与策略，按目标取代码及布局。失败时保留上版并返回入口和依赖链 |
+| 同一 Program 同时交付两端 | `compile_input` 表达单入口，`compiled_shader` 同时返回 SPIR-V、WGSL 和实际读取的 include、import 清单 | 按[两条使用路径](shader-tools-api.md#两条使用路径)验证多入口联合构建与失败回退 |
 | 编辑材质后撤销局部覆盖 | [数值覆盖](material.md#123–126-从参数到-uniform)和[持续资源选择](material.md#持续资源选择)支持查询和清除 | 验证资产重载后覆盖状态 |
 | 同时切换阈值和贴图 | `edit` 批量提交数值和资源，同族迁移按参数 ID 和类型保留资源 | [多个 Program 共用参数](material.md#多个-program-共用一份材质参数)，待验 Feature 与资产重载 |
 | 多视图分批 | `geometry_input::first` 指向顶点或索引，后端固定首实例为零 | 保持首实例为零。按每个视图的可见顺序打包对象表，绑定起点承担基址，着色器只用批内序号 |

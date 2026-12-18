@@ -8,6 +8,7 @@
 ## Slang 专题 v0.59
 
 [专题契约](../design/rendering/shader.md#slang-专题-v059) · [实验记录](../records/acceptance.md#slang-专题-v059)。
+086–090 的后续接口按 [v0.280 宿主 API 草案](../design/rendering/shader-tools-api.md)评审。
 下表按现有任务编号核对增量，不改变原任务的验收状态。
 
 | GRANIT | 可复用入口 | 尚需验收 |

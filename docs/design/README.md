@@ -3,7 +3,7 @@
 
 # Granit 重建目标设计
 
-这里维护从 Granit 开发准备包 v0.269 提取的目标契约。该编号标识设计来源。
+这里以 Granit 开发准备包 v0.269 为基线。Shader Tools 草案另核对联合设计 v0.280。
 当前可用接口见[文档中心](../README.md)。
 项目内部从本索引进入，无需准备包所在目录。领域页面维护行为，任务编号关联范围和验收证据。
 
@@ -27,6 +27,7 @@
 | [帧与呈现](gpu/frame-presentation.md) | GFP |
 | [M3 呈现公共 API](gpu/presentation-api.md) | 050–063 调用方式与待验证条件 |
 | [着色器基础与语言](rendering/shader.md) | GSH / GSL |
+| [Shader Tools 公共 API 草案](rendering/shader-tools-api.md) | 086–090 的宿主调用路径 |
 | [渲染图](rendering/render-graph.md) | GRG |
 | [材质系统](rendering/material.md) | GMS |
 | [场景同步与快照](rendering/render-scene.md) | GSC |
