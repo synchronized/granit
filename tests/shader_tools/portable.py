@@ -55,7 +55,7 @@ def main():
              "// clang-format off\nnamespace portable {"]
     with tempfile.TemporaryDirectory() as temp:
         run(host, source, headers, temp)
-        for name in ("triangle", "pick_vertex", "canvas_world", "canvas_vertex", "canvas_image", "canvas_solid", "fullscreen", "fxaa", "encode_srgb", "filmic", "mesh", "forward", "forward_blend","shadowed_blend","ibl_blend","shadow_ibl_blend", "cast", "sky_vertex", "sky", "ibl", "shadow_ibl", "shadowed", "distant", "sample", "sample_moved", "unlit", "lit", "custom", "empty", "strides", "unsupported", "dynamic"):
+        for name in ("triangle", "pick_vertex", "canvas_world", "canvas_vertex", "canvas_image", "canvas_solid", "fullscreen", "fxaa", "encode_srgb", "filmic", "mesh", "forward", "forward_blend","shadowed_blend","ibl_blend","shadow_ibl_blend", "cast", "sky_vertex", "sky", "ibl", "shadow_ibl", "shadowed", "distant", "sample", "sample_moved", "mask_color", "mask_depth", "mask_shadow", "mask_probe", "unlit", "lit", "custom", "empty", "strides", "unsupported", "dynamic"):
             spv = Path(temp, name + ".spv")
             wgsl = spv.with_suffix(".wgsl")
             back = spv.with_suffix(".rt.spv")

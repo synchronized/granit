@@ -35,7 +35,8 @@ void compare(const fs::path& root) {
                     "forward_blend", "shadowed_blend", "ibl_blend",    "shadow_ibl_blend",
                     "cast",          "sky_vertex",     "sky",          "ibl",
                     "shadow_ibl",    "shadowed",       "distant",      "sample",
-                    "sample_moved",  "unlit",          "lit",          "custom",
+                    "sample_moved",  "mask_color",     "mask_depth",   "mask_shadow",
+                    "mask_probe",    "unlit",          "lit",          "custom",
                     "empty",         "strides",        "unsupported",  "dynamic"}) {
     auto a = inspect(root / (std::string(name) + ".spv"));
     auto b = inspect(root / (std::string(name) + ".rt.spv"));
@@ -96,6 +97,23 @@ void compare(const fs::path& root) {
       if (round_trip.resources == packed)
         round_trip.resources = expected;
       check(info == round_trip && info.entry == "main", "标准材质回译接口不一致");
+      continue;
+    }
+    if (id.starts_with("mask_")) {
+      std::vector<resource_layout> expected = {{0, 0, resource_kind::uniform, {{0, 16, 1, 0}}}};
+      if (id != "mask_probe") {
+        expected[0].fields.push_back({16, 16, 1, 0});
+        expected.push_back({0, 1, resource_kind::texture_2d, {}});
+      }
+      check(info.target == stage::fragment && info.resources == expected, "裁剪接口不匹配");
+      // Tint 将连续 float4 回译为同一等距数组，核对完整布局后再比较其他字段。
+      auto packed = expected;
+      auto count = id == "mask_probe" ? 1u : 2u;
+      packed[0].fields = {{0, 16 * count, count, 16}};
+      auto reflected = b.value();
+      if (reflected.resources == packed)
+        reflected.resources = expected;
+      check(info == reflected && info.entry == "main", "裁剪回译接口不一致");
       continue;
     }
     check(info == b.value() && info.entry == "main", "双目标接口不一致");
@@ -183,7 +201,9 @@ int main(int argc, char** argv) try {
         name == "granit/standard/hlsl/ibl.hlsli" || name == "granit/standard/hlsl/surface.hlsli" ||
         name == "granit/standard/hlsl/lighting.hlsli" || name == "granit/standard/hlsl/pbr.hlsli")
       return read(headers / name);
-    if (name != "color.hlsli")
+    if (name == "granit/standard/hlsl/cast.hlsl")
+      return read(headers / name);
+    if (name != "color.hlsli" && name != "mask.hlsli")
       return {};
     return read(root / name);
   };
@@ -191,6 +211,10 @@ int main(int argc, char** argv) try {
                               {"distant", stage::vertex},
                               {"sample", stage::fragment},
                               {"sample_moved", stage::fragment},
+                              {"mask_color", stage::fragment},
+                              {"mask_depth", stage::fragment},
+                              {"mask_shadow", stage::fragment},
+                              {"mask_probe", stage::fragment},
                               {"unlit", stage::fragment},
                               {"mesh", stage::vertex},
                               {"forward", stage::fragment},
@@ -239,9 +263,11 @@ int main(int argc, char** argv) try {
               (file == "pick_vertex.hlsl" || file.starts_with("canvas_") ||
                        file == "sky_vertex.hlsl" || file == "fullscreen.hlsl"
                    ? 0u
-               : file == "sky.hlsl"        ? 1u
-               : file == "shadow_ibl.hlsl" ? 6u
-               : file == "ibl.hlsl"        ? 5u
+               : file == "mask_shadow.hlsl"                             ? 2u
+               : file == "mask_color.hlsl" || file == "mask_depth.hlsl" ? 1u
+               : file == "sky.hlsl"                                     ? 1u
+               : file == "shadow_ibl.hlsl"                              ? 6u
+               : file == "ibl.hlsl"                                     ? 5u
                : file == "shadowed.hlsl"
                    ? 4u
                    : (file == "lit.hlsl" || file == "forward.hlsl"
@@ -259,7 +285,7 @@ int main(int argc, char** argv) try {
       check(f.good(), "写入失败");
     }
   }
-  check(calls == 44, "重复查询或访问未启用的依赖");
+  check(calls == 48, "重复查询或访问未启用的依赖");
   return 0;
 } catch (const std::exception& e) {
   std::cerr << e.what() << '\n';

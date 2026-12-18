@@ -5,6 +5,20 @@
 
 [实施计划](../plans/implementation.md) · [交付缺口](../plans/implementation.md#gneiss-交付缺口核对)
 
+## Alpha Mask 颜色、深度与阴影覆盖
+
+[材质管线](../design/rendering/material.md#alpha-mask-与纯深度绘制) · [安装消费者](../../tests/packaging/gpu/mask_case.h)
+
+- 全屏三角形覆盖 4×4 像素，四列纹理 Alpha 字节分别为 0、64、128、255。
+  同一材质依次发布阈值 0.5、1、0，复用管线。三条路径各保留 8、4、16 个像素。
+  每次逐像素对照 CPU 预期并核对四个通道，包括阈值相等时保留。
+- 纯深度入口没有颜色输出。下一遍加载深度，使用无裁剪的相等测试显示已写入区域。
+  阴影入口共用标准 `cast.hlsl` 的编码函数，用 Alpha 区分零深度与透明清除值。
+- Windows Clang Release 共享库 10/10、Clang Debug 静态库 11/11、Emscripten Release 9/9，
+  宿主着色器工具 2/2。Vulkan 和 Chrome WebGPU 均输出 `material-mask-ok` 和 `gpu-live-ok`。
+  未运行 Linux。
+- 此项覆盖 HLSL 测试材质和真实附件，未覆盖标准场景自动选择投影物、级联和接收端过滤。
+
 ## 多个片元入口共用材质参数
 
 [调用契约](../design/rendering/material.md#多个-program-共用一份材质参数)

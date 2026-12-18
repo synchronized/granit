@@ -674,7 +674,10 @@ material_result<draw_pipeline_request> detail::draw_access::prepare(
   if (m && !d.contains(m->group()))
     return caors::unexpected{device_mismatch};
   auto* shader = library.find(vertex, gpu::target_shader_format());
-  if (!shader || !gpu::is_color_format(format))
+  if (!shader ||
+      (format == gpu::texture_format::none
+           ? depth.compare == gpu::compare_mode::disabled || blend != gpu::blend_mode::replace
+           : !gpu::is_color_format(format)))
     return caors::unexpected{incompatible};
   auto* info = shader->reflection.find(entry, gpu::shader_stage::vertex);
   if (!info || !info->bindings.empty())

@@ -5,6 +5,7 @@
 #include <caors/profiling/profiling.h>
 #endif
 #include "graph_case.h"
+#include "mask_case.h"
 #include "material_case.h"
 #include "unlit_case.h"
 #ifdef GPU_TEST_IMGUI
@@ -1471,6 +1472,7 @@ struct session {
   graph_test::scenario graph_case;
   material_test::replacement residency;
   material_test::scenario materials;
+  std::optional<mask_test::scenario> mask;
   unlit_test::scenario unlit;
   gpu::buffer_request geometry_request;
   std::optional<gpu::readback> geometry_bytes;
@@ -1519,6 +1521,7 @@ struct session {
     graph_execution,
     geometry,
     materials,
+    coverage,
     display,
     returning,
     local_close,
@@ -2083,6 +2086,14 @@ struct session {
 #endif
       if (!materials.advance(*first, *second) || !unlit.advance(*first))
         return false;
+      mask.emplace();
+      step = phase::coverage;
+      break;
+    }
+    case phase::coverage: {
+      if (!mask->advance(*first))
+        return false;
+      mask.reset();
       step = phase::display;
       break;
     }

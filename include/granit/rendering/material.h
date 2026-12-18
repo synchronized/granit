@@ -189,7 +189,8 @@ public:
   draw_pipeline_request(draw_pipeline_request&&) noexcept;
   draw_pipeline_request& operator=(draw_pipeline_request&&) noexcept;
   ~draw_pipeline_request();
-  /** 复制所需制品和绑定快照，拒绝跨设备和有资源绑定的顶点入口。 */
+  /** 复制所需制品和绑定快照，拒绝跨设备和有资源绑定的顶点入口。
+   * 纯深度使用 texture_format::none，须启用深度比较并提供无颜色输出的片元入口。 */
   [[nodiscard]] static material_result<draw_pipeline_request>
   begin(const gpu::device&, material, gpu::shader_library, std::string_view vertex,
         std::string_view entry, gpu::texture_format, gpu::depth_state depth = {});

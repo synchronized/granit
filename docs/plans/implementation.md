@@ -17,7 +17,7 @@
 | 090、094 | 安装包 GPU 消费者、离屏回读 | 固定版本已验证单组对象表与纯深度绘制。待测原始多组布局、容量分批和正式工具链 |
 | 123–126 | material_template、material、material_instance | 同族片元入口按 ID 读取参数子集。待验多组布局和 Slang 双目标打包 |
 | 127–129 | prepared_material、migration_policy | 同族模板支持资源换槽、多入口一起发布。待验资产重载和设备重建后的完整场景读回 |
-| 130 | draw_pipeline_request | 区分 Program 投影、目标、固定状态和代码修订，核对请求合并与失效 |
+| 130 | draw_pipeline_request | 支持纯深度材质管线。待验 Program 投影、目标、固定状态和代码修订对请求合并与失效的影响 |
 
 资源持有沿用设备域内的独立身份。生产编译基线仍待原始多组输入和固定版本双端验收。
 

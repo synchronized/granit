@@ -141,6 +141,28 @@ auto result = request.try_take(device);
 布局与图形管线请求，共用设备内创建和兼容性检查。释放请求仅撤回本次观察。
 材质不缓存唯一管线。几何输入布局将在接入索引绘制时加入解析条件。
 
+### Alpha Mask 与纯深度绘制
+
+颜色、深度、阴影入口可以共用纹理、透明度和阈值参数。三个入口应调用相同的
+逐片元裁剪函数，保留透明度等于阈值的片元。`material::discarded()` 只判断常量，
+不能代替纹理裁剪。下面的深度入口没有颜色输出。
+
+```cpp
+auto depth = snapshot.program("depth").value();
+auto request = rd::draw_pipeline_request::begin(
+    device, depth, library, "fullscreen", "main", gpu::texture_format::none,
+    {gpu::compare_mode::less, true}).value();
+// 宿主推进并取得 pipeline 后录制。
+if (encoder.begin_depth_pass({depth_view.ref()}, depth.group()).failed()) return;
+if (encoder.draw(pipeline.ref(), 3).failed()) return;
+if (encoder.end_pass().failed()) return;
+```
+
+`none` 要求启用深度比较。附件和加载约束见[纯深度通道](../gpu/binding-pipeline.md#152-深度附件)。
+使用颜色编码深度的阴影入口仍需指定颜色格式，同时绑定深度附件。
+修改阈值后重新准备并发布，入口、布局与固定状态不变时可复用管线。
+完整调用见[安装消费者](../../../tests/packaging/gpu/mask_case.h)。
+
 ## 材质与模板
 
 - GMS01：Material System 不限定于 PBR
