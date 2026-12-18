@@ -211,6 +211,10 @@ public:
     image = d.request_texture({32, 16, 2, 4, {}, usage});
     filter = d.request_sampler();
     instance.emplace(surface());
+    MATERIAL_CHECK(!instance->has_override(7).value());
+    MATERIAL_CHECK(instance->set(7, rd::float4{1, 0, 0, 1}).ok());
+    MATERIAL_CHECK(instance->has_override(7).value());
+    MATERIAL_CHECK(instance->clear_override(7).ok());
   }
   bool advance(gpu::device& d, gpu::device& peer) {
     auto q = d.default_queue();

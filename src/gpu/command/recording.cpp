@@ -321,7 +321,7 @@ bool capture_geometry(recording& op, command_use& use, const geometry_input* geo
   return true;
 }
 bool capture(recording& op, command_use& use, pass_action action, resource_id first,
-             resource_id second) noexcept {
+             resource_id second, bool depth_only) noexcept {
   auto a = std::bit_cast<resources::ref>(first);
   bool inputs = (action == clear || action == load) && second != resource_id{};
   auto b = (action == dispatch && second != resource_id{}) || inputs
@@ -356,8 +356,8 @@ bool capture(recording& op, command_use& use, pass_action action, resource_id fi
       use.kind = access_kind::dispatch;
     } else {
       if (object->kind != request_stage::texture_view ||
-          object->image.format == texture_format::depth32_float || object->view.mip_count != 1 ||
-          object->view.layer_count != 1 ||
+          (object->image.format == texture_format::depth32_float) != depth_only ||
+          object->view.mip_count != 1 || object->view.layer_count != 1 ||
           (object->image.usage | texture_usage::render_attachment) != object->image.usage)
         return false;
       if (object->chain && (action != clear || op.commands().acquired || object->expired.load() ||
@@ -469,7 +469,19 @@ caors::errc record_pass(recording* op, pass_action action, resource_id first, re
   command_use* use = nullptr;
   if (action != compute && action != end) {
     command_use pending;
-    if (!capture(*op, pending, action, first, second))
+    // 纯深度通道以深度视图作为主附件，复用范围、保活和初始化跟踪。
+    bool depth_only = (action == clear || action == load) && first == resource_id{};
+    if (depth_only) {
+      if (depth == resource_id{} || depth_load > attachment_load::load ||
+          !(depth_clear >= 0 && depth_clear <= 1))
+        return errc::invalid_argument;
+      first = depth;
+      depth = {};
+      action = depth_load == attachment_load::clear ? clear : load;
+      pending.depth_load = depth_load;
+      pending.depth_clear = depth_clear;
+    }
+    if (!capture(*op, pending, action, first, second, depth_only))
       return errc::invalid_argument;
     if (depth != resource_id{}) {
       if ((action != clear && action != load) || depth_load > attachment_load::load ||
@@ -517,8 +529,9 @@ caors::errc record_pass(recording* op, pass_action action, resource_id first, re
   if (action == clear || action == load) {
     if (use->target->chain)
       work.acquired = use->target.get();
-    work.has_depth = bool(use->depth);
-    work.attachment_format = use->target->image.format;
+    bool depth_only = use->target->image.format == texture_format::depth32_float;
+    work.has_depth = depth_only || bool(use->depth);
+    work.attachment_format = depth_only ? texture_format::none : use->target->image.format;
     auto mip = use->target->view.base_mip;
     work.bounds = {0, 0, std::max(1u, use->target->image.width >> mip),
                    std::max(1u, use->target->image.height >> mip)};

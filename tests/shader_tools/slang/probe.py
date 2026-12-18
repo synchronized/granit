@@ -24,6 +24,7 @@ def check(condition, message):
 
 def compile_pair(root, out, source, entry, stage, flags=()):
     key = "_".join((entry, *flags)).replace("=", "_")
+    single = entry == "meshSingleVS"
     base = out / key
     for target in ("spirv", "wgsl"):
         binary = base.with_suffix("." + target)
@@ -35,13 +36,14 @@ def compile_pair(root, out, source, entry, stage, flags=()):
             "-depfile", deps, "-o", binary)
         layout = json.loads(reflection.read_bytes())
         entries = layout["entryPoints"]
-        if entry == "meshVS":
+        if entry == "meshVS" or single:
             params = {p["name"]: p for p in layout["parameters"]}
             for name, group, field, count in (("currentView", 0, "elementType", 4),
                                               ("batchObjects", 3, "resultType", 5)):
                 param = params[name]
                 binding = param["binding"]
-                check((binding.get("space", 0), binding["index"]) == (group, 0), reflection)
+                expected = (0, 1) if single and group == 3 else (group, 0)
+                check((binding.get("space", 0), binding["index"]) == expected, reflection)
                 fields = param["type"][field]["fields"]
                 check([(f["binding"]["offset"], f["binding"]["size"]) for f in fields]
                       == [(16 * i, 16) for i in range(count)], reflection)
@@ -54,15 +56,19 @@ def compile_pair(root, out, source, entry, stage, flags=()):
             run("spirv-val", "--target-env", "vulkan1.1", binary)
             code = run("spirv-dis", binary)
             check(re.search(r'OpEntryPoint .* "' + entry + '"', code), binary)
-            if entry == "meshVS":
-                check("ArrayStride 80" in code and "DescriptorSet 3" in code, binary)
+            if entry == "meshVS" or single:
+                check("ArrayStride 80" in code, binary)
+                if single:
+                    check("DescriptorSet 3" not in code and "BaseInstance" not in code, binary)
+                else:
+                    check("DescriptorSet 3" in code, binary)
             data = binary.read_bytes()
             words = struct.unpack(f"<{len(data)//4}I", data)
         else:
             text = binary.read_text("utf8")
             check("fn " + entry + "(" in text, binary)
-            if entry == "meshVS":
-                check("@group(3)" in text and "@group(0)" in text, binary)
+            if entry == "meshVS" or single:
+                check(("@group(3)" in text) != single and "@group(0)" in text, binary)
             if source == "leaf.slang" and stage == "fragment":
                 check(("discard" in text) == ("ALPHA_TEST" in flags), binary)
     return key, words, text
@@ -87,26 +93,34 @@ def main():
     def add(*args):
         cases.append(compile_pair(root, out, *args))
 
-    for source, vs, fs in (("triangle.slang", "vs_main", "fs_main"),
-                           ("mesh/adapter.slang", "meshVS", "meshFS")):
-        if args.adapt_mesh and vs == "meshVS":
-            folder = out / "control" / "mesh"
-            folder.mkdir(parents=True, exist_ok=True)
-            for name in ("legacy.hlsli", "adapter.slang", "meshapi.slang"):
-                src = root / "mesh" / name
-                dest = folder / name
-                check(src.resolve() != dest.resolve(), dest)
-                content = src.read_text("utf8")
-                if name == "legacy.hlsli":
-                    content = content.replace(" : POSITION;", ";", 1)
-                if name == "adapter.slang":
-                    content = content.replace("SV_InstanceID", "SV_VulkanInstanceID")
-                dest.write_text(content, encoding="utf8")
-            cases.append(compile_pair(folder.parent, out, source, vs, "vertex"))
-            cases.append(compile_pair(folder.parent, out, source, fs, "fragment"))
-            continue
-        add(source, vs, "vertex")
-        add(source, fs, "fragment")
+    add("triangle.slang", "vs_main", "vertex")
+    add("triangle.slang", "fs_main", "fragment")
+
+    def mesh_input(single):
+        if not single and not args.adapt_mesh:
+            return root
+        folder = out / ("single" if single else "control") / "mesh"
+        folder.mkdir(parents=True, exist_ok=True)
+        for name in ("legacy.hlsli", "adapter.slang", "meshapi.slang"):
+            src = root / "mesh" / name
+            dest = folder / name
+            check(src.resolve() != dest.resolve(), dest)
+            content = src.read_text("utf8")
+            if name == "legacy.hlsli" and args.adapt_mesh:
+                content = content.replace(" : POSITION;", ";", 1)
+            if name == "adapter.slang":
+                content = content.replace("SV_InstanceID", "SV_VulkanInstanceID")
+                if single:
+                    content = content.replace("meshVS(", "meshSingleVS(")
+            if name == "meshapi.slang" and single:
+                content = content.replace("binding(0, 3)", "binding(1, 0)")
+            dest.write_text(content, encoding="utf8")
+        return folder.parent
+
+    mesh = mesh_input(False)
+    for entry, stage in (("meshVS", "vertex"), ("meshFS", "fragment")):
+        cases.append(compile_pair(mesh, out, "mesh/adapter.slang", entry, stage))
+    cases.append(compile_pair(mesh_input(True), out, "mesh/adapter.slang", "meshSingleVS", "vertex"))
     for program in ("color", "depth", "shadow"):
         for clip in (False, True):
             for detail in (0, 1) if program == "color" else (0,):
@@ -117,9 +131,6 @@ def main():
                     flags.append(f"DETAIL={detail}")
                 add("leaf.slang", "leafVS", "vertex", flags)
                 add("leaf.slang", program + "FS", "fragment", flags)
-    for flag in ("DEPTH_PASS", "SHADOW_PASS"):
-        add(Path(__file__).resolve().with_name("coverage.slang"), "probeCoverage", "fragment",
-            [flag, "ALPHA_TEST"])
     for entry in ("ref_clip", "ref_detail"):
         add("values.slang", entry, "fragment")
     add(Path(__file__).resolve().with_name("opacity.slang"), "opacityVS", "vertex")

@@ -31,7 +31,7 @@ Windows，安装版 Granit GPU，Clang Release 共享库及 Emscripten Release �
 后三组使用自制顶点入口传入 0.25。尚未绘制 Mesh、完整叶片深度和阴影，
 也未验证真实泛型特化、Linux 或生产编译器集成。
 
-### 固定版本复验
+### 固定版本复验（a109b20a）
 
 使用 [Slang v2026.24.1](https://github.com/shader-slang/slang/releases/tag/v2026.24.1)
 的 `slang-2026.24.1-windows-x86_64.zip`，下载后校验 SHA-256
@@ -49,6 +49,25 @@ Windows，安装版 Granit GPU，Clang Release 共享库及 Emscripten Release �
 - 原样 SPIR-V 反汇编仍含 InstanceIndex 减 BaseInstance，WGSL 直接使用 instance_index。
   v0.59 规定首实例为零，两个后端均固定传零。非零值只用于观察差异，
   未在 Vulkan 实测。尚需验证 Granit 多组绑定绘制、泛型特化和其他宿主平台。
+
+### 纯深度与 Mesh 消费者复验
+
+固定使用上述 2026.24.1 工具，移除两个颜色包装入口，新增一个单组 Mesh 顶点入口，
+合计 24 对阶段产物。Windows Vulkan 和 Chrome WebGPU 的安装版 Granit 消费者均通过以下检查。
+
+- 直接用原始 depthFS、shadowFS 创建无颜色附件管线。片元输入为 0.25，
+  阈值 0.25 保留、0.5 丢弃。下一次绘制加载深度并等深测试，连同颜色用例共 10 组读回。
+- 保留原始两组 Mesh 编译及加载。实际 Granit 绘制使用构建目录中的单组副本，
+  将对象表从组 3 绑定 0 改到组 0 绑定 1，采用 SV_VulkanInstanceID，首实例始终为零。
+  视图大小 64 字节，对象步长 80 字节。声明最小范围仅 64 字节时管线请求失败。
+  按两条记录绑定 160 字节，同一顶点流绘制一个实例得到全透明，两个实例得到全红，
+  验证完整 8 × 8 目标。原始多组布局尚未通过 Granit 绘制。
+- 所有读回完成后排空设备。标准阴影图仍将深度编码到颜色纹理，未切换到深度采样。
+
+Windows Clang Release 共享库 10/10、Clang Debug 静态库 11/11、
+Emscripten Release 9/9，含安装消费。覆盖纯深度加载前置、跨设备拒绝、
+管线缓存隔离、数值等值覆盖迁移、清除后候选过期与已发布快照保留。
+浏览器绘制由独立探针执行。未覆盖 Linux。
 
 ### 复现
 

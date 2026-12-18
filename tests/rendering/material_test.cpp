@@ -59,6 +59,35 @@ TEST_CASE("材质模板复制参数并校验逻辑类型、目标入口与布局
   for (auto b : packed.view().subspan(4, 12))
     CHECK(b == std::byte{});
 }
+TEST_CASE("显式等值覆盖可跨模板迁移，清除后恢复新默认值", "[lifecycle]") {
+  parameter_desc fields[] = {{3, "color", "color", float4{}}, {4, "factor", "factor", 0.5f}};
+  auto create = [&] {
+    return material_template::create("surface", fixture(), "f", "main", 0, fields).value();
+  };
+  material_instance instance(create());
+  CHECK_FALSE(instance.has_override(4).value());
+  REQUIRE(instance.set(4, 0.5f).ok());
+  REQUIRE(instance.set(3, float4{1, 0, 0, 1}).ok());
+  fields[1].initial = 0.75f;
+  REQUIRE(instance.migrate(create()).value().applied);
+  CHECK(instance.has_override(4).value());
+  CHECK(std::get<float>(instance.get(4).value()) == 0.5f);
+  auto revision = instance.revision();
+  CHECK(instance.has_override(99).error() == material_issue::invalid_parameter);
+  CHECK(instance.clear_override(99).error() == material_issue::invalid_parameter);
+  CHECK(instance.revision() == revision);
+  REQUIRE(instance.clear_override(4).ok());
+  CHECK_FALSE(instance.has_override(4).value());
+  CHECK(instance.has_override(3).value());
+  CHECK(std::get<float>(instance.get(4).value()) == 0.75f);
+  auto packed = instance.pack().value();
+  float value{};
+  std::memcpy(&value, packed.view().data(), sizeof value);
+  CHECK(value == 0.75f);
+  REQUIRE(instance.clear_override(4).ok());
+  CHECK(instance.revision() == revision + 1);
+}
+
 TEST_CASE("迁移按稳定编号覆盖，重命名和布局变化不丢失参数", "[lifecycle]") {
   parameter_desc fields[] = {{3, "color", "color", float4{}}, {4, "factor", "factor", 1.f}};
   auto create = [&](const char* family, unsigned offset) {

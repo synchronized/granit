@@ -51,21 +51,21 @@ const sample samples[] = {
      0.25f},
     {opacityVS, colorFS_COLOR_PASS_ALPHA_TEST_DETAIL_0, "opacityVS", "colorFS", {}, 0.5f},
     {opacityVS,
-     probeCoverage_DEPTH_PASS_ALPHA_TEST,
+     depthFS_DEPTH_PASS_ALPHA_TEST,
      "opacityVS",
-     "probeCoverage",
+     "depthFS",
      {64, 255, 0, 255},
      0.25f,
      true},
-    {opacityVS, probeCoverage_DEPTH_PASS_ALPHA_TEST, "opacityVS", "probeCoverage", {}, 0.5f, true},
+    {opacityVS, depthFS_DEPTH_PASS_ALPHA_TEST, "opacityVS", "depthFS", {}, 0.5f, true},
     {opacityVS,
-     probeCoverage_SHADOW_PASS_ALPHA_TEST,
+     shadowFS_SHADOW_PASS_ALPHA_TEST,
      "opacityVS",
-     "probeCoverage",
+     "shadowFS",
      {64, 255, 0, 255},
      0.25f,
      true},
-    {opacityVS, probeCoverage_SHADOW_PASS_ALPHA_TEST, "opacityVS", "probeCoverage", {}, 0.5f, true},
+    {opacityVS, shadowFS_SHADOW_PASS_ALPHA_TEST, "opacityVS", "shadowFS", {}, 0.5f, true},
 };
 
 struct scenario {
@@ -82,6 +82,9 @@ struct scenario {
   gpu::bind_group_layout_request fields;
   gpu::bind_group_request group;
   gpu::buffer threshold;
+  gpu::buffer camera, objects, vertices;
+  unsigned instances = 1;
+  bool short_layout = true;
   gpu::bind_group_layout schema;
   gpu::bind_group material;
   gpu::pipeline_layout leaf_layout;
@@ -114,6 +117,17 @@ struct scenario {
     draw,
     record,
     read,
+    mesh_camera,
+    mesh_objects,
+    mesh_vertices,
+    mesh_fields,
+    mesh_schema,
+    mesh_group,
+    mesh_layout,
+    mesh_vertex,
+    mesh_fragment,
+    mesh_pipeline,
+    mesh_read,
     closing
   };
   phase state{};
@@ -238,8 +252,10 @@ struct scenario {
         gpu::graphics_pipeline_desc desc{item.cutoff ? leaf_layout.ref() : bindings.ref(),
                                          {vs.ref(), item.vertex},
                                          {fs.ref(), item.fragment}};
-        if (item.measure_depth)
+        if (item.measure_depth) {
+          desc.color = gpu::texture_format::none;
           desc.depth = {gpu::compare_mode::less, true};
+        }
         pipeline = device->request_graphics_pipeline(desc);
       }
       state = phase::draw;
@@ -274,11 +290,13 @@ struct scenario {
         CHECK_STEP(encoder.upload_buffer(threshold.ref(), 0, std::as_bytes(std::span(data))).ok());
         input = material.ref();
       }
-      if (item.measure_depth)
+      if (item.measure_depth) {
         attachment.view = depth_view.ref();
-      CHECK_STEP(
-          encoder.begin_render_pass(target.ref(), gpu::attachment_load::clear, input, attachment)
-              .ok());
+        CHECK_STEP(encoder.begin_depth_pass(attachment, input).ok());
+      } else {
+        CHECK_STEP(
+            encoder.begin_render_pass(target.ref(), gpu::attachment_load::clear, input).ok());
+      }
       CHECK_STEP(encoder.draw(owner.ref(), 3).ok());
       CHECK_STEP(encoder.end_pass().ok());
       if (item.measure_depth) {
@@ -314,6 +332,141 @@ struct scenario {
       if (++current < std::size(samples)) {
         pending = device->request_shader_module(samples[current].vs);
         state = phase::vertex;
+        break;
+      }
+      buffer =
+          device->request_buffer({64, gpu::buffer_usage::uniform | gpu::buffer_usage::copy_dst});
+      state = phase::mesh_camera;
+      break;
+    }
+    case phase::mesh_camera:
+      if (!take(buffer, camera))
+        break;
+      buffer =
+          device->request_buffer({160, gpu::buffer_usage::storage | gpu::buffer_usage::copy_dst});
+      state = phase::mesh_objects;
+      break;
+    case phase::mesh_objects:
+      if (!take(buffer, objects))
+        break;
+      buffer =
+          device->request_buffer({60, gpu::buffer_usage::vertex | gpu::buffer_usage::copy_dst});
+      state = phase::mesh_vertices;
+      break;
+    case phase::mesh_vertices: {
+      if (!take(buffer, vertices))
+        break;
+      state = phase::mesh_fields;
+      break;
+    }
+    case phase::mesh_fields: {
+      // 先声明不足一条记录的最小尺寸，实际缓冲区仍有两条。管线必须拒绝不完整的布局。
+      const gpu::binding_layout entries[] = {
+          {0, gpu::binding_kind::uniform_buffer, gpu::shader_stage::vertex, 64},
+          {1, gpu::binding_kind::read_only_storage, gpu::shader_stage::vertex,
+           short_layout ? 64u : 160u}};
+      fields = device->request_bind_group_layout(entries);
+      state = phase::mesh_schema;
+      break;
+    }
+    case phase::mesh_schema: {
+      if (!take(fields, schema))
+        break;
+      const gpu::binding inputs[] = {{0, camera.ref(), 0, 64}, {1, objects.ref(), 0, 160}};
+      group = device->request_bind_group(schema.ref(), inputs);
+      state = phase::mesh_group;
+      break;
+    }
+    case phase::mesh_group: {
+      if (!take(group, material))
+        break;
+      auto ref = schema.ref();
+      layout = device->request_pipeline_layout({&ref, 1});
+      state = phase::mesh_layout;
+      break;
+    }
+    case phase::mesh_layout:
+      if (!take(layout, bindings))
+        break;
+      pending = device->request_shader_module(meshSingleVS);
+      state = phase::mesh_vertex;
+      break;
+    case phase::mesh_vertex:
+      if (!take(pending, vs))
+        break;
+      pending = device->request_shader_module(meshFS);
+      state = phase::mesh_fragment;
+      break;
+    case phase::mesh_fragment: {
+      if (!take(pending, fs))
+        break;
+      const gpu::vertex_stream_layout streams[] = {{20}};
+      const gpu::vertex_attribute attributes[] = {{0, 0, 0, gpu::vertex_format::float3},
+                                                  {1, 0, 12, gpu::vertex_format::float2}};
+      gpu::graphics_pipeline_desc desc{
+          bindings.ref(), {vs.ref(), "meshSingleVS"}, {fs.ref(), "meshFS"}};
+      desc.vertices = {streams, attributes};
+      pipeline = device->request_graphics_pipeline(desc);
+      state = phase::mesh_pipeline;
+      break;
+    }
+    case phase::mesh_pipeline: {
+      if (short_layout) {
+        auto rejected = pipeline.try_take();
+        if (!rejected)
+          break;
+        CHECK_STEP(rejected->failed());
+        std::puts("mesh-short-layout-rejected");
+        short_layout = false;
+        state = phase::mesh_fields;
+        break;
+      }
+      if (instances == 1 && !take(pipeline, owner))
+        break;
+      auto encoder = device->create_command_encoder().value();
+      if (instances == 1) {
+        // 与独立浏览器样例相同，首条记录移出视野，第二条保持原位。
+        constexpr float view_data[] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+        constexpr float object_data[] = {1, 0, 0, 8, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0,
+                                         0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0,
+                                         0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0};
+        constexpr float vertex_data[] = {-1, -1, 0, 1, 0, 3, -1, 0, 1, 0, -1, 3, 0, 1, 0};
+        CHECK_STEP(
+            encoder.upload_buffer(camera.ref(), 0, std::as_bytes(std::span(view_data))).ok());
+        CHECK_STEP(
+            encoder.upload_buffer(objects.ref(), 0, std::as_bytes(std::span(object_data))).ok());
+        CHECK_STEP(
+            encoder.upload_buffer(vertices.ref(), 0, std::as_bytes(std::span(vertex_data))).ok());
+      }
+      const gpu::vertex_source sources[] = {{vertices.ref()}};
+      CHECK_STEP(
+          encoder.begin_render_pass(target.ref(), gpu::attachment_load::clear, material.ref())
+              .ok());
+      CHECK_STEP(encoder.draw_geometry(owner.ref(), {sources, {}, 3, 0, 3, instances}).ok());
+      CHECK_STEP(encoder.end_pass().ok());
+      CHECK_STEP(encoder.read_texture(target.ref()).ok());
+      auto cmd = std::move(encoder).finish().value();
+      result = device->default_queue().submit(cmd).download;
+      CHECK_STEP(result.has_value());
+      state = phase::mesh_read;
+      break;
+    }
+    case phase::mesh_read: {
+      auto ready = result->status();
+      if (!ready)
+        break;
+      CHECK_STEP(ready->ok());
+      auto bytes = ready->value().bytes.view();
+      CHECK_STEP(bytes.size() == 256);
+      for (unsigned i = 0; i < bytes.size(); ++i) {
+        unsigned expected = instances == 2 && (i % 4 == 0 || i % 4 == 3) ? 255 : 0;
+        CHECK_STEP(std::to_integer<unsigned>(bytes[i]) == expected);
+      }
+      std::printf("mesh-ok instances=%u\n", instances);
+      result.reset();
+      if (instances == 1) {
+        ++instances;
+        state = phase::mesh_pipeline;
         break;
       }
       root.request_close();

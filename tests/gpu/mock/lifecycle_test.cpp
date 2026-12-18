@@ -16,6 +16,7 @@
 #include <granit/standard/text/text.h>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <algorithm>
 #include <new>
@@ -598,13 +599,24 @@ TEST_CASE("深度附件保留按提交顺序校验，拒绝跨设备和不匹配
     auto foreign = make(peer, depth, 8);
     auto e = d.create_command_encoder().value();
     CHECK(e.begin_render_pass(z.ref()).failed());
+    CHECK(e.begin_render_pass({}, attachment_load::clear, {}, {z.ref()}).failed());
+    CHECK(e.begin_depth_pass({}).failed());
+    CHECK(e.begin_depth_pass({foreign.ref()}).failed());
+    CHECK(e.begin_depth_pass({color.ref()}).failed());
+    CHECK(e.begin_depth_pass({z.ref(), attachment_load::clear, -1.f}).failed());
     for (auto ref : {small.ref(), foreign.ref(), color.ref()})
       CHECK(e.begin_render_pass(color.ref(), attachment_load::clear, {}, {ref}).failed());
     CHECK(e.begin_render_pass(color.ref(), attachment_load::clear, {},
                               {z.ref(), attachment_load::clear, 1.25f})
               .failed());
+    bool depth_only = GENERATE(false, true);
     auto record_depth = [&](attachment_load load) {
-      REQUIRE(e.begin_render_pass(color.ref(), attachment_load::clear, {}, {z.ref(), load}).ok());
+      if (depth_only) {
+        REQUIRE(e.begin_depth_pass({z.ref(), load}).ok());
+        CHECK(e.begin_depth_pass({z.ref()}).failed());
+      } else {
+        REQUIRE(e.begin_render_pass(color.ref(), attachment_load::clear, {}, {z.ref(), load}).ok());
+      }
       REQUIRE(e.end_pass().ok());
       auto cmd = std::move(e).finish().value();
       e = d.create_command_encoder().value();
@@ -747,7 +759,15 @@ TEST_CASE("材质失败和迟到候选不撤回有效快照，设备预算按实
       REQUIRE(candidate.poll(d).value());
       return candidate;
     };
+    REQUIRE(instance.set(1, rd::float4{1, 0, 0, 1}).ok());
+    {
+      auto stale = prepare();
+      REQUIRE(instance.clear_override(1).ok());
+      CHECK(instance.publish(d, std::move(stale)).error() == rd::material_issue::stale);
+    }
+    root.poll();
     auto first = prepare();
+    REQUIRE(instance.clear_override(1).ok());
     CHECK(other.publish(d, std::move(first)).error() == rd::material_issue::stale);
     REQUIRE(instance.publish(d, std::move(first)).ok());
     auto original = instance.current(d).value().group();
@@ -764,6 +784,9 @@ TEST_CASE("材质失败和迟到候选不撤回有效快照，设备预算按实
     REQUIRE(instance.publish(d, std::move(next)).ok());
     CHECK_FALSE(d.contains(original));
     CHECK(instance.current(d).value().revision() == instance.revision());
+    auto published = instance.revision();
+    REQUIRE(instance.clear_override(1).ok());
+    CHECK(instance.current(d).value().revision() == published);
   }
   root.poll();
   CHECK(d.memory_usage().value().resources.backing == 0);
@@ -2531,6 +2554,17 @@ TEST_CASE("顶点输入按真实范围验证布局、初始化、跨设备与退
       root.poll();
       REQUIRE(r.try_take()->failed());
     };
+    desc.color = texture_format::none;
+    reject();
+    desc.depth = {compare_mode::less, true};
+    desc.blend = blend_mode::source_over;
+    reject();
+    desc.blend = blend_mode::replace;
+    auto depth_pipeline = resolve(d.request_graphics_pipeline(desc));
+    desc.color = texture_format::rgba8_unorm;
+    auto color_depth = resolve(d.request_graphics_pipeline(desc));
+    CHECK(depth_pipeline.ref() != color_depth.ref());
+    desc.depth = {};
     attrs[0].location = 0;
     reject();
     attrs[0].location = 1;

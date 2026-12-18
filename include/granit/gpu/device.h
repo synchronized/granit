@@ -83,7 +83,13 @@ struct buffer_desc {
   bool require_mapping{};
 };
 
-enum class texture_format : std::uint8_t { rgba8_unorm, bgra8_unorm, depth32_float, rgba16_float };
+enum class texture_format : std::uint8_t {
+  rgba8_unorm,
+  bgra8_unorm,
+  depth32_float,
+  rgba16_float,
+  none
+};
 /** 离屏线性颜色格式。窗口格式仍以实际表面能力为准。 */
 [[nodiscard]] constexpr bool is_color_format(texture_format f) noexcept {
   return f == texture_format::rgba8_unorm || f == texture_format::bgra8_unorm ||
@@ -336,7 +342,7 @@ struct geometry_input {
 };
 /** 直通或预乘源颜色叠加到预乘目标。 */
 enum class blend_mode : std::uint8_t { replace, source_over, premultiplied_over };
-/** 三角列表。一个颜色附件，可选深度与混合。 */
+/** 三角列表。color 为 none 时只使用深度附件，须启用深度比较，片元入口无颜色输出。 */
 struct graphics_pipeline_desc {
   pipeline_layout_ref layout{};
   shader_entry vertex{}, fragment{};
@@ -1098,13 +1104,21 @@ public:
                                                       bind_group_ref inputs = {},
                                                       depth_attachment depth = {},
                                                       std::string_view debug_name = {}) noexcept {
-    if (load > attachment_load::load)
+    if (view.id_ == detail::resource_id{} || load > attachment_load::load)
       return checked(caors::errc::invalid_argument);
     return checked(detail::record_pass(work_.ptr_,
                                        load == attachment_load::clear ? detail::pass_action::clear
                                                                       : detail::pass_action::load,
                                        view.id_, inputs.id_, 1, 1, 1, {}, depth.view.id_,
                                        depth.load, depth.clear, nullptr, debug_name));
+  }
+  /** 仅绑定单层单 mip 的 depth32_float 附件。输入组只读，结束时保存深度。 */
+  [[nodiscard]] caors::result<void> begin_depth_pass(depth_attachment depth,
+                                                     bind_group_ref inputs = {},
+                                                     std::string_view debug_name = {}) noexcept {
+    return checked(detail::record_pass(work_.ptr_, detail::pass_action::clear, {}, inputs.id_, 1, 1,
+                                       1, {}, depth.view.id_, depth.load, depth.clear, nullptr,
+                                       debug_name));
   }
   /** 使用通道声明的第零组绘制三角列表，顶点编号从零开始。
    * 按绑定编号升序传入所有动态字节偏移，返回前复制。数量、对齐或范围错误可修正重试。

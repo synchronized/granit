@@ -153,7 +153,7 @@ auto draw = device.request_graphics_pipeline(desc, pipeline_use::warmup);
 取走结果后释放，取消仍需推进至该请求排空。满额立即返回 `request_issue::warmup_full`，
 本项未排队，可稍后重试。普通请求不占用或受限于该额度。
 
-首批可移植图形用例以顶点编号生成三角列表，片元在位置 0 输出四分量浮点颜色。
+首批可移植颜色用例以顶点编号生成三角列表，片元在位置 0 输出四分量浮点颜色。
 单个 RGBA8、BGRA8 Unorm 或 RGBA16Float 颜色附件，单采样，默认无混合，可选[顶点流](#顶点流索引与实例)和[深度附件](#152-深度附件)。原生端要求动态渲染。
 计算样例使用固定工作组大小。原生端按实际入口检查阶段、设备工作组限制和静态绑定范围，
 计算 Storage 允许[单一运行时数组](../rendering/shader.md#宿主编译与定义)。
@@ -245,7 +245,30 @@ GPU 层以 `graphics_pipeline_desc::depth` 指定比较和写入，两者参与�
 单层单级，结束后保存。保留操作需在提交顺序上已初始化。输入检查失败不进入通道，
 管线与实际深度附件不匹配时拒绝绘制。已录制的命令保留附件直到安全退休。
 
+纯深度通道使用同一套管线、深度比较与初始化规则。示例省略请求推进和错误处理。
+
+```cpp
+gpu::graphics_pipeline_desc desc{layout.ref(), vertex, fragment};
+desc.color = gpu::texture_format::none;
+desc.depth = {gpu::compare_mode::less, true};
+auto request = device.request_graphics_pipeline(desc);
+// 等宿主推进并取回 pipeline 后录制。
+if (encoder.begin_depth_pass({depth_view.ref()}, group.ref()).failed()) return;
+if (encoder.draw(pipeline.ref(), 3).failed()) return;
+if (encoder.end_pass().failed()) return;
+```
+
+`none` 仅表示管线不绑定颜色附件，不能用于纹理创建。仍需提供无颜色输出的片元入口，
+可按阈值丢弃片元。必须启用深度比较并保持默认混合模式。仅颜色、颜色加深度与纯深度
+管线互不兼容。纯深度结果可在下一通道加载，当前不支持将深度纹理作为采样输入。
+标准阴影仍使用[编码颜色的阴影图](../rendering/render-pipeline.md)。
+
 ## 顶点流、索引与实例
+
+单组图形管线可将对象表作为顶点阶段的只读 Storage。Vulkan 对运行时结构数组
+支持从偏移零开始的单个数组，每个元素由紧排的 float4 字段组成。
+布局的最小绑定范围至少容纳一条完整记录。调用方按实际实例数检查容量，
+绑定起点只应用一次。宿主 shader_tools 的通用反射仍有独立限制。
 
 `graphics_pipeline_desc::vertices` 借用流布局和属性到创建请求返回，按流下标绑定。
 本版支持 8 个流、16 个位置，四字节对齐，步长 4–2048，属性不跨步长。

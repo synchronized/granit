@@ -191,8 +191,10 @@ native_resource* create_pipeline(native_task& task, const resource_record& recor
   auto fragment = WGPU_FRAGMENT_STATE_INIT;
   fragment.module = module(2);
   fragment.entryPoint = {params.fragment.name.data(), params.fragment.name.size()};
-  fragment.targetCount = 1;
-  fragment.targets = &target;
+  if (params.color != texture_format::none) {
+    fragment.targetCount = 1;
+    fragment.targets = &target;
+  }
   auto info = WGPU_RENDER_PIPELINE_DESCRIPTOR_INIT;
   info.layout = layout;
   info.vertex.module = module(1);

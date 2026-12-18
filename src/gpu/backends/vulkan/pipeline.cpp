@@ -47,6 +47,26 @@ native_resource* create_shader(native_task& task, shader_code code) noexcept {
   return finish(out, result);
 }
 namespace {
+// 顶点对象表仅接受紧排的四分量浮点字段。布局至少容纳一条记录，批次负责索引范围。
+unsigned object_stride(const SpvReflectDescriptorBinding& binding) {
+  if (binding.block.member_count != 1)
+    return 0;
+  const auto& array = binding.block.members[0];
+  const auto* type = array.type_description;
+  if (array.offset || !array.member_count || !type || type->op != SpvOpTypeRuntimeArray ||
+      type->traits.array.dims_count != 1 || type->traits.array.dims[0] ||
+      type->traits.array.stride != std::uint64_t(array.member_count) * 16)
+    return 0;
+  for (unsigned i = 0; i < array.member_count; ++i) {
+    const auto& field = array.members[i];
+    if (field.offset != i * 16 || field.size != 16 || !field.type_description ||
+        field.type_description->op != SpvOpTypeVector ||
+        !(field.type_description->type_flags & SPV_REFLECT_TYPE_FLAG_FLOAT) ||
+        field.numeric.scalar.width != 32 || field.numeric.vector.component_count != 4)
+      return 0;
+  }
+  return type->traits.array.stride;
+}
 bool check_binding(const SpvReflectDescriptorBinding& b, const binding_data& layout,
                    shader_stage stage) {
   if (b.count != 1 || b.array.dims_count)
@@ -63,6 +83,12 @@ bool check_binding(const SpvReflectDescriptorBinding& b, const binding_data& lay
                           : binding_kind::storage_buffer;
     if (!uniform && !readonly && stage != shader_stage::compute)
       return false;
+    if (stage == shader_stage::vertex && !uniform && readonly) {
+      if (auto stride = object_stride(b)) {
+        req.min_size = stride;
+        break;
+      }
+    }
     // 运行时数组至少绑定一个完整元素，实际元素数由分派时的绑定范围决定。
     if (stage == shader_stage::compute) {
       if (auto stride = granit::detail::runtime_storage_stride(b)) {
@@ -107,7 +133,7 @@ static_assert(!fits_workgroup(65536, 65536, 1, {65536, 65536, 1}, 1024));
 static_assert(!fits_workgroup(8, 0, 1, {256, 256, 64}, 256));
 bool check_entry(const SpvReflectEntryPoint& entry, const binding_data& layout, shader_stage stage,
                  const VkPhysicalDeviceLimits& caps, vertex_layout vertices,
-                 const SpvReflectEntryPoint* producer) {
+                 const SpvReflectEntryPoint* producer, bool depth_only) {
   if (entry.used_push_constant_count)
     return false;
   for (unsigned i = 0; i < entry.descriptor_set_count; ++i) {
@@ -152,6 +178,8 @@ bool check_entry(const SpvReflectEntryPoint& entry, const binding_data& layout, 
         return false;
     }
   }
+  if (stage == shader_stage::fragment && depth_only)
+    return entry.output_variable_count == 0;
   if (stage == shader_stage::fragment)
     return entry.output_variable_count == 1 && entry.output_variables[0]->location == 0 &&
            entry.output_variables[0]->format == SPV_REFLECT_FORMAT_R32G32B32A32_SFLOAT;
@@ -217,7 +245,7 @@ VkResult graphics(native_task& task, vertex_layout input, depth_state depth, ble
   }
   VkPipelineColorBlendStateCreateInfo blend{};
   blend.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
-  blend.attachmentCount = 1;
+  blend.attachmentCount = format == VK_FORMAT_UNDEFINED ? 0u : 1u;
   blend.pAttachments = &color;
   VkDynamicState states[] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
   VkPipelineDynamicStateCreateInfo dynamic{};
@@ -226,7 +254,7 @@ VkResult graphics(native_task& task, vertex_layout input, depth_state depth, ble
   dynamic.pDynamicStates = states;
   VkPipelineRenderingCreateInfo rendering{};
   rendering.sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO;
-  rendering.colorAttachmentCount = 1;
+  rendering.colorAttachmentCount = blend.attachmentCount;
   rendering.pColorAttachmentFormats = &format;
   VkGraphicsPipelineCreateInfo info{};
   info.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
@@ -293,7 +321,7 @@ native_resource* create_pipeline(native_task& task, const resource_record& recor
       if (static_cast<unsigned>(entry.shader_stage) == static_cast<unsigned>(info.stage) &&
           names[i] == entry.name) {
         found = check_entry(entry, *deps[0]->bindings, stage, properties.limits, params.vertices,
-                            producer);
+                            producer, params.color == texture_format::none);
         if (stage == shader_stage::vertex)
           producer = &entry;
         break;
@@ -313,7 +341,9 @@ native_resource* create_pipeline(native_task& task, const resource_record& recor
     result = task.functions.vkCreateComputePipelines(task.device, task.cache, 1, &info, nullptr,
                                                      &out->handle);
   } else
-    result = graphics(task, params.vertices, params.depth, params.blend, color_format(params.color),
+    result = graphics(task, params.vertices, params.depth, params.blend,
+                      params.color == texture_format::none ? VK_FORMAT_UNDEFINED
+                                                           : color_format(params.color),
                       layout, stages, out->handle);
   return finish(out.release(), result);
 }

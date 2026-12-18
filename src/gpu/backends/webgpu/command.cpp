@@ -378,11 +378,15 @@ bool command_execution::pass(pass_action action, const command_use* use, std::ui
       if (writes.querySet)
         info.timestampWrites = &writes;
 #endif
-      info.colorAttachmentCount = 1;
-      info.colorAttachments = &color;
+      bool depth_only = use->target->image.format == texture_format::depth32_float;
+      if (!depth_only) {
+        info.colorAttachmentCount = 1;
+        info.colorAttachments = &color;
+      }
       auto depth = WGPU_RENDER_PASS_DEPTH_STENCIL_ATTACHMENT_INIT;
-      if (use->depth) {
-        depth.view = static_cast<view_allocation&>(*use->depth->native).handle;
+      if (depth_only || use->depth) {
+        auto& view = depth_only ? use->target : use->depth;
+        depth.view = static_cast<view_allocation&>(*view->native).handle;
         depth.depthLoadOp =
             use->depth_load == attachment_load::clear ? WGPULoadOp_Clear : WGPULoadOp_Load;
         depth.depthClearValue = use->depth_clear;

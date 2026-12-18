@@ -129,6 +129,25 @@ material_result<void> material_instance::set(parameter_id id, parameter_value va
   pending_.reset();
   return {};
 }
+material_result<bool> material_instance::has_override(parameter_id id) const {
+  auto i = locate(definition_.parameters(), id);
+  if (i == overrides_.size())
+    return caors::unexpected{invalid_parameter};
+  return overrides_[i].has_value();
+}
+material_result<void> material_instance::clear_override(parameter_id id) {
+  auto i = locate(definition_.parameters(), id);
+  if (i == overrides_.size())
+    return caors::unexpected{invalid_parameter};
+  if (!overrides_[i])
+    return {};
+  if (revision_ == UINT64_MAX)
+    return caors::unexpected{invalid_parameter};
+  overrides_[i].reset();
+  ++revision_;
+  pending_.reset();
+  return {};
+}
 material_result<parameter_value> material_instance::get(parameter_id id) const {
   auto params = definition_.parameters();
   auto i = locate(params, id);

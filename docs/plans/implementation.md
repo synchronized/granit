@@ -14,8 +14,8 @@
 |---|---|---|
 | 086、087 | shader_tools 的 portable_interface、gpu 的 shader_library | 对照最终两端布局、依赖变化后多设备模块隔离与失败回退 |
 | 088、089 | compile_hlsl、include_resolver、definition | 从探针版本锁迁移到宿主工具锁，受控 import，Program 与 Feature 投影、错误定位及真实泛型特化 |
-| 090、094 | 安装包 GPU 消费者、离屏回读 | 固定版本已验证原样模块和三用途阈值。补 Granit 双端对象表绘制、矩阵、无颜色附件能力评估 |
-| 123–126 | material_template、material、material_instance | 业务参数映射、等值覆盖、清除、双目标打包与混合编辑回滚 |
+| 090、094 | 安装包 GPU 消费者、离屏回读 | 固定版本已验证单组对象表与纯深度绘制。待测原始多组布局、容量分批和正式工具链 |
+| 123–126 | material_template、material、material_instance | 数值覆盖可查询和清除。待验业务参数映射、双目标打包与混合编辑回滚 |
 | 127–129 | prepared_material、migration_policy | 双材质复用、乱序发布、重建设备和迁移后读回 |
 | 130 | draw_pipeline_request | 区分 Program 投影、目标、固定状态和代码修订，核对请求合并与失效 |
 

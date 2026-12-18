@@ -124,6 +124,10 @@ public:
   [[nodiscard]] material_result<void> set_alpha_mode(alpha_mode);
   /** 未知、类型不符或非有限值不改变修订。 */
   [[nodiscard]] material_result<void> set(parameter_id, parameter_value);
+  /** 显式写入默认值也算覆盖。未知参数返回 invalid_parameter。 */
+  [[nodiscard]] material_result<bool> has_override(parameter_id) const;
+  /** 恢复模板默认值。实际清除时才递增修订并撤回未发布候选，已发布快照不变。 */
+  [[nodiscard]] material_result<void> clear_override(parameter_id);
   [[nodiscard]] material_result<parameter_value> get(parameter_id) const;
   /** 返回独立的只读 Uniform 字节快照。 */
   [[nodiscard]] material_result<caors::shared_byte_buffer> pack() const;
