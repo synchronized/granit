@@ -726,6 +726,125 @@ TEST_CASE("管线实例独立准备，历史只发布已完成的同代输出", 
     root.poll();
   CHECK(root.close_status().drained());
 }
+TEST_CASE("材质重发布按实际程序、附件和深度状态复用管线", "[lifecycle]") {
+  namespace rd = granit::rendering;
+  auto root = create_instance().value();
+  {
+    auto d = open_ready(root);
+    auto* task = latest;
+    auto view = [&] {
+      auto image = d.request_texture({4, 4, 1, 1, {}, texture_usage::sampled});
+      root.poll();
+      auto owner = std::move(*image.try_take()).value();
+      auto request = d.request_texture_view(owner.ref());
+      root.poll();
+      return std::move(*request.try_take()).value();
+    };
+    constexpr auto fs = shader_stage::fragment;
+    shader_binding bindings[] = {{0, 0, binding_kind::uniform_buffer, fs, 32},
+                                 {0, 1, binding_kind::texture_2d, fs}};
+    shader_member fields[] = {{"opacity", 0, 0, 0, 16, 16}, {"cutoff", 0, 0, 16, 16, 16}};
+    reflected_entry fragment[] = {{"main", fs, bindings, fields}};
+    reflected_entry vertex[] = {{"main", shader_stage::vertex}};
+    auto layout = shader_reflection::create(fragment).value();
+    shader_artifact code[] = {
+        {"vs", shader_code::validated_spirv(portable::fullscreen_words),
+         shader_reflection::create(vertex).value()},
+        {"color", shader_code::validated_spirv(portable::mask_color_words), layout},
+        {"shadow", shader_code::validated_spirv(portable::mask_shadow_words), layout},
+        {"depth", shader_code::validated_spirv(portable::mask_depth_words), layout}};
+    auto lib = shader_library::load(code).value();
+    auto make = [&](std::string_view name) {
+      rd::parameter_desc values[] = {{1, "color", "opacity", caors::vec4{1}},
+                                     {2, "limit", "cutoff", caors::vec4{0.5f}}};
+      rd::resource_parameter_desc resources[] = {{3, "mask", binding_kind::texture_2d, {1}}};
+      return rd::material_template::create("leaf", lib, name, "main", 0, values, resources,
+                                           rd::alpha_parameters{1, 2})
+          .value();
+    };
+    auto definition = [&](std::string_view name) {
+      return make(name)
+          .with_program("depth", make("depth"))
+          .value()
+          .with_program("shadow", make("shadow"))
+          .value();
+    };
+    rd::material_instance leaf(definition("color"));
+    REQUIRE(leaf.set_alpha_mode(rd::alpha_mode::mask).ok());
+    auto bind = [&] {
+      auto image = view();
+      rd::material_resources resource[] = {{3, image.ref()}};
+      REQUIRE(leaf.edit(d, resource).ok());
+    };
+    auto publish = [&] {
+      auto candidate = leaf.prepare(d).value();
+      for (int i = 0; i < 24; ++i) {
+        root.poll();
+        auto before = task->submits;
+        auto ready = candidate.poll(d);
+        REQUIRE(ready.ok());
+        if (task->submits != before)
+          impl::latest_commands->safe = true;
+        if (ready.value())
+          break;
+      }
+      REQUIRE(leaf.publish(d, std::move(candidate)).ok());
+      return leaf.current(d).value();
+    };
+    // 缓存持有弱引用，测试期间保留每份已交付的管线。
+    std::vector<graphics_pipeline> owners;
+    auto pipeline = [&](rd::material m, texture_format format, depth_state state) {
+      auto request =
+          rd::draw_pipeline_request::begin(d, m, lib, "vs", "main", format, state).value();
+      for (int i = 0; i < 8; ++i) {
+        root.poll();
+        if (auto result = request.try_take(d)) {
+          REQUIRE(result->ok());
+          owners.push_back(std::move(*result).value());
+          return;
+        }
+      }
+      FAIL("绘制管线未就绪");
+    };
+    auto draw = [&](rd::material m) {
+      pipeline(m, texture_format::rgba8_unorm, {});
+      pipeline(m.program("depth").value(), texture_format::none, {compare_mode::less, true});
+      pipeline(m.program("shadow").value(), texture_format::rgba8_unorm,
+               {compare_mode::less, true});
+    };
+    auto count = impl::pipeline_creations;
+    bind();
+    auto first = publish();
+    draw(first);
+    REQUIRE(impl::pipeline_creations == count + 3);
+    REQUIRE(leaf.set(1, caors::vec4{1, 0, 0, 1}).ok());
+    draw(publish());
+    REQUIRE(leaf.set(2, caors::vec4{0.25f}).ok());
+    draw(publish());
+    bind();
+    auto replacement = publish();
+    CHECK(first.group() != replacement.group());
+    draw(replacement);
+    CHECK(impl::pipeline_creations == count + 3);
+    // 只替换主入口的代码，两个附加程序保持原样。
+    REQUIRE(leaf.migrate(definition("shadow")).value().applied);
+    auto edited = publish();
+    draw(edited);
+    CHECK(impl::pipeline_creations == count + 4);
+    pipeline(edited, texture_format::rgba8_unorm, {compare_mode::less, true});
+    CHECK(impl::pipeline_creations == count + 4);
+    pipeline(edited, texture_format::rgba8_unorm, {compare_mode::equal, false});
+    pipeline(edited, texture_format::bgra8_unorm, {});
+    CHECK(impl::pipeline_creations == count + 6);
+    draw(first);
+    CHECK(impl::pipeline_creations == count + 6);
+  }
+  root.request_close();
+  for (int i = 0; i < 16; ++i)
+    root.poll();
+  CHECK(root.close_status().drained());
+}
+
 TEST_CASE("材质独立持有采样资源，混合修改失败回滚，最后一次清除解除设备关联", "[lifecycle]") {
   namespace rd = granit::rendering;
   auto root = create_instance().value();

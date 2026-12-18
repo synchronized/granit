@@ -232,6 +232,36 @@ auto depth = tools::compile_hlsl(
   宿主调用方按键去重。当前只投影已确认的离线整数宏，不推导业务值、
   设备支持范围、管线特化或运行时选择。
 
+## 宿主增量编译
+
+在同一宿主线程和固定工具链下，跨多次构建保留 `hlsl_cache`。
+下面沿用[程序投影](#按-program-投影离线-feature)的输入，`toolchain` 是调用方核对过的
+工具链 SHA-256 摘要。
+
+```cpp
+tools::hlsl_cache cache(64);
+// 每次重建时重新投影，复用同一 cache。
+auto result = cache.compile(
+    {"leaf.hlsl", source, tools::stage::fragment, "depth", choice.value().macros}, resolve);
+if (result.failed()) return report(result.error());
+auto snapshot = result.value().build;
+auto digest = snapshot->input_digest(toolchain);
+if (digest.failed()) return report(digest.error());
+// snapshot->shader.spirv 和 snapshot->shader.includes 随快照保活。
+```
+
+- 路径、入口、阶段和按名称排序的整数宏定位一个变体。命中前逐字节核对主源码和历史
+  include。未读取的条件分支文件不参与。已读内容在复核和编译之间共享，每条路径只查询一次。
+  `reused` 为真表示未调用 DXC。直接调用 `compile_hlsl` 仍逐次编译。
+- 同一变体保留最近一次成功构建。失败返回诊断，调用方可保留上一个已发布快照。
+  容量按变体数限制，超限时先淘汰最久未使用的项。外部快照不计入容量，零容量禁用复用。
+  工具链或解析策略变化时更换缓存。解析器应返回确定内容，不可重入同一缓存。
+- `input_digest` 覆盖工具链摘要、DXC 编译策略、阶段、入口、源路径和正文、实际宏及依赖
+  路径和正文。Gneiss 组合资产身份、目标和交付策略后管理持久化缓存。Tint 翻译另计版本和选项。
+  此摘要只描述成功构建的输入，不能代替下一次命中前的依赖复核。
+- 设备管线复用遵循[创建与缓存职责](../gpu/binding-pipeline.md#基础创建与缓存职责)。
+  只改普通参数或兼容纹理时，已有管线仍可复用。调用方需持有管线，设备缓存只保留弱引用。
+
 ## Slang 候选方案 v0.59
 
 交接包 `gneiss-granit-slang-codex-v0.59` 的增量只涉及 Shader 与材质。

@@ -152,6 +152,67 @@ void compare(const fs::path& root) {
     }
   }
 }
+void cache_contract() {
+  hlsl_cache cache(2);
+  std::string source = "#include \"parent.hlsli\"\nfloat4 main() : SV_Target0 { return shade(); }";
+  std::string parent = "#include \"nested.hlsli\"";
+  std::optional<std::string> nested = "float4 shade() { return 1; }";
+  unsigned calls = 0;
+  auto read_file = [&](std::string_view name) -> std::optional<std::string> {
+    ++calls;
+    if (name == "parent.hlsli")
+      return parent;
+    if (name == "nested.hlsli")
+      return nested;
+    return {};
+  };
+  compile_input input{"a.hlsl", source, stage::fragment};
+  auto build = [&] { return cache.compile(input, read_file); };
+  auto first = build().value();
+  check(!first.reused && first.build->shader.includes.size() == 2, "缺少嵌套依赖");
+  const caors::sha256_digest tools{std::byte{1}};
+  auto digest = first.build->input_digest(tools).value();
+  check(digest != first.build->input_digest({std::byte{2}}).value(), "工具链变化未改变摘要");
+  auto original = nested;
+  nested.reset();
+  check(build().failed(), "删除依赖后错误复用");
+  nested = "invalid";
+  check(build().failed(), "损坏依赖后错误复用");
+  nested = original;
+  check(build().value().build == first.build, "失败覆盖了旧制品");
+  check(cache.compile(input).failed(), "未提供解析器时使用了旧依赖");
+  auto broken =
+      cache.compile(input, [](std::string_view) -> std::optional<std::string> { throw 1; });
+  check(broken.failed() && broken.error().location == "parent.hlsli", "解析异常缺少依赖位置");
+  nested = "float4 shade() { return 0; }";
+  calls = 0;
+  auto changed = build().value();
+  check(!changed.reused && calls == 2 && changed.build->shader.spirv != first.build->shader.spirv,
+        "嵌套依赖变化未更新");
+  check(changed.build->input_digest(tools).value() != digest, "依赖变化未改变摘要");
+  parent = *nested;
+  calls = 0;
+  check(build().value().build->shader.includes.size() == 1 && calls == 1, "仍读取已移除的间接依赖");
+  input.target = stage::compute;
+  check(build().failed(), "不同阶段错误命中");
+  input.target = stage::fragment;
+  input.path = "b.hlsl";
+  auto second = build().value();
+  check(!second.reused, "不同路径错误命中");
+  auto other = hlsl_cache(1).compile(input, read_file).value();
+  check(second.build->input_digest(tools).value() == other.build->input_digest(tools).value(),
+        "相同输入跨缓存摘要不同");
+  input.path = "a.hlsl";
+  check(build().value().reused, "第二个变体导致提前淘汰");
+  input.path = "c.hlsl";
+  check(!build().value().reused, "新路径错误命中");
+  input.path = "b.hlsl";
+  check(!build().value().reused && first.build->path == "a.hlsl", "淘汰顺序或快照寿命错误");
+  hlsl_cache disabled(0);
+  check(!disabled.compile(input, read_file).value().reused &&
+            !disabled.compile(input, read_file).value().reused,
+        "容量为零仍复用");
+}
 void definitions(const fs::path& root, const fs::path& output) {
   using enum feature_source;
   constexpr auto alpha = caors::guid::from_bytes({1});
@@ -171,10 +232,15 @@ void definitions(const fs::path& root, const fs::path& output) {
   auto project = [&](std::size_t index) {
     return project_variant(desc, programs[index].id, values);
   };
+  hlsl_cache cache(8);
+  unsigned reads = 0;
   auto source = read(root / "leaf.hlsl");
+  auto include = read(root / "mask.hlsli");
   auto resolve = [&](std::string_view name) -> std::optional<std::string> {
-    if (name == "mask.hlsli")
-      return read(root / name);
+    if (name == "mask.hlsli") {
+      ++reads;
+      return include;
+    }
     return {};
   };
   std::vector<variant_key> seen;
@@ -197,13 +263,15 @@ void definitions(const fs::path& root, const fs::path& output) {
                   selection.macros[0] == shader_macro{"LEAF_ALPHA", a * 7} &&
                   (!color || selection.macros[1] == shader_macro{"LEAF_DETAIL", d}),
               "宏编码错误");
-        if (std::ranges::find(seen, key) != seen.end())
-          continue;
-        auto artifact = compile_hlsl(
+        auto artifact = cache.compile(
             {"leaf.hlsl", source, stage::fragment, program.id.name, selection.macros}, resolve);
         if (artifact.failed())
           throw std::runtime_error(artifact.error().message);
-        auto& compiled = artifact.value();
+        bool repeated = std::ranges::find(seen, key) != seen.end();
+        check(artifact.value().reused == repeated, "重复投影没有复用实际编译");
+        if (repeated)
+          continue;
+        auto& compiled = artifact.value().build->shader;
         check(compiled.includes.size() == a, "条件依赖不匹配");
         if (color && d)
           check(previous_color != compiled.spirv, "Detail 未改变颜色程序");
@@ -217,11 +285,36 @@ void definitions(const fs::path& root, const fs::path& output) {
         }
         seen.push_back(key);
         if (color)
-          previous_color = std::move(compiled.spirv);
+          previous_color = compiled.spirv;
       }
     }
   }
   check(seen.size() == 8, "三个程序应有 4 + 2 + 2 个变体");
+  auto rebuild = [&] {
+    unsigned count = 0;
+    for (unsigned a : {0u, 1u}) {
+      values[1].value = a;
+      for (unsigned d : {0u, 1u}) {
+        values[0].value = d;
+        for (auto& program : programs) {
+          auto choice = project_variant(desc, program.id, values).value();
+          std::ranges::reverse(choice.macros);
+          reads = 0;
+          auto built = cache.compile(
+              {"leaf.hlsl", source, stage::fragment, program.id.name, choice.macros}, resolve);
+          check(built.ok() && reads == a, "条件依赖漏读或重复读取");
+          if (!built.value().reused)
+            ++count;
+        }
+      }
+    }
+    return count;
+  };
+  check(rebuild() == 0, "重排宏或重复构建导致重编");
+  include += "\n// 修改共享裁剪函数\n";
+  check(rebuild() == 4, "共享依赖变化应只影响启用裁剪的四个变体");
+  source += "\n// 主文件修订\n";
+  check(rebuild() == 8 && rebuild() == 0, "主文件变更未完整失效");
   values[0].value = 0;
   auto baseline = project(0).value();
   auto defaults = project_variant(desc, programs[0].id, {values + 1, 1}).value();
@@ -305,6 +398,7 @@ int main(int argc, char** argv) try {
   }
   check(argc == 3 || argc == 4, "需要输入目录、标准着色器根目录及可选的输出目录");
   fs::path root = argv[1];
+  cache_contract();
   definitions(root, argc == 4 ? fs::path(argv[3]) : fs::path{});
   check(compile_hlsl({"-help", "void main() {}", stage::compute}).failed(), "文件名被解释为选项");
   auto broken = compile_hlsl({"broken.hlsl", "float4 main( {", stage::vertex});

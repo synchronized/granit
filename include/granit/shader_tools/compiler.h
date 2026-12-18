@@ -3,9 +3,12 @@
 
 #pragma once
 #include <caors/base/result.h>
+#include <caors/base/sha256.h>
 #include <caors/identity/guid.h>
 #include <cstdint>
 #include <functional>
+#include <list>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
@@ -44,6 +47,34 @@ struct compiled_shader {
  */
 [[nodiscard]] caors::result<compiled_shader, diagnostic>
 compile_hlsl(compile_input input, const include_resolver& resolve = {});
+
+/** 固定 DXC 配置下的一次成功构建。源码、宏和 shader.includes 均由快照持有。 */
+struct hlsl_build {
+  std::string path, source, entry;
+  stage target;
+  std::vector<shader_macro> macros;
+  compiled_shader shader;
+  /** 传入实际宿主工具链摘要，计算 DXC 阶段的物理输入摘要，不包含资产身份或 WGSL 翻译。 */
+  [[nodiscard]] caors::result<caors::sha256_digest>
+  input_digest(const caors::sha256_digest& toolchain) const noexcept;
+};
+struct hlsl_build_result {
+  std::shared_ptr<const hlsl_build> build;
+  bool reused;
+};
+/** 单宿主线程使用，不可重入。按最近使用顺序保留指定数量的成功变体。
+ * 仅复用当前进程的 DXC 输出。淘汰不影响外部快照，容量为零时始终编译。 */
+class hlsl_cache {
+  std::size_t capacity_;
+  std::list<std::shared_ptr<const hlsl_build>> entries_;
+
+public:
+  explicit hlsl_cache(std::size_t capacity) : capacity_(capacity) {}
+  /** 按路径、入口、阶段与整数宏定位，复核主源码和实际依赖。失败不替换旧快照。
+   * 输入仅借用至返回。每条逻辑路径在一次调用中至多查询一次。 */
+  [[nodiscard]] caors::result<hlsl_build_result, diagnostic>
+  compile(compile_input input, const include_resolver& resolve = {});
+};
 
 enum class resource_kind { uniform, texture_2d, sampler, storage };
 /** count 为零表示计算 Storage 运行时数组，size 和 stride 均为单元素字节数。 */

@@ -20,7 +20,7 @@ find_library(GRANIT_DXC_LIBRARY dxcompiler HINTS "${GRANIT_SHADER_TOOLCHAIN_ROOT
   "$ENV{VULKAN_SDK}/Lib" REQUIRED)
 add_library(GranitShaderTools::dxc UNKNOWN IMPORTED)
 set_target_properties(GranitShaderTools::dxc PROPERTIES IMPORTED_LOCATION "${GRANIT_DXC_LIBRARY}")
-add_library(granit_shader_tools STATIC compiler.cpp definition.cpp reflection.cpp)
+add_library(granit_shader_tools STATIC compiler.cpp cache.cpp definition.cpp reflection.cpp)
 granit_use_spirv(granit_shader_tools GranitShaderTools)
 add_library(granit::shader_tools ALIAS granit_shader_tools)
 target_compile_features(granit_shader_tools PUBLIC cxx_std_20)

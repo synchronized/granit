@@ -8,6 +8,9 @@
 
 ## Unreleased
 
+- 宿主着色器工具新增 [HLSL 增量编译](docs/design/rendering/shader.md#宿主增量编译)与
+  输入摘要，按实际 include 复核缓存，失败保留上次成功制品。
+
 - 渲染与标准效果的浮点向量统一使用 `caors::vec2/3/4`。移除 `granit::rendering` 下的
   `float2/3/4` 数组别名。调用方需同步更新材质参数、颜色和坐标类型并重新编译。
   顶点格式枚举与着色器数据布局保持不变。

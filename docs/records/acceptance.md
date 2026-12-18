@@ -5,6 +5,21 @@
 
 [实施计划](../plans/implementation.md) · [交付缺口](../plans/implementation.md#gneiss-交付缺口核对)
 
+## HLSL 增量编译和材质管线复用
+
+[调用契约](../design/rendering/shader.md#宿主增量编译) · [宿主测试](../../tests/shader_tools/host.cpp)
+· [管线测试](../../tests/gpu/mock/lifecycle_test.cpp)
+
+- 叶片 12 次请求首次编译 8 份。重排宏后重建 0 份，修改裁剪 include 重建 4 份，
+  修改主文件重建 8 份。覆盖嵌套文件变化、依赖删除、解析器异常、恢复旧内容、
+  容量淘汰、零容量和外部快照寿命。相同输入跨缓存摘要相同，更换工具链摘要或依赖后不同。
+- 模拟设备保留颜色、深度、阴影三条管线。分别修改颜色、阈值和纹理后新增 0 条。
+  替换主入口代码新增 1 条，复用相同代码和深度状态新增 0 条，再修改深度状态、
+  颜色格式各新增 1 条。旧快照仍可复用原管线。
+- Windows Clang Release 宿主工具在共享和静态 Caors 0.18.0 下各通过 2/2，
+  两个独立安装消费者均通过。Windows 共享 Release、静态 Debug 和 Emscripten Release
+  的生命周期测试通过。未运行 Linux，未测真实驱动创建次数、Gneiss 持久化或 Slang 缓存。
+
 ## Program 离线 Feature 投影
 
 [使用契约](../design/rendering/shader.md#按-program-投影离线-feature) · [样例](../../tests/shader_tools/leaf.hlsl)
