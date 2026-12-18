@@ -201,6 +201,29 @@ auto interface_info = tools::reflect_portable(shader.value().spirv);
 
 CPU library 拥有 shared_byte_buffer，Device cache 独立。编译输入与异步描述拥有实际所需数据。Definition IR 表达 pass/property/variant/state。Interface IR 表达 entry/binding/offset/stride/alignment。通用编译 IR 交给工具链。逻辑接口、物理绑定、buffer layout、代码分别计算身份。哈希相同仍须满足兼容契约。Include 由固定 build session 解析，记录依赖。Gneiss 管理 GUID/CAS/package。Granit 提供领域 codec。候选热重载验证后发布，旧命令保活旧资源。
 
+## Slang 候选方案 v0.59
+
+交接包 `gneiss-granit-slang-codex-v0.59` 的增量只涉及 Shader 与材质。
+按 GSL06 评估 Slang 作为唯一主力前端，保留可复用的 HLSL 函数库。
+现行 GSL05 保持有效。替换前需锁定工具版本并通过[专项验收](../../plans/implementation.md#slang-专题-v059)。
+
+### 调用方契约草案
+
+1. 宿主在一次构建会话中提供逻辑路径、受控读取器、目标和编译策略。
+   同时跟踪 include 与 import，返回可定位的诊断、完整依赖及每个入口的产物。
+   普通函数库无需引擎注解。编译过程不创建设备，交付包不携带编译器。
+2. Gneiss 管理 AF04–06 的资产身份、引用、烘焙和重载。Granit 接收已解析的定义、
+   Program、参数与资源映射。反射描述实际目标布局，业务参数身份独立于物理槽位。
+3. 调用方先按绘制用途选 Program，再投影该 Program 消费的 Feature。
+   例如开启 Detail 只改变颜色键，切换 AlphaTest 影响颜色、深度和阴影。
+   修改阈值只更新数据。三个用途使用同一覆盖判定。逻辑键与代码、Pipeline 身份分开。
+4. CPU 材质可离线编辑。显式覆盖即使等于默认值也要保留，清除后跟随基值。
+   一批标量和纹理修改共同校验，跨设备混用整批拒绝。一个实例可服务同设备多个视图，
+   多设备各用独立实例。准备完成时复核修订和设备，过期或失败候选不能替换已发布版本。
+5. 资源调用样例需验证两个材质从同一个左值 View 建立持续选择，随后释放调用方所有者。
+   分别检查新依赖、已选资源与已提交命令的寿命。普通失效 Ref 不可重新绑定。
+   持续持有的具体接口待所有权评审，本草案未改变当前 Ref 语义。
+
 ## GSH02–09、30–34 与 GSL01–08 的最小依赖
 
 | 入口 | 需要 | 不应成为前置依赖 |

@@ -5,6 +5,46 @@
 
 [实施计划](../plans/implementation.md) · [交付缺口](../plans/implementation.md#gneiss-交付缺口核对)
 
+## Slang 专题 v0.59
+
+Windows，安装版 Granit GPU，Clang Release 共享库及 Emscripten Release 静态库。
+外部输入为 `gneiss-granit-slang-codex-v0.59/validation`，未随仓库分发。
+交接包的 33 个 Python 模型和 12 个 C++20 探针通过。以下为独立实验，未接入默认构建。
+
+使用 Vulkan SDK 的 `slangc 2025.11-12-gc5295eae2`。默认生成的 SPIR-V 1.5
+及入口 main 与本次消费条件不符，显式指定 `-profile spirv_1_3 -fvk-use-entrypoint-name`。
+原样组和对照组各有 23 对阶段产物，均通过 Vulkan 1.1 spirv-val、入口、Mesh 绑定和
+字段偏移、依赖及缺失 Program 诊断检查。叶片按颜色、深度、阴影分别生成 4、2、2 组。
+
+| 输入 | Windows Vulkan | Chrome WebGPU |
+|---|---|---|
+| 原样 Mesh | 23 个模块及四组读回通过 | 第三个模块 meshVS 失败，单独调用 getCompilationInfo 确认同一结构重复声明 location 0 |
+| 对照 Mesh | 23 个模块及四组读回通过 | 23 个模块及四组读回通过 |
+
+对照组只改构建目录中的输入副本。去掉 legacy.hlsli 的 POSITION 语义消除重复位置，
+并用 SV_VulkanInstanceID 使 SPIR-V 直接使用 InstanceIndex，原样组额外使用 BaseInstance
+和 DrawParameters。两种索引在非零首实例时需另测。这些改动仅用于定位差异。
+
+四组检查分别为绿色三角形、固定参数丢弃、固定参数细节颜色和开启 Detail 的颜色入口。
+后三组使用自制顶点入口传入 0.25。尚未绘制 Mesh、完整叶片深度和阴影，
+也未验证真实泛型特化、Linux 或生产编译器集成。
+
+### 复现
+
+将 slangc、spirv-val、spirv-dis 加入 PATH。在仓库根目录执行以下命令。
+对照组另选输出目录并追加 `--adapt-mesh`。每次生成后重新构建对应消费者。
+
+```sh
+python -B tests/shader_tools/slang/probe.py ../gneiss-granit-slang-codex-v0.59/validation/slang build/sl059/original
+cmake -S tests/shader_tools/slang -B build/sl059/native -G Ninja -DPROBE_DIR="$PWD/build/sl059/original" -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=clang++
+cmake --build build/sl059/native
+```
+
+配置前将 Granit 和 Caors 安装前缀加入 CMAKE_PREFIX_PATH 环境变量。
+运行 slang_draw。Web 使用独立目录、Emscripten 工具链和对应 Web 安装包，
+省略原生编译器选项。通过本地 HTTP 服务打开 lifecycle.html，成功时显示
+`slang-draw-ok`，原样组预期复现上述失败。
+
 ## Gneiss 交付核对
 
 ### 窗口输出复验

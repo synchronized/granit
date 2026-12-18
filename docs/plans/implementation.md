@@ -5,6 +5,22 @@
 
 [路线图](../roadmap.md) · [验收记录](../records/acceptance.md) · [目标契约](../design/README.md)
 
+## Slang 专题 v0.59
+
+[候选契约](../design/rendering/shader.md#slang-候选方案-v059) · [实验记录](../records/acceptance.md#slang-专题-v059)。
+下表按现有任务编号核对增量，不改变原任务的验收状态。
+
+| GRANIT | 可复用入口 | 尚需验收 |
+|---|---|---|
+| 086、087 | shader_tools 的 portable_interface、gpu 的 shader_library | 对照最终两端布局、依赖变化后多设备模块隔离与失败回退 |
+| 088、089 | compile_hlsl、include_resolver、definition | 锁定工具，受控 import，Program 与 Feature 投影、错误定位及真实泛型特化 |
+| 090、094 | 安装包 GPU 消费者、离屏回读 | 原样 Mesh 在浏览器失败，优先复验编译器版本和实例索引，再测非零首实例、矩阵和三用途覆盖一致性 |
+| 123–126 | material_template、material、material_instance | 业务参数映射、等值覆盖、清除、双目标打包与混合编辑回滚 |
+| 127–129 | prepared_material、migration_policy | 双材质复用、乱序发布、重建设备和迁移后读回 |
+| 130 | draw_pipeline_request | 区分 Program 投影、目标、固定状态和代码修订，核对请求合并与失效 |
+
+先通过原样输入和固定版本的双端验收，再评审生产编译基线及资源持有接口。
+
 ## Tracy 专题 v0.1.2
 
 [调用方契约](../design/diagnostics-testing.md#gpu-性能分析专题-v012)以 v0.75.0 为起点。
