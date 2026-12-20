@@ -8,7 +8,7 @@
 
 namespace {
 using namespace granit::rendering;
-TEST_CASE("Canvas 保持顺序且拒绝无效输入", "[lifecycle]") {
+TEST_CASE("Canvas 保持顺序且拒绝无效输入", "[standard_canvas]") {
   canvas_list list;
   canvas_vertex v[3]{};
   std::uint32_t ok[] = {0, 1, 2}, bad[] = {0, 1, 3};
@@ -31,7 +31,7 @@ TEST_CASE("Canvas 保持顺序且拒绝无效输入", "[lifecycle]") {
   list.clear();
   REQUIRE(list.batch_count() == 0);
 }
-TEST_CASE("调试列表按批校验容量和颜色，转换后可复用", "[lifecycle]") {
+TEST_CASE("调试列表按批校验容量和颜色，转换后可复用", "[standard_canvas]") {
   debug_list list{2};
   screen_primitive items[] = {screen_line{{{0, 0}}, {{3, 4}}, 1},
                               screen_triangle{{{0, 0}}, {{1, 0}}, {{1, 1}}}};
@@ -59,7 +59,7 @@ TEST_CASE("调试列表按批校验容量和颜色，转换后可复用", "[life
   REQUIRE(list.append_screen_to(canvas, canvas_rect{1, 1, 2, 2}).ok());
   REQUIRE(canvas.batch_count() == 1);
 }
-TEST_CASE("调试列表按空间转换并共享容量", "[lifecycle]") {
+TEST_CASE("调试列表按空间转换并共享容量", "[standard_canvas]") {
   debug_list list{2};
   world_primitive world[] = {world_line{{{0, 0, 0}}, {{1, 1, 1}}, 1}, world_triangle{}};
   std::get<world_triangle>(world[1]).a.position.x = std::numeric_limits<float>::infinity();

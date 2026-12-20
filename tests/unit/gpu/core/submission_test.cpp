@@ -19,7 +19,7 @@ struct retained {
 using record = std::unique_ptr<retained>;
 using slot = std::optional<record>;
 
-TEST_CASE("本地拒绝不调用后端，不覆盖已有在途记录") {
+TEST_CASE("本地拒绝不调用后端，不覆盖已有在途记录", "[submission]") {
   int calls = 0;
   int released = 0;
   const auto submit = [&](const record&) noexcept {
@@ -52,7 +52,7 @@ TEST_CASE("本地拒绝不调用后端，不覆盖已有在途记录") {
   CHECK(released == 0);
 }
 
-TEST_CASE("未入队时按命令是否被消费决定能否重试") {
+TEST_CASE("未入队时按命令是否被消费决定能否重试", "[submission]") {
   int released = 0;
   slot command{std::make_unique<retained>(released)};
   slot pending;
@@ -79,7 +79,7 @@ TEST_CASE("未入队时按命令是否被消费决定能否重试") {
   CHECK(released == 1);
 }
 
-TEST_CASE("已接纳与接纳不明都保活，只有已接纳才推进计划状态") {
+TEST_CASE("已接纳与接纳不明都保活，只有已接纳才推进计划状态", "[submission]") {
   for (auto outcome : {submission_evidence::accepted, submission_evidence::indeterminate}) {
     int released = 0;
     int calls = 0;
@@ -112,7 +112,7 @@ TEST_CASE("已接纳与接纳不明都保活，只有已接纳才推进计划状
   }
 }
 
-TEST_CASE("独立调用部分接纳时，后一次拒绝不回滚前一次保活") {
+TEST_CASE("独立调用部分接纳时，后一次拒绝不回滚前一次保活", "[submission]") {
   int released = 0;
   slot first{std::make_unique<retained>(released)};
   slot second{std::make_unique<retained>(released)};

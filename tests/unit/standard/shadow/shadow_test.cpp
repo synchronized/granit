@@ -7,7 +7,7 @@
 #include <numbers>
 
 namespace granit::rendering {
-TEST_CASE("方向光分级稳定并独立收集相机背后的遮挡物", "[lifecycle]") {
+TEST_CASE("方向光分级稳定并独立收集相机背后的遮挡物", "[standard_shadow]") {
   scene world(1);
   object items[3];
   for (auto& item : items)
@@ -51,7 +51,7 @@ TEST_CASE("方向光分级稳定并独立收集相机背后的遮挡物", "[life
   camera.up = camera.forward;
   CHECK(shadow_plan::directional(source, camera, {}).failed());
 }
-TEST_CASE("聚光阴影随光源位置和范围裁剪", "[lifecycle]") {
+TEST_CASE("聚光阴影随光源位置和范围裁剪", "[standard_shadow]") {
   scene world(1);
   object item;
   item.bounds = caors::math::sphere{{20, 0, -4}, 0.1f};

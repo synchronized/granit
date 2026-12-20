@@ -19,7 +19,7 @@ caors::math::frustum box() {
           {{0, -1, 0}, 1}, {{0, 0, 1}, 1},  {{0, 0, -1}, 1}};
 }
 }
-TEST_CASE("场景身份、增量强保证和全量替换拒绝旧代", "[lifecycle]") {
+TEST_CASE("场景身份、增量强保证和全量替换拒绝旧代", "[rendering_scene]") {
   scene world(2), peer(2);
   object items[] = {placeholder(0), placeholder(2)};
   CHECK(world.publish().failed());
@@ -54,7 +54,7 @@ TEST_CASE("场景身份、增量强保证和全量替换拒绝旧代", "[lifecyc
   CHECK(world.replace({2, 1}, {}).failed());
   CHECK(old.objects().size() == 2);
 }
-TEST_CASE("共享快照按版本计费，发布背压不回滚已应用序号", "[lifecycle]") {
+TEST_CASE("共享快照按版本计费，发布背压不回滚已应用序号", "[rendering_scene]") {
   scene world(2);
   object items[] = {placeholder(2), placeholder(2.1f), placeholder(0)};
   items[2].bounds = caors::math::aabb{{-2, -2, -2}, {-1, -1, -1}};
@@ -96,7 +96,7 @@ TEST_CASE("共享快照按版本计费，发布背压不回滚已应用序号", 
   CHECK(next.applied().sequence == 2);
   CHECK(next.revision() == 3);
 }
-TEST_CASE("快视图先关闭后慢视图仍能跨基线和场景寿命读取旧版本", "[lifecycle]") {
+TEST_CASE("快视图先关闭后慢视图仍能跨基线和场景寿命读取旧版本", "[rendering_scene]") {
   visibility slow;
   object_id original;
   {
@@ -131,7 +131,7 @@ TEST_CASE("快视图先关闭后慢视图仍能跨基线和场景寿命读取旧
   CHECK(peer.demands().front().id == original);
   CHECK(peer.source()->holders() == 1);
 }
-TEST_CASE("空绘制批次及实例布局拒绝越界", "[lifecycle]") {
+TEST_CASE("空绘制批次及实例布局拒绝越界", "[rendering_scene]") {
   draw_list list;
   CHECK(list.sort({}).ok());
   CHECK(list.batches(1).value().empty());
@@ -147,7 +147,7 @@ TEST_CASE("空绘制批次及实例布局拒绝越界", "[lifecycle]") {
   CHECK(list.pack_instances({64, 0, 0}).value().view().empty());
 }
 
-TEST_CASE("反馈区分局部撤销、空集、丢包与来源关闭", "[lifecycle]") {
+TEST_CASE("反馈区分局部撤销、空集、丢包与来源关闭", "[rendering_scene]") {
   scene world(1), peer(1);
   object rows[] = {placeholder(0), placeholder(4)};
   auto ids = world.replace({1, 0}, rows).value();
@@ -191,7 +191,7 @@ TEST_CASE("反馈区分局部撤销、空集、丢包与来源关闭", "[lifecyc
   CHECK(second.accept(b.full(v).value(), world));
 }
 
-TEST_CASE("通用视图按输出独立剔除，移轴与逆矩阵使用同一投影", "[lifecycle]") {
+TEST_CASE("通用视图按输出独立剔除，移轴与逆矩阵使用同一投影", "[rendering_scene]") {
   scene world(1);
   object items[] = {placeholder(0), placeholder(2.25f)};
   for (auto& item : items)
@@ -225,7 +225,7 @@ TEST_CASE("通用视图按输出独立剔除，移轴与逆矩阵使用同一投
   }
 }
 
-TEST_CASE("视图更新拒绝退化输入，保留整份上次观察", "[lifecycle]") {
+TEST_CASE("视图更新拒绝退化输入，保留整份上次观察", "[rendering_scene]") {
   scene world(2);
   object items[]{placeholder(0)};
   REQUIRE(world.replace({1, 0}, items).ok());

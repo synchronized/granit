@@ -5,32 +5,16 @@
 include("${root}/cmake/dependencies/catch2.cmake")
 granit_prepare_gpu_catch2()
 
-add_executable(granit_gpu_contract
-  ../render_graph/definition_test.cpp ../render_graph/compile_test.cpp "${root}/src/render_graph/graph.cpp"
-  "${root}/src/render_graph/ranges.cpp" "${root}/src/render_graph/compile.cpp"
-  "${root}/src/render_graph/recording.cpp" "${root}/src/render_graph/execution.cpp"
-  "${root}/src/rendering/geometry.cpp" "${root}/src/rendering/material.cpp"
-  "${root}/src/rendering/draw.cpp" "${root}/src/rendering/scene.cpp"
-  "${root}/src/rendering/view.cpp" ../rendering/scene_test.cpp
-  "${root}/src/standard/material/surface.cpp" ../standard/material/surface_test.cpp
-  "${root}/src/standard/environment/environment.cpp" ../standard/environment/environment_test.cpp
-  "${root}/src/standard/shadow/shadow_cache.cpp"
-  "${root}/src/standard/shadow/shadow.cpp" ../standard/shadow/shadow_test.cpp
-  "${root}/src/standard/post/post.cpp"
-  "${root}/src/standard/picking/picking.cpp"
-  "${root}/src/standard/debug/debug_world.cpp"
-  "${root}/src/standard/debug/debug_draw.cpp"
-  "${root}/src/standard/text/text.cpp"
-  "${root}/src/standard/canvas/canvas.cpp" ../standard/canvas/canvas_test.cpp
-  "${root}/src/standard/lighting/lighting.cpp" ../standard/lighting/lighting_test.cpp
-  "${root}/src/standard/forward/opaque.cpp"
-  "${root}/src/standard/forward/renderer.cpp"
-  "${root}/src/standard/forward/unlit.cpp" "${root}/src/rendering/pipeline.cpp" ../rendering/material_test.cpp
-  core/shader_codec_test.cpp core/submission_test.cpp core/resource_test.cpp ../standard/image_regression_test.cpp
-  mock/mock_backend_test.cpp mock/fault_test.cpp mock/diagnostics_test.cpp mock/lifecycle_test.cpp
-  ${gpu_common_sources}
-)
-target_include_directories(granit_gpu_contract PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+# Mock 替换设备实现，使用各层生产目标的源码清单，避免链接真实设备或重复维护清单。
+add_executable(granit_gpu_contract ${gpu_common_sources})
+foreach(layer IN ITEMS render_graph rendering standard)
+  get_target_property(sources granit_${layer} SOURCES)
+  get_target_property(base granit_${layer} SOURCE_DIR)
+  list(FILTER sources INCLUDE REGEX "[.]cpp$")
+  list(TRANSFORM sources PREPEND "${base}/")
+  target_sources(granit_gpu_contract PRIVATE ${sources})
+endforeach()
+target_include_directories(granit_gpu_contract PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/unit/gpu")
 function(granit_configure_gpu_test target)
   target_compile_definitions(${target} PRIVATE GRANIT_GPU_STATIC_DEFINE)
   target_include_directories(${target} PRIVATE "${root}/include" "${generated}" "${root}/src/gpu")
@@ -49,21 +33,17 @@ target_link_libraries(granit_gpu_contract PRIVATE caors::diagnostics caors::math
 # 源码依赖与安装包一样按外部头处理，契约测试自身仍启用严格警告。
 target_include_directories(granit_gpu_contract SYSTEM PRIVATE
   "$<TARGET_PROPERTY:caors::diagnostics,INTERFACE_INCLUDE_DIRECTORIES>")
-add_test(NAME granit.gpu.submission COMMAND granit_gpu_contract "~[mock]~[fault]~[diagnostics]~[resource]~[lifecycle]~[graph]")
-add_test(NAME granit.render_graph.definition COMMAND granit_gpu_contract "[graph]")
-add_test(NAME granit.gpu.mock COMMAND granit_gpu_contract "[mock]")
-add_test(NAME granit.gpu.fault COMMAND granit_gpu_contract "[fault]")
-add_test(NAME granit.gpu.diagnostics COMMAND granit_gpu_contract "[diagnostics]")
-add_test(NAME granit.gpu.resource COMMAND granit_gpu_contract "[resource]")
-add_test(NAME granit.gpu.lifecycle COMMAND granit_gpu_contract "[lifecycle]")
-
-set_tests_properties(granit.gpu.submission granit.render_graph.definition granit.gpu.mock
-  granit.gpu.fault granit.gpu.diagnostics granit.gpu.resource granit.gpu.lifecycle
-  PROPERTIES LABELS unit)
+function(granit_contract group tag)
+  add_test(NAME granit.${group} COMMAND granit_gpu_contract "${tag}")
+  set_tests_properties(granit.${group} PROPERTIES LABELS "unit;${ARGN}" TIMEOUT 30)
+endfunction()
+foreach(layer IN ITEMS gpu render_graph rendering standard)
+  add_subdirectory(unit/${layer})
+endforeach()
 
 # 与模拟设备分开链接，只替换 Vulkan 函数表，复用生产交换链和视图实现。
 if(backend STREQUAL "VULKAN")
-  add_executable(granit_vulkan_retirement backends/vulkan_retirement.cpp
+  add_executable(granit_vulkan_retirement backends/vulkan/retirement.cpp
     "${root}/src/gpu/backends/vulkan/device.cpp"
     "${root}/src/gpu/backends/vulkan/swapchain.cpp"
     "${root}/src/gpu/backends/vulkan/resources.cpp")
@@ -72,12 +52,12 @@ if(backend STREQUAL "VULKAN")
   target_include_directories(granit_vulkan_retirement PRIVATE "${vulkan_headers}/include")
   target_link_libraries(granit_vulkan_retirement PRIVATE Threads::Threads ${CMAKE_DL_LIBS})
   add_test(NAME granit.gpu.vulkan.retirement COMMAND granit_vulkan_retirement)
-  set_tests_properties(granit.gpu.vulkan.retirement PROPERTIES LABELS unit TIMEOUT 20)
+  set_tests_properties(granit.gpu.vulkan.retirement PROPERTIES LABELS "unit;gpu;vulkan" TIMEOUT 20)
 endif()
 
 # 内部生产者仅在静态验证程序中使用，不向动态库增加测试导出。
 if(linkage STREQUAL "STATIC")
-  add_executable(granit_gpu_progress backends/progress.cpp)
+  add_executable(granit_gpu_progress backends/common/progress.cpp)
   target_link_libraries(granit_gpu_progress PRIVATE granit::gpu caors::platform)
   target_include_directories(granit_gpu_progress PRIVATE "${root}/src/gpu")
   caors_target_warnings(granit_gpu_progress LEVEL STRICT WARNINGS_AS_ERRORS ON)
@@ -89,6 +69,6 @@ if(linkage STREQUAL "STATIC")
     file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/progress.html" CONTENT "${page}")
   elseif(GRANIT_GPU_TEST_LIVE)
     add_test(NAME granit.gpu.progress COMMAND granit_gpu_progress)
-    set_tests_properties(granit.gpu.progress PROPERTIES TIMEOUT 45)
+    set_tests_properties(granit.gpu.progress PROPERTIES LABELS "backend;gpu" TIMEOUT 45)
   endif()
 endif()

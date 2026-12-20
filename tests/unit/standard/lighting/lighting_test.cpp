@@ -8,7 +8,7 @@
 #include <granit/standard/post/post.h>
 #include <limits>
 namespace granit::rendering {
-TEST_CASE("手动曝光的基准、相消和不可表示输入", "[lifecycle]") {
+TEST_CASE("手动曝光的基准、相消和不可表示输入", "[standard_lighting]") {
   auto base = manual_exposure{}.linear_scale().value();
   CHECK(std::abs(base - 1.f / 1.2f) < 1e-6f);
   CHECK(manual_exposure{1, 0}.linear_scale().value() == base / 2);
@@ -20,7 +20,7 @@ TEST_CASE("手动曝光的基准、相消和不可表示输入", "[lifecycle]") 
     CHECK(manual_exposure{0, bad}.linear_scale().failed());
   }
 }
-TEST_CASE("光源采用米和传播方向，视图常量拥有数据并清零未用行", "[lifecycle]") {
+TEST_CASE("光源采用米和传播方向，视图常量拥有数据并清零未用行", "[standard_lighting]") {
   light lights[] = {directional_light{{0, 0, -9}, 4, {1, 0.5f, 0}}, point_light{{1, 2, 3}, 12, 5.f},
                     spot_light{{{4, 5, 6}, 8, {}}, {0, -10, 0}, 0, 1}};
   auto block = forward_lighting::pack({1, 0, 3}, lights).value();
@@ -40,7 +40,7 @@ TEST_CASE("光源采用米和传播方向，视图常量拥有数据并清零未
   for (auto& row : rows.subspan(13))
     CHECK(row == caors::vec4{});
 }
-TEST_CASE("光源输入拒绝非法范围和退化光锥，不截断超量灯", "[lifecycle]") {
+TEST_CASE("光源输入拒绝非法范围和退化光锥，不截断超量灯", "[standard_lighting]") {
   auto reject = [](light l) { return forward_lighting::pack({0, 0, 0}, {&l, 1}).error(); };
   CHECK(reject(directional_light{{0, 0, 0}}) == light_issue::invalid_direction);
   CHECK(reject(directional_light{{0, 0, 1}, NAN}) == light_issue::invalid_intensity);

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Granit contributors
 
-#include "../support/shaders/portable.h"
+#include "../../support/shaders/portable.h"
 #include <catch2/catch_test_macros.hpp>
 #include <cmath>
 #include <cstring>
@@ -22,7 +22,7 @@ gpu::shader_library fixture(std::uint64_t offset = 16) {
   return gpu::shader_library::load(artifacts).value();
 }
 }
-TEST_CASE("无设备数值批量编辑按覆盖意图提交，失败不改变任何字段", "[lifecycle]") {
+TEST_CASE("无设备数值批量编辑按覆盖意图提交，失败不改变任何字段", "[rendering_material]") {
   parameter_desc fields[] = {{3, "color", "color", caors::vec4{}}, {4, "factor", "factor", 0.5f}};
   material_instance instance(material_template::create({.family = "surface",
                                                         .library = fixture(),
@@ -60,7 +60,7 @@ TEST_CASE("无设备数值批量编辑按覆盖意图提交，失败不改变任
   CHECK(std::get<caors::vec4>(instance.get(3).value()) == caors::vec4{2});
 }
 
-TEST_CASE("材质仅映射指定组，同名成员和同号资源不能跨组补足", "[lifecycle]") {
+TEST_CASE("材质仅映射指定组，同名成员和同号资源不能跨组补足", "[rendering_material]") {
   constexpr auto fs = gpu::shader_stage::fragment;
   using kind = gpu::binding_kind;
   gpu::shader_binding slots[] = {{1, 0, kind::uniform_buffer, fs, 16},
@@ -105,7 +105,7 @@ TEST_CASE("材质仅映射指定组，同名成员和同号资源不能跨组补
   CHECK(create(1).ok());
 }
 
-TEST_CASE("Caors 向量按反射偏移写入，紧凑 vec3 不改变 Uniform 对齐", "[lifecycle]") {
+TEST_CASE("Caors 向量按反射偏移写入，紧凑 vec3 不改变 Uniform 对齐", "[rendering_material]") {
   constexpr auto stage = gpu::shader_stage::fragment;
   gpu::shader_binding bindings[] = {{0, 0, gpu::binding_kind::uniform_buffer, stage, 48}};
   gpu::shader_member members[] = {
@@ -144,7 +144,7 @@ TEST_CASE("Caors 向量按反射偏移写入，紧凑 vec3 不改变 Uniform 对
   CHECK(make().failed());
 }
 
-TEST_CASE("资源参数映射验证命名、类型和完整覆盖，允许一源多槽", "[lifecycle]") {
+TEST_CASE("资源参数映射验证命名、类型和完整覆盖，允许一源多槽", "[rendering_material]") {
   using kind = gpu::binding_kind;
   constexpr auto stage = gpu::shader_stage::fragment;
   gpu::shader_binding bindings[] = {{0, 0, kind::uniform_buffer, stage, 16},
@@ -202,7 +202,7 @@ TEST_CASE("资源参数映射验证命名、类型和完整覆盖，允许一源
             .failed());
 }
 
-TEST_CASE("多用途布局读取主模板的参数子集、默认值和覆盖", "[lifecycle]") {
+TEST_CASE("多用途布局读取主模板的参数子集、默认值和覆盖", "[rendering_material]") {
   parameter_desc fields[] = {{3, "color", "color", caors::vec4{1, 0, 0, 1}},
                              {4, "cutoff", "factor", 0.5f}};
   auto main = material_template::create({.family = "leaf",
@@ -262,7 +262,7 @@ TEST_CASE("多用途布局读取主模板的参数子集、默认值和覆盖", 
   check(0.5f);
 }
 
-TEST_CASE("材质模板复制参数并校验逻辑类型、目标入口与布局", "[lifecycle]") {
+TEST_CASE("材质模板复制参数并校验逻辑类型、目标入口与布局", "[rendering_material]") {
   auto library = fixture();
   std::string name = "color";
   parameter_desc fields[] = {{3, name, "color", caors::vec4{0, 0, 0, 1}},
@@ -317,7 +317,7 @@ TEST_CASE("材质模板复制参数并校验逻辑类型、目标入口与布局
   for (auto b : packed.view().subspan(4, 12))
     CHECK(b == std::byte{});
 }
-TEST_CASE("显式等值覆盖可跨模板迁移，清除后恢复新默认值", "[lifecycle]") {
+TEST_CASE("显式等值覆盖可跨模板迁移，清除后恢复新默认值", "[rendering_material]") {
   parameter_desc fields[] = {{3, "color", "color", caors::vec4{}}, {4, "factor", "factor", 0.5f}};
   auto create = [&] {
     return material_template::create({.family = "surface",
@@ -352,7 +352,7 @@ TEST_CASE("显式等值覆盖可跨模板迁移，清除后恢复新默认值", 
   CHECK(instance.revision() == revision + 1);
 }
 
-TEST_CASE("迁移按稳定编号覆盖，重命名和布局变化不丢失参数", "[lifecycle]") {
+TEST_CASE("迁移按稳定编号覆盖，重命名和布局变化不丢失参数", "[rendering_material]") {
   parameter_desc fields[] = {{3, "color", "color", caors::vec4{}}, {4, "factor", "factor", 1.f}};
   auto create = [&](const char* family, unsigned offset) {
     return material_template::create({.family = family,
@@ -388,7 +388,7 @@ TEST_CASE("迁移按稳定编号覆盖，重命名和布局变化不丢失参数
   CHECK(std::get<std::uint32_t>(instance.get(4).value()) == 1u);
 }
 
-TEST_CASE("通用材质仅接受已声明的四分量透明度参数", "[lifecycle]") {
+TEST_CASE("通用材质仅接受已声明的四分量透明度参数", "[rendering_material]") {
   parameter_desc fields[] = {{3, "color", "color", caors::vec4{0, 0, 0, 1}},
                              {4, "factor", "factor", 0.5f}};
   auto create = [&](std::optional<alpha_parameters> alpha) {

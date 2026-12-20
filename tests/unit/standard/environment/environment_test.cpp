@@ -6,7 +6,7 @@
 #include <granit/standard/environment/environment.h>
 
 namespace granit::rendering {
-TEST_CASE("环境离线标定与加载共享同一尺度", "[lifecycle]") {
+TEST_CASE("环境离线标定与加载共享同一尺度", "[standard_environment]") {
   std::vector<caors::vec3> faces(6 * 4 * 4, caors::vec3{1, 1, 1});
   auto a = environment_asset::bake(4, faces, 64).value();
   for (auto& p : faces)

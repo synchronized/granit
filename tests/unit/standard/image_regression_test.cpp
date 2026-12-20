@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Granit contributors
 
-#include "../packaging/gpu/image_regression.h"
+#include "../../packaging/gpu/image_regression.h"
 #include <catch2/catch_test_macros.hpp>
 
 namespace unlit_test::regression {
-TEST_CASE("整图比较保留容差边界，报告单像素的坐标和通道", "[lifecycle]") {
+TEST_CASE("整图比较保留容差边界，报告单像素的坐标和通道", "[standard_image_regression]") {
   std::array<std::byte, bytes> image{};
   // 独立生成纯色帧，在最后一个像素检查正负两侧的容差与透明度。
   image.fill(std::byte{100});
@@ -30,7 +30,7 @@ TEST_CASE("整图比较保留容差边界，报告单像素的坐标和通道", 
   CHECK(error->tolerance == 0);
 }
 
-TEST_CASE("整图比较拒绝透明背景残色和阴影边缘缺失", "[lifecycle]") {
+TEST_CASE("整图比较拒绝透明背景残色和阴影边缘缺失", "[standard_image_regression]") {
   std::array<std::byte, bytes> image{};
   image[0] = std::byte{1};
   const auto& shadow = baselines[1];
@@ -46,7 +46,7 @@ TEST_CASE("整图比较拒绝透明背景残色和阴影边缘缺失", "[lifecyc
   CHECK(edge->actual == 0);
 }
 
-TEST_CASE("两层半透明叠加只接受一致的整幅量化结果", "[lifecycle]") {
+TEST_CASE("两层半透明叠加只接受一致的整幅量化结果", "[standard_image_regression]") {
   const auto& blend = baselines[3];
   REQUIRE(blend.round == 26);
   std::array<std::byte, bytes> image{};

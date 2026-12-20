@@ -125,7 +125,7 @@ check(encoder.end_pass());
 
 [消费者](../../../tests/packaging/gpu/lifecycle.cpp)在释放原纹理后继续用视图录制，
 在提交前释放视图、绑定组和管线。还覆盖跨提交补写、相邻范围合并及错误通道调用。
-[故障注入](../../../tests/gpu/mock/lifecycle_test.cpp)覆盖失败清理、重叠范围和提交拒绝。
+[故障注入](../../../tests/unit/gpu/mock/lifecycle_test.cpp)覆盖失败清理、重叠范围和提交拒绝。
 
 ## 实现方向
 

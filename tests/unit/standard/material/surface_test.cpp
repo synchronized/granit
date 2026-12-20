@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Granit contributors
 
-#include "../../support/shaders/portable.h"
+#include "../../../support/shaders/portable.h"
 #include <catch2/catch_test_macros.hpp>
 #include <cmath>
 #include <cstring>
@@ -9,7 +9,7 @@
 #include <granit/standard/material/surface.h>
 
 namespace granit::rendering {
-TEST_CASE("标准材质按逻辑名称识别并拒绝物理错位", "[lifecycle]") {
+TEST_CASE("标准材质按逻辑名称识别并拒绝物理错位", "[standard_material]") {
   constexpr auto stage = gpu::shader_stage::fragment;
   gpu::shader_binding bindings[] = {{0, 0, gpu::binding_kind::uniform_buffer, stage, 48}};
   gpu::shader_member fields[] = {{"surface_factors", 0, 0, 32, 16, 16},

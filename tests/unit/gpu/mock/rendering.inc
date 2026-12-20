@@ -1,0 +1,658 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Granit contributors
+
+TEST_CASE("深度附件保留按提交顺序校验，拒绝跨设备和不匹配的视图", "[rendering_device]") {
+  auto root = create_instance().value();
+  {
+    auto d = open_ready(root);
+    auto peer = open_ready(root);
+    constexpr auto depth = texture_format::depth32_float;
+    auto make = [&](device& owner, texture_format format, std::uint32_t width) {
+      auto req = owner.request_texture({width, 8, 1, 1, format, texture_usage::render_attachment});
+      root.poll();
+      auto image = std::move(*req.try_take()).value();
+      auto pending = owner.request_texture_view(image.ref(), {});
+      root.poll();
+      return std::move(*pending.try_take()).value();
+    };
+    auto bad = d.request_texture({8, 8, 1, 1, depth, texture_usage::copy_src});
+    root.poll();
+    REQUIRE(bad.try_take()->failed());
+    auto color = make(d, texture_format::rgba8_unorm, 8);
+    auto z = make(d, depth, 8);
+    auto small = make(d, depth, 4);
+    auto foreign = make(peer, depth, 8);
+    auto e = d.create_command_encoder().value();
+    CHECK(e.begin_render_pass(z.ref()).failed());
+    CHECK(e.begin_render_pass({}, attachment_load::clear, {}, {z.ref()}).failed());
+    CHECK(e.begin_depth_pass({}).failed());
+    CHECK(e.begin_depth_pass({foreign.ref()}).failed());
+    CHECK(e.begin_depth_pass({color.ref()}).failed());
+    CHECK(e.begin_depth_pass({z.ref(), attachment_load::clear, -1.f}).failed());
+    for (auto ref : {small.ref(), foreign.ref(), color.ref()})
+      CHECK(e.begin_render_pass(color.ref(), attachment_load::clear, {}, {ref}).failed());
+    CHECK(e.begin_render_pass(color.ref(), attachment_load::clear, {},
+                              {z.ref(), attachment_load::clear, 1.25f})
+              .failed());
+    bool depth_only = GENERATE(false, true);
+    auto record_depth = [&](attachment_load load) {
+      if (depth_only) {
+        REQUIRE(e.begin_depth_pass({z.ref(), load}).ok());
+        CHECK(e.begin_depth_pass({z.ref()}).failed());
+      } else {
+        REQUIRE(e.begin_render_pass(color.ref(), attachment_load::clear, {}, {z.ref(), load}).ok());
+      }
+      REQUIRE(e.end_pass().ok());
+      auto cmd = std::move(e).finish().value();
+      e = d.create_command_encoder().value();
+      return cmd;
+    };
+    auto* preserve_work = impl::latest_commands;
+    auto preserve = record_depth(attachment_load::load);
+    auto* clear_work = impl::latest_commands;
+    auto clear = record_depth(attachment_load::clear);
+    auto q = d.default_queue();
+    auto rejected = q.submit(preserve);
+    CHECK(rejected.issue == submit_issue::uninitialized_read);
+    CHECK(rejected.status == submit_status::rejected_reusable);
+    z.reset();
+    color.reset();
+    REQUIRE(q.submit(clear).status == submit_status::accepted);
+    clear_work->safe = true;
+    root.poll();
+    REQUIRE(q.submit(preserve).status == submit_status::accepted);
+    preserve_work->safe = true;
+    root.poll();
+  }
+  root.request_close();
+  for (int i = 0; i < 8; ++i)
+    root.poll();
+  CHECK(root.close_status().drained());
+}
+TEST_CASE("管线实例独立准备，历史只发布已完成的同代输出", "[rendering_device]") {
+  namespace rd = granit::rendering;
+  namespace rg = granit::render_graph;
+  struct feature {
+    bool* found;
+    unsigned attempts{};
+    rd::readiness prepare(const rd::feature_input& ctx) {
+      *found = ctx.history.has_value();
+      return attempts++ ? rd::readiness::ready : rd::readiness::pending;
+    }
+    bool build(const rd::feature_input&, rd::blackboard& board, rg::builder& graph) {
+      rd::key<int> k;
+      CHECK(board.put(k, 1));
+      CHECK_FALSE(board.put(k, 2));
+      CHECK(*board.get(k) == 1);
+      auto pass = graph.add_pass("output").value();
+      auto buf = graph.create_buffer("buf", 16, buffer_usage::copy_dst).value();
+      auto dst = graph.write(pass, buf, rg::write_mode::discard, {}, rg::coverage::full).value();
+      return graph.output(dst).ok() &&
+             graph
+                 .record(pass, dst,
+                         [](const auto& v, rg::recorder& r) { r.clear_buffer(v, {0, 16}); })
+                 .ok();
+    }
+  };
+  auto root = create_instance().value();
+  auto d = open_ready(root);
+  auto peer = open_ready(root);
+  bool found = false;
+  rd::pipeline_definition def;
+  def.add(rd::requirement::required, [&found](const device&) { return feature{&found}; });
+  auto a = def.instantiate(d).value();
+  auto b = def.instantiate(d).value();
+  rd::frame f{1, 4, 8, 3, 2, texture_format::rgba8_unorm};
+  rd::view observed;
+  f.scene_view = &observed;
+  CHECK(a.build(d, f).error().code == rd::pipeline_issue::invalid_frame);
+  rd::scene world(1);
+  REQUIRE(world.replace({1, 0}, {}).ok());
+  auto source = world.publish().value();
+  REQUIRE(observed.consume(source, {}, {4, 2}).ok());
+  CHECK(a.build(d, f).error().code == rd::pipeline_issue::invalid_frame);
+  REQUIRE(observed.consume(source, {}, {3, 2}).ok());
+  CHECK(a.build(d, f).error().reason == rd::readiness::pending);
+  auto first = a.build(d, f).value();
+  CHECK(b.build(d, f).error().reason == rd::readiness::pending);
+  auto other = b.build(d, f).value();
+  f.scene_view = nullptr;
+  auto req =
+      d.request_texture({3, 2, 1, 1, f.format, texture_usage::copy_dst | texture_usage::sampled});
+  root.poll();
+  auto image = std::move(*req.try_take()).value();
+  auto ref = image.ref();
+  auto encoder = d.create_upload_batch().value();
+  std::array<std::byte, 32> bytes{};
+  REQUIRE(encoder.upload_texture(ref, {0, 0, 0, 0, 3, 2}, {4, 16}, bytes).ok());
+  auto cmd = std::move(encoder).finish().value();
+  auto submit = d.default_queue().submit(cmd);
+  REQUIRE(submit.observer);
+  auto& done = *submit.observer;
+  CHECK_FALSE(a.publish_history(d, first, done, std::move(image)));
+  impl::latest_commands->safe = true;
+  root.poll();
+  REQUIRE(done.status()->ok());
+  CHECK_FALSE(a.publish_history(d, other, done, std::move(image)));
+  CHECK_FALSE(a.publish_history(peer, first, done, std::move(image)));
+  REQUIRE(a.publish_history(d, first, done, std::move(image)));
+  ++f.serial;
+  REQUIRE(b.build(d, f).ok());
+  CHECK_FALSE(found);
+  bool continuous = false;
+  SECTION("正常连续帧") { continuous = true; }
+  SECTION("跳帧") { ++f.serial; }
+  SECTION("切镜") { f.cut = true; }
+  SECTION("投影") { ++f.projection; }
+  SECTION("相机") { ++f.camera; }
+  SECTION("尺寸") { ++f.width; }
+  {
+    auto next = a.build(d, f).value();
+    CHECK(found == continuous);
+    CHECK(d.contains(ref) == continuous);
+    ++f.serial;
+    CHECK(a.build(d, f).ok());
+    CHECK_FALSE(found);
+    CHECK(d.contains(ref) == continuous);
+  }
+  CHECK_FALSE(d.contains(ref));
+  root.request_close();
+  for (int i = 0; i < 8; ++i)
+    root.poll();
+  CHECK(root.close_status().drained());
+}
+TEST_CASE("材质重发布按实际程序、附件和深度状态复用管线", "[rendering_device]") {
+  namespace rd = granit::rendering;
+  auto root = create_instance().value();
+  {
+    auto d = open_ready(root);
+    auto* task = latest;
+    auto view = [&] {
+      auto image = d.request_texture({4, 4, 1, 1, {}, texture_usage::sampled});
+      root.poll();
+      auto owner = std::move(*image.try_take()).value();
+      auto request = d.request_texture_view(owner.ref());
+      root.poll();
+      return std::move(*request.try_take()).value();
+    };
+    constexpr auto fs = shader_stage::fragment;
+    shader_binding bindings[] = {{0, 0, binding_kind::uniform_buffer, fs, 32},
+                                 {0, 1, binding_kind::texture_2d, fs}};
+    shader_member fields[] = {{"opacity", 0, 0, 0, 16, 16}, {"cutoff", 0, 0, 16, 16, 16}};
+    reflected_entry fragment[] = {{"main", fs, bindings, fields}};
+    reflected_entry vertex[] = {{"main", shader_stage::vertex}};
+    auto layout = shader_reflection::create(fragment).value();
+    shader_artifact code[] = {
+        {"vs", shader_code::validated_spirv(portable::fullscreen_words),
+         shader_reflection::create(vertex).value()},
+        {"color", shader_code::validated_spirv(portable::mask_color_words), layout},
+        {"shadow", shader_code::validated_spirv(portable::mask_shadow_words), layout},
+        {"depth", shader_code::validated_spirv(portable::mask_depth_words),
+         shader_reflection::create(portable::mask_depth_entries).value()}};
+    auto lib = shader_library::load(code).value();
+    auto make = [&](std::string_view name) {
+      rd::parameter_desc values[] = {{1, "color", "opacity", caors::vec4{1}},
+                                     {2, "limit", "cutoff", caors::vec4{0.5f}}};
+      rd::resource_parameter_desc resources[] = {{3, "mask", binding_kind::texture_2d, {1}}};
+      if (name == "depth") {
+        values[0].member = "density";
+        values[1].member = "threshold";
+        resources[0].bindings = {3};
+      }
+      return rd::material_template::create({.family = "leaf",
+                                            .library = lib,
+                                            .shader = name,
+                                            .entry = "main",
+                                            .binding = name == "depth" ? 2u : 0u,
+                                            .parameters = values,
+                                            .resources = resources,
+                                            .alpha = rd::alpha_parameters{1, 2}})
+          .value();
+    };
+    auto definition = [&](std::string_view name) {
+      return make(name)
+          .with_program("depth", make("depth"))
+          .value()
+          .with_program("shadow", make("shadow"))
+          .value();
+    };
+    rd::material_instance leaf(definition("color"));
+    REQUIRE(leaf.set_alpha_mode(rd::alpha_mode::mask).ok());
+    auto bind = [&] {
+      auto image = view();
+      rd::material_resources resource[] = {{3, image.ref()}};
+      REQUIRE(leaf.edit(d, resource).ok());
+    };
+    auto publish = [&] {
+      auto candidate = leaf.prepare(d).value();
+      for (int i = 0; i < 24; ++i) {
+        root.poll();
+        auto before = task->submits;
+        auto ready = candidate.poll(d);
+        REQUIRE(ready.ok());
+        if (task->submits != before)
+          impl::latest_commands->safe = true;
+        if (ready.value())
+          break;
+      }
+      REQUIRE(leaf.publish(d, std::move(candidate)).ok());
+      return leaf.current(d).value();
+    };
+    // 缓存持有弱引用，测试期间保留每份已交付的管线。
+    std::vector<graphics_pipeline> owners;
+    auto pipeline = [&](rd::material m, texture_format format, depth_state state) {
+      auto request =
+          rd::draw_pipeline_request::begin(d, m, lib, "vs", "main", format, state).value();
+      for (int i = 0; i < 8; ++i) {
+        root.poll();
+        if (auto result = request.try_take(d)) {
+          REQUIRE(result->ok());
+          owners.push_back(std::move(*result).value());
+          return;
+        }
+      }
+      FAIL("绘制管线未就绪");
+    };
+    auto draw = [&](rd::material m) {
+      pipeline(m, texture_format::rgba8_unorm, {});
+      pipeline(m.program("depth").value(), texture_format::none, {compare_mode::less, true});
+      pipeline(m.program("shadow").value(), texture_format::rgba8_unorm,
+               {compare_mode::less, true});
+    };
+    auto count = impl::pipeline_creations;
+    bind();
+    auto first = publish();
+    // 显式传入布局，确保失败来自联合预检，且不会向后端提交任何模块。
+    auto before = impl::module_creations;
+    auto reject = [&](binding_kind kind, std::uint64_t size, unsigned slot = 0) {
+      shader_binding field[] = {{0, slot, kind, shader_stage::vertex, size}};
+      reflected_entry input[] = {{"main", shader_stage::vertex, field}};
+      shader_artifact changed[] = {{"vs", code[0].code, shader_reflection::create(input).value()}};
+      auto candidate = shader_library::load(changed).value();
+      bind_group_layout_ref groups[] = {first.layout()};
+      auto result = rd::draw_pipeline_request::begin(d, first, candidate, "vs", "main",
+                                                     texture_format::rgba8_unorm, {}, groups);
+      REQUIRE(result.failed());
+      CHECK(result.error() == rd::material_issue::incompatible);
+      CHECK(impl::module_creations == before);
+    };
+    reject(binding_kind::uniform_buffer, 16, 2);
+    reject(binding_kind::read_only_storage, 16);
+    reject(binding_kind::uniform_buffer, d.binding_limits().max_uniform_binding_size + 1);
+    draw(first);
+    REQUIRE(impl::pipeline_creations == count + 3);
+    REQUIRE(leaf.set(1, caors::vec4{1, 0, 0, 1}).ok());
+    draw(publish());
+    REQUIRE(leaf.set(2, caors::vec4{0.25f}).ok());
+    draw(publish());
+    bind();
+    auto replacement = publish();
+    CHECK(first.group() != replacement.group());
+    draw(replacement);
+    CHECK(impl::pipeline_creations == count + 3);
+    // 只替换主入口的代码，两个附加程序保持原样。
+    REQUIRE(leaf.migrate(definition("shadow")).value().applied);
+    auto edited = publish();
+    draw(edited);
+    CHECK(impl::pipeline_creations == count + 4);
+    pipeline(edited, texture_format::rgba8_unorm, {compare_mode::less, true});
+    CHECK(impl::pipeline_creations == count + 4);
+    pipeline(edited, texture_format::rgba8_unorm, {compare_mode::equal, false});
+    pipeline(edited, texture_format::bgra8_unorm, {});
+    CHECK(impl::pipeline_creations == count + 6);
+    draw(first);
+    CHECK(impl::pipeline_creations == count + 6);
+  }
+  root.request_close();
+  for (int i = 0; i < 16; ++i)
+    root.poll();
+  CHECK(root.close_status().drained());
+}
+
+TEST_CASE("材质独立持有采样资源，混合修改失败回滚，最后一次清除解除设备关联", "[rendering_device]") {
+  namespace rd = granit::rendering;
+  auto root = create_instance().value();
+  std::optional<rd::material_instance> survivor;
+  {
+    auto d = open_ready(root);
+    auto* task = latest;
+    auto peer = open_ready(root);
+    auto resolve = [&](auto request) {
+      root.poll();
+      auto result = request.try_take();
+      REQUIRE(result);
+      REQUIRE(result->ok());
+      return std::move(*result).value();
+    };
+    shader_binding bindings[] = {{0, 0, binding_kind::uniform_buffer, shader_stage::fragment, 16},
+                                 {0, 1, binding_kind::texture_2d, shader_stage::fragment},
+                                 {0, 2, binding_kind::sampler, shader_stage::fragment}};
+    shader_member members[] = {{"tint", 0, 0, 0, 16, 16}};
+    reflected_entry entries[] = {{"main", shader_stage::fragment, bindings, members}};
+    shader_artifact code[] = {{"sample", shader_code::validated_spirv(portable::sample_words),
+                               shader_reflection::create(entries).value()}};
+    rd::parameter_desc fields[] = {{1, "color", "tint", caors::vec4{1, 0, 0, 1}}};
+    rd::resource_parameter_desc resources[] = {{101, "image", binding_kind::texture_2d, {1}},
+                                               {202, "filter", binding_kind::sampler, {2}}};
+    auto definition = rd::material_template::create({.family = "a",
+                                                     .library = shader_library::load(code).value(),
+                                                     .shader = "sample",
+                                                     .entry = "main",
+                                                     .binding = 0,
+                                                     .parameters = fields,
+                                                     .resources = resources})
+                          .value();
+    rd::material_instance a(definition), b(definition);
+    auto view = [&](device& device, texture_usage usage) {
+      auto image = resolve(device.request_texture({4, 4, 1, 1, {}, usage}));
+      return resolve(device.request_texture_view(image.ref()));
+    };
+    auto texture = view(d, texture_usage::sampled);
+    auto invalid = view(d, texture_usage::render_attachment);
+    auto filter = resolve(d.request_sampler());
+    auto foreign = resolve(peer.request_sampler());
+    rd::material_resources inputs[] = {{101, texture.ref()}, {202, filter.ref()}};
+    rd::material_resources mixed[] = {{101, texture.ref()}, {202, foreign.ref()}};
+    rd::material_resources unavailable[] = {{101, invalid.ref()}};
+    rd::parameter_edit values[] = {{1, caors::vec4{0, 0, 1, 1}}};
+    auto revision = a.revision();
+    CHECK(a.edit(d, mixed, values).error() == rd::material_issue::invalid_resource);
+    CHECK(a.edit(d, unavailable).failed());
+    rd::material_resources duplicate[] = {inputs[0], inputs[0]};
+    rd::parameter_edit repeated[] = {values[0], values[0]};
+    rd::parameter_edit wrong_type[] = {{1, 1.0f}};
+    CHECK(a.edit(d, duplicate).failed());
+    CHECK(a.edit(d, inputs, repeated).failed());
+    CHECK(a.edit(d, inputs, wrong_type).failed());
+    CHECK_FALSE(a.has_override(1).value());
+    CHECK(a.revision() == revision);
+    REQUIRE(a.edit(d, inputs, values).ok());
+    REQUIRE(b.edit(d, inputs).ok());
+    CHECK(a.revision() == revision + 1);
+    REQUIRE(a.has_override(1).value());
+    REQUIRE(a.prepare(d).ok());
+    auto pending = a.prepare(d).value();
+    REQUIRE(a.edit(d, inputs, values).ok());
+    REQUIRE(a.edit(d, {inputs + 1, 1}).ok());
+    REQUIRE(a.revision() == revision + 1);
+    REQUIRE(a.edit(values).ok());
+    REQUIRE(a.edit(d, {}, values).ok());
+    REQUIRE(a.set(1, caors::vec4{0, 0, 1, 1}).ok());
+    CHECK(a.edit(repeated).failed());
+    CHECK(a.edit(wrong_type).failed());
+    rd::parameter_edit clear[] = {{1, std::nullopt}};
+    CHECK(a.edit(d, mixed, clear).failed());
+    CHECK(a.has_override(1).value());
+    CHECK(a.revision() == revision + 1);
+    CHECK(a.prepare(d, inputs).failed());
+    CHECK(a.prepare(peer).error() == rd::material_issue::device_mismatch);
+    CHECK(pending.poll(d).ok());
+    texture.reset();
+    filter.reset();
+    CHECK_FALSE(d.contains(std::get<texture_view_ref>(inputs[0].resource)));
+    CHECK_FALSE(d.contains(std::get<sampler_ref>(inputs[1].resource)));
+    CHECK(a.edit(d, inputs).failed());
+    CHECK(b.edit(d, inputs).failed());
+    CHECK(a.revision() == revision + 1);
+    CHECK(pending.poll(d).ok());
+    CHECK(a.clear_resource(0).failed());
+    REQUIRE(a.clear_resource(101).ok());
+    CHECK(pending.poll(d).error() == rd::material_issue::stale);
+    CHECK(a.prepare(d).failed());
+    CHECK(a.edit(peer, {mixed + 1, 1}).error() == rd::material_issue::device_mismatch);
+    REQUIRE(a.clear_resource(202).ok());
+    REQUIRE(a.edit(peer, {mixed + 1, 1}).ok());
+    auto peer_view = view(peer, texture_usage::sampled);
+    rd::material_resources temporary[] = {{101, peer_view.ref()}};
+    REQUIRE(a.prepare(peer, temporary).ok());
+    // 模拟新布局，图像参数换到两个新槽。原 View 与 Sampler 的公开 Ref 均已失效。
+    shader_binding moved[] = {{0, 0, binding_kind::uniform_buffer, shader_stage::fragment, 16},
+                              {0, 3, binding_kind::sampler, shader_stage::fragment},
+                              {0, 4, binding_kind::texture_2d, shader_stage::fragment},
+                              {0, 5, binding_kind::texture_2d, shader_stage::fragment}};
+    entries[0].bindings = moved;
+    code[0].reflection = shader_reflection::create(entries).value();
+    auto library = shader_library::load(code).value();
+    rd::resource_parameter_desc mapped[] = {{202, "new_filter", binding_kind::sampler, {3}},
+                                            {101, "new_image", binding_kind::texture_2d, {4, 5}}};
+    auto build = [&] {
+      return rd::material_template::create({.family = "a",
+                                            .library = library,
+                                            .shader = "sample",
+                                            .entry = "main",
+                                            .binding = 0,
+                                            .parameters = fields,
+                                            .resources = mapped});
+    };
+    auto compatible = build().value().with_program("extra", definition).value();
+    mapped[0].id = 101;
+    mapped[1].id = 303;
+    auto incompatible = build().value();
+    CHECK(definition.with_program("bad", incompatible).failed());
+    auto original = b.revision();
+    auto candidate = b.prepare(d).value();
+    auto rejected = b.migrate(incompatible).value();
+    CHECK_FALSE(rejected.applied);
+    CHECK(rejected.incompatible == std::vector<rd::parameter_id>{101});
+    CHECK(rejected.removed == std::vector<rd::parameter_id>{202});
+    CHECK(b.revision() == original);
+    CHECK(candidate.poll(d).ok());
+    auto kept = b.migrate(compatible).value();
+    REQUIRE(kept.applied);
+    CHECK(kept.retained == std::vector<rd::parameter_id>{101, 202});
+    CHECK(b.revision() == original + 1);
+    CHECK(candidate.poll(d).error() == rd::material_issue::stale);
+    CHECK(b.has_override(101).value());
+    auto next = b.prepare(d).value();
+    auto submitted = task->submits;
+    for (int i = 0; i < 8; ++i) {
+      root.poll();
+      auto ready = next.poll(d);
+      REQUIRE(ready.ok());
+      if (ready.value())
+        break;
+      // 仅在新提交产生时访问命令。下次推进可能已退休上一条命令。
+      if (task->submits > submitted) {
+        impl::latest_commands->safe = true;
+        submitted = task->submits;
+      }
+    }
+    REQUIRE(b.publish(d, std::move(next)).ok());
+    auto snapshot = b.current(d).value();
+    auto extra = snapshot.program("extra").value();
+    CHECK(extra.revision() == snapshot.revision());
+    CHECK(extra.group() != snapshot.group());
+    CHECK(snapshot.program("unknown").failed());
+    CHECK(extra.program("extra").failed());
+
+    // 主入口已完成，附加入口的上传仍在途。此时不能只发布主入口。
+    auto partial = b.prepare(d).value();
+    auto before = task->submits;
+    for (int i = 0; i < 12 && task->submits < before + 2; ++i) {
+      root.poll();
+      REQUIRE_FALSE(partial.poll(d).value());
+      if (task->submits == before + 1 && submitted == before) {
+        impl::latest_commands->safe = true;
+        submitted = task->submits;
+      }
+    }
+    REQUIRE(task->submits == before + 2);
+    CHECK(b.publish(d, std::move(partial)).error() == rd::material_issue::not_ready);
+    CHECK_FALSE(b.try_publish(d, partial));
+    CHECK(b.current(d).value().group() == snapshot.group());
+    REQUIRE(b.set(1, caors::vec4{0, 0, 1, 1}).ok());
+    impl::latest_commands->safe = true;
+    root.poll();
+    CHECK(b.try_publish(d, partial)->error() == rd::material_issue::stale);
+    CHECK(partial.poll(d).error() == rd::material_issue::stale);
+    CHECK(b.current(d).value().program("extra").value().group() == extra.group());
+    REQUIRE(b.migrate(incompatible, rd::migration_policy::drop_incompatible).value().applied);
+    CHECK_FALSE(b.has_override(101).value());
+    CHECK(b.current(d).value().group() == snapshot.group());
+    CHECK(b.current(d).value().program("extra").value().group() == extra.group());
+    rd::material_resources peer_input[] = {{303, peer_view.ref()}};
+    REQUIRE(b.edit(peer, peer_input).ok());
+    REQUIRE(b.clear_resource(303).ok());
+    REQUIRE(b.migrate(compatible).value().applied);
+    REQUIRE(b.clear_resource(202).ok());
+    REQUIRE(b.clear_resource(101).ok());
+    auto last = b.revision();
+    CHECK(b.clear_resource(101).ok());
+    CHECK(b.revision() == last);
+    CHECK(a.migrate(definition).value().applied);
+    survivor.emplace(std::move(a));
+  }
+  root.request_close();
+  for (int i = 0; i < 12; ++i)
+    root.poll();
+  CHECK(root.close_status().drained());
+  REQUIRE(survivor->clear_resource(202).ok());
+}
+
+TEST_CASE("材质失败和迟到候选不撤回有效快照，设备预算按实际绑定寿命归还", "[rendering_device]") {
+  namespace rd = granit::rendering;
+  auto root = create_instance().value();
+  device_desc options{};
+  options.budget.resources = 32;
+  auto opening = root.request_device(options);
+  latest->ready = latest->quiet = true;
+  root.poll();
+  auto d = std::move(*opening.try_take()).value();
+  {
+    shader_binding bindings[] = {{0, 0, binding_kind::uniform_buffer, shader_stage::fragment, 16}};
+    shader_member members[] = {{"tint", 0, 0, 0, 16, 16}};
+    reflected_entry entries[] = {{"main", shader_stage::fragment, bindings, members}};
+    shader_artifact code[] = {{"sample", shader_code::validated_spirv(portable::sample_words),
+                               shader_reflection::create(entries).value()}};
+    rd::parameter_desc fields[] = {{1, "color", "tint", caors::vec4{1, 0, 0, 1}}};
+    auto definition = rd::material_template::create({.family = "a",
+                                                     .library = shader_library::load(code).value(),
+                                                     .shader = "sample",
+                                                     .entry = "main",
+                                                     .binding = 0,
+                                                     .parameters = fields})
+                          .value();
+    rd::material_instance instance(definition), other(definition);
+    auto prepare = [&] {
+      auto candidate = instance.prepare(d).value();
+      auto previous = latest->submits;
+      for (int i = 0; i < 8 && latest->submits == previous; ++i) {
+        root.poll();
+        REQUIRE_FALSE(candidate.poll(d).value());
+      }
+      REQUIRE(latest->submits == previous + 1);
+      impl::latest_commands->safe = true;
+      root.poll();
+      REQUIRE(candidate.poll(d).value());
+      return candidate;
+    };
+    REQUIRE(instance.set(1, caors::vec4{1, 0, 0, 1}).ok());
+    {
+      auto stale = prepare();
+      REQUIRE(instance.clear_override(1).ok());
+      CHECK(instance.publish(d, std::move(stale)).error() == rd::material_issue::stale);
+    }
+    root.poll();
+    auto first = prepare();
+    REQUIRE(instance.clear_override(1).ok());
+    CHECK(other.try_publish(d, first)->error() == rd::material_issue::stale);
+    CHECK(other.publish(d, std::move(first)).error() == rd::material_issue::stale);
+    REQUIRE(instance.publish(d, std::move(first)).ok());
+    auto original = instance.current(d).value().group();
+    auto late = prepare();
+    CHECK(instance.set(1, caors::vec4{0, 0, 1, 1}).ok());
+    auto blocked = instance.prepare(d).value();
+    root.poll();
+    CHECK(instance.try_publish(d, blocked)->error() == rd::material_issue::allocation_failed);
+    CHECK(instance.try_publish(d, blocked)->error() == rd::material_issue::stale);
+    CHECK(instance.try_publish(d, late)->error() == rd::material_issue::stale);
+    CHECK(instance.current(d).value().group() == original);
+    CHECK(instance.publish(d, std::move(late)).error() == rd::material_issue::stale);
+    CHECK(late.poll(d).error() == rd::material_issue::stale);
+    root.poll();
+    auto next = prepare();
+    auto moved = std::move(instance);
+    CHECK(instance.try_publish(d, next)->error() == rd::material_issue::stale);
+    REQUIRE(moved.try_publish(d, next)->ok());
+    instance = std::move(moved);
+    CHECK_FALSE(d.contains(original));
+    CHECK(instance.current(d).value().revision() == instance.revision());
+    auto published = instance.revision();
+    REQUIRE(instance.clear_override(1).ok());
+    CHECK(instance.current(d).value().revision() == published);
+  }
+  root.poll();
+  CHECK(d.memory_usage().value().resources.backing == 0);
+  root.request_close();
+  for (int i = 0; i < 8; ++i)
+    root.poll();
+  CHECK(root.close_status().drained());
+}
+TEST_CASE("几何共享范围并核对布局、索引及材质槽", "[rendering_device]") {
+  namespace rd = granit::rendering;
+  auto root = create_instance().value();
+  auto d = open_ready(root);
+  auto peer = open_ready(root);
+  auto request = d.request_buffer({64, buffer_usage::index | buffer_usage::vertex});
+  auto wrong = d.request_buffer({64, buffer_usage::storage});
+  root.poll();
+  auto rejected = std::move(*wrong.try_take()).value();
+  CHECK(rd::geometry_buffer::adopt(d, std::move(rejected)).failed());
+  CHECK(!rejected.empty());
+  auto owner = std::move(*request.try_take()).value();
+  auto id = owner.ref();
+  rd::mesh model;
+  {
+    auto data = rd::geometry_buffer::adopt(d, std::move(owner)).value();
+    rd::vertex_stream streams[] = {{data, 0, 16}};
+    rd::vertex_attribute attrs[] = {{0, 0, 0, rd::vertex_format::float3},
+                                    {1, 0, 12, rd::vertex_format::unorm8x4}};
+    auto make = [&] { return rd::geometry::create(d, 3, streams, attrs); };
+    auto triangles = make().value();
+    attrs[1].location = 0;
+    CHECK(make().failed());
+    attrs[1].location = 1;
+    attrs[1].stream = 1;
+    CHECK(make().failed());
+    attrs[1].stream = 0;
+    attrs[1].offset = 16;
+    CHECK(make().failed());
+    attrs[1].offset = 12;
+    streams[0].offset = UINT64_MAX - 3;
+    CHECK(make().failed());
+    streams[0].offset = 0;
+    streams[0].stride = 0;
+    CHECK(make().failed());
+    streams[0].stride = 16;
+    CHECK(rd::geometry::create(peer, 3, streams, attrs).failed());
+    CHECK(rd::geometry::create(d, UINT32_MAX, streams, attrs).failed());
+    rd::index_stream index{data, 48, 4, rd::index_format::uint32};
+    auto indexed = rd::geometry::create(d, 3, streams, attrs, index).value();
+    index.count = 5;
+    CHECK(rd::geometry::create(d, 3, streams, attrs, index).failed());
+    index.count = 3;
+    index.offset = 49;
+    CHECK(rd::geometry::create(d, 3, streams, attrs, index).failed());
+    rd::primitive parts[] = {{triangles, 0, 3, 0}, {indexed, 1, 3, 1}};
+    model = rd::mesh::create(d, parts, 2).value();
+    parts[0].first = 1;
+    CHECK(rd::mesh::create(d, parts, 2).failed());
+    parts[0].first = 0;
+    parts[1].count = UINT32_MAX;
+    CHECK(rd::mesh::create(d, parts, 2).failed());
+    CHECK(rd::mesh::create(d, {}, 2).failed());
+  }
+  CHECK(d.contains(id));
+  CHECK(model.primitives()[0].source.attributes()[1].offset == 12);
+  CHECK(model.primitives()[1].source.indices()->count == 4);
+  auto copy = model;
+  model = {};
+  CHECK(d.contains(id));
+  copy = {};
+  CHECK(!d.contains(id));
+  rejected.reset();
+  root.request_close();
+  for (int i = 0; i < 8; ++i)
+    root.poll();
+  CHECK(root.close_status().drained());
+}

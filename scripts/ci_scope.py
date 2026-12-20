@@ -32,7 +32,7 @@ def classify(paths):
             checks.update(FULL)
         elif path.startswith(("src/", "tests/")):
             checks.add("unit")
-            if path.startswith(("src/gpu/", "tests/gpu/")) and not path.startswith("src/gpu/backends/vulkan/"):
+            if path.startswith(("src/gpu/", "tests/unit/gpu/")) and not path.startswith("src/gpu/backends/vulkan/"):
                 checks.add("webgpu")
         elif path.startswith((".agent-spec/", ".agents/")) or path == "AGENTS.md":
             continue

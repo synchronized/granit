@@ -292,7 +292,7 @@ Window、Surface、Frame、SDL3、Jobs 或后端 SDK。调用方可以在每次�
 复审基线为 `b6267bd5`。Windows Clang 共享安装消费者复现了两处问题。同一条命令
 交给其他设备和关闭后的原队列时回执完全相同。无绑定计算管线能创建，却没有合法的
 分派入口。以下为修订契约，验收以[独立消费者](../../tests/packaging/gpu/lifecycle.cpp)
-与[可控后端](../../tests/gpu/mock/lifecycle_test.cpp)为准。
+与[可控后端](../../tests/unit/gpu/mock/lifecycle_test.cpp)为准。
 
 - [提交回执](gpu/resource-api.md#调用方如何决定重试)保留互斥的 `submit_status`，
   用 `submit_issue` 和 `caors::error` 补充失败原因。只按处置判断命令能否再用。
@@ -321,7 +321,7 @@ Window、Surface、Frame、SDL3、Jobs 或后端 SDK。调用方可以在每次�
 
 最容易误用的是[队列暂忙](gpu/presentation-api.md#共享队列暂忙)。提交前保留命令，
 提交后只保留图像和完成点。两者都可能返回 Caors `pending`，调用方还需检查操作回执。
-[延迟清理测试](../../tests/gpu/mock/lifecycle_test.cpp)分别从这两个位置恢复，并核对后端调用次数。
+[延迟清理测试](../../tests/unit/gpu/mock/lifecycle_test.cpp)分别从这两个位置恢复，并核对后端调用次数。
 各平台验证范围见 [M3 实施清单](../records/acceptance.md#m3-帧与呈现--gfpgwp)。
 
 ## 每项公共能力如何评审
