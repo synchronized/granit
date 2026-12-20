@@ -662,6 +662,7 @@ material_result<void> material_instance::publish(const gpu::device& d,
 struct draw_pipeline_request::state {
   std::optional<material> snapshot;
   std::string vertex_entry, fragment_entry;
+  std::vector<gpu::pipeline_constant> vertex_constants, fragment_constants;
   std::vector<gpu::vertex_stream_layout> streams;
   std::vector<gpu::vertex_attribute> attributes;
   gpu::texture_format format;
@@ -682,20 +683,23 @@ draw_pipeline_request::~draw_pipeline_request() = default;
 material_result<draw_pipeline_request> draw_pipeline_request::begin(
     const gpu::device& d, material m, gpu::shader_library library, std::string_view vertex,
     std::string_view entry, gpu::texture_format format, gpu::depth_state depth,
-    std::span<const gpu::bind_group_layout_ref> groups, gpu::vertex_layout vertices) {
+    std::span<const gpu::bind_group_layout_ref> groups, gpu::vertex_layout vertices,
+    gpu::graphics_specialization specialization) {
   auto& fragment = *m.definition().data_;
   if (groups.empty() ? fragment.group != 0
                      : (fragment.group >= groups.size() || groups[fragment.group] != m.layout()))
     return caors::unexpected{incompatible};
   return detail::draw_access::prepare(d, m, library, vertex, entry, format, depth, m.layout(),
-                                      *fragment.artifact, *fragment.entry, vertices, {}, groups);
+                                      *fragment.artifact, *fragment.entry, vertices, {}, groups,
+                                      specialization);
 }
 material_result<draw_pipeline_request> detail::draw_access::prepare(
     const gpu::device& d, std::optional<material> m, const gpu::shader_library& library,
     std::string_view vertex, std::string_view entry, gpu::texture_format format,
     gpu::depth_state depth, gpu::bind_group_layout_ref layout, const gpu::shader_artifact& fragment,
     const gpu::reflected_entry& fs, gpu::vertex_layout vertices, gpu::blend_mode blend,
-    std::span<const gpu::bind_group_layout_ref> groups) {
+    std::span<const gpu::bind_group_layout_ref> groups,
+    gpu::graphics_specialization specialization) {
   if (m && !d.contains(m->group()))
     return caors::unexpected{device_mismatch};
   auto* shader = library.find(vertex, gpu::target_shader_format());
@@ -716,6 +720,8 @@ material_result<draw_pipeline_request> detail::draw_access::prepare(
   s->depth = depth;
   s->blend = blend;
   s->fragment_entry = fs.name;
+  s->vertex_constants.assign(specialization.vertex.begin(), specialization.vertex.end());
+  s->fragment_constants.assign(specialization.fragment.begin(), specialization.fragment.end());
   if (groups.empty()) {
     s->layout = d.request_pipeline_layout({&layout, fs.bindings.empty() ? 0u : 1u}, fs.bindings);
   } else {
@@ -767,7 +773,8 @@ draw_pipeline_request::try_take(const gpu::device& d) {
                                               1,
                                               s.depth,
                                               {s.streams, s.attributes},
-                                              s.blend});
+                                              s.blend,
+                                              {s.vertex_constants, s.fragment_constants}});
   }
   auto result = s.pipeline->try_take();
   if (!result)

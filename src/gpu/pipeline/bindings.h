@@ -43,6 +43,7 @@ struct module_source {
 };
 struct pipeline_state {
   std::string entry, fragment;
+  std::array<std::vector<pipeline_constant>, 2> constants;
   std::uint32_t samples{};
   depth_state depth{};
   blend_mode blend{};

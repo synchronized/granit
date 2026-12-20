@@ -23,6 +23,20 @@ target_link_libraries(app PRIVATE granit::standard)
 `granit::rendering`。查看[材质消费者](../../tests/packaging/gpu/material_case.h)
 和[标准绘制消费者](../../tests/packaging/gpu/unlit_case.h)可对照调用。
 
+若片元入口声明了编号 0 的 `i32` 特化常量，可在已有的 `graphics_pipeline_desc`
+上指定取值。同一阶段编号不能重复，数组只需保留到请求返回。
+
+```cpp
+granit::gpu::pipeline_constant samples[] = {{0, 8}};
+desc.specialization.fragment = samples;
+auto request = device.request_graphics_pipeline(desc);
+```
+
+通过材质创建时，将同一份 `desc.specialization` 作为
+[draw_pipeline_request::begin](../../include/granit/rendering/material.h) 的末参数。
+编号取自目标阶段的实际声明，省略时使用着色器默认值。
+[支持范围与缓存规则](../design/gpu/binding-pipeline.md#图形管线特化)。
+
 GPU 关闭时读取 `close_status()`。可选的 [format_fault](../design/diagnostics-testing.md#203-从关闭快照生成故障报告)
 将快照写入调用方缓冲区，无需启用日志。
 

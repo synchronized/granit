@@ -364,6 +364,17 @@ struct geometry_input {
 };
 /** 直通或预乘源颜色叠加到预乘目标。 */
 enum class blend_mode : std::uint8_t { replace, source_over, premultiplied_over };
+/** 目标入口的显式数字 ID 和有符号 32 位特化值。ID 须在 0 到 65535 之间。 */
+struct pipeline_constant {
+  std::uint32_t id{};
+  std::int32_t value{};
+  friend bool operator==(pipeline_constant, pipeline_constant) noexcept = default;
+};
+/** 数组借用至请求返回。阶段内 ID 唯一，省略项沿用默认值。
+ * 调用方保证声明为 i32，值合法，且不改变资源接口、数据布局或阶段接口。 */
+struct graphics_specialization {
+  std::span<const pipeline_constant> vertex{}, fragment{};
+};
 /** 三角列表。color 为 none 时只使用深度附件，须启用深度比较，片元入口无颜色输出。 */
 struct graphics_pipeline_desc {
   pipeline_layout_ref layout{};
@@ -373,6 +384,7 @@ struct graphics_pipeline_desc {
   depth_state depth{};
   vertex_layout vertices{};
   blend_mode blend{};
+  graphics_specialization specialization{};
 };
 enum class shader_stage : std::uint8_t { vertex = 1, fragment = 2, compute = 4 };
 constexpr shader_stage operator|(shader_stage a, shader_stage b) noexcept {
@@ -674,6 +686,7 @@ struct resource_params {
   depth_state depth{};
   vertex_layout vertices{};
   blend_mode blend{};
+  graphics_specialization specialization{};
 };
 class GRANIT_GPU_API link {
 public:
@@ -1588,7 +1601,8 @@ public:
                                                      .samples = desc.samples,
                                                      .depth = desc.depth,
                                                      .vertices = desc.vertices,
-                                                     .blend = desc.blend},
+                                                     .blend = desc.blend,
+                                                     .specialization = desc.specialization},
                                                     debug_name));
   }
   /** 仅检查当前设备的有效借用，不延长寿命。 */

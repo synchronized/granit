@@ -38,7 +38,10 @@ struct Params { float4 tint; };
 [shader("vertex")] float4 vs(uint i:SV_VertexID):SV_Position {
   return float4(float2((i<<1)&2,i&2)*2.0-1.0,0,1);
 }
+[SpecializationConstant] const int sample_count = 4;
 [shader("fragment")] float4 fs<let Enabled:bool>():SV_Target {
+  if (sample_count == 8) return float4(0,1,1,1);
+  if (sample_count != 4) return float4(0,0,0,1);
   return Enabled ? shade(params.tint) : float4(0,1,0,1);
 }
 )"};

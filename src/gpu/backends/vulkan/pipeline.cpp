@@ -291,6 +291,9 @@ native_resource* create_pipeline(native_task& task, const resource_record& recor
   std::string names[] = {std::string(params.entry.name), std::string(params.fragment.name)};
   const SpvReflectEntryPoint* producer = nullptr;
   VkPipelineShaderStageCreateInfo stages[2]{};
+  VkSpecializationInfo specialization[2]{};
+  std::vector<VkSpecializationMapEntry> maps[2];
+  std::vector<std::int32_t> values[2];
   for (unsigned i = 0; i < (compute ? 1u : 2u); ++i) {
     auto& module = static_cast<module_allocation&>(*deps[i + 1]->native);
     auto stage = compute ? shader_stage::compute
@@ -303,6 +306,33 @@ native_resource* create_pipeline(native_task& task, const resource_record& recor
                          : VK_SHADER_STAGE_VERTEX_BIT;
     info.module = module.handle;
     info.pName = names[i].c_str();
+    auto& constants = record.bindings->pipeline->constants[i];
+    if (!constants.empty()) {
+      // 驱动可能忽略未知 ID。先核对模块声明，再传递紧密排列的值。
+      auto& reflection = module.reflection;
+      for (auto c : constants) {
+        bool valid = false;
+        for (std::uint32_t j = 0; j < reflection.spec_constant_count; ++j) {
+          auto& spec = reflection.spec_constants[j];
+          if (spec.constant_id != c.id)
+            continue;
+          auto* type = spec.type_description;
+          valid = type && type->op == SpvOpTypeInt && type->traits.numeric.scalar.width == 32 &&
+                  type->traits.numeric.scalar.signedness == 1;
+          break;
+        }
+        if (!valid) {
+          out->code = caors::errc::invalid_argument;
+          return out.release();
+        }
+        auto offset = static_cast<std::uint32_t>(values[i].size() * sizeof(c.value));
+        maps[i].push_back({c.id, offset, sizeof(c.value)});
+        values[i].push_back(c.value);
+      }
+      specialization[i] = {static_cast<std::uint32_t>(maps[i].size()), maps[i].data(),
+                           values[i].size() * sizeof(std::int32_t), values[i].data()};
+      info.pSpecializationInfo = &specialization[i];
+    }
     bool found = false;
     for (unsigned j = 0; j < module.reflection.entry_point_count; ++j) {
       auto& entry = module.reflection.entry_points[j];

@@ -33,6 +33,27 @@ Windows Vulkan 共享、静态和 Chrome WebGPU 各完成以下 8 次 4×4 RGBA 
 三种配置均输出 `scene-reload-ok`、`shader-update-ok`、`device-rebuild-ok` 和 `gpu-live-ok`。
 本例使用顶点编号生成三角形，未模拟驱动创建失败、设备意外丢失或运行时文件监听。
 
+## 图形管线整数特化
+
+[宿主样例](../../tests/shader_tools/host.cpp)在片元入口使用 `sample_count`。
+分别核对原始目标，SPIR-V 为 `SpecId 0` 的 32 位有符号整数，WGSL 为
+`id` 编号 0 的 `i32`，各自默认值均为 4。测试固定该样例的编号，不自动推导跨目标映射。
+
+[安装消费者](../../tests/packaging/gpu/lifecycle.cpp)使用同一组顶点与片元制品、
+同一布局和两份材质，发出请求后复用栈上输入。Windows Vulkan 共享、静态与 Chrome
+WebGPU 均输出 `pipeline-specialization-ok` 并正常排空。每种配置分别核对下列结果。
+
+| 片元输入 | 左视图 | 右视图 |
+|---|---|---|
+| 省略 | 红 | 黄 |
+| ID 0 取 4 | 红 | 黄 |
+| ID 0 取 8 | 青 | 青 |
+| 未声明的 ID 1 | 请求失败 | 不提交绘制 |
+
+[模拟设备](../../tests/gpu/mock/lifecycle_test.cpp)核对编号乱序合并在途请求、
+更换阶段或值独立创建、重复和越界编号拒绝、恢复旧输入复用。
+未覆盖计算管线、非整数类型或取值会改变资源接口的情况。
+
 ## 管线特化产物探测
 
 Windows Slang 2026.24.1 独立命令行实验。为片元入口声明

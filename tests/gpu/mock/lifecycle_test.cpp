@@ -800,7 +800,8 @@ TEST_CASE("材质重发布按实际程序、附件和深度状态复用管线", 
          shader_reflection::create(vertex).value()},
         {"color", shader_code::validated_spirv(portable::mask_color_words), layout},
         {"shadow", shader_code::validated_spirv(portable::mask_shadow_words), layout},
-        portable::mask_depth_artifact("depth")};
+        {"depth", shader_code::validated_spirv(portable::mask_depth_words),
+         shader_reflection::create(portable::mask_depth_entries).value()}};
     auto lib = shader_library::load(code).value();
     auto make = [&](std::string_view name) {
       rd::parameter_desc values[] = {{1, "color", "opacity", caors::vec4{1}},
@@ -2772,11 +2773,18 @@ TEST_CASE("离线反射与制品深复制输入，错误候选不影响当前版
 
 TEST_CASE("同设备合并模块请求，跨设备隔离且候选失败可重试", "[lifecycle]") {
   // 同一逻辑名称的两个片元制品，分别代表依赖更新前后的库快照。
-  auto load = [](shader_artifact artifact) { return shader_library::load({&artifact, 1}).value(); };
-  auto active = load(portable::mask_color_artifact("surface"));
-  auto candidate = load(portable::mask_shadow_artifact("surface"));
+  // 模拟设备固定接收 SPIR-V，不能按宿主平台选择 WGSL。
+  auto load = [](auto& words, auto& entries) {
+    shader_artifact artifact{"surface", shader_code::validated_spirv(words),
+                             shader_reflection::create(entries).value()};
+    return shader_library::load({&artifact, 1}).value();
+  };
+  auto active = load(portable::mask_color_words, portable::mask_color_entries);
+  auto candidate = load(portable::mask_shadow_words, portable::mask_shadow_entries);
   auto lookup = [](const shader_library& lib) {
-    return lib.find("surface", target_shader_format())->code;
+    auto* artifact = lib.find("surface", target_shader_format());
+    REQUIRE(artifact);
+    return artifact->code;
   };
   auto root = create_instance().value();
   auto first = open_ready(root);
@@ -2947,6 +2955,59 @@ TEST_CASE("图形输入按组检查设备、失效身份与组数上限，失败
     a.reset();
     REQUIRE(e.end_pass().ok());
     REQUIRE(std::move(e).finish().ok());
+  }
+  root.request_close();
+  for (int i = 0; i < 8; ++i)
+    root.poll();
+  CHECK(root.close_status().drained());
+}
+
+TEST_CASE("图形特化按阶段、编号和值合并在途请求", "[lifecycle]") {
+  auto root = create_instance().value();
+  {
+    auto d = open_ready(root);
+    auto resolve = [&](auto request) {
+      root.poll();
+      auto result = request.try_take();
+      REQUIRE(result);
+      REQUIRE(result->ok());
+      return std::move(*result).value();
+    };
+    auto layout = resolve(d.request_pipeline_layout({}));
+    auto vs = resolve(d.request_shader_module(shader_code::validated_spirv(vert_words)));
+    auto fs = resolve(d.request_shader_module(shader_code::validated_spirv(frag_words)));
+    graphics_pipeline_desc desc{layout.ref(), {vs.ref(), "main"}, {fs.ref(), "main"}};
+    pipeline_constant values[] = {{7, 4}, {0, -1}};
+    desc.specialization.fragment = values;
+    auto count = impl::pipeline_creations;
+    auto first = d.request_graphics_pipeline(desc);
+    auto* pending = impl::last_pipeline;
+    pending->pending = 1;
+    std::swap(values[0], values[1]);
+    auto same = d.request_graphics_pipeline(desc);
+    REQUIRE(impl::pipeline_creations == count + 1);
+    values[1].value = 8;
+    auto changed = d.request_graphics_pipeline(desc);
+    REQUIRE(impl::pipeline_creations == count + 2);
+    desc.specialization = {values, {}};
+    auto vertex = d.request_graphics_pipeline(desc);
+    REQUIRE(impl::pipeline_creations == count + 3);
+    for (auto invalid : {0u, 65536u}) {
+      values[1].id = invalid;
+      auto rejected = d.request_graphics_pipeline(desc).try_take();
+      REQUIRE(rejected);
+      REQUIRE(rejected->failed());
+    }
+    CHECK(impl::pipeline_creations == count + 3);
+    pending->pending = 0;
+    auto a = resolve(std::move(first));
+    auto b = resolve(std::move(same));
+    auto c = resolve(std::move(changed));
+    auto v = resolve(std::move(vertex));
+    values[1] = {7, 4};
+    desc.specialization = {{}, values};
+    auto reused = resolve(d.request_graphics_pipeline(desc));
+    CHECK(impl::pipeline_creations == count + 3);
   }
   root.request_close();
   for (int i = 0; i < 8; ++i)

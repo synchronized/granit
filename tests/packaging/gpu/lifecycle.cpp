@@ -107,6 +107,8 @@ struct reload_case {
   std::optional<rd::prepared_material> pending[2];
   std::optional<rd::draw_pipeline_request> resolving;
   gpu::graphics_pipeline pipeline, previous;
+  std::array<std::optional<rd::draw_pipeline_request>, 3> overrides;
+  std::array<gpu::graphics_pipeline, 2> specialized;
   gpu::texture_request allocating;
   std::optional<gpu::texture_view_request> viewing;
   gpu::texture_view target;
@@ -168,7 +170,7 @@ struct reload_case {
   }
 
   void draw(gpu::device& d, const std::array<rd::view, 2>& views,
-            const gpu::graphics_pipeline& selected, bool updated_color) {
+            const gpu::graphics_pipeline& selected, bool updated_color, bool eight = false) {
     for (unsigned i = 0; i < 2; ++i) {
       auto list = rd::draw_list::collect(d, views[i]).value();
       CHECK_STEP(list.packets().size() == 1);
@@ -189,7 +191,8 @@ struct reload_case {
       auto sent = d.default_queue().submit(commands);
       CHECK_STEP(sent.status == gpu::submit_status::accepted && sent.download);
       // 从低位到高位为 RGBA。原版红、黄，更新后蓝、品红。
-      samples.push_back({*sent.download, updated_color ? (i ? 13u : 12u) : (i ? 11u : 9u)});
+      auto mask = updated_color ? (i ? 13u : 12u) : (i ? 11u : 9u);
+      samples.push_back({*sent.download, eight ? 14u : mask});
     }
   }
 
@@ -232,10 +235,42 @@ struct reload_case {
         pending[i].reset();
       }
       auto& library = round ? updated : original;
+      if (!round) {
+        // 本测试的两个目标均显式核对过片元 ID 0。请求返回后复用同一块栈内存。
+        gpu::pipeline_constant value{};
+        for (unsigned i = 0; i < overrides.size(); ++i) {
+          // 第三个请求使用合法范围内、模块未声明的编号。
+          value = {i == 2 ? 1u : 0u, i == 0 ? 4 : 8};
+          overrides[i] =
+              rd::draw_pipeline_request::begin(d, instances[0].current(d).value(), library, "vs",
+                                               "vs", gpu::texture_format::rgba8_unorm, {}, {}, {},
+                                               {{}, std::span(&value, 1)})
+                  .value();
+        }
+      }
       resolving = rd::draw_pipeline_request::begin(d, instances[0].current(d).value(), library,
                                                    "vs", "vs", gpu::texture_format::rgba8_unorm)
                       .value();
     }
+    bool waiting = false;
+    for (unsigned i = 0; i < overrides.size(); ++i) {
+      if (!overrides[i])
+        continue;
+      auto result = overrides[i]->try_take(d);
+      if (!result) {
+        waiting = true;
+        continue;
+      }
+      if (i == 2) {
+        CHECK_STEP(result->failed());
+      } else {
+        CHECK_STEP(result->ok());
+        specialized[i] = std::move(*result).value();
+      }
+      overrides[i].reset();
+    }
+    if (waiting)
+      return false;
     if (resolving) {
       auto result = resolving->try_take(d);
       if (!result)
@@ -251,8 +286,12 @@ struct reload_case {
       }
       auto views = publish(d);
       draw(d, views, pipeline, round != 0);
-      if (!round)
+      if (!round) {
+        draw(d, views, specialized[0], false);
+        draw(d, views, specialized[1], false, true);
+        specialized = {};
         retained = std::move(views);
+      }
       if (round == 1) {
         CHECK_STEP(retained[0].source()->revision() < views[0].source()->revision());
         CHECK_STEP(world.stats().live == 2);
@@ -275,6 +314,7 @@ struct reload_case {
     }
     samples.clear();
     if (++round == 1) {
+      std::puts("pipeline-specialization-ok");
       previous = std::move(pipeline);
       for (unsigned i = 0; i < 2; ++i) {
         auto active = instances[i].current(d).value();

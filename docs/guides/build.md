@@ -287,7 +287,8 @@ cmake --build build/asset-client
 ctest --test-dir build/asset-client --output-on-failure
 ```
 
-使用本版生成的 `standard.h` 时，常规真实设备测试还应依次输出 `scene-reload-ok`、
+使用本版生成的 `standard.h` 时，常规真实设备测试还应依次输出
+`pipeline-specialization-ok`、`scene-reload-ok`、
 `shader-update-ok`、`device-rebuild-ok` 和 `gpu-live-ok`。见[双视图验收](../records/acceptance.md#着色器更新和设备重建)。
 
 未指定制品时沿用仓库样例。指定文件不存在时配置失败。修改 Slang 后需要重新执行

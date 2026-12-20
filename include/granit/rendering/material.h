@@ -197,13 +197,14 @@ public:
   ~draw_pipeline_request();
   /** 复制所需制品、布局和绑定快照，拒绝跨设备。
    * groups 按组号提供完整布局，材质槽传入该快照的 layout()。省略时仅使用第零组材质。
-   * 顶点布局与组数组借用到返回。两阶段静态绑定冲突或超出设备额度时，
+   * 顶点布局、组数组和阶段特化值借用到返回。两阶段静态绑定冲突或超出设备额度时，
    * 在请求模块前返回 incompatible。最终布局和管线结果由 try_take 交付。
    * 纯深度使用 texture_format::none，须启用深度比较并提供无颜色输出的片元入口。 */
   [[nodiscard]] static material_result<draw_pipeline_request>
   begin(const gpu::device&, material, gpu::shader_library, std::string_view vertex,
         std::string_view entry, gpu::texture_format, gpu::depth_state depth = {},
-        std::span<const gpu::bind_group_layout_ref> groups = {}, gpu::vertex_layout vertices = {});
+        std::span<const gpu::bind_group_layout_ref> groups = {}, gpu::vertex_layout vertices = {},
+        gpu::graphics_specialization specialization = {});
   /** 单次取值，空表示等待实例推进。 */
   [[nodiscard]] std::optional<material_result<gpu::graphics_pipeline>> try_take(const gpu::device&);
 };

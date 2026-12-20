@@ -214,6 +214,13 @@ std::uint64_t pipeline_hash(const resource_record& record) {
   mix(static_cast<unsigned>(state.blend));
   mix(std::hash<std::string_view>{}(state.entry));
   mix(std::hash<std::string_view>{}(state.fragment));
+  for (auto& stage : state.constants) {
+    mix(stage.size());
+    for (auto c : stage) {
+      mix(c.id);
+      mix(static_cast<std::uint32_t>(c.value));
+    }
+  }
   for (std::size_t i = 1; i < deps.size(); ++i)
     mix(deps[i]->source->hash);
   return hash;
@@ -321,6 +328,21 @@ caors::errc prepare_bindings(native_task& task, resources& table,
     data.pipeline->depth = params.depth;
     data.pipeline->blend = params.blend;
     auto& state = *data.pipeline;
+    // 在查找在途请求前规范化，两个后端共用同一份有序数据。
+    if (graphics) {
+      auto copy = [](auto input, auto& out) {
+        if (input.size() > 65536)
+          return false;
+        out.assign(input.begin(), input.end());
+        std::ranges::sort(out, {}, &pipeline_constant::id);
+        return out.empty() ||
+               (out.back().id <= 65535 &&
+                std::ranges::adjacent_find(out, {}, &pipeline_constant::id) == out.end());
+      };
+      if (!copy(params.specialization.vertex, state.constants[0]) ||
+          !copy(params.specialization.fragment, state.constants[1]))
+        return invalid;
+    }
     auto [streams, attrs] = params.vertices;
     if (streams.size() > state.ends.size() || attrs.size() > 16)
       return errc::unsupported;
