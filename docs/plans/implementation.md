@@ -28,7 +28,7 @@
 | GRANIT | 可复用入口 | 尚需验收 |
 |---|---|---|
 | 086、087 | shader_tools 的 portable_interface、gpu 的 shader_library | 已分段验证依赖变更、两端双设备隔离与模拟失败重试。待串联重编译与设备更新回读 |
-| 088、089 | compile_slang、include_resolver、definition | [离线宏投影](../design/rendering/shader.md#按-program-投影离线-feature)和[宿主增量编译](../design/rendering/shader.md#宿主增量编译)已验证。已验工具锁与受控 import，待验真实泛型特化 |
+| 088、089 | compile_slang、include_resolver、definition | [离线宏投影](../design/rendering/shader.md#按-program-投影离线-feature)和[宿主增量编译](../design/rendering/shader.md#宿主增量编译)已验证。已验工具锁、受控 import 和[源码显式泛型特化](../records/acceptance.md#slang-源码泛型特化)。宿主按形参传值仍待验 |
 | 090、094 | 安装包 GPU 消费者、离屏回读 | 已验证原始 Mesh、纯深度绘制及双视图四组输入的容量分批。标准制品已通过双端像素回读 |
 | 123–126 | material_template、material、material_instance | 已验证指定材质组与外部组协作。标准与测试材质已按[双目标反射](../design/rendering/shader.md#语言与编译)打包。四组对象表共用宿主反射，[双端已验跨 Program 参数换名、偏移互换和资源换槽](../records/acceptance.md#跨-program-材质映射与管线复用) |
 | 127–129 | prepared_material、migration_policy | 同族模板支持资源换槽、多入口一起发布。待验资产重载和设备重建后的完整场景读回 |

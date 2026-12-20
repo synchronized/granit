@@ -251,6 +251,34 @@ struct Out {float4 position:SV_Position; float2 uv:TEXCOORD0;};
             result.targets[0].entries[0].emitted_name == "vs" &&
             result.targets[1].entries[1].emitted_name == "fs",
         "双端图形输出");
+  // 源码显式特化混排的类型和值形参。零和 false 都是有效实参。
+  auto specialize =
+      [&](std::string args) {
+        return build(vertex, R"(
+T select_value<T, let Channel : int, let Flip : bool>(T a, T b) {
+  if (Flip) return Channel == 0 ? b : a;
+  return Channel == 0 ? a : b;
+}
+[shader("fragment")] float4 fs(float2 uv:TEXCOORD0):SV_Target {
+  return select_value<)" + args + R"(>(float4(uv,0,1), float4(1,0,uv));
+})",
+                     both, tools);
+      };
+  auto original = specialize("float4, 0, false");
+  auto channel = specialize("float4, 1, false");
+  auto flipped = specialize("float4, 0, true");
+  require(original);
+  require(channel);
+  require(flipped);
+  for (std::size_t i = 0; i < 2; ++i) {
+    const auto& entry = original.value().targets.at(i).entries.at(1);
+    const auto& other = channel.value().targets.at(i).entries.at(1);
+    const auto& flip = flipped.value().targets.at(i).entries.at(1);
+    check(entry.source.execution == stage::fragment && entry.code != other.code &&
+              entry.code != flip.code && entry.layout.resources == other.layout.resources &&
+              entry.layout.resources == flip.layout.resources,
+          "泛型特化未改变目标代码或意外改变了绑定");
+  }
   auto separate = build(vertex, fragment, both, tools);
   require(separate);
   check(separate.value().dependencies.size() == 2, "跨模块依赖");

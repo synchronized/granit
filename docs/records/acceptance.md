@@ -5,6 +5,15 @@
 
 [实施计划](../plans/implementation.md) · [交付缺口](../plans/implementation.md#gneiss-交付缺口核对)
 
+## Slang 源码泛型特化
+
+Windows 共享与静态 Shader Tools 的源码和安装消费者均通过
+[granit.shader.program](../../tests/shader_tools/host.cpp)。
+片元入口显式调用类型、整数、布尔形参混排的泛型函数。以 `float4, 0, false` 为基线，
+分别将整数改为 1 和布尔值改为 `true`。两次修改均使 SPIR-V 与 WGSL 片元代码变化，
+保持本例无资源绑定的接口。此处仅验证源码特化和联合编译，不覆盖宿主直接传递泛型
+实参、缺参诊断或新入口的像素回读。
+
 ## 材质数值批量编辑
 
 [使用方式](../design/rendering/material.md#123126-从参数到-uniform) ·
