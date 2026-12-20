@@ -48,8 +48,8 @@ Core 检查头部、指令边界和必要结构。原生后端私有编入 SPIRV
 目标不符返回 `wrong_shader_target`，代码错误返回 `invalid_shader`。
 失败请求不发布身份。模块按设备和完整代码复用，详见下文。
 
-[独立消费者](../../../tests/packaging/gpu/lifecycle.cpp)内嵌最小计算模块。
-[源文件](../../../tests/packaging/gpu/shader.comp)用 Vulkan SDK 1.4.321.1 的 glslc
+[独立消费者](../../../tests/backends/common/lifecycle.cpp)内嵌最小计算模块。
+[源文件](../../../tests/backends/common/shader.comp)用 Vulkan SDK 1.4.321.1 的 glslc
 执行 `glslc --target-env=vulkan1.3 -O shader.comp -o shader.spv`，
 再用 SPIRV-Tools 2025.3 执行 `spirv-val --target-env vulkan1.3 shader.spv`。
 小端二进制 SHA256 为 `53f78b6b1fce9e479fc7027b3a6fec54a470ac41058fce4b32111be0a4058acf`。
@@ -278,7 +278,7 @@ if (interface_info.failed()) return report(interface_info.error());
 至少覆盖一个元素。着色器用 GetDimensions 查询有效绑定范围内的完整元素数。
 [结构体元素](../../../tests/shader_tools/unsupported.slang)在两个目标都应定位到 `main [0][0]`。
 
-[消费样例](../../../tests/packaging/gpu/lifecycle.cpp)使用同源生成的顶点、片元、无绑定
+[消费样例](../../../tests/backends/common/lifecycle.cpp)使用同源生成的顶点、片元、无绑定
 计算与 Storage 制品，验证颜色、采样、动态偏移、计算回写和绑定范围外的数据。
 
 ## 实现方向

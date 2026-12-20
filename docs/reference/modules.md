@@ -23,8 +23,8 @@ target_link_libraries(app PRIVATE granit::standard)
 `caors::async` 并包含 `granit/integrations/caors/gpu_async.h`。适配器仅由调用方编译。
 
 标准层传递通用渲染层。公共 C++ 命名空间与安装目录并非一一对应，例如标准绘制沿用
-`granit::rendering`。查看[材质消费者](../../tests/packaging/gpu/material_case.h)
-和[标准绘制消费者](../../tests/packaging/gpu/unlit_case.h)可对照调用。
+`granit::rendering`。查看[材质消费者](../../tests/regression/rendering/material_case.h)
+和[标准绘制消费者](../../tests/regression/rendering/unlit_case.h)可对照调用。
 
 对已加载的阶段制品，按当前目标和实际入口查询 `i32` 特化常量。以下用片元入口
 `fs` 的声明名 `sample_count` 指定取值。查找失败时拒绝该请求。数组只需保留到请求返回。
@@ -116,6 +116,6 @@ GPU 关闭时读取 `close_status()`。可选的 [format_fault](../design/diagno
 查看器另行链接 SDL3。适配器的公共入口为
 [renderer.h](../../include/granit/integrations/imgui/renderer.h)。
 
-[GPU 消费者](../../tests/packaging/gpu/lifecycle.cpp)和
+[GPU 消费者](../../tests/backends/common/lifecycle.cpp)和
 [ImGui 消费者](../../tests/packaging/imgui/CMakeLists.txt)用于验证安装与集成，
 不作为独立示例分发。

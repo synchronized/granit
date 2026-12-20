@@ -36,7 +36,7 @@ P0–P7 使用侧走读已完成。各节区分现状、评审建议和未验证
 ### P1 渲染图
 
 入口为 [render_graph/graph.h](../../include/granit/render_graph/graph.h)，见
-[图定义与执行](../design/rendering/render-graph.md)和[独立消费测试](../../tests/packaging/gpu/graph_case.h)。
+[图定义与执行](../design/rendering/render-graph.md)和[独立消费测试](../../tests/regression/rendering/graph_case.h)。
 
 | 编号 | 使用任务 | 当前边界与待核对问题 |
 |---|---|---|
@@ -56,7 +56,7 @@ P0–P7 使用侧走读已完成。各节区分现状、评审建议和未验证
 |---|---|---|
 | `geometry.h`、`draw.h` | 交付缓冲区，建网格并生成绘制包 | `adopt` 转移所有权后，调用方何时能释放网格、流和实例数据。核对[几何与批次](../design/rendering/render-scene.md)的失败和跨设备路径。 |
 | `scene.h` | 更新对象、发布快照、两个视图消费 | 分开处理同步点、快照容量和过期对象。视图关闭时终止[驻留需求反馈](../design/integration/streaming.md)，资源加载由宿主决定。见[场景测试](../../tests/unit/rendering/scene_test.cpp)。 |
-| `material.h` | 编辑、准备、发布、迁移 | 核对数值批量失败、撤回晚到候选、清除最后一项设备资源后换设备。保留已验的[跨 Program 映射](../records/acceptance.md#跨-program-材质映射与管线复用)，单独复审 [edit 与当前快照](../../tests/packaging/gpu/material_case.h)。 |
+| `material.h` | 编辑、准备、发布、迁移 | 核对数值批量失败、撤回晚到候选、清除最后一项设备资源后换设备。保留已验的[跨 Program 映射](../records/acceptance.md#跨-program-材质映射与管线复用)，单独复审 [edit 与当前快照](../../tests/regression/rendering/material_case.h)。 |
 
 **P2 结论**　已调整材质数值编辑。保留几何、场景和绘制列表的分工。
 
@@ -75,7 +75,7 @@ P0–P7 使用侧走读已完成。各节区分现状、评审建议和未验证
 ### P3 自定义管线
 
 [rendering/pipeline.h](../../include/granit/rendering/pipeline.h) 的工厂产生每个特性的状态。
-按[自定义特性消费者](../../tests/packaging/gpu/graph_case.h)走读下列问题。
+按[自定义特性消费者](../../tests/regression/rendering/graph_case.h)走读下列问题。
 
 - P3.1 从空 `pipeline_definition` 注册自定义特性，说明工厂、`prepare` 和 `build`
   需要提供的签名，以及必需输入缺失、可选项未就绪和构图失败分别如何定位。
@@ -98,7 +98,7 @@ P0–P7 使用侧走读已完成。各节区分现状、评审建议和未验证
 
 | 入口（`standard/`） | 验收任务 |
 |---|---|
-| `material/surface.h`、`forward/unlit.h` | P4.1 从[无光照绘制](../../tests/packaging/gpu/unlit_case.h)建立最短路径，标明需要的制品与材质槽。 |
+| `material/surface.h`、`forward/unlit.h` | P4.1 从[无光照绘制](../../tests/regression/rendering/unlit_case.h)建立最短路径，标明需要的制品与材质槽。 |
 | `forward/opaque.h`、`forward/forward.h`、`lighting/lighting.h`、`post/post.h` | P4.2 从场景组合 Forward，区分 HDR、色调映射与最终输出编码，核对哪些准备必须由调用方完成。 |
 | `shadow/shadow.h`、`environment/environment.h` | P4.3 核对阴影缓存的 `begin/poll` 和环境请求的 `try_take`，逐项说明等待、重用及资源失效。 |
 | `canvas/canvas.h`、`debug/debug_draw.h`、`text/text.h` | P4.4 同帧叠加画布、调试图元与文字，验证字形上传未完成及视口变化时的处理。 |
@@ -127,7 +127,7 @@ P0–P7 使用侧走读已完成。各节区分现状、评审建议和未验证
 继续推进至 `drained()`。资源预检不能替代最终绑定校验，命令保活不能替代提交接纳。
 CPU 库可共用，模块按设备分别持有，新候选失败时旧版本由调用方保留。
 帧租约、图像资格、提交观察者和呈现回执分别管理，不能合并为一次布尔成功。
-见[设备生命周期消费者](../../tests/packaging/gpu/lifecycle.cpp)。
+见[设备生命周期消费者](../../tests/backends/common/lifecycle.cpp)。
 
 ### P6 诊断与适配
 

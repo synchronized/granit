@@ -148,7 +148,6 @@ int main(int argc, char** argv) {
     std::this_thread::sleep_for(10ms);
   if (!TracyIsConnected)
     return 3;
-  std::this_thread::sleep_for(300ms);
 #endif
   auto instance = gpu::create_instance();
   if (instance.failed())

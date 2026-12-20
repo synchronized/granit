@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Granit contributors
 
+#include "../../support/drive.h"
 #include "backends/vulkan/window_chain.h"
 #include "pipeline/bindings.h"
 #include <array>
@@ -390,12 +391,13 @@ TEST_CASE("基础路径等待故障不能冒充安全，设备丢失保留故障
     REQUIRE(s.take(0).reason.ok());
     REQUIRE(c.present().error.ok());
     CHECK_FALSE(c.retire());
-    while (s.task.waiting_queue) {
+    auto advance = [&] {
       auto retired = c.retire();
       if (!s.task.waiting_queue)
         CHECK(retired == (status == VK_ERROR_DEVICE_LOST));
-      std::this_thread::yield();
-    }
+      return !s.task.waiting_queue;
+    };
+    REQUIRE(granit::test::drive(advance, std::chrono::seconds(5)));
     CHECK(c.lost == (status == VK_ERROR_DEVICE_LOST));
     if (!c.lost) {
       CHECK_FALSE(c.retire());
@@ -417,8 +419,7 @@ TEST_CASE("基础路径仅在提交过呈现的旧代退出时等待呈现队列
       CHECK(s.idle_calls.load() == 0);
       CHECK_FALSE(c.retire());
       CHECK(s.task.waiting_queue);
-      while (!c.retire())
-        std::this_thread::yield();
+      REQUIRE(granit::test::drive([&] { return c.retire(); }, std::chrono::seconds(5)));
       CHECK_FALSE(s.task.waiting_queue);
       CHECK(s.idle_calls.load() == 1);
     } else {

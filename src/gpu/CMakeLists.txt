@@ -162,5 +162,15 @@ if(PROJECT_IS_TOP_LEVEL OR granit_root_top_level)
       "-Druntime_dir=${caors_DIR}" "-Dexpected_version=${granit_caors_version}"
       "-Dmodules=${modules}" "-Dsdk_binary=${granit_caors_binary}" "-Dbackend=${backend}"
       -P "${root}/tests/packaging/check_gpu_core.cmake")
+    set_tests_properties(granit.dependencies.host granit.gpu.packaging PROPERTIES LABELS packaging)
+    if(GRANIT_GPU_TEST_LIVE AND NOT EMSCRIPTEN)
+      # 压力只依赖已安装的消费者。单独选择 stress 时 CTest 先准备这次的安装树。
+      set_tests_properties(granit.gpu.packaging PROPERTIES FIXTURES_SETUP installed_gpu)
+      add_test(NAME granit.gpu.stress COMMAND "${CMAKE_CTEST_COMMAND}"
+        --test-dir "${CMAKE_BINARY_DIR}/consumer-check/isolated" -C "$<CONFIG>"
+        -R "^gpu[.]lifecycle[.]stress$" --no-tests=error --output-on-failure)
+      set_tests_properties(granit.gpu.stress PROPERTIES FIXTURES_REQUIRED installed_gpu
+        LABELS "stress;gpu;backend" TIMEOUT 200 RUN_SERIAL TRUE)
+    endif()
   endif()
 endif()

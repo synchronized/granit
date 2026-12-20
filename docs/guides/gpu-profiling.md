@@ -75,7 +75,7 @@ for (std::size_t i = 0; i < batch.count; ++i) {
 控制和消费串行。单设备只允许一代处于采集中。停止不等待，旧结果可晚于新代到达。
 按 capture、submission、execution、scope 和 parent 关联。duration 为空表示无效，
 零纳秒有效。样本自有文本，可脱离设备保存。collect 消费已返回项，空输出不消费，
-has_more 只描述此刻的就绪队列。示例见[安装消费者](../../tests/packaging/gpu/lifecycle.cpp)。
+has_more 只描述此刻的就绪队列。示例见[安装消费者](../../tests/backends/common/lifecycle.cpp)。
 
 每设备最多 32 个录制块，每块 64 个区间，最多缓存 1024 条就绪结果。满池跳过，
 满队列丢弃新结果。未饱和时 accepted_scopes 等于 pending_scopes、valid_samples

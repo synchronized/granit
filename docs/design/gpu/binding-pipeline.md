@@ -32,7 +32,7 @@ auto pipeline_request = device.request_pipeline_layout(groups);
 `request_pipeline_layout(groups, requirements)` 的第二项可选，使用 `shader_binding`
 逐项核对组号、编号、类型、可见阶段和最小范围。调用方提供显式声明，
 接口不从着色器二进制自动推导。实际入口与 Pipeline 的匹配仍由管线创建验证。
-[独立消费者](../../../tests/packaging/gpu/lifecycle.cpp)覆盖两组布局、交换组号、
+[独立消费者](../../../tests/backends/common/lifecycle.cpp)覆盖两组布局、交换组号、
 偏移对齐和跨设备拒绝。
 
 ### 设备绑定预检
@@ -193,11 +193,11 @@ auto draw = device.request_graphics_pipeline(desc, pipeline_use::warmup);
 暂不支持推送常量和用户跨阶段输入。浏览器由 WebGPU 校验实际接口。
 首批样例不保证两端接受的全部着色器特性一致。
 
-[消费者](../../../tests/packaging/gpu/lifecycle.cpp)同时覆盖 WGSL 和
-[固定字序列](../../../tests/packaging/gpu/pipeline_words.h)。原生
-[顶点](../../../tests/packaging/gpu/pipeline.vert)、
-[片元](../../../tests/packaging/gpu/pipeline.frag)和
-[计算](../../../tests/packaging/gpu/pipeline.comp)使用与
+[消费者](../../../tests/backends/common/lifecycle.cpp)同时覆盖 WGSL 和
+[固定字序列](../../../tests/support/shaders/pipeline_words.h)。原生
+[顶点](../../../tests/support/shaders/pipeline.vert)、
+[片元](../../../tests/support/shaders/pipeline.frag)和
+[计算](../../../tests/support/shaders/pipeline.comp)使用与
 [模块样例](../rendering/shader.md#033-从目标代码请求模块)相同的编译和校验参数。
 计算用例将最小范围从 16 降至 8，或删除整组，均须在管线交付前失败。
 

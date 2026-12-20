@@ -12,6 +12,6 @@ if(WIN32)
     copy_if_different $<TARGET_RUNTIME_DLLS:slang_draw> $<TARGET_FILE_DIR:slang_draw>
     COMMAND_EXPAND_LISTS)
 elseif(EMSCRIPTEN)
-  configure_file(../../packaging/gpu/lifecycle.html lifecycle.html COPYONLY)
+  configure_file(../../backends/common/lifecycle.html lifecycle.html COPYONLY)
   set_target_properties(slang_draw PROPERTIES OUTPUT_NAME lifecycle)
 endif()

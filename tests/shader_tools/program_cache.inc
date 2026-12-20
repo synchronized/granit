@@ -1,0 +1,217 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Granit contributors
+
+void reload_assets(validation_tools tools, const fs::path& path) {
+  const target_profile targets[] = {{target::spirv, "portable"}, {target::wgsl, "portable"}};
+  std::string_view roots[] = {"reload.slang"};
+  std::string dependency;
+  tools.revision = caors::sha256_digest{};
+  program_cache cache(2);
+  auto build = [&] {
+    auto reader = [&](std::string_view file) -> build_result<std::optional<std::string>> {
+      if (file == roots[0])
+        return std::optional<std::string>{R"(
+#include "color.slangh"
+struct Params { float4 tint; };
+[[vk::binding(0,0)]] ConstantBuffer<Params> params;
+[SpecializationConstant] const int vertex_shift = -1;
+[shader("vertex")] float4 vs(uint i:SV_VertexID):SV_Position {
+  return float4(float2((i<<1)&2,i&2)*2.0+float(vertex_shift),0,1);
+}
+[SpecializationConstant] const int sample_count = 4;
+[shader("fragment")] float4 fs<let Enabled:bool>():SV_Target {
+  if (sample_count == 8) return float4(0,1,1,1);
+  if (sample_count != 4) return float4(0,0,0,1);
+  return Enabled ? shade(params.tint) : float4(0,1,0,1);
+}
+)"};
+      if (file == "color.slangh")
+        return std::optional{dependency};
+      return std::optional<std::string>{};
+    };
+    auto session = build_session::open({{}, reader}, tools).value();
+    auto catalog = session.analyze(roots).value();
+    auto shader = session.resolve(catalog, {}).value();
+    generic_argument args[] = {true};
+    entry_specialization stages[] = {{stage::fragment, args}};
+    auto plan = session.plan(shader, {"default", {}, targets, stages}).value();
+    return cache.compile(session, plan);
+  };
+  dependency = "float4 shade(float4 c){return c;}";
+  auto old = build().value();
+  auto invalid = tools;
+  invalid.tint.clear();
+  // 保持源码可分析，在校验阶段模拟工具失败，随后重新读取旧版本。
+  std::swap(tools, invalid);
+  dependency = "float4 shade(float4 c){return c.bgra;}";
+  check(build().failed(), "无效候选意外交付");
+  std::swap(tools, invalid);
+  dependency = "float4 shade(float4 c){return c;}";
+  check(build().value().artifact == old.artifact, "失败覆盖旧缓存");
+  dependency = "float4 shade(float4 c){return c.bgra;}";
+  auto next = build().value();
+  check(!next.reused && next.artifact != old.artifact, "未重编译依赖");
+  std::ofstream out(path);
+  out.exceptions(std::ios::badbit | std::ios::failbit);
+  out << "#define GRANIT_TEST_RELOAD_STAGES 1\nnamespace reload_stages {\n";
+  for (auto& version : {old.artifact, next.artifact}) {
+    std::string name = version == old.artifact ? "original" : "updated";
+    std::string rows;
+    for (auto& target : version->targets) {
+      for (auto& entry : target.entries) {
+        const bool vertex = entry.source.execution == stage::vertex;
+        check(entry.constants.size() == 1 &&
+                  entry.constants.front().name == (vertex ? "vertex_shift" : "sample_count") &&
+                  entry.constants.front().default_value == (vertex ? -1 : 4),
+              "特化项跨阶段泄漏或默认值错误");
+        auto invalid_entry = entry;
+        invalid_entry.constants.push_back(entry.constants.front());
+        check(encode_stage(invalid_entry).failed(), "重复特化项被编码");
+        auto id =
+            name + entry.emitted_name + (target.profile.format == target::spirv ? "spv" : "wgsl");
+        out << "inline constexpr unsigned char " << id << "[] = {";
+        auto bytes = encode_stage(entry).value();
+        for (std::size_t i = 0; i < bytes.size(); ++i)
+          out << (i % 24 ? " " : "\n") << std::to_integer<unsigned>(bytes[i]) << ",";
+        out << "};\n";
+        rows += "{\"" + entry.emitted_name + "\", std::as_bytes(std::span(" + id + "))},\n";
+      }
+    }
+    out << "inline const granit::gpu::encoded_shader " << name << "[] = {\n" << rows << "};\n";
+  }
+  out << "}\n";
+}
+void program_cache_contract(validation_tools tools) {
+  const target_profile both[] = {{target::wgsl, "portable"}, {target::spirv, "portable"}};
+  const target_profile reversed[] = {both[1], both[0]};
+  std::string_view roots[] = {"main.slang"};
+  std::string palette = "public float4 shade() { return 1; }";
+  bool unreadable = false, missing = false, preferred = false;
+  std::function<void()> callback;
+  auto reader = [&](std::string_view path) -> build_result<std::optional<std::string>> {
+    if (callback)
+      callback();
+    if (path == roots[0])
+      return std::optional<std::string>{R"(
+import palette_color;
+[shader("vertex")] float4 vs():SV_Position {return 1;}
+[shader("fragment")] float4 fs():SV_Target {return shade();}
+)"};
+    // Slang 查找 palette_color 时先尝试同名文件，再退回连字符文件。
+    if (preferred && path == "palette_color.slang")
+      return std::optional{palette};
+    if (!missing && path == "palette-color.slang") {
+      if (unreadable)
+        throw std::runtime_error("无法读取修订");
+      return std::optional{palette};
+    }
+    return std::optional<std::string>{};
+  };
+  auto take = [](auto result) {
+    if (result.failed())
+      throw std::runtime_error(result.error().detail.location + " " +
+                               result.error().detail.message);
+    return std::move(result).value();
+  };
+  auto open = [&](validation_tools validators) {
+    return take(build_session::open({{}, reader}, validators));
+  };
+  auto plan = [&](build_session& session, std::span<const target_profile> targets) {
+    auto catalog = take(session.analyze(roots));
+    auto shader = take(session.resolve(catalog, {}));
+    return take(session.plan(shader, {"default", {}, targets}));
+  };
+  program_cache cache(2);
+  auto local = open(tools);
+  auto first = plan(local, both);
+  auto original = take(cache.compile(local, first));
+  check(!original.reused && original.artifact->targets.size() == 2, "首次编译");
+  auto moved = std::move(local);
+  check(cache.compile(local, first).failed(), "已移动会话命中");
+  auto again = take(cache.compile(moved, plan(moved, reversed)));
+  check(again.reused && again.artifact == original.artifact, "目标规范化或会话移动");
+  auto other = open(tools);
+  check(cache.compile(other, first).failed() &&
+            !take(cache.compile(other, plan(other, both))).reused,
+        "未锁定工具链跨会话复用");
+  tools.revision = caors::sha256_digest{};
+  auto cook = [&](validation_tools validators) {
+    auto worker = open(validators);
+    auto rebuilt = plan(worker, both);
+    return take(cache.compile(worker, rebuilt));
+  };
+  auto locked = cook(tools);
+  check(!locked.reused && cook(tools).artifact == locked.artifact, "工作会话重建计划");
+  auto worker = open(tools);
+  auto current = plan(worker, both);
+  check(!std::async(std::launch::async, [&] { return cache.compile(worker, current).ok(); }).get(),
+        "跨线程命中");
+  bool rejected = false;
+  callback = [&] {
+    rejected = cache.compile(worker, current).failed() && worker.compile(current).failed();
+  };
+  check(take(cache.compile(worker, current)).reused && rejected, "读取器重入");
+  callback = {};
+  unreadable = true;
+  auto error = cache.compile(worker, current);
+  check(error.failed() && error.error().where == step::read &&
+            error.error().detail.location == "palette-color.slang",
+        "读取错误返回旧制品");
+  unreadable = false;
+  missing = true;
+  auto changed = cache.compile(worker, current);
+  check(changed.failed() && changed.error().where == step::read, "已删除的依赖未失效");
+  missing = false;
+  auto recovered = take(cache.compile(worker, current));
+  check(recovered.reused && recovered.artifact == locked.artifact,
+        "依赖恢复后丢失此前已通过验证的快照");
+  preferred = true;
+  auto added = cache.compile(worker, current);
+  check(added.failed() && added.error().where == step::read &&
+            added.error().detail.location == "palette_color.slang",
+        "新增优先路径未失效");
+  auto preferred_build = cook(tools);
+  check(!preferred_build.reused && std::ranges::any_of(preferred_build.artifact->dependencies,
+                                                       [](const auto& file) {
+                                                         return file.path == "palette_color.slang";
+                                                       }),
+        "新会话未选择新增的优先路径");
+  preferred = false;
+  auto invalid = tools;
+  invalid.tint.clear();
+  auto broken = open(invalid);
+  auto failed = cache.compile(broken, plan(broken, both));
+  check(failed.failed() && failed.error().where == step::validate, "验证器缺失");
+  check(take(cache.compile(worker, current)).artifact == locked.artifact, "失败覆盖旧快照");
+  auto single = plan(worker, {both + 1, 1});
+  check(!take(cache.compile(worker, single)).reused && take(cache.compile(worker, current)).reused,
+        "目标集合或最近使用顺序");
+  auto updated = tools;
+  updated.revision->front() = std::byte{1};
+  auto version = cook(updated);
+  check(!version.reused && version.artifact->fingerprint != locked.artifact->fingerprint &&
+            take(cache.compile(worker, current)).reused &&
+            !take(cache.compile(worker, single)).reused,
+        "工具版本或淘汰错误");
+  palette = "public float4 shade() { return 0; }";
+  auto stale = cache.compile(worker, current);
+  check(stale.failed() && stale.error().where == step::read, "同一修订的正文变化未被拒绝");
+  auto edited = cook(tools);
+  check(!edited.reused && edited.artifact->targets.size() == 2, "import 变更后未重建双目标");
+  for (std::size_t i = 0; i < 2; ++i) {
+    const auto& before = locked.artifact->targets[i];
+    const auto& after = edited.artifact->targets[i];
+    check(before.entries.size() == 2 && after.entries.size() == 2 &&
+              before.profile.format == after.profile.format && before.digest != after.digest &&
+              before.entries[1].source.execution == stage::fragment &&
+              after.entries[1].source.execution == stage::fragment &&
+              before.entries[1].code != after.entries[1].code,
+          "import 变更未更新片元代码或覆盖了旧快照");
+  }
+  program_cache disabled(0);
+  auto fresh = open(tools);
+  auto uncached = plan(fresh, both);
+  check(!take(disabled.compile(fresh, uncached)).reused &&
+            !take(disabled.compile(fresh, uncached)).reused,
+        "零容量缓存");
+}

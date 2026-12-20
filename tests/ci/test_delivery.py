@@ -45,6 +45,10 @@ class Scope(unittest.TestCase):
                 plan = ci_scope.select([path, "src/rendering/view.cpp"], "auto")
                 self.assertTrue(plan["desktop"] and plan["native"])
                 self.assertFalse(plan["unit"])
+        for path in ("tests/stress/submission.inc", "tests/regression/rendering/mask_case.h",
+                     "tests/backends/common/windows.inc", "tests/support/drive.h"):
+            self.assertEqual({k for k, v in ci_scope.select([path], "auto").items() if v},
+                             ci_scope.FULL | {"desktop"})
         plan = ci_scope.select(["tests/backends/common/progress.cpp"], "auto")
         self.assertTrue(plan["static"] and plan["webgpu"])
 

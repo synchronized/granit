@@ -10,7 +10,7 @@
 从 `GranitGPU` 包链接静态目标 `granit::render_graph`，它公开依赖 `granit::gpu`。
 下例在设备线程启动一次 256 字节的离屏复制和回读。宿主传入两个不同的缓冲区，
 源数据须在提交前完成初始化。返回的 `execution` 由宿主跨事件持有。
-在 [独立消费者](../../../tests/packaging/gpu/graph_case.h) 中还可看到中间临时资源与多批次复用。
+在 [独立消费者](../../../tests/regression/rendering/graph_case.h) 中还可看到中间临时资源与多批次复用。
 
 ```cpp
 #include <granit/render_graph/graph.h>

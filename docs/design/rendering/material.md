@@ -208,7 +208,7 @@ if (encoder.end_pass().failed()) return;
 修改阈值后重新准备并发布，入口、布局与固定状态不变且原管线仍存活时可复用管线。
 再次请求得到独立所有者。诊断时可通过 `device.inspect` 比较根记录的 `id`，
 不能用两个公开句柄是否相等来判断复用。
-完整调用见[安装消费者](../../../tests/packaging/gpu/mask_case.h)。
+完整调用见[安装消费者](../../../tests/regression/rendering/mask_case.h)。
 
 ## 材质与模板
 
@@ -291,7 +291,7 @@ Definition → CPU Instance → Prepared Material → immutable Binding。参数
 
 [CPU 测试](../../../tests/unit/rendering/material_test.cpp)检查迁移、布局、非法输入和打包快照。
 [模拟设备](../../../tests/unit/gpu/mock/lifecycle_test.cpp)约束参数缓冲区预算，检查发布与释放。
-[独立消费者](../../../tests/packaging/gpu/material_case.h)用两份绑定先后录制红色与蓝色，
+[独立消费者](../../../tests/regression/rendering/material_case.h)用两份绑定先后录制红色与蓝色，
 在新版本发布后统一检查两个回读结果，覆盖过期候选、交叉设备和撤回管线请求。
 
 ## 150 标准材质与自定义 Slang

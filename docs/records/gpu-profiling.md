@@ -88,7 +88,7 @@ Windows Clang 23.1.7 Release，Intel UHD Graphics 630，图形队列 36 位，
 
 ## V8 固定负载
 
-[基准](../../tests/profiling/benchmark.cpp)运行 `granit_profile_benchmark baseline`
+[基准](../../benchmarks/profiling/benchmark.cpp)运行 `granit_profile_benchmark baseline`
 或 `gpu`。TRACY 模式启动上述采集器。共享 Release，256×256 清屏，预热 8 次，
 测量 101 次。为逐项核对提交，基准每轮只允许一项在途。P50/P95 是宿主录制到
 观察完成并消费的微秒数。查询峰值按在途区间数乘二，非池预分配量。

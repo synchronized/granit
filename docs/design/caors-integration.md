@@ -37,7 +37,7 @@ GPU Core 私有链接 `caors::platform` 和 `caors::containers`。静态包通�
 [消费程序](../../tests/packaging/gpu/main.cpp)按 Caors 实际链接模式检查
 `CAORS_STATIC_DEFINE`，并检查没有无关的 GLM 配置。
 
-[设备消费者](../../tests/packaging/gpu/lifecycle.cpp)只链接 `granit::gpu`，
+[设备消费者](../../tests/backends/common/lifecycle.cpp)只链接 `granit::gpu`，
 验证公开头、移动成功值、失败的分类和值、队列失效与销毁。结果容器在调用方构造，
 内部状态在库内创建和释放。各平台实际覆盖见[实施清单](../plans/implementation.md)。
 

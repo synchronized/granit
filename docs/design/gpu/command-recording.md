@@ -82,7 +82,7 @@ auto receipt = device.default_queue().submit(commands);
   接纳不能证明异步校验成功，见[提交与退休](submission-retirement.md)。
 - 关闭后停止新增依赖，仍允许析构或重置未提交对象。`close_blocker::recording`
   提示宿主归还录制器和未提交命令。工作线程发布归还信号，宿主在推进中回收。
-  [消费者](../../../tests/packaging/gpu/lifecycle.cpp)演示双录制器反序提交与关闭归还。
+  [消费者](../../../tests/backends/common/lifecycle.cpp)演示双录制器反序提交与关闭归还。
 
 ### 已确认的直接录制方案
 
@@ -123,7 +123,7 @@ check(encoder.end_pass());
   只有实际接纳才发布整条命令的候选范围。此前已接纳的其他命令不受本地拒绝影响。
   接纳不明或异步失败时隔离设备，不能据预测范围发布读取结果。
 
-[消费者](../../../tests/packaging/gpu/lifecycle.cpp)在释放原纹理后继续用视图录制，
+[消费者](../../../tests/backends/common/lifecycle.cpp)在释放原纹理后继续用视图录制，
 在提交前释放视图、绑定组和管线。还覆盖跨提交补写、相邻范围合并及错误通道调用。
 [故障注入](../../../tests/unit/gpu/mock/lifecycle_test.cpp)覆盖失败清理、重叠范围和提交拒绝。
 

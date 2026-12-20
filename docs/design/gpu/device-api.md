@@ -234,7 +234,7 @@ start_compute(std::move(device));
 
 ## 评审与验收边界
 
-[独立消费者](../../../tests/packaging/gpu/lifecycle.cpp)展示可编译的两条路径。
+[独立消费者](../../../tests/backends/common/lifecycle.cpp)展示可编译的两条路径。
 `queue.check(device, operation)` 校验设备归属、设备是否仍开放及通用队列支持的操作。
 它不提交工作。首版选择限制只包含 `max_buffer_size`。`blocked_on()` 当前能报告初始化、
 回调、在途执行、帧租约（`frame_lease`）、[录制归还](command-recording.md#039040-从录制到提交)、安全证明或清理等待。完整关闭仍按[验收矩阵](../diagnostics-testing.md)验证。

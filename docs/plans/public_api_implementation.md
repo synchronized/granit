@@ -162,7 +162,7 @@
 - `include/granit/shader_tools/source.h`、`program.h`、`variant.h`、`compiler.h`、缓存定义及测试。
 - `include/granit/rendering/material.h`、scene/view/geometry 等真实公开头。
 - `include/granit/render_graph/graph.h` 及 standard forward recipe、pipeline runtime 实际定义。
-- `examples/model_viewer/viewer.h` 及其余 viewer 文件、`tests/packaging/gpu/graph_case.h`、`docs/plans/v0.77.0.md`、`docs/records/acceptance.md`、发布指南、CMake presets 和 CI。
+- `examples/model_viewer/viewer.h` 及其余 viewer 文件、`tests/regression/rendering/graph_case.h`、`docs/plans/v0.77.0.md`、`docs/records/acceptance.md`、发布指南、CMake presets 和 CI。
 
 **交付：**
 
@@ -326,7 +326,7 @@ edit (CPU/资源选择) → prepare(device) → candidate.poll(device)
 **已确认方案 C。** [当前接口](../reference/modules.md#材质与前向渲染)采用一个
 共享配置和独立视图状态。每个视图使用 `forward_view_state::try_take` 观察结果。
 [查看器](../../examples/model_viewer/viewer.h)保留场景发布、相机、ImGui、输出及图执行。
-[安装消费者](../../tests/packaging/gpu/unlit_case.h)保留手工组合做对照。
+[安装消费者](../../tests/regression/rendering/unlit_case.h)保留手工组合做对照。
 
 #### API-06a：协调器与可组合输出
 

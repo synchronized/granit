@@ -106,7 +106,7 @@ Linux 桌面作业在构建测试库时启用 `GRANIT_GPU_TEST_RETIREMENT_TRACE`
 和 `gpu-live-ok`。
 单独运行 CTest 的 CPU 用例只验证比较规则。
 
-[参考图](../../tests/packaging/gpu/image_regression.h)用固定轮廓和调色板描述 32×16
+[参考图](../../tests/regression/rendering/image_regression.h)用固定轮廓和调色板描述 32×16
 RGBA8 离屏图，原点在左上角。两端共用参考值，逐像素比较各通道，允许超差像素数为零。
 
 - 直接光、方向光阴影和透明混合的 RGB 允许相差 1 个量化单位。
@@ -140,7 +140,7 @@ RGBA8 离屏图，原点在左上角。两端共用参考值，逐像素比较�
 
 ## 原生模块基准
 
-[独立消费者](../../tests/packaging/gpu/benchmarks.cpp)使用安装包的公共接口。仅显式打开
+[独立消费者](../../benchmarks/rendering.cpp)使用安装包的公共接口。仅显式打开
 `GPU_TEST_BENCHMARKS` 时构建、注册四项串行测试。以下 PowerShell 命令使用默认源码依赖，
 将 Granit、Caors 和 CaorsBuild 安装到同一前缀。使用外部 SDK 时可直接指定其安装前缀。
 

@@ -61,7 +61,6 @@ int main(int argc, char** argv) {
     std::this_thread::sleep_for(10ms);
   if (!TracyIsConnected)
     return 3;
-  std::this_thread::sleep_for(400ms);
   VkInstance instance{};
   VkInstanceCreateInfo instance_info{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
   check(vkCreateInstance(&instance_info, nullptr, &instance));
@@ -168,11 +167,11 @@ int main(int argc, char** argv) {
     std::puts("disconnected");
     submit(commands[0]);
     submit(commands[1]);
+    limit = std::chrono::steady_clock::now() + 18s;
     while (!TracyIsConnected && std::chrono::steady_clock::now() < limit)
       std::this_thread::sleep_for(10ms);
     if (!TracyIsConnected)
       return 7;
-    std::this_thread::sleep_for(300ms);
     std::puts("reconnected");
     collect();
     begin(commands[1]);
@@ -236,5 +235,4 @@ int main(int argc, char** argv) {
     vkDestroyCommandPool(device, p, nullptr);
   vkDestroyDevice(device, nullptr);
   vkDestroyInstance(instance, nullptr);
-  std::this_thread::sleep_for(750ms);
 }

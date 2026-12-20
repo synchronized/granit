@@ -50,6 +50,10 @@ def classify(paths):
         if path == "src/shader_codec.h":
             checks.update(FULL)
             checks.add("desktop")
+        if path.startswith(("tests/backends/common/", "tests/regression/", "tests/stress/",
+                            "tests/support/drive.h", "benchmarks/rendering.cpp")):
+            checks.update(FULL)
+            checks.add("desktop")
         if path.startswith("tests/support/shaders/"):
             checks.update(FULL)
         if path.startswith(("src/shader_tools/", "tests/shader_tools/")):

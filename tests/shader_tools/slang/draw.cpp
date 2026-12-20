@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Granit contributors
 
+#include "../../support/drive.h"
 #include <array>
 #include <chrono>
 #include <cstdio>
@@ -826,10 +827,9 @@ int main() {
       },
       0, true);
 #else
-  auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
-  while (!app.tick()) {
-    CHECK_STEP(std::chrono::steady_clock::now() < deadline);
-    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  if (!granit::test::drive([] { return app.tick(); }, std::chrono::seconds(30))) {
+    std::fprintf(stderr, "绘制超时 phase=%d\n", int(app.state));
+    return 1;
   }
 #endif
 }

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Granit contributors
 
+#include "../../support/drive.h"
 #include "command/timeline.h"
 #include <caors/platform/detection.h>
 #include <cstdio>
@@ -138,11 +139,11 @@ int main(int argc, char** argv) {
       },
       100, true);
 #else
-  for (;;) {
-    auto result = app.tick();
-    if (result >= 0)
-      return result;
-    std::this_thread::yield();
+  int result = -1;
+  if (!granit::test::drive([&] { return (result = app.tick()) >= 0; }, std::chrono::seconds(40))) {
+    std::fprintf(stderr, "生产者推进超时 released=%d\n", int(app.released));
+    return 1;
   }
+  return result;
 #endif
 }

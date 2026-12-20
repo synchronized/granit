@@ -47,7 +47,7 @@ Web 消费者首次在 Standard 链接完成前安装，混用旧静态库导致
 绘制消费者和场景基准的运行检查，未据此比较性能。
 
 Windows Vulkan 共享 Release、静态 Debug 和 Chrome WebGPU 分别通过
-[安装消费者](../../tests/packaging/gpu/unlit_case.h)的原有固定图像基线与新增的
+[安装消费者](../../tests/regression/rendering/unlit_case.h)的原有固定图像基线与新增的
 32×16 移轴正交对照。主视锥排除遮挡物，阴影仍使用完整快照。启动后更新输入视图，
 取回结果与同后端独立构造非对称投影的手工路径逐字节相同。此次未复验 Linux、MSVC
 或任意子矩形视口。
@@ -61,7 +61,7 @@ Windows Vulkan 共享 Release、静态 Debug 和 Chrome WebGPU 分别通过
 准备失败保留旧快照及重复发布。
 
 Windows Clang 共享 Release、静态 Debug 的 Vulkan 安装消费者及 Chrome WebGPU
-使用[自定义材质](../../tests/packaging/gpu/material_case.h)验证发布结果与当前快照的绑定一致，
+使用[自定义材质](../../tests/regression/rendering/material_case.h)验证发布结果与当前快照的绑定一致，
 均通过 `material-publication-ok`、`forward-view-state-ok` 和 `gpu-live-ok`。
 此次未复验 Linux、MSVC 或完整发布矩阵，未引入协程适配器。
 
@@ -88,7 +88,7 @@ Windows Clang 共享 Release、静态 Debug 的 Vulkan 安装消费者及 Chrome
 07c 的隔离实验见提交 `256af457`，07d 的独立适配器见 `7b45ffae`。
 07e 使用 Caors 0.19.0 和[直接等待接口](../design/public-api.md#api-07-可选协程适配)。
 本地发布归档通过 SHA256 校验，各配置分别安装 Caors 与 Granit 再构建
-[独立消费者](../../tests/packaging/gpu/async.cpp)。
+[独立消费者](../../tests/backends/common/async.cpp)。
 
 - Windows Clang 共享 Release 和静态 Debug 的 Vulkan 消费者通过 CTest，
   Emscripten Release 在 Chrome 无头 WebGPU 下输出 `async-gpu-ok`。直接等待设备和
@@ -157,7 +157,7 @@ Chrome WebGPU 上分别核对 `material-mask-ok`、`pipeline-specialization-ok`�
 
 ## 标准场景透明模式切换
 
-[安装消费者](../../tests/packaging/gpu/unlit_case.h)在同一个材质实例上改变透明模式和
+[安装消费者](../../tests/regression/rendering/unlit_case.h)在同一个材质实例上改变透明模式和
 自发光颜色。它同时用于左侧近层和右侧遮挡物之后的物体。按[整图规则](../guides/ci.md#整幅图像回归)
 核对五帧 32×16 RGBA8，右侧始终为 (0, 0, 64, 255)，背景保持全透明。
 
@@ -186,7 +186,7 @@ Windows 共享与静态配置的源码、安装消费者各通过 4 项测试。
 
 [宿主测试](../../tests/shader_tools/host.cpp)修改 include 的颜色通道顺序。移除 Tint
 路径使候选校验失败，旧制品仍可命中。恢复工具后重编译，离线编码两个版本。
-[安装消费者](../../tests/packaging/gpu/lifecycle.cpp)用两个材质族和两个对象建立场景，
+[安装消费者](../../tests/backends/common/lifecycle.cpp)用两个材质族和两个对象建立场景，
 每个视图只看到一个对象。按对象身份检查绘制包，按包内绑定和顶点数绘制。
 Windows Vulkan 共享、静态和 Chrome WebGPU 各完成以下 8 次 4×4 RGBA 全像素回读。
 
@@ -211,7 +211,7 @@ Windows Vulkan 共享、静态和 Chrome WebGPU 各完成以下 8 次 4×4 RGBA 
 输入名称深复制和重复项拒绝。独立 v2 样本重算摘要后，旧版本、未知类型和越界编号均被拒绝。
 Windows 共享和静态 SDK、Emscripten 的资源测试均通过。
 
-[安装消费者](../../tests/packaging/gpu/lifecycle.cpp)使用同一组顶点与片元制品、
+[安装消费者](../../tests/backends/common/lifecycle.cpp)使用同一组顶点与片元制品、
 同一布局和两份材质，发出请求后复用栈上输入。Windows Vulkan 共享、静态与 Chrome
 WebGPU 均输出 `pipeline-specialization-ok` 并正常排空。每种配置分别核对下列结果。
 
@@ -248,7 +248,7 @@ Windows 共享与静态 Shader Tools 的源码和安装消费者均通过
 ## 材质数值批量编辑
 
 [使用方式](../design/rendering/material.md#123126-从参数到-uniform) ·
-[数值测试](../../tests/unit/rendering/material_test.cpp) · [安装消费者](../../tests/packaging/gpu/material_case.h)
+[数值测试](../../tests/unit/rendering/material_test.cpp) · [安装消费者](../../tests/regression/rendering/material_case.h)
 
 - Windows Clang Debug 根工程 12 项通过，生命周期组 87 个用例通过。
   空列表、重复覆盖、首次显式默认值、同批设置和清除、重复 ID、未知 ID、
@@ -311,7 +311,7 @@ Windows 共享与静态 Shader Tools 的源码和安装消费者均通过
 ## 跨 Program 材质映射与管线复用
 
 [材质绘制契约](../design/rendering/material.md#alpha-mask-与纯深度绘制) ·
-[独立安装消费者](../../tests/packaging/gpu/mask_case.h) · [测试着色器](../../tests/shader_tools/mask.slangh)
+[独立安装消费者](../../tests/regression/rendering/mask_case.h) · [测试着色器](../../tests/shader_tools/mask.slangh)
 
 - Windows Vulkan 共享 Release、静态 Debug 和 Chrome WebGPU 静态 Release 均通过
   `material-mask-ok`、`material-pipeline-reuse-ok` 及 `gpu-live-ok`。
@@ -325,7 +325,7 @@ Windows 共享与静态 Shader Tools 的源码和安装消费者均通过
 ## 绘制预检与模块隔离
 
 [绘制管线](../design/rendering/material.md#130-绘制管线解析) ·
-[模块测试](../../tests/unit/gpu/mock/lifecycle_test.cpp) · [安装消费者](../../tests/packaging/gpu/lifecycle.cpp)
+[模块测试](../../tests/unit/gpu/mock/lifecycle_test.cpp) · [安装消费者](../../tests/backends/common/lifecycle.cpp)
 
 - Windows Clang Debug 12 项通过，查看器像素和双窗口呈现通过。模拟设备确认槽位冲突、
   Uniform 范围超限或布局缺槽时，绘制请求直接失败，后端模块创建次数不变。
@@ -395,7 +395,7 @@ Windows 共享与静态 Shader Tools 的源码和安装消费者均通过
 
 [生成与安装步骤](../guides/build.md#宿主着色器工具) ·
 [组合清单](../../tools/shader_compiler/main.cpp) ·
-[设备消费者](../../tests/packaging/gpu/lifecycle.cpp)
+[设备消费者](../../tests/backends/common/lifecycle.cpp)
 
 - Windows Clang Release 复用[源码分析](#shader-tools-源码分析)的工具配置。
   共享和静态 Caors 的源码构建、安装后独立消费均通过三项 Shader Tools 测试。
@@ -557,7 +557,7 @@ ctest --test-dir build/session-probe --output-on-failure --repeat until-fail:5
 
 ## Alpha Mask 颜色、深度与阴影覆盖
 
-[材质管线](../design/rendering/material.md#alpha-mask-与纯深度绘制) · [安装消费者](../../tests/packaging/gpu/mask_case.h)
+[材质管线](../design/rendering/material.md#alpha-mask-与纯深度绘制) · [安装消费者](../../tests/regression/rendering/mask_case.h)
 
 - 全屏三角形覆盖 4×4 像素，四列纹理 Alpha 字节分别为 0、64、128、255。
   同一材质依次发布阈值 0.5、1、0，复用管线。三条路径各保留 8、4、16 个像素。
@@ -786,7 +786,7 @@ M0 的 000–007 已按原范围完成。M1 的 010–012 已验证内部资源�
 
 ### 021–022 关闭和丢失
 
-- 021 的[独立消费者](../../tests/packaging/gpu/lifecycle.cpp)验证设备局部关闭、其他设备继续使用、
+- 021 的[独立消费者](../../tests/backends/common/lifecycle.cpp)验证设备局部关闭、其他设备继续使用、
   实例整体排空和停止接纳。[提交用例](../../tests/backends/common/progress.cpp)在提交后停止普通工作，
   仅靠宿主事件推进。故障和排空按[公共快照](../design/gpu/device-api.md#关闭和设备丢失)分别判断。
 - 022 的[可控后端](../../tests/unit/gpu/mock/lifecycle_test.cpp)覆盖接纳不明、同轮丢失、迟到通知、
@@ -825,7 +825,7 @@ M0 的 000–007 已按原范围完成。M1 的 010–012 已验证内部资源�
 ### 013–016 无窗口设备与默认队列
 
 [设备公共头](../../include/granit/gpu/device.h)使用 Caors 结果类型。
-[独立消费者](../../tests/packaging/gpu/lifecycle.cpp)在父工程与迁移安装目录只链接 `granit::gpu`。
+[独立消费者](../../tests/backends/common/lifecycle.cpp)在父工程与迁移安装目录只链接 `granit::gpu`。
 复现方法见[无窗口设备验证](../guides/build.md#验证无窗口设备)。
 
 - 013 在首次推进前取消，验证重复操作、关闭后拒绝新请求、后端启动后丢弃请求仍能排空。
@@ -924,7 +924,7 @@ Linux 尚未运行。这里不包含运行库接入、设备创建、GPU 完成�
 
 ### 048 无窗口验收
 
-[独立消费者](../../tests/packaging/gpu/lifecycle.cpp)只通过公共头和导出目标完成设备启动、
+[独立消费者](../../tests/backends/common/lifecycle.cpp)只通过公共头和导出目标完成设备启动、
 资源与管线创建、录制、提交、读回、内容比较和关闭。复现见[构建指南](../guides/build.md#验证无窗口设备)。
 当前范围为单条命令独立提交、单颜色附件、静态第零组读入和基础传输。
 
@@ -957,9 +957,9 @@ Linux 尚未运行。这里不包含运行库接入、设备创建、GPU 完成�
 [呈现公共 API](../design/gpu/presentation-api.md)。055 须在录制和提交时校验取得资格，
 沿用 [M2 的提交诊断](../design/public-api.md#m2-使用侧复审)区分拒绝原因和命令处置。
 
-050–052 已接入[独立消费者](../../tests/packaging/gpu/lifecycle.cpp)。
+050–052 已接入[独立消费者](../../tests/backends/common/lifecycle.cpp)。
 Windows 用 `lifecycle --live surfaces` 运行双窗口探测，浏览器用
-[`lifecycle.html?surfaces`](../../tests/packaging/gpu/lifecycle.html) 验证双 Canvas、
+[`lifecycle.html?surfaces`](../../tests/backends/common/lifecycle.html) 验证双 Canvas、
 不兼容的第二目标和同名替换。两端都要核对默认与显式选择、局部关闭后继续离屏工作、
 排空后宿主仍持有窗口。[可控后端](../../tests/unit/gpu/mock/lifecycle_test.cpp)覆盖跨实例和
 选择过程中关闭。Linux XCB 与 Wayland 实机验收待补。053 复用双目标入口检查实际配置、零宽暂停、
@@ -1006,7 +1006,7 @@ CPU 录制借用和停止普通帧后的排空。Windows 原生 Vulkan 基础路
 这些次数是本次观察值，不能作为驱动选择图像数量的固定要求。
 
 Chrome WebGPU 使用 Emscripten Release 父工程消费者的
-[`lifecycle.html?surfaces`](../../tests/packaging/gpu/lifecycle.html)。
+[`lifecycle.html?surfaces`](../../tests/backends/common/lifecycle.html)。
 真实队列完成后测试页保留通知，库暂停推进，独立定时器报告 `window-host-event`。
 恢复推进后确认右侧交换链未提前排空，再交付通知，依次得到 `surface-pair-ok`
 与 `gpu-live-ok`。页面还验证末帧 Canvas 像素，并拒绝同队列追加提交。
@@ -1017,7 +1017,7 @@ Chrome WebGPU 使用 Emscripten Release 父工程消费者的
 ## M4 传输、着色器和管线服务 · GMT/GBP/GSH/GSL/GDT
 
 070–072 已接入[内存意图、预算与上传暂存池](../design/gpu/transfer-api.md)。
-[独立消费者](../../tests/packaging/gpu/lifecycle.cpp)检查偏好与硬要求、跨设备查询、
+[独立消费者](../../tests/backends/common/lifecycle.cpp)检查偏好与硬要求、跨设备查询、
 独立大块上传后立即覆盖源、读回末尾字节、零预算下普通提交和在途统计。
 [可控测试](../../tests/unit/gpu/mock/lifecycle_test.cpp)覆盖共享资源去重、乱序归还、空闲切片复用、
 整页释放和预算拒绝。
@@ -1030,7 +1030,7 @@ Vulkan 另测映射写入、GPU 复制、冲突拒绝与映射读取。WebGPU �
 076–078 已接入[异步回读与流式接纳](../design/gpu/transfer-api.md#076078-回读接纳和多级上传)。
 [可控测试](../../tests/unit/gpu/mock/lifecycle_test.cpp)在映射期间放弃回读、单独保留提交观察者，
 并用 1、2、4 个提交槽反复验证容量拒绝、乱序回收和普通提交。
-[独立消费者](../../tests/packaging/gpu/lifecycle.cpp)使用 6×4、3×2、1×1 三级纹理，
+[独立消费者](../../tests/backends/common/lifecycle.cpp)使用 6×4、3×2、1×1 三级纹理，
 核对边缘覆盖、跨层未初始化读取、提交重试及设备排空后的字节。
 首版只支持未压缩颜色格式，多次局部写不能替代首次完整初始化。
 
@@ -1038,7 +1038,7 @@ Vulkan 另测映射写入、GPU 复制、冲突拒绝与映射读取。WebGPU �
 [设备内索引](../../src/gpu/pipeline/pipeline_cache.h)使用 Caors 哈希表，按规范化内容查找弱引用。
 [可控测试](../../tests/unit/gpu/mock/lifecycle_test.cpp)强制哈希碰撞，逐字段核对组布局和组序，
 并覆盖在途取消、失败重建、跨设备隔离和清理。
-[独立消费者](../../tests/packaging/gpu/lifecycle.cpp)用两份顺序不同的等价描述分别创建绑定组和
+[独立消费者](../../tests/backends/common/lifecycle.cpp)用两份顺序不同的等价描述分别创建绑定组和
 管线布局，释放布局所有者后继续绘制并回读。
 
 081 已接入[动态偏移与小常量](../design/gpu/binding-pipeline.md#动态偏移与小常量)。
@@ -1075,7 +1075,7 @@ Vulkan 另测映射写入、GPU 复制、冲突拒绝与映射读取。WebGPU �
 
 - [可控测试](../../tests/unit/gpu/mock/lifecycle_test.cpp)覆盖暂存页整体计费、切片复用与整页释放、
   容量不足时的普通提交、取消回读、布局及管线键碰撞、预热和重试。
-- [安装消费者](../../tests/packaging/gpu/lifecycle.cpp)核对多级纹理、非零偏移绑定、实际回读，
+- [安装消费者](../../tests/backends/common/lifecycle.cpp)核对多级纹理、非零偏移绑定、实际回读，
   等待在途计数归零后检查暂存页仍可复用、回读分配已释放。Windows Vulkan 通过驱动缓存
   导出与跨设备检查。WebGPU 报告无驱动缓存，普通创建和绘制继续通过。
 - Emscripten 5.0.6 Release 静态安装消费者在 Node 通过 3 项基础测试。
@@ -1090,7 +1090,7 @@ Vulkan 另测映射写入、GPU 复制、冲突拒绝与映射读取。WebGPU �
 
 100–102 已接入[图定义、逻辑版本与导入预检](../design/rendering/render-graph.md#100102-从导入资源开始)。
 [定义测试](../../tests/unit/render_graph/definition_test.cpp)覆盖旧读、冲突写、跨图和失败后修正。
-[独立消费者](../../tests/packaging/gpu/lifecycle.cpp)用真实资源检查槽位重绑、别名、描述和失效。
+[独立消费者](../../tests/backends/common/lifecycle.cpp)用真实资源检查槽位重绑、别名、描述和失效。
 预检检查资源身份与描述，实际内容和录制寿命见下方执行验证。
 
 103–110 已接入[临时资源与计划](../design/rendering/render-graph.md#103110-临时资源与计划)。
@@ -1098,7 +1098,7 @@ Vulkan 另测映射写入、GPU 复制、冲突拒绝与映射读取。WebGPU �
 寿命和回调所有权。独立消费者从安装包及父工程调用计划检查和录制校验。
 
 111–118 的[执行与复用](../design/rendering/render-graph.md#111117-执行与复用)覆盖串行单队列路径。
-[独立消费者](../../tests/packaging/gpu/graph_case.h)在 Vulkan 与浏览器上检查未初始化拒绝、
+[独立消费者](../../tests/regression/rendering/graph_case.h)在 Vulkan 与浏览器上检查未初始化拒绝、
 补写重试、重绑回读、过期引用、单级单层附件和禁止重放。
 [可控测试](../../tests/unit/gpu/mock/lifecycle_test.cpp)验证设备预算不足时释放部分分配、
 在途不复用及退休后复用。094 同批桌面与浏览器安装消费者均观察到 `graph-execution-ok`、
@@ -1116,7 +1116,7 @@ Vulkan 另测映射写入、GPU 复制、冲突拒绝与映射读取。WebGPU �
 跨设备重试和接纳不明。完成失败后原设备拒绝新工作，切换设备后重新分配，
 诊断保留前批失败原因。故障由模拟后端注入。
 
-[安装消费者](../../tests/packaging/gpu/graph_case.h)在 Windows Vulkan 与 Chrome WebGPU
+[安装消费者](../../tests/regression/rendering/graph_case.h)在 Windows Vulkan 与 Chrome WebGPU
 检查导入重绑、预算拒绝、放弃和复用，输出 `graph-decisions-ok`。
 同一清除计划分别关闭、开启跟踪，4 × 2 纹理回读均为 32 个零字节。
 此处只核对声明资源与 GPU 占用，未测量诊断数组的 CPU 内存开销。
@@ -1125,17 +1125,17 @@ Vulkan 另测映射写入、GPU 复制、冲突拒绝与映射读取。WebGPU �
 
 120–122 已接入[几何与网格](../design/rendering/render-scene.md#120122-几何与网格)。
 [可控测试](../../tests/unit/gpu/mock/lifecycle_test.cpp)核对属性、流、索引范围和共享资源寿命。
-[独立消费者](../../tests/packaging/gpu/lifecycle.cpp)释放网格后提交录制好的命令并回读索引。
+[独立消费者](../../tests/backends/common/lifecycle.cpp)释放网格后提交录制好的命令并回读索引。
 顶点与索引的实际消费见[场景网格绘制](../design/rendering/render-pipeline.md#场景网格绘制)。
 
 123–130 已接入[材质定义与发布](../design/rendering/material.md#123126-从参数到-uniform)。
 [打包与迁移](../../tests/unit/rendering/material_test.cpp)核对稳定编号、布局和覆盖策略。
-[独立消费者](../../tests/packaging/gpu/material_case.h)验证同源 Shader 的新旧绑定与像素回读。
+[独立消费者](../../tests/regression/rendering/material_case.h)验证同源 Shader 的新旧绑定与像素回读。
 材质入口可用于程序化三角形，标准场景路径按几何布局准备图形管线。
 
 131–138 已接入[场景增量、快照与视图](../design/rendering/render-scene.md#131138-增量快照与可见性)。
 [场景测试](../../tests/unit/rendering/scene_test.cpp)覆盖身份失效、强保证、替换、背压和边界裁剪。
-[独立消费者](../../tests/packaging/gpu/material_case.h)在场景销毁后保留网格和材质版本，
+[独立消费者](../../tests/regression/rendering/material_case.h)在场景销毁后保留网格和材质版本，
 验证缺级需求与驻留回退，并从快照读取绑定进行像素验证。
 
 139–141 已接入[绘制包、排序与实例数据](../design/rendering/render-scene.md#139141-绘制包排序与实例数据)。
@@ -1143,14 +1143,14 @@ Vulkan 另测映射写入、GPU 复制、冲突拒绝与映射读取。WebGPU �
 标准不透明路径消费相同的批次，并为每个实例追加世界到裁剪变换后的矩阵。
 
 142–146 已接入[组合管线与历史](../design/rendering/render-pipeline.md#142146-使用侧契约)。
-[独立消费者](../../tests/packaging/gpu/graph_case.h)通过两个特性传递逻辑版本，执行清除与回读。
+[独立消费者](../../tests/regression/rendering/graph_case.h)通过两个特性传递逻辑版本，执行清除与回读。
 [可控测试](../../tests/unit/gpu/mock/lifecycle_test.cpp)覆盖独立实例、历史发布、失效和保活。
 历史输出与提交的对应关系由宿主保证，当前不自动从图导出纹理。
 
 147 已接入[视图反馈](../design/integration/streaming.md#147-视图反馈)，按来源验证场景和版本。
 接收端对局部更新检测缺号，关闭消息独立撤销来源。跨视图需求聚合由宿主负责。
 
-148 的[综合消费者](../../tests/packaging/gpu/material_case.h)让远近两个视图消费同一旧快照，
+148 的[综合消费者](../../tests/regression/rendering/material_case.h)让远近两个视图消费同一旧快照，
 检查已驻留与未驻留的期望级别，撤销远视图后用近视图的材质验证新旧像素。
 [场景测试](../../tests/unit/rendering/scene_test.cpp)验证慢视图先关闭可解除发布背压，
 快视图先关闭也只释放自己的版本。场景换代并销毁后，慢视图仍可将旧快照交给新视图读取。
@@ -1162,20 +1162,20 @@ Vulkan 另测映射写入、GPU 复制、冲突拒绝与映射读取。WebGPU �
 和[独立无光照特性](../design/rendering/render-pipeline.md#151-独立无光照输出)。
 [宿主](../../tests/shader_tools/host.cpp)校验[默认](../../include/granit/standard/slang/unlit.slang)
 与[自定义](../../tests/shader_tools/custom.slang)入口的双目标布局。
-[独立消费者](../../tests/packaging/gpu/unlit_case.h)复用同一组参数，组合绘制与回读并核对像素。
+[独立消费者](../../tests/regression/rendering/unlit_case.h)复用同一组参数，组合绘制与回读并核对像素。
 无光照配置使用程序化三角形和只读常量。
 
 152 已接入[独立的深度附件](../design/gpu/binding-pipeline.md#152-深度附件)
 及[不透明双输出](../design/rendering/render-pipeline.md#152-不透明颜色与深度)。
 [可控测试](../../tests/unit/gpu/mock/lifecycle_test.cpp)核对跨设备、尺寸、保留前初始化与管线缓存。
-[独立消费者](../../tests/packaging/gpu/unlit_case.h)交换远近物体的绘制次序和材质，
+[独立消费者](../../tests/regression/rendering/unlit_case.h)交换远近物体的绘制次序和材质，
 验证近处颜色遮挡远处颜色。目前按绘制项分别开启通道，后续项保留前一项的颜色和深度。
 程序化入口与网格入口共用此绘制路径。
 
 153–156 已接入[米制世界、光源打包和直接光照](../design/rendering/render-pipeline.md#153156-米制世界与直接光照)。
 [打包测试](../../tests/unit/standard/lighting/lighting_test.cpp)核对容量、单位、方向和非法参数。
 [自定义 HLSL 入口](../../tests/shader_tools/lit.slang)调用安装的光照函数，
-[独立消费者](../../tests/packaging/gpu/unlit_case.h)在固定着色点验证方向光、点光、聚光、
+[独立消费者](../../tests/regression/rendering/unlit_case.h)在固定着色点验证方向光、点光、聚光、
 多光源、无光照自发光和金属响应。验证使用线性 UNORM 目标，这些直接光照用例未覆盖 IBL 或 HDR。
 
 [场景网格绘制](../design/rendering/render-pipeline.md#场景网格绘制)使用[顶点流与实例](../design/gpu/binding-pipeline.md#顶点流索引与实例)。
@@ -1184,7 +1184,7 @@ Vulkan 另测映射写入、GPU 复制、冲突拒绝与映射读取。WebGPU �
 
 157–158 接入[标准阴影入口](../design/rendering/render-pipeline.md#标准阴影入口)。
 [视图测试](../../tests/unit/standard/shadow/shadow_test.cpp)覆盖自动分级、稳定性、光源裁剪和非法投影。
-[独立消费者](../../tests/packaging/gpu/unlit_case.h)用画面外遮挡物验证方向光与聚光阴影、
+[独立消费者](../../tests/regression/rendering/unlit_case.h)用画面外遮挡物验证方向光与聚光阴影、
 部分覆盖的过滤边缘、未遮挡区域和自发光，以及重复准备、分辨率改变和主动失效。
 阴影与不透明接收、回读共用一个主图。未命中时逐级验证到接收 Pass 的数据依赖，
 成功复用时仅保留接收与回读。投影物及接收物的实例上传仍在准备阶段提交。
@@ -1193,44 +1193,44 @@ Vulkan 另测映射写入、GPU 复制、冲突拒绝与映射读取。WebGPU �
 
 159–161 的[环境光与天空](../design/rendering/render-pipeline.md#159161-环境光与天空)接受解码后的
 线性立方体。[离线测试](../../tests/unit/standard/environment/environment_test.cpp)核验标定、制品加载与非法输入。
-[消费者](../../tests/packaging/gpu/unlit_case.h)从离线制品异步上传，在同一图内组合天空、直接光、
+[消费者](../../tests/regression/rendering/unlit_case.h)从离线制品异步上传，在同一图内组合天空、直接光、
 IBL 与可选的级联阴影，回读核对倍率、旋转及遮蔽。这些环境用例使用线性 UNORM，
 超过 1 的值会截断。
 
 162 的[标准材质透明绘制](../design/rendering/render-pipeline.md#162-标准材质透明绘制)
 按冻结的材质模式选择[混合管线](../design/gpu/binding-pipeline.md#颜色混合)。
-[像素用例](../../tests/packaging/gpu/unlit_case.h)交换半透明物体顺序，检查不同深度和相同深度、
+[像素用例](../../tests/regression/rendering/unlit_case.h)交换半透明物体顺序，检查不同深度和相同深度、
 裁剪常量、背景透明度和实心遮挡。仅处理标准网格的常量 Alpha，不包含透明纹理或相交面排序。
 
 163 的[线性 HDR 目标](../design/rendering/render-pipeline.md#163-线性-hdr-目标)
-支持 RGBA16Float 离屏绘制和传输。[消费者](../../tests/packaging/gpu/unlit_case.h)
+支持 RGBA16Float 离屏绘制和传输。[消费者](../../tests/regression/rendering/unlit_case.h)
 检查前向光照红通道约 3.104、蓝色自发光及 Alpha，并逐字节核对非紧密源行上传与紧密回读。
 窗口仍按表面能力选择格式，曝光与色调映射单独验收。
 
 164–166 的[手动曝光与映射](../design/rendering/render-pipeline.md#164165-手动曝光与离屏输出)
 和[可选 FXAA 与编码](../design/rendering/render-pipeline.md#166-可选抗锯齿与输出编码)
 通过 [post.h](../../include/granit/standard/post/post.h) 独立准备，使用[全屏采样](../design/rendering/render-graph.md#全屏采样)
-连接实际颜色版本。[消费者](../../tests/packaging/gpu/unlit_case.h)复用映射管线调整曝光，
+连接实际颜色版本。[消费者](../../tests/regression/rendering/unlit_case.h)复用映射管线调整曝光，
 验证预乘、透明黑、边缘覆盖率、单次 sRGB 编码、预算不足和输入缺失。当前为离屏输出，
 未覆盖窗口的显示色彩管理。
 
 167 的 [Canvas](../../include/granit/standard/canvas/canvas.h) 按[逻辑视口](../design/rendering/render-pipeline.md#167-canvas-逻辑视口)
 独立绘制或叠加到颜色版本，无需 Scene。[列表测试](../../tests/unit/standard/canvas/canvas_test.cpp)
-检查索引、颜色、裁剪和有序合批，[消费者](../../tests/packaging/gpu/unlit_case.h)回读
+检查索引、颜色、裁剪和有序合批，[消费者](../../tests/regression/rendering/unlit_case.h)回读
 1、1.25、2 倍目标，检查纹理混色、裁剪恢复、空层与连续叠加。当前只接受图外纹理。
 
 168 的 [Text](../../include/granit/standard/text/text.h) 接收[已定位字形](../design/rendering/render-pipeline.md#168-text-与不可变字形)，
 按批发布不可变内容。设备[故障用例](../../tests/unit/gpu/mock/lifecycle_test.cpp)覆盖冲突、缺字、
-预算拒绝、放弃请求和传输失败。[消费者](../../tests/packaging/gpu/unlit_case.h)回读跨页字形、
+预算拒绝、放弃请求和传输失败。[消费者](../../tests/regression/rendering/unlit_case.h)回读跨页字形、
 裁剪与覆盖率，换键后释放图集再绘旧图层。当前按变化页整页上传，不包含字体排版后端。
 
 169 的[屏幕图元](../../include/granit/standard/debug/debug_draw.h)支持限量批量追加、清空复用和
 按顺序转换至 Canvas。[列表测试](../../tests/unit/standard/canvas/canvas_test.cpp)覆盖拒绝和退化路径，
-[消费者](../../tests/packaging/gpu/unlit_case.h)回读线段、三角形与裁剪。[世界空间绘制](../design/rendering/render-pipeline.md#世界空间调试绘制)
+[消费者](../../tests/regression/rendering/unlit_case.h)回读线段、三角形与裁剪。[世界空间绘制](../design/rendering/render-pipeline.md#世界空间调试绘制)
 在色调映射后叠加。两档曝光下对照半透明与实体遮挡、始终可见三角形、跨近面线段与像素宽度。
 
 170 的[单点拾取](../../include/granit/standard/picking/picking.h)使用[独立的 1×1 图](../design/rendering/render-pipeline.md#170-单点对象拾取)，
-跳过半透明和未通过遮罩测试的表面。[消费者](../../tests/packaging/gpu/unlit_case.h)覆盖
+跳过半透明和未通过遮罩测试的表面。[消费者](../../tests/regression/rendering/unlit_case.h)覆盖
 双视图交错、跨字节编号、近远遮挡、多图元、背景、删除复用与放弃请求。
 [模拟设备](../../tests/unit/gpu/mock/lifecycle_test.cpp)验证损坏编号、回读失败及提交后更换基线。
 当前支持标准静态网格，未提供自定义变形或框选。
@@ -1242,7 +1242,7 @@ IBL 与可选的级联阴影，回读核对倍率、旋转及遮蔽。这些环�
 
 172 的[标准 Forward PBR 配方](../design/rendering/render-pipeline.md#172-标准-forward-pbr-配方)
 复用管线定义和场景的阴影特性，公开 HDR、深度和后处理输出键。
-[安装消费者](../../tests/packaging/gpu/unlit_case.h)覆盖两级阴影、IBL、天空和色调映射组合，
+[安装消费者](../../tests/regression/rendering/unlit_case.h)覆盖两级阴影、IBL、天空和色调映射组合，
 另验透明混合、调试叠加、FXAA 与显式编码。
 
 173 的[桌面示例](../guides/model-viewer.md#新架构桌面示例)通过安装接口加载静态 glTF，
@@ -1267,7 +1267,7 @@ ImGui 在交换链上的逐像素输出。Linux 后续已复验独立查看器�
   中，同键双请求只创建一次，撤回一个后另一个仍能交付。单采样基线拒绝四采样请求，
   后端创建次数不变。用 BGRA8 与 RGBA8 验证两个合法键独立延迟和交付，最后排空。
   这覆盖异格式等待，未验证多采样管线创建。
-- [标准绘制消费者](../../tests/packaging/gpu/unlit_case.h)第 0 轮注入等待中的可选绘制，
+- [标准绘制消费者](../../tests/regression/rendering/unlit_case.h)第 0 轮注入等待中的可选绘制，
   核对跳过索引和原因，主视图继续绘制和回读。第 1 轮使用不兼容格式，可选 Unlit
   被跳过，必需回读因缺少输入拒绝构帧。修正格式后用原帧号重试，未跳过任何特性。
 - Windows Debug 单元测试 8 项、Windows Vulkan 共享安装包 ImGui 消费者 3 项通过。
@@ -1280,12 +1280,12 @@ ImGui 在交换链上的逐像素输出。Linux 后续已复验独立查看器�
 和 Web SDK 的标准 HLSL 生成 `assets/portable.h`，与仓库基准逐字节相同。
 显式指定不存在的制品时配置失败。Windows Clang Debug 共享安装消费者 6 项通过，
 Web 静态安装消费者在 Node 通过 3 项，Chrome 另跑 6 组 WebGPU 场景。
-[图消费者](../../tests/packaging/gpu/graph_case.h)核对特性组合、可选跳过、必需输入缺失与回读。
-[场景消费者](../../tests/packaging/gpu/material_case.h)删除对象并销毁场景后仍从旧版本取得材质，
+[图消费者](../../tests/regression/rendering/graph_case.h)核对特性组合、可选跳过、必需输入缺失与回读。
+[场景消费者](../../tests/regression/rendering/material_case.h)删除对象并销毁场景后仍从旧版本取得材质，
 两端均观察到 `graph-execution-ok`、`material-publication-ok` 和 `forward-pixels-ok`。
 此处验证编译期嵌入制品，不涉及 Gneiss 资源包格式。
 
-184 在同一[安装消费者](../../tests/packaging/gpu/material_case.h)中检查以下情况。
+184 在同一[安装消费者](../../tests/regression/rendering/material_case.h)中检查以下情况。
 
 - 先上传 mip 2、3、0，观察完成后用 2–3 绘制。0–3 缺少第 1 级时提交被拒，
   采样范围覆盖写附件时录制被拒。补齐第 1 级后重提原命令，检查两个重叠只读范围。
@@ -1319,7 +1319,7 @@ Windows Clang Debug 共享和静态构建均通过安装与父工程消费检查
 |---|---|---|
 | CPU | [资源表](../../tests/unit/gpu/core/resource_test.cpp)与[提交契约](../../tests/unit/gpu/core/submission_test.cpp) | 身份、代次和提交保活，不依赖驱动 |
 | 模拟 | [故障注入](../../tests/unit/gpu/mock/fault_test.cpp)、[日志失败](../../tests/unit/gpu/mock/diagnostics_test.cpp)与生命周期测试 | 接纳不明后发生设备丢失，首错不变，另记丢失，安全与回调分别排空 |
-| Windows Vulkan | [安装消费者](../../tests/packaging/gpu/lifecycle.cpp)实际上传和回读索引 | 模型释放后公开身份失效，命令和在途提交仍指向同一记录。未强制触发驱动丢失 |
+| Windows Vulkan | [安装消费者](../../tests/backends/common/lifecycle.cpp)实际上传和回读索引 | 模型释放后公开身份失效，命令和在途提交仍指向同一记录。未强制触发驱动丢失 |
 | WebGPU | Chrome 的常规、双 Canvas 和缓冲区拒绝场景均输出 `resource-inspection-ok` | 两种丢失顺序使用注入。Node 只验证非浏览器入口 |
 
 ### 203 无日志故障报告
@@ -1343,7 +1343,7 @@ Windows Clang Debug 共享和静态构建均通过安装与父工程消费检查
 [命令标记契约](../design/diagnostics-testing.md#204-命令调试标记)通过
 [模拟录制器](../../tests/unit/gpu/mock/lifecycle_test.cpp)检查标签长度、非法 UTF-8、非终止子串、
 通道切换、失败和消耗后的拒绝，以及仅含标记不能完成录制。
-[安装消费者](../../tests/packaging/gpu/lifecycle.cpp)使用 Caors 0.16.0，在通道外、绘制前、
+[安装消费者](../../tests/backends/common/lifecycle.cpp)使用 Caors 0.16.0，在通道外、绘制前、
 派发前分别插入 `prepare`、`draw`、`dispatch`。
 
 - Windows Clang Debug 共享与静态安装消费者运行 `lifecycle.exe --live` 均输出
@@ -1356,7 +1356,7 @@ Windows Clang Debug 共享和静态构建均通过安装与父工程消费检查
 ### 205 整幅图像回归
 
 使用 Caors 0.16.0 和 [204 的 SDK](#204-命令调试标记)（`a2595200`）重编
-[安装消费者](../../tests/packaging/gpu/unlit_case.h)。建立基准时比对直接光、方向光阴影、
+[安装消费者](../../tests/regression/rendering/unlit_case.h)。建立基准时比对直接光、方向光阴影、
 环境光、透明混合和色调映射五轮 RGBA8 原始回读，Windows Vulkan 与 Chrome WebGPU
 逐字节一致。按三角形轮廓、遮挡关系与 3×3 采样可见数核对阴影边缘，保留原采样点断言。
 
@@ -1370,7 +1370,7 @@ Alpha 偏差、透明背景残色和阴影边缘缺失。
 
 ### 206 离屏压力与满载关闭
 
-使用 Caors 0.16.0 和 `a2595200` 的 SDK 重编[消费者](../../tests/packaging/gpu/lifecycle.cpp)，
+使用 Caors 0.16.0 和 `a2595200` 的 SDK 重编[消费者](../../tests/backends/common/lifecycle.cpp)，
 按[压力测试规则](../guides/ci.md#离屏压力测试)验证。每批八个提交槽满后第九条可重试，
 全量回读检查通过，三类记账均回零后才进入下一批。最后另提交八条，放弃观察者并关闭。
 

@@ -2,6 +2,7 @@
 # Copyright (c) 2026 Granit contributors
 
 target_sources(granit_gpu_contract PRIVATE
+  core/drive_test.cpp
   core/resource_test.cpp
   core/shader_codec_test.cpp
   core/submission_test.cpp

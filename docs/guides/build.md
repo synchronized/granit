@@ -197,7 +197,7 @@ target_link_libraries(app PRIVATE granit::standard)
 
 包含 `<granit/gpu/device.h>`，仅链接 `granit::gpu` 即可使用公开的 Caors 结果类型。
 [调用流程](../design/gpu/device-api.md)说明事件推进和退出责任。
-[消费者源码](../../tests/packaging/gpu/lifecycle.cpp)同时用于父工程和迁移安装检查。
+[消费者源码](../../tests/backends/common/lifecycle.cpp)同时用于父工程和迁移安装检查。
 正常的真实设备路径需要动态渲染（Vulkan）和计算支持，覆盖[离屏绘制与计算](../records/acceptance.md#048-无窗口验收)。
 启动退出和丢失注入路径单独检查清理，不执行完整的内容比较。
 

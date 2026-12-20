@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Granit contributors
 
-#include "../../packaging/gpu/image_regression.h"
+#include "../../regression/rendering/image_regression.h"
 #include <catch2/catch_test_macros.hpp>
 
 namespace unlit_test::regression {
@@ -11,6 +11,15 @@ TEST_CASE("整图比较保留容差边界，报告单像素的坐标和通道", 
   image.fill(std::byte{100});
   constexpr rgba gray{100, 100, 100, 100};
   constexpr baseline flat{0, "flat", 2, gray, gray, solid(gray)};
+  for (unsigned channel = 0; channel < 4; ++channel) {
+    auto probe = image;
+    probe[channel] = std::byte{103};
+    auto mismatch = compare(flat, probe);
+    REQUIRE(mismatch);
+    CHECK(mismatch->x == 0);
+    CHECK(mismatch->y == 0);
+    CHECK(mismatch->channel == channel);
+  }
   image[bytes - 4] = std::byte{98};
   image[bytes - 3] = std::byte{102};
   CHECK_FALSE(compare(flat, image));

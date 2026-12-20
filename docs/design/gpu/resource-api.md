@@ -20,7 +20,7 @@ Buffer、Texture 与 Texture View 创建和借用已实现，录制与提交见[
 030 的[内部校验](../../../src/gpu/memory/buffer_validation.h)先覆盖复制源和目标。用设备启用上限
 检查非零容量，复制时另查用途、非空区间和四字节对齐。先比较偏移再做减法。
 [资源测试](../../../tests/unit/gpu/core/resource_test.cpp)覆盖溢出、跨设备、移动和重置。
-[独立消费者](../../../tests/packaging/gpu/lifecycle.cpp)只通过公共头验证请求与借用。
+[独立消费者](../../../tests/backends/common/lifecycle.cpp)只通过公共头验证请求与借用。
 
 Chrome 158.0.8127.108、Emscripten 5.0.6 和 emdawnwebgpu v20251002.162335 下，
 对两个 256 字节描述分别包围独立的 validation 错误作用域，分别传入零用途和 CopyDst。

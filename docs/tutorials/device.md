@@ -4,7 +4,7 @@
 # 从设备请求到安全退出
 
 本教程用无窗口设备走通异步启动和关闭。按[构建指南](../guides/build.md)准备 SDK，
-给应用链接 `granit::gpu`。完整的宿主循环见[独立消费者](../../tests/packaging/gpu/lifecycle.cpp)。
+给应用链接 `granit::gpu`。完整的宿主循环见[独立消费者](../../tests/backends/common/lifecycle.cpp)。
 
 ## 1. 在宿主保存实例和请求
 

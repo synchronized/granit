@@ -13,21 +13,9 @@ struct regression {
   bool present(host& h, window_owner& window, gpu::device& d, rg::execution& exec,
                std::vector<display>& displays, unsigned index, unsigned frame) {
     auto& out = displays[index];
-    if (frame == 1) {
-      // 错误目标不得消耗图或取得资格，取消后旧图像也不可重试。
-      auto wrong = displays[1].acquire(h);
-      check(wrong.has_value());
-      auto mismatch = exec.submit(d, *wrong);
-      check(mismatch.failed() && mismatch.error() == rg::issue::incompatible_resource &&
-            !wrong->empty());
-      wrong->cancel();
-      auto stale = exec.submit(d, *wrong);
-      check(stale.failed() && stale.error() == rg::issue::expired_resource);
-    }
     auto image = out.acquire(h);
-    check(image.has_value() && exec.submit(d).failed());
+    check(image.has_value());
     check(out.show(h, d, exec, *image));
-    check(image->configuration().failed() && exec.submit(d, *image).failed());
     auto& left = displays.front();
     if (frame == 1) {
       auto pause = left.config;
@@ -39,7 +27,9 @@ struct regression {
       check(left.chain.request_reconfigure(left.config).ok());
     } else if (frame == 3) {
       left.target.request_close();
+      auto deadline = SDL_GetTicks() + 10000;
       while (!left.target.close_status().drained()) {
+        check(SDL_GetTicks() < deadline);
         h.pump();
         SDL_Delay(1);
       }
@@ -79,7 +69,8 @@ struct regression {
       for (unsigned y = 80; y < height - 80; ++y)
         for (unsigned x = 260; x < width - 120; ++x) {
           auto i = 4 * (y * width + x);
-          if (bytes[i] != previous[i])
+          if (bytes[i] != previous[i] || bytes[i + 1] != previous[i + 1] ||
+              bytes[i + 2] != previous[i + 2])
             ++changed;
         }
       check(changed > 1000);

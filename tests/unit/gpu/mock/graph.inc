@@ -258,3 +258,83 @@ TEST_CASE("图执行在设备预算不足时回滚，在途资源不回池，完
     root.poll();
   CHECK(root.close_status().drained());
 }
+
+TEST_CASE("图提交拒绝尺寸不匹配和已取消的窗口图像，拒绝后仍可提交", "[graph]") {
+  namespace rg = granit::render_graph;
+  surface_kind kinds[] = {surface_kind::canvas};
+  auto root = create_instance({kinds}).value();
+  {
+    auto d = open_ready(root);
+    auto take = [&](auto request) {
+      root.poll();
+      auto ready = request.try_take();
+      REQUIRE(ready);
+      REQUIRE(ready->ok());
+      return std::move(*ready).value();
+    };
+    auto window = root.create_surface(from_canvas("#target")).value();
+    auto caps = d.query_surface(window.ref()).value();
+    auto desc = caps.recommend({32, 16}).value();
+    auto other = root.create_surface(from_canvas("#other")).value();
+    auto mismatch = take(d.request_swapchain(other.ref(), desc));
+    auto chain = take(d.request_swapchain(window.ref(), caps.recommend({64, 32}).value()));
+    constexpr binding_layout fields[] = {
+        {0, binding_kind::texture_2d, shader_stage::fragment},
+        {1, binding_kind::uniform_buffer, shader_stage::fragment, 16}};
+    auto group = take(d.request_bind_group_layout(fields));
+    bind_group_layout_ref layouts[] = {group.ref()};
+    auto layout = take(d.request_pipeline_layout(layouts));
+    auto vs = take(d.request_shader_module(shader_code::validated_spirv(vert_words)));
+    auto fs = take(d.request_shader_module(shader_code::validated_spirv(frag_words)));
+    graphics_pipeline_desc pd{layout.ref(), {vs.ref(), "main"}, {fs.ref(), "main"}};
+    auto pipeline = take(d.request_graphics_pipeline(pd));
+    texture_desc source{64, 32, 1, 1, texture_format::rgba8_unorm,
+                        texture_usage::sampled | texture_usage::copy_dst};
+    auto input = std::make_shared<texture>(take(d.request_texture(source)));
+    auto upload = d.create_upload_batch().value();
+    std::array<std::byte, 64 * 32 * 4> bytes{};
+    REQUIRE(upload.upload_texture(input->ref(), {0, 0, 0, 0, 64, 32}, {0, 256}, bytes).ok());
+    auto cmd = std::move(upload).finish().value();
+    REQUIRE(d.default_queue().submit(cmd).observer);
+    impl::latest_commands->safe = true;
+    root.poll();
+    rg::builder graph;
+    auto color = graph.import_texture("color", source, input).value().initial();
+    auto pass = graph.add_pass("present").value();
+    REQUIRE(graph.read(pass, color).ok());
+    REQUIRE(graph.side_effect(pass).ok());
+    REQUIRE(graph
+                .record(pass, color,
+                        [p = pipeline.ref(), g = group.ref()](const auto& v, rg::recorder& r) {
+                          r.draw_to_surface(v, p, g, {});
+                        })
+                .ok());
+    rg::execution exec(std::move(graph).finish().value().compile().value());
+    REQUIRE(exec.begin(d).ok());
+    bool ready = false;
+    for (int i = 0; i < 8 && !ready; ++i) {
+      root.poll();
+      ready = exec.poll(d).value();
+    }
+    REQUIRE(ready);
+    auto wrong = mismatch.try_acquire().value();
+    CHECK(exec.submit(d).error() == rg::issue::invalid_execution);
+    CHECK(exec.submit(d, wrong).error() == rg::issue::incompatible_resource);
+    CHECK_FALSE(wrong.empty());
+    wrong.cancel();
+    CHECK(exec.submit(d, wrong).error() == rg::issue::expired_resource);
+    root.poll();
+    auto image = chain.try_acquire().value();
+    auto receipt = exec.submit(d, image);
+    REQUIRE(receipt.ok());
+    REQUIRE(receipt.value().observer);
+    impl::latest_commands->safe = true;
+    REQUIRE(chain.present(image, receipt.value().observer->point()).error.ok());
+    CHECK(image.configuration().failed());
+    CHECK(exec.submit(d, image).failed());
+  }
+  root.request_close();
+  for (int i = 0; i < 8; ++i)
+    root.poll();
+  CHECK(root.close_status().drained());
+}

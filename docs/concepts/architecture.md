@@ -25,7 +25,7 @@
 也可以写入已取得的窗口图像。方向光阴影由标准渲染的图通道产生。
 
 [Model Viewer](../../examples/model_viewer/main.cpp)展示了桌面调用流程。
-[图消费者](../../tests/packaging/gpu/graph_case.h)展示了自定义特性的组合和失败处理。
+[图消费者](../../tests/regression/rendering/graph_case.h)展示了自定义特性的组合和失败处理。
 只需要上传、计算或离屏绘制的应用可以直接使用 GPU 层。
 
 ## 如何退出

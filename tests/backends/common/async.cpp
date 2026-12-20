@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Granit contributors
 
+#include "../../support/drive.h"
 #include <caors/execution/manual_executor.h>
 #include <cstdio>
 #include <cstdlib>
@@ -112,8 +113,10 @@ int main() {
       },
       0, true);
 #else
-  while (!app.tick())
-    std::this_thread::yield();
+  if (!granit::test::drive([] { return app.tick(); }, std::chrono::seconds(25))) {
+    std::fprintf(stderr, "异步请求超时 closing=%d\n", int(app.closing));
+    return 1;
+  }
 #endif
 }
 #else

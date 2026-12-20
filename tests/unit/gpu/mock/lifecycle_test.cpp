@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Granit contributors
 
-#include "../../../packaging/gpu/pipeline_words.h"
+#include "../../../support/shaders/pipeline_words.h"
 #include "../../../support/shaders/portable.h"
 #include "command/recording.h"
 #include "command/timeline.h"
@@ -307,9 +307,13 @@ TEST_CASE("初始化中取消、席位不足和关闭均须排空生产者", "[l
   latest->ready = true;
   root.poll();
   if (mode == 2) {
+    // 设备推进不会替执行器恢复协程。重复关闭也不能产生第二次投递。
+    root.request_close();
+    root.poll();
     CHECK_FALSE(task.ready());
     CHECK(render.poll() == 1);
   }
+  CHECK(render.poll() == 0);
   auto result = std::move(task).try_get().value();
   REQUIRE(result.failed());
   if (mode == 3)

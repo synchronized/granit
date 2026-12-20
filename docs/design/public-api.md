@@ -45,7 +45,7 @@ auto receipt = d.default_queue().submit(commands.value());
 
 ### 程序二 · 自定义图
 
-只链接 `granit::render_graph`。从[图消费者](../../tests/packaging/gpu/graph_case.h)
+只链接 `granit::render_graph`。从[图消费者](../../tests/regression/rendering/graph_case.h)
 提取两步。创建四字节临时缓冲区，清零 Pass 声明完整覆盖并记录 clear_buffer，
 下载 Pass 读取清零后的版本，声明 side_effect 并记录 read_buffer。
 
@@ -194,7 +194,7 @@ Gneiss 是已明确的目标宿主。按 v0.280 的 GAF11、GAF12 和 EX01、03�
 ### 调用方式
 
 [直接等待指南](../guides/headless.md#在-caors-协程中等待-gpu)和
-[安装消费者](../../tests/packaging/gpu/async.cpp)展示调用端。可选头通过
+[安装消费者](../../tests/backends/common/async.cpp)展示调用端。可选头通过
 Caors 0.19.0 的 `caors_as_task` 接入当前任务的作用域。操作按值进入子协程，
 已就绪时直接返回，待定时登记一次独占 completion。独占请求在调用时即移交，
 登记失败也不会归还。需要重试控制的调用方可继续自行轮询。
@@ -236,7 +236,7 @@ int main() {
 }
 ```
 
-[设备消费者](../../tests/packaging/gpu/lifecycle.cpp)独立验证默认创建、按能力选择、
+[设备消费者](../../tests/backends/common/lifecycle.cpp)独立验证默认创建、按能力选择、
 限制不满足后的重试、队列归属与设备独立关闭。运行方式见[构建指南](../guides/build.md)。
 
 M1 复审还覆盖首次启动退出、取值后重复调用、移动、超限后重选和局部关闭。
@@ -291,7 +291,7 @@ Window、Surface、Frame、SDL3、Jobs 或后端 SDK。调用方可以在每次�
 
 复审基线为 `b6267bd5`。Windows Clang 共享安装消费者复现了两处问题。同一条命令
 交给其他设备和关闭后的原队列时回执完全相同。无绑定计算管线能创建，却没有合法的
-分派入口。以下为修订契约，验收以[独立消费者](../../tests/packaging/gpu/lifecycle.cpp)
+分派入口。以下为修订契约，验收以[独立消费者](../../tests/backends/common/lifecycle.cpp)
 与[可控后端](../../tests/unit/gpu/mock/lifecycle_test.cpp)为准。
 
 - [提交回执](gpu/resource-api.md#调用方如何决定重试)保留互斥的 `submit_status`，
@@ -315,7 +315,7 @@ Window、Surface、Frame、SDL3、Jobs 或后端 SDK。调用方可以在每次�
 
 ### M3 使用侧复审
 
-[双窗口宿主](../../tests/packaging/gpu/lifecycle.cpp)需要分别保存两条交换链和各自的关闭进度，
+[双窗口宿主](../../tests/backends/common/lifecycle.cpp)需要分别保存两条交换链和各自的关闭进度，
 只需一台设备和一个实例推进入口。替换左侧 Canvas 后，宿主可以通过旧 Surface 查询失败
 识别失效，右侧沿用原设备。原生窗口由宿主在对应 Surface 排空后单独销毁。
 

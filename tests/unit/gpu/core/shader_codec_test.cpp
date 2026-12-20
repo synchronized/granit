@@ -63,6 +63,9 @@ TEST_CASE("编码着色器整批加载并持有输入", "[resource]") {
   auto* item = result.value().find("task", shader_format::wgsl);
   REQUIRE(item != nullptr);
   CHECK(item->reflection.find("main", shader_stage::compute) != nullptr);
+  CHECK(item->reflection.find("main", shader_stage::fragment) == nullptr);
+  CHECK(item->reflection.find("missing", shader_stage::compute) == nullptr);
+  CHECK(result.value().find("task", shader_format::spirv) == nullptr);
   CHECK(std::string_view(static_cast<const char*>(item->code.data()),
                          static_cast<std::size_t>(item->code.count())) ==
         "@compute @workgroup_size(1) fn main() {}");
