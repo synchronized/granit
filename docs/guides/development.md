@@ -11,7 +11,7 @@
 
 - 公共接口放在 `include/granit/` 的对应组件，C++20 使用 `.h`。实现放在 `src/`，
   后端实现位于 `src/gpu/backends/`。新增公共头须进入安装文件集。
-- 桌面示例位于 `examples/model_viewer/`。SDK 调用方测试放在 `tests/packaging/`。
+- 示例测试在 `examples/<示例>/tests/` 就地注册。SDK 调用方测试放在 `tests/packaging/`。
   复用现有设备、队列和 Caors 类型。后端依赖只进入私有目标。
 - 源文件保留 SPDX 和版权标识，中文注释，LF 换行。按 `.clang-format` 使用两空格缩进、
   每行最多 100 个字符。公共接口说明所有权、借用、宿主线程、失败与退出行为。

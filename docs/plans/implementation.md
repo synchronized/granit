@@ -5,7 +5,7 @@
 
 [路线图](../roadmap.md) · [验收记录](../records/acceptance.md) · [目标契约](../design/README.md)
 
-## 下一版
+## 测试与持续集成
 
 [v0.78.0 测试体系整理计划](v0.78.0.md)维护阶段、前置和验收出口。
 

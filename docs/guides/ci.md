@@ -9,7 +9,7 @@
 |---|---|---|
 | 文档、索引和归档 | 下列 CMake 脚本 | 文件链接、分类索引、新旧入口和版本标签 |
 | 资源与生命周期 | `ctest --preset windows-clang-debug -R "granit.gpu.(resource|lifecycle|diagnostics)"` | 身份、保活、失败与关闭 |
-| 图与场景 | `ctest --preset windows-clang-debug -R "render_graph|lifecycle"` | 依赖、录制、快照与历史 |
+| 图与场景 | `ctest --preset windows-clang-debug -L "^(render_graph|rendering)$"` | 依赖、录制、快照与历史 |
 | 公共头、链接和安装 | `ctest --preset windows-clang-debug -R granit.gpu.packaging -V` | 安装包和父工程消费，另跑静态预设 |
 | 真实后端 | [实机步骤](build.md#验证无窗口设备) | 分列 Vulkan、浏览器 WebGPU 和注入故障 |
 | 桌面查看器 | [示例验证](model-viewer.md) | 启用示例和实机开关，检查离屏像素与窗口呈现 |
@@ -18,6 +18,20 @@
 git diff --check
 cmake -DGRANIT_SOURCE_DIR=. -P tests/cmake/check_documentation.cmake
 ```
+
+### 按职责选择
+
+- `ctest --preset windows-clang-debug -L unit --no-tests=error` 运行所有单元。
+  同时加 `-L gpu`、`-L render_graph`、`-L rendering` 或 `-L standard` 中的一项缩小范围。
+  例如 `-L unit -L shadow` 只验证标准阴影。图像比较器测试用 `-L image_regression`。
+- 启用示例后使用 `-L examples`，宿主工具独立构建目录使用 `-L shader_tools`。
+  `-L packaging` 验证安装和父工程，`-L stress` 自动准备安装树且只跑一次压力。
+  压力要求启用原生实机选项。子工程的标签只对该子工程的 CTest 有效。
+- 桌面作业核对每个 Catch2 契约恰好归入一组，执行宿主工具、会话、Shader Program、
+  三个无窗口示例、Viewer 和 ImGui。独立编译性能基准和 Tracy 时间线探针。
+  采集端、浏览器和外部 Slang 交接样本仍按专项验证，不能由编译结果推断。
+- 后端共用场景见 `tests/backends/common/`，图像预期值见 `tests/regression/rendering/`。
+  手动推进使用可控事件，原生实机轮询设截止时间，浏览器把控制交还事件循环。
 
 Windows 和 Web 作业复用 [caors-ci v0.1.0](https://github.com/synchronized/caors-ci/tree/v0.1.0)
 的工具链 Action，按完整提交固定。升级时同步核对 [Core](../../.github/workflows/core.yml)
@@ -39,7 +53,8 @@ Windows 和 Web 作业复用 [caors-ci v0.1.0](https://github.com/synchronized/c
 | 普通实现和测试 | Linux Clang 共享构建与单元测试，GPU 共用代码追加 Web |
 | WebGPU 后端 | Emscripten 完整单配置 |
 | 公共头、依赖、安装和主要 CI 脚本 | Linux Clang 动静态、Windows MSVC 共享和 Emscripten 安装消费 |
-| 桌面示例和 ImGui 消费者 | Linux 共享完整测试、独立查看器和 ImGui |
+| 示例、Shader Tools、ImGui、性能探针 | Linux 共享完整测试及桌面检查 |
+| 后端共用场景、图像回归、压力 | 跨平台消费及桌面检查 |
 | 未归类路径 | Linux 共享和 Emscripten 完整单配置 |
 
 手动 `headers` 走跨平台消费，`core` 走 Linux 共享完整配置。纯文档无需另外派发
@@ -121,7 +136,8 @@ RGBA8 离屏图，原点在左上角。两端共用参考值，逐像素比较�
 
 ## 离屏压力测试
 
-按[无窗口设备步骤](build.md#验证无窗口设备)构建安装消费者。原生实机配置注册
+按[无窗口设备步骤](build.md#验证无窗口设备)构建安装消费者。
+根工程 `granit.gpu.stress` 只运行本轮安装消费者的压力用例。内层原生实机配置注册
 `gpu.lifecycle.stress`，可用 `ctest --test-dir <消费工程构建目录> -L stress -V` 单独运行。
 长测手动运行。浏览器保持页面在前台，单独指定一种测试模式。
 

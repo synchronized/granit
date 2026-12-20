@@ -66,7 +66,7 @@ cmake --build build/viewer
 
 `--present-smoke` 打开 768×512 和 512×384 两个窗口，使用同一设备与场景快照、
 不同相机和独立阴影缓存。左窗暂停时右窗呈现，恢复左窗并再呈现一次，排空左侧
-Surface 并销毁左窗后再向右窗呈现。测试还拒绝错误尺寸、已取消图像和重复提交。
+Surface 并销毁左窗后再向右窗呈现。错误尺寸、已取消图像和重复提交由[图库测试](../../tests/unit/gpu/mock/graph.inc)独立验证。
 Windows 打开 `GRANIT_GPU_TEST_LIVE` 后可用 `ctest --preset windows-clang-debug -R viewer`
 运行。Linux 在可用的 Wayland 桌面下同时配置 `-DGRANIT_GPU_TEST_LIVE=ON` 和
 `-DGRANIT_VIEWER_TEST_WAYLAND=ON`，再运行
