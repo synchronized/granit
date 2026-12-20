@@ -184,7 +184,7 @@ struct device_probe {
     auto& p = from(physical);
     auto* draw = static_cast<const VkPhysicalDeviceShaderDrawParametersFeatures*>(info->pNext);
     if (draw->sType != VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_DRAW_PARAMETERS_FEATURES ||
-        draw->shaderDrawParameters != p.draw_parameters)
+        draw->shaderDrawParameters != (p.draw_parameters ? VK_TRUE : VK_FALSE))
       return VK_ERROR_FEATURE_NOT_PRESENT;
     auto* dynamic = static_cast<const VkPhysicalDeviceDynamicRenderingFeatures*>(draw->pNext);
     auto* extra =
