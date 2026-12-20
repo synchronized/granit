@@ -9,6 +9,7 @@
 [阶段验收记录](records/acceptance.md)。[交接审计](records/v0.76-audit.md)列出仍需复核的范围。
 [图诊断已复验](records/acceptance.md#115-与-118-图诊断复验)。[v0.77.0](versions/v0.77.0.md) 完成[公共 API 开发](plans/public_api_implementation.md#单版本开发顺序)，
 从调用侧审计到标准前向渲染分阶段验证，与 Slang、诊断和 SDK 一次交付。
+[v0.77.1](versions/v0.77.1.md) 补齐发布包中的宿主编译器并增加解包构建验收。
 任务和前置见[实施计划](plans/implementation.md)。
 
 ## 阶段与出口

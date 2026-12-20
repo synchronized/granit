@@ -67,9 +67,11 @@ class Candidate(unittest.TestCase):
             archive = folder / f"granit-{preset}.tar.gz"
             self.make_sdk(preset, archive)
 
-    def make_source(self, commit=None, extra=None):
+    def make_source(self, commit=None, extra=None, omit=()):
         paths = ["CMakeLists.txt", "LICENSE", "cmake/granit_version.cmake",
-                 "include/granit/gpu/device.h", "src/gpu/CMakeLists.txt"]
+                 "include/granit/gpu/device.h", "src/gpu/CMakeLists.txt",
+                 "tools/shader_compiler/CMakeLists.txt", "tools/shader_compiler/main.cpp"]
+        paths = [path for path in paths if path not in omit]
         if extra:
             paths.append(extra)
         with tarfile.open(self.source, "w:gz", format=tarfile.PAX_FORMAT,
@@ -78,6 +80,19 @@ class Candidate(unittest.TestCase):
                 entry = tarfile.TarInfo("granit/" + path)
                 entry.size = 1
                 archive.addfile(entry, io.BytesIO(b"x"))
+
+    def test_host_compiler_sources(self):
+        compiler = ("tools/shader_compiler/CMakeLists.txt", "tools/shader_compiler/main.cpp")
+        for missing in compiler:
+            with self.subTest(missing=missing):
+                self.make_source(omit=(missing,))
+                with self.assertRaisesRegex(ValueError, "源码包缺少"):
+                    assets.source_entry(self.source, self.info)
+        self.make_source(extra="tools/shader_compiler/untracked.bin")
+        with self.assertRaisesRegex(ValueError, "无效源码条目"):
+            assets.source_entry(self.source, self.info)
+        self.make_source(omit=compiler)
+        assets.source_entry(self.source, dict(self.info, version="0.77.0"))
 
     def test_source_only(self):
         assets.collect(self.inputs, self.dist, self.info)

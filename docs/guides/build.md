@@ -53,6 +53,15 @@ cmake --build out
 cmake --install out --prefix sdk
 ```
 
+从 0.77.1 起，可在解包目录独立构建宿主编译器。0.77.0 的精简包遗漏了
+`tools/shader_compiler`，使用该路径请升级。宿主需准备Slang SDK
+或使用支持自动下载的平台。交叉编译时单独使用本机工具链。
+
+```sh
+cmake -S granit/src/shader_tools -B host -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
+cmake --build host --target granit_shader_compiler
+```
+
 ## 使用预设
 
 ```sh

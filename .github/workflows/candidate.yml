@@ -44,7 +44,8 @@ jobs:
         name: 从冻结提交生成唯一源码包
         run: |
           git archive --format=tar.gz --prefix=granit/ -o granit-source.tar.gz \
-            "$GITHUB_SHA" CMakeLists.txt LICENSE cmake include src
+            "$GITHUB_SHA" CMakeLists.txt LICENSE cmake include src \
+            tools/shader_compiler/CMakeLists.txt tools/shader_compiler/main.cpp
           echo "sha256=$(sha256sum granit-source.tar.gz | cut -d ' ' -f1)" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v6
         with:
@@ -52,6 +53,23 @@ jobs:
           path: granit-source.tar.gz
           if-no-files-found: error
           compression-level: 0
+
+  host:
+    needs: gate
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: source-${{ github.run_attempt }}
+      - name: 仅从候选源码包构建宿主着色器编译器
+        env:
+          SOURCE_SHA256: ${{ needs.gate.outputs.source_sha256 }}
+        run: |
+          echo "$SOURCE_SHA256  granit-source.tar.gz" | sha256sum -c -
+          tar -xzf granit-source.tar.gz
+          cmake -S granit/src/shader_tools -B host -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
+          cmake --build host --target granit_shader_compiler --parallel 2
 
   sdk:
     needs: gate
@@ -74,7 +92,7 @@ jobs:
       desktop: true
 
   bundle:
-    needs: sdk
+    needs: [sdk, host]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5

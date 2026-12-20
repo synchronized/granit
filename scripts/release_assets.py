@@ -168,6 +168,9 @@ def source_name(info):
 
 
 def source_entry(path, info):
+    # 0.77.0 是首个源码发布版本，保留其原始清单以支持历史复核。
+    compiler = () if info["version"] == "0.77.0" else (
+        "tools/shader_compiler/CMakeLists.txt", "tools/shader_compiler/main.cpp")
     files = {}
     with tarfile.open(path, "r:gz") as archive:
         require(archive.pax_headers.get("comment") == info["commit"], "源码提交不符")
@@ -179,13 +182,14 @@ def source_entry(path, info):
                 continue
             require(member.isfile() and name not in files and
                     (name in ("granit/LICENSE", "granit/CMakeLists.txt") or
+                     name.removeprefix("granit/") in compiler or
                      name.startswith(("granit/include/", "granit/cmake/", "granit/src/"))),
                     f"无效源码条目 {name}")
             with archive.extractfile(member) as stream:
                 files[name] = dict(size=member.size,
                                    sha256=hashlib.file_digest(stream, "sha256").hexdigest())
     for required in ("CMakeLists.txt", "LICENSE", "cmake/granit_version.cmake",
-                     "include/granit/gpu/device.h", "src/gpu/CMakeLists.txt"):
+                     "include/granit/gpu/device.h", "src/gpu/CMakeLists.txt", *compiler):
         require(files.get("granit/" + required, {}).get("size"), f"源码包缺少 {required}")
     return dict(size=path.stat().st_size, sha256=digest(path), files=files)
 
