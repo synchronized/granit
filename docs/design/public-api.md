@@ -184,6 +184,59 @@ invalid_parameter。按 ID 查询 parameters 或 resource_parameters 区分类�
 推进并发布，避免重复管理轮询、发布和读取快照。无需新增请求类型或保存实例裸指针。
 测试重复 ID、跨设备、候选交错和多用途同时发布。
 
+## API-07 可选协程适配草案
+
+Gneiss 是已明确的目标宿主。按 v0.280 的 GAF11、GAF12 和 EX01、03、07、10、12、
+15、17，宿主拥有执行器、作用域和事件循环。Granit 只负责把已有操作的终态交给
+等待者。独立应用继续使用[直接推进](../guides/headless.md#在事件循环中推进异步操作)。
+遵循 [Caors 集成约束](caors-integration.md)，不要求 GPU Core 链接 Async 或 Jobs。
+
+### 候选调用方式
+
+以下为设计伪代码，尚未安装。宿主在设备线程持有适配器，借用宿主的 Caors scope。
+任务在宿主的渲染执行器上启动。第一批只接收可独立保活的操作。
+
+```cpp
+auto request = device.request_buffer(desc);
+auto pending = async.watch(std::move(request));
+if (!pending)
+  co_return handle_registration_error(pending.error());
+auto observed = co_await std::move(*pending).observe();
+if (!observed)
+  co_return handle_wait_error(observed.error());
+if (!*observed)
+  co_return handle_request_error(observed->error());
+use_buffer(std::move(*observed).value());
+```
+
+- `watch(gpu::request<T>&&)` 成功登记后移入请求，失败时调用方仍可直接取值。
+  登记返回 `caors::result<caors::unique_operation<R>, caors::submit_error>`，
+  其中 R 为 `caors::result<T, gpu::request_error>`。保留阶段、预算和后端诊断。
+  用一个入口覆盖设备、资源等请求，避免逐个复制创建函数。
+- `watch(const gpu::submission&)` 和 `watch(const gpu::readback&)` 各保存一个副本，
+  R 分别为 `caors::result<void>` 和 `caors::result<gpu::readback_data>`。
+  调用方先检查接纳结果，只为实际返回的观察者登记。接纳不明时禁止重放。
+  提交成功与回读成功独立判断。
+- 等待失败保留 Caors 的取消或许可不足等原因。登记成功后，即使等待者退出，
+  生产端仍负责取到终态并释放无人领取的结果。取消等待不会撤销已接纳工作。
+  需要直接控制请求取消的调用方可保留原请求并自行推进。
+
+### 推进与退出
+
+宿主每轮在设备线程调用一次 `instance.poll()`，再调用候选的 `async.poll(limit)`，
+轮转检查最多 limit 个登记项。取到终态才设置 completion，随后由宿主有界推进
+渲染执行器。适配器不重入设备推进，不阻塞线程，不创建工作线程。Web 每轮让出
+事件循环。执行器决定任务恢复位置，宿主保证设备操作留在设备线程。
+
+停止业务帧后先停止登记并请求取消等待，再请求设备域关闭。继续推进设备、生产端和
+执行器，直到登记项清空、相关作用域排空且设备域 drained，另查关闭错误。最后释放
+适配器和执行设施。作用域关闭只限制新登记，不能替代 GPU 排空。
+
+[现有操作表](../guides/headless.md#在事件循环中推进异步操作)中的其余路径保留显式推进。
+材质发布和前向准备可能触发上传，还依赖实例修订或视图失效。阴影缓存和图执行需要
+区分准备就绪与实际提交。拾取在取值时需要有效场景。暂不把这些借用存入跨帧协程，
+也不自动提交。Jobs 可用于 CPU 录制和依赖编排，CPU 任务结束后仍须观察 GPU 提交。
+
 ## 今天能调用什么
 
 [现有消费程序](../../tests/packaging/gpu/main.cpp)验证下列两个查询。

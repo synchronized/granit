@@ -83,6 +83,25 @@ Windows Clang 共享 Release、静态 Debug 的 Vulkan 安装消费者及 Chrome
 - 交付脚本 10/10，规范锁文件及文档检查通过。本机未启用 WSL。本轮不覆盖 Linux、
   同一冻结提交的七组 SDK 验收或发布下载复核。
 
+## API-07 协程观察实验
+
+[隔离消费者](../../tests/experiments/caors_async/main.cpp)使用既有 Granit 安装包和
+Caors 0.18.0。Windows Clang 共享 Release、静态 Debug 分别通过 Vulkan CTest，
+Emscripten Release 在 Chrome 无头 WebGPU 下通过，三者均输出 `async-gpu-ok`。
+
+- 通过唯一 completion 移交设备。设置结果后任务仍未结束，推进渲染执行器才恢复。
+  重复取值保留 GPU 的 already_taken，缺少续体席位单独返回 no_permit。
+- 上传 42 并发起回读，接纳后取消提交等待者，确认 cancelled。关闭 runtime 后
+  拒绝新登记，已登记生产者继续报告终态。独立回读逐字节核对 42，检查 runtime
+  排空、实例关闭无错误，最后关闭执行器。
+- 复验时以 `tests/experiments/caors_async` 为独立 CMake 源目录，
+  `CMAKE_PREFIX_PATH` 指向对应安装前缀。桌面构建后运行 CTest。Web 还需指定
+  Emscripten 工具链并将前缀加入 `CMAKE_FIND_ROOT_PATH`，通过本地 HTTP 打开
+  构建目录中的 `lifecycle.html`，检查上述输出。
+
+实验手动推进固定数量的操作，未实现[候选适配器](../design/public-api.md#api-07-可选协程适配草案)，
+未覆盖多线程切换、GPU 故障注入或 Gneiss 集成。实验不加入默认构建和安装导出。
+
 ## API-00 使用侧基线
 
 [目标程序与候选签名](../design/public-api.md#api-00-使用侧评审稿)。
