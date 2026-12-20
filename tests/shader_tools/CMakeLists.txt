@@ -52,3 +52,5 @@ add_custom_target(granit_test_assets
   COMMAND ${portable_command} --output "${CMAKE_CURRENT_BINARY_DIR}/assets/portable.h"
     --encoded-output "${CMAKE_CURRENT_BINARY_DIR}/assets/standard.h"
   DEPENDS host_contract granit_shader_compiler VERBATIM)
+set_tests_properties(granit.shader.host granit.shader.program granit.shader.cache
+  granit.shader.portable PROPERTIES LABELS "integration;shader_tools" TIMEOUT 180)

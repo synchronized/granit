@@ -61,7 +61,7 @@ cmake --build build/viewer
 ## 查看器回归
 
 根工程同时启用 `BUILD_TESTING` 和 `GRANIT_BUILD_EXAMPLES` 时构建
-[granit_viewer_tests](../../tests/examples/model_viewer/main.cpp)。下列选项只适用于测试程序。
+[granit_viewer_tests](../../examples/model_viewer/tests/main.cpp)。下列选项只适用于测试程序。
 交互示例只接受可选的模型路径。
 
 `--present-smoke` 打开 768×512 和 512×384 两个窗口，使用同一设备与场景快照、

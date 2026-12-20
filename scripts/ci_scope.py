@@ -21,7 +21,7 @@ def classify(paths):
             continue
         if path.startswith(("src/gpu/backends/webgpu/", "tests/web/")) or path == ".github/workflows/emscripten.yml":
             checks.add("webgpu")
-        elif path.startswith(("examples/", "tests/examples/", "tests/packaging/imgui/", "scripts/check_desktop",
+        elif path.startswith(("examples/", "tests/shader_tools/", "tests/packaging/imgui/", "scripts/check_desktop",
                               "scripts/check_wayland", "src/integrations/")):
             checks.add("desktop")
         elif path.startswith(("include/", "cmake/", "tests/packaging/", "tests/cmake/")) or (
@@ -42,6 +42,10 @@ def classify(paths):
             checks.add("desktop")
         if path.startswith(("tools/shader_compiler/", "include/granit/standard/slang/",
                             "src/shader_tools/")):
+            checks.add("desktop")
+        if path.endswith("/progress.cpp") and path.startswith("tests/"):
+            checks.update(("static", "webgpu"))
+        if path.startswith(("benchmarks/", "tests/profiling/")):
             checks.add("desktop")
         if path == "src/shader_codec.h":
             checks.update(FULL)

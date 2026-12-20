@@ -30,13 +30,23 @@ class Scope(unittest.TestCase):
         self.assertEqual(jobs("src/gpu/backends/webgpu/x.cpp", "src/rendering/a.cpp"),
                          {"webgpu", "native", "unit"})
         self.assertEqual(jobs("examples/model_viewer/main.cpp"), {"native", "desktop"})
-        self.assertEqual(jobs("tests/examples/model_viewer/main.cpp"), {"native", "desktop"})
+        self.assertEqual(jobs("examples/model_viewer/tests/main.cpp"), {"native", "desktop"})
         self.assertEqual(jobs("tools/shader_compiler/main.cpp"), {"native", "desktop", "webgpu"})
         self.assertEqual(jobs("src/shader_codec.h"), ci_scope.FULL | {"desktop"})
         self.assertEqual(jobs("tests/support/shaders/portable.h"), ci_scope.FULL)
         self.assertEqual(jobs("cmake/granit_version.cmake"), ci_scope.FULL)
         self.assertEqual(jobs("include/api.h", "docs/api.md"), ci_scope.FULL)
         self.assertEqual(jobs("unknown"), {"native", "webgpu"})
+
+    def test_consumers(self):
+        for path in ("examples/headless/graph_minimal.cpp", "examples/shader_program/main.cpp",
+                     "tests/shader_tools/host.cpp", "benchmarks/profiling/benchmark.cpp"):
+            with self.subTest(path=path):
+                plan = ci_scope.select([path, "src/rendering/view.cpp"], "auto")
+                self.assertTrue(plan["desktop"] and plan["native"])
+                self.assertFalse(plan["unit"])
+        plan = ci_scope.select(["tests/backends/common/progress.cpp"], "auto")
+        self.assertTrue(plan["static"] and plan["webgpu"])
 
     def test_required(self):
         plan = ci_scope.select([], "headers")

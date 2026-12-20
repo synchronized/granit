@@ -31,3 +31,8 @@ if(GRANIT_STANDARD_SHADER_HEADER OR TARGET granit_viewer_shaders)
       "${CMAKE_CURRENT_BINARY_DIR}/../model_viewer/generated")
   endif()
 endif()
+
+if(BUILD_TESTING AND GRANIT_GPU_TEST_LIVE)
+  enable_testing()
+  include(tests/checks.cmake)
+endif()

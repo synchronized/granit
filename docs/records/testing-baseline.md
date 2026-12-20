@@ -8,7 +8,7 @@
 
 | 原入口 | 保护范围与依赖 | 触发和缺口 |
 |---|---|---|
-| granit_gpu_contract | 提交 4、图 15、Mock 2、故障 3、诊断 5、资源 12、生命周期 92 | Catch2 共 133 例，单元标签可选，生命周期含多个上层模块 |
+| granit_gpu_contract | 提交 4、图 15、Mock 2、故障 3、诊断 5、资源 12、生命周期 92 | Catch2 共 132 个不同用例，故障与诊断重叠 1 例，单元标签可选，生命周期含多个上层模块 |
 | granit_vulkan_retirement | 替换 Vulkan 函数表的 9 例 | 原生单元，真实窗口另验 |
 | granit_gpu_progress、caors_async | 静态生产者、异步交付与排空 | 静态实机或浏览器、独立消费，默认共享作业不覆盖 |
 | dependencies.host、gpu.packaging | 依赖、拒绝配置、安装迁移、父工程、部署 | 完整预设，内层消费者不能只看外层通过数 |

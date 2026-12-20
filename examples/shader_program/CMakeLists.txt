@@ -14,3 +14,8 @@ if(WIN32)
   add_custom_command(TARGET granit_shader_program POST_BUILD COMMAND "${CMAKE_COMMAND}" -E
     copy_if_different "$<TARGET_FILE:slang::slang>" "$<TARGET_FILE_DIR:granit_shader_program>")
 endif()
+
+if(BUILD_TESTING)
+  enable_testing()
+  include(tests/checks.cmake)
+endif()
