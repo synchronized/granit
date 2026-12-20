@@ -5,6 +5,11 @@
 
 [路线图](../roadmap.md) · [验收记录](../records/acceptance.md) · [目标契约](../design/README.md)
 
+## 公共 API 评审
+
+[全模块盘点与评审顺序](public-api-review.md)以独立使用任务核对已有接口。
+先走读渲染图，再检查通用渲染、标准效果、设备与适配。任务编号和原验收状态保持不变。
+
 ## Slang 专题 v0.59
 
 [专题契约](../design/rendering/shader.md#slang-专题-v059) · [实验记录](../records/acceptance.md#slang-专题-v059)。

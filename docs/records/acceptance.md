@@ -5,6 +5,21 @@
 
 [实施计划](../plans/implementation.md) · [交付缺口](../plans/implementation.md#gneiss-交付缺口核对)
 
+## 公共头与命名基线
+
+[使用侧清单](../plans/public-api-review.md) · [公共命名](../design/architecture.md#公共命名与身份)
+
+以 `b6873157` 的公共头为准，逐份比对本地 Windows 共享安装包与源码内容。
+用 Clang 23.1.7、Ninja、Release 和 C++20 为每个头单独编译一个只包含该头的翻译单元。
+
+- `GranitGPU` 的 24 个头通过。按组件使用导出目标，两个适配器额外提供宿主 SDL3
+  或 ImGui 头。计数不含生成的 `export.h`、`options.h` 和标准 Slang 源码。
+- `GranitShaderTools` 的 8 个头通过。首次配置缺少 Slang 包路径，
+  指向本地 Slang 2026.24.1 SDK 的 CMake 配置后通过。
+- v0.280 共享命名表与仓库 B01-D05 表的 Granit 项集合一致。三个命名空间下
+  31 个类型均通过全限定名 `sizeof` 编译检查。只核对可见性和完整类型，
+  未据此判断链接、运行结果或跨平台兼容性。
+
 ## 跨 Program 材质映射与管线复用
 
 [材质绘制契约](../design/rendering/material.md#alpha-mask-与纯深度绘制) ·

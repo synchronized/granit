@@ -5,7 +5,7 @@
 
 [设计索引](README.md) · [架构与公共边界](architecture.md) · [实施清单](../plans/implementation.md)
 
-从调用方要完成的工作开始评审。本文针对C++ GPU Core，设备初始化与队列检查已提供公开入口。已提供[缓冲区、纹理和视图请求与借用](gpu/resource-api.md)和提交观察类型，可通过[命令录制](gpu/command-recording.md)提交真实工作。B01/B02 已确认的名字沿用架构表，
+从调用方要完成的工作开始评审。跨模块问题见[使用侧清单](../plans/public-api-review.md)。本文以 C++ GPU Core 为起点，设备初始化与队列检查已提供公开入口。已提供[缓冲区、纹理和视图请求与借用](gpu/resource-api.md)和提交观察类型，可通过[命令录制](gpu/command-recording.md)提交真实工作。B01/B02 已确认的名字沿用架构表，
 已确认公共 C++ API 直接使用 [Caors 类型](caors-integration.md)。设备用法见[当前入口](gpu/device-api.md)。
 
 宿主端另见 [Shader Tools 公共 API 草案](rendering/shader-tools-api.md)，
