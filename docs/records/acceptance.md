@@ -5,6 +5,31 @@
 
 [实施计划](../plans/implementation.md) · [交付缺口](../plans/implementation.md#gneiss-交付缺口核对)
 
+## API-00 使用侧基线
+
+[目标程序与候选签名](../design/public-api.md#api-00-使用侧评审稿)。
+审计起点为文档分支 `a8847506`，相对 `main@7d6d3046` 仅修改文档，工作区干净。
+以下在 Windows 使用已有构建目录和安装包复跑，未做干净构建，未验证候选接口。
+
+| 检查 | 本轮结果 |
+|---|---|
+| Windows Clang 共享 Release、静态 Debug，Emscripten Release 的 CTest unit 标签 | 分别 8/8、8/8、7/7 |
+| Windows Clang Release 宿主工具和安装消费，Caors 共享、静态 | 四组各 4/4 |
+| Windows Clang Debug 查看器 | viewer 模型和相机 2/2，隐藏窗口回读 viewer-pixels-ok |
+| 安装消费者 lifecycle | Windows Vulkan 共享、静态及 Chrome WebGPU 均观察到 graph-execution-ok、material-publication-ok、forward-pixels-ok 和 gpu-live-ok |
+
+另用两个临时 CMake 消费者从安装包查找 GranitGPU，Windows Clang 共享 Release 与静态
+Debug 分别编译运行。只链接 gpu 的程序将整数 12345 的四字节表示上传并在同一编码器
+读回，一次提交后逐字节一致。只链接 render_graph 的程序清零四字节临时资源并用
+副作用 Pass 读回，全零。两者均在宿主推进下排空。第三个程序以现有
+[查看器](../../examples/model_viewer/viewer.h)的手工装配为基线。
+
+复验时对上述运行库目录执行 `ctest --test-dir <目录> -L unit --no-tests=error`，
+宿主和安装消费者去掉标签条件，查看器使用 `-R viewer` 及测试程序的
+`--smoke`。设备和浏览器步骤见[实机指南](../guides/build.md#验证无窗口设备)。
+临时程序只验证 API 组合可行性，下一阶段再纳入独立示例和回归。未复跑 Linux、
+MSVC、完整打包及发布矩阵。阶段结果不替代固定提交的候选验收。
+
 ## Slang 专题本地收口
 
 [核对范围](../plans/implementation.md#slang-专题-v059) · [调用示例](../design/rendering/shader-tools-api.md#两条使用路径)

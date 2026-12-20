@@ -11,6 +11,149 @@
 宿主端另见 [Shader Tools 公共 API 草案](rendering/shader-tools-api.md)，
 分别评审独立应用与 Gneiss Cooker 的调用路径。
 
+## API-00 使用侧评审稿
+
+[单版本计划](../plans/public_api_implementation.md#单版本开发顺序) ·
+[实测基线](../records/acceptance.md#api-00-使用侧基线) · [组件与链接](../reference/modules.md)
+
+以下为 v0.77.0 的候选调整。三个程序的片段只展示关键调用，省略宿主状态机和错误分支。
+前两例只用现有接口，第三例含候选声明。实际示例放 examples，失败注入、像素断言和
+安装消费放 tests。实现后由指南链接编译过的示例，参考文档只描述已交付行为。
+
+### 程序一 · 无窗口上传与读回
+
+只链接 `granit::gpu`。[查看器](../../examples/model_viewer/viewer.h)将顶点和索引写入
+同一缓冲区，依序申请、移交所有权、录入两次上传、结束批次、提交并观察完成。
+批量路径继续保留。对单个小缓冲区，[设备入口](../../include/granit/gpu/device.h)
+已允许在同一个编码器中先写后读。
+
+```cpp
+auto pending = d.request_buffer({4, gpu::buffer_usage::copy_src | gpu::buffer_usage::copy_dst});
+// 宿主推进 instance，pending.try_take() 成功后保留 buffer 所有者。
+auto encoder = d.create_command_encoder();
+// 检查每步结果。bytes 为四字节，upload_buffer 在返回前复制。
+auto written = encoder.value().upload_buffer(buffer.ref(), 0, bytes);
+auto read = encoder.value().read_buffer(buffer.ref(), 0, 4);
+auto commands = std::move(encoder.value()).finish();
+auto receipt = d.default_queue().submit(commands.value());
+```
+
+建议 01 先交付此示例。只有取得所有者后才记录上传，不能将创建成功当作初始化完成。
+仅本地可复用且原因可恢复时有限重试。已消耗或接纳不明时不重放，已接纳后检查
+`download->status()` 的终态。浏览器每次让出事件循环，关闭后持续推进到排空并核对故障。
+暂缓新增初值请求。现有 `request_buffer(desc, debug_name)` 的第二参数可写成 `{}`，
+直接叠加 span 重载存在歧义。独立请求若自动提交还会改变调用方对批次和重试的控制。
+
+### 程序二 · 自定义图
+
+只链接 `granit::render_graph`。从[图消费者](../../tests/packaging/gpu/graph_case.h)
+提取两步。创建四字节临时缓冲区，清零 Pass 声明完整覆盖并记录 clear_buffer，
+下载 Pass 读取清零后的版本，声明 side_effect 并记录 read_buffer。
+
+```cpp
+auto definition = std::move(builder).finish();
+auto plan = definition.value().compile();
+rg::execution run(std::move(plan.value()), rg::allocation_tracking::enabled);
+auto started = run.begin(d, {}, budget);
+auto ready = run.poll(d);
+// 只在成功且为 true 时提交，未就绪时交还宿主推进。
+auto sent = run.submit(d);
+```
+
+05a 保留 builder、计划和执行三段。先核对 pass_decisions，再核对 allocations。
+图自身错误与成功返回的提交回执分开判断。故障测试覆盖无读者裁剪、缺失导入、
+预算不足和回滚。无需新增录制接口。04 的几何上传沿用 geometry_buffer、geometry
+和已有 mesh，先验证一个无外部资产的三角形及两个独立 view，按需再评估上传助手。
+
+### 程序三 · 标准前向渲染
+
+链接 `granit::standard`，命名空间沿用 `granit::rendering`。当前查看器由每个窗口选择
+阴影缓存，消费快照并收集绘制列表，打包光照、生成投影、准备阴影、场景和天空，
+再组合色调映射、ImGui 和输出。建议 06a 接管从收集绘制列表到生成
+[forward_recipe](../../include/granit/standard/forward/forward.h) 的准备工作。
+不改变图中的阴影 Pass，不在准备时提交最终场景或呈现。
+
+```cpp
+// 候选声明，放在 standard/forward/forward.h，省略移动和析构声明。
+struct forward_input {
+  const view& visible;
+  shadow_camera camera;
+  caors::math::mat4_t<float> view_projection, inverse_view_projection;
+  directional_light sun;
+  shadow_settings shadows;
+  manual_exposure exposure;
+};
+class forward_renderer {
+public:
+  static material_result<forward_renderer> create(gpu::shader_library library,
+                                                   post_filter tone, environment_light light);
+  material_result<void> begin(const gpu::device&, const forward_input&);
+  std::optional<material_result<forward_recipe>> try_take(const gpu::device&);
+  void invalidate() noexcept;
+};
+```
+
+建议每个视图持有一个只移动的协调器，实例本身标识缓存归属，首版限定查看器已有的
+单方向光、环境和 RGBA16F 路径。设备线程在 begin 内从 view 取得快照和绘制数据，
+复制相机和光照，不跨调用借用 view、矩阵或设备指针。未消费上一轮时拒绝再次 begin。
+try_take 空值表示等待，终态只交付一次。invalidate 放弃准备并清除本视图缓存，
+保留已交付结果的所有权及在途退休。设备重建时重建依赖及协调器。
+如需统一管理多个视图，可改为共享协调器按稳定 ID 管理，须额外约定 ID 复用、
+显式释放和并行准备。两种方案只选一种。
+
+```cpp
+auto started = renderer.begin(d, input);
+// 宿主逐轮推进，成功取出 recipe 后仍能追加自定义 Pass。
+auto next = renderer.try_take(d);
+auto layer = ui.over(recipe.color);
+recipe.definition.add(rd::requirement::required, [layer](const auto&) { return layer; });
+// 追加离屏回读或窗口输出后，沿用 instantiate、build 和程序二的图执行。
+```
+
+06b 先离屏，再验证晚取得窗口图像、提交后呈现或取消。尺寸和格式由 frame 与输出
+绑定确定，失配时重建相关输出。用同一快照的两视图核对暂停、恢复、失效和关闭隔离。
+保留手工组合对照，记录缓存命中和等待点，不能假设跨帧自动复用。
+
+### 两条准备链路
+
+**02 宿主 Program。** [标准编译器](../../tools/shader_compiler/main.cpp)显式指定入口和规则，
+继续使用 analyze、resolve、plan、compile。对一次性无条件初次导入，建议在
+[build_session](../../include/granit/shader_tools/source.h) 增加以下成员，前置声明 target_profile。
+
+```cpp
+build_result<program_artifact> compile_program(std::span<const std::string_view> roots,
+                                               std::span<const target_profile> targets);
+```
+
+同步、创建线程专用。借用输入至返回，调用 analyze(roots)、resolve(catalog, {})、
+plan(shader, {"default", {}, targets}) 和 compile(plan)，逐步原样传递错误。
+拒绝歧义、空目标及缺失工具，不尝试推断条件或回退到单目标。完整路径保留历史、
+泛型和缓存。双目标分别比较入口、反射、依赖及制品，运行库不得链接宿主工具。
+
+**03a 材质。** [模板入口](../../include/granit/rendering/material.h)的九个位置参数改为
+[描述符草案](../plans/public_api_implementation.md)中的同名字段。
+binding 必须明确，建议避免未初始化的标量。候选成员如下。
+
+```cpp
+static material_result<material_template> create(material_template_desc desc);
+material_result<parameter_id> find_parameter(std::string_view name) const;
+```
+
+名称只在主模板的逻辑声明中精确查找，数值与资源共用唯一名称，未知名返回
+invalid_parameter。按 ID 查询 parameters 或 resource_parameters 区分类型，跨 Program
+按 ID 映射。模板构建深复制借用字段。迁移全部位置参数调用并移除原签名。
+标准表面使用现有稳定 ID，先验证基础色、金属度、粗糙度打包，暂不新增材质模型。
+
+保留 edit → prepare → prepared_material::poll → publish → current。持续资源由实例保活，
+临时绑定由宿主保活至发布。准备期间沿用旧快照，编辑使旧候选过期，发布失败不覆盖旧值。
+测试重复 ID、跨设备、候选交错和多用途同时发布。03b 暂缓。
+
+### 公共头与下一阶段
+
+按现有模块头独立编译和安装，暂不引入聚合头。保持宿主和运行库分离。优先验证
+01 的示例、02 的编译等价、03a 的迁移，再推进 04、05a 和 06。每项同步检查对应
+消费者、指南和参考。此稿尚未授权改变所有权或引入新的调度机制。
+
 ## 今天能调用什么
 
 [现有消费程序](../../tests/packaging/gpu/main.cpp)验证下列两个查询。
