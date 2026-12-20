@@ -544,7 +544,9 @@ build_result<program_artifact> build_session::compile_impl(const program_plan& p
           if (!fn || signature(fn) != e.signature)
             return caors::unexpected{diagnostic{e.function, "计划入口签名失效"}};
         }
-        std::vector<ComPtr<slang::IComponentType>> specialized(points.size());
+        // parts 借用特化结果到组合链接结束，仅为实际特化的入口保活。
+        std::vector<ComPtr<slang::IComponentType>> specialized;
+        specialized.reserve(points.size());
         for (std::size_t i = 0; i < points.size(); ++i) {
           auto& point = points[i];
           auto& args = plan.arguments_[i];
@@ -581,11 +583,12 @@ build_result<program_artifact> build_session::compile_impl(const program_plan& p
           std::vector<slang::SpecializationArg> inputs;
           for (auto& expr : expressions)
             inputs.push_back(slang::SpecializationArg::fromExpr(expr.c_str()));
-          if (SLANG_FAILED(point->specialize(inputs.data(), count, specialized[i].writeRef(),
-                                             log.writeRef())) ||
-              !specialized[i])
+          auto& component = specialized.emplace_back();
+          if (SLANG_FAILED(
+                  point->specialize(inputs.data(), count, component.writeRef(), log.writeRef())) ||
+              !component)
             return error();
-          parts.push_back(specialized[i].get());
+          parts.push_back(component.get());
         }
         ComPtr<slang::IComponentType> composite, linked;
         if (SLANG_FAILED(session->createCompositeComponentType(
