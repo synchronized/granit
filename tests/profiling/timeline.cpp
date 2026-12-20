@@ -62,7 +62,8 @@ int main(int argc, char** argv) {
   if (!TracyIsConnected)
     return 3;
   VkInstance instance{};
-  VkInstanceCreateInfo instance_info{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
+  VkInstanceCreateInfo instance_info{};
+  instance_info.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
   check(vkCreateInstance(&instance_info, nullptr, &instance));
   uint32_t count{};
   check(vkEnumeratePhysicalDevices(instance, &count, nullptr));
@@ -85,11 +86,13 @@ int main(int argc, char** argv) {
   std::printf("%s bits=%u period=%g\n", props.deviceName, families[family].timestampValidBits,
               props.limits.timestampPeriod);
   float priority = 1;
-  VkDeviceQueueCreateInfo qi{VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO};
+  VkDeviceQueueCreateInfo qi{};
+  qi.sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO;
   qi.queueFamilyIndex = family;
   qi.queueCount = 1;
   qi.pQueuePriorities = &priority;
-  VkDeviceCreateInfo di{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};
+  VkDeviceCreateInfo di{};
+  di.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
   di.queueCreateInfoCount = 1;
   di.pQueueCreateInfos = &qi;
   const char* ext = VK_EXT_CALIBRATED_TIMESTAMPS_EXTENSION_NAME;
@@ -104,21 +107,25 @@ int main(int argc, char** argv) {
   VkCommandPool pools[3]{};
   VkCommandBuffer commands[3]{};
   for (unsigned i = 0; i < 3; ++i) {
-    VkCommandPoolCreateInfo ci{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
+    VkCommandPoolCreateInfo ci{};
+    ci.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
     ci.queueFamilyIndex = family;
     ci.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
     check(vkCreateCommandPool(device, &ci, nullptr, &pools[i]));
-    VkCommandBufferAllocateInfo ai{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
+    VkCommandBufferAllocateInfo ai{};
+    ai.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
     ai.commandPool = pools[i];
     ai.commandBufferCount = 1;
     check(vkAllocateCommandBuffers(device, &ai, &commands[i]));
   }
   auto begin = [](VkCommandBuffer cmd) {
-    VkCommandBufferBeginInfo info{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+    VkCommandBufferBeginInfo info{};
+    info.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
     check(vkBeginCommandBuffer(cmd, &info));
   };
   auto submit = [&](VkCommandBuffer cmd) {
-    VkSubmitInfo info{VK_STRUCTURE_TYPE_SUBMIT_INFO};
+    VkSubmitInfo info{};
+    info.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
     info.commandBufferCount = 1;
     info.pCommandBuffers = &cmd;
     check(vkQueueSubmit(queue, 1, &info, VK_NULL_HANDLE));
@@ -196,7 +203,8 @@ int main(int argc, char** argv) {
   std::printf("native-writes=%u\n", writes.load());
   TracyVkDestroy(ctx);
   // 自有 Query 的独立轮次。丢弃 A 时只读取 B，不顺序扫描未提交的槽。
-  VkQueryPoolCreateInfo query{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
+  VkQueryPoolCreateInfo query{};
+  query.sType = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO;
   query.queryType = VK_QUERY_TYPE_TIMESTAMP;
   query.queryCount = 6;
   VkQueryPool pool{};

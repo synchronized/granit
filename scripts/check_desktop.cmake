@@ -33,6 +33,12 @@ set(options -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=clang++
   "-DCAORS_BUILD_CACHE_DIR=${root}/vendor/cache" "-DCAORS_BUILD_OFFLINE=${offline}")
 # 由宿主工具读取本轮 SDK 的标准源码，独立示例只接收生成头。
 find_program(validator spirv-val HINTS "$ENV{VULKAN_SDK}/Bin" REQUIRED)
+find_program(python NAMES python3 python REQUIRED)
+run("${python}" -X utf8 "${root}/scripts/check_contracts.py" "${binary}")
+run("${CMAKE_COMMAND}" -S "${root}/tests/profiling" -B "${work}/profiling" -G Ninja
+  -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_BUILD_TYPE=Release
+  "-DCAORS_BUILD_CACHE_DIR=${root}/vendor/cache" "-DCAORS_BUILD_OFFLINE=${offline}")
+run("${CMAKE_COMMAND}" --build "${work}/profiling" --target timeline_probe)
 set(host "${work}/host")
 set(host_options ${options})
 list(REMOVE_ITEM host_options -DGRANIT_GPU_TEST_LIVE=ON)
