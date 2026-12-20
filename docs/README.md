@@ -24,8 +24,8 @@
 - [设计索引](design/README.md)维护目标契约。[架构决策](decisions/README.md)记录已接受的取舍。
 - [路线图](roadmap.md)说明优先级。[实施计划](plans/implementation.md)记录任务与前置条件。
 - [公共 API 使用侧评审](plans/public-api-review.md)列出各模块的调用任务、设计差异和验收问题。
-- [公共 API 易用性实施提案](plans/public_api_implementation.md)列出候选版本、开发批次与验收条件。
-- [v0.77.0 建议计划](plans/v0.77.0.md)说明图诊断和 SDK 验收顺序。
+- [公共 API 易用性实施提案](plans/public_api_implementation.md)列出版本内开发批次与验收条件。
+- [v0.77.0 交付计划](plans/v0.77.0.md)汇总公共 API、图诊断和 SDK 验收范围。
 - [CI 与发布优化方案](plans/release-ci.md)比较候选快进和合并后验收，列出启用条件。
 - [验收记录](records/acceptance.md)列出实际环境、结果和缺口。
 - [v0.76.0 交接审计](records/v0.76-audit.md)核对 v0.269 任务、公共入口和发布附件。

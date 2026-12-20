@@ -8,11 +8,9 @@
 [v0.76.0](versions/v0.76.0.md) 已预发布。M3 跨平台呈现和 M7 单采样标准效果均有
 [阶段验收记录](records/acceptance.md)。[交接审计](records/v0.76-audit.md)列出仍需复核的范围。
 [图诊断已复验](records/acceptance.md#115-与-118-图诊断复验)。下一步按
-[v0.77.0 计划](plans/v0.77.0.md)补齐 SDK 交付证据，
-再核对 216。任务和前置见[实施计划](plans/implementation.md)。
-
-[公共 API 候选计划](plans/public_api_implementation.md#候选版本与开发顺序)可并行开展调用侧审计。
-后续依次验证基础接口、自定义图与双视图场景、标准前向渲染。当前发布范围保持不变。
+[v0.77.0 交付计划](plans/v0.77.0.md)推进[公共 API 开发](plans/public_api_implementation.md#单版本开发顺序)，
+从调用侧审计到标准前向渲染分阶段验证，与 Slang、诊断和 SDK 一次交付。
+任务和前置见[实施计划](plans/implementation.md)。
 
 ## 阶段与出口
 
