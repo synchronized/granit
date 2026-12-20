@@ -86,7 +86,9 @@ def main():
              "// clang-format off\nnamespace portable {\nnamespace gpu = granit::gpu;"]
     with tempfile.TemporaryDirectory() as temp:
         run(sys.argv[6], headers, temp, validator, tint)
-        encoded = Path(temp, "standard.h").read_bytes()
+        reload_header = Path(temp, "reload.h")
+        run(host, "--reload", validator, tint, reload_header)
+        encoded = Path(temp, "standard.h").read_bytes() + b"\n" + reload_header.read_bytes()
         # 依赖计数包含两个根模块。共享阶段在多个组合中只写出一份代码。
         expected = {
             "mesh_forward": 5,

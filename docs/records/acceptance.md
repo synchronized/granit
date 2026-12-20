@@ -5,6 +5,16 @@
 
 [实施计划](../plans/implementation.md) · [交付缺口](../plans/implementation.md#gneiss-交付缺口核对)
 
+## 着色器更新和设备重建
+
+[宿主测试](../../tests/shader_tools/host.cpp)修改 include 的颜色通道顺序。移除 Tint
+路径使候选校验失败，旧制品仍可命中。恢复工具后重编译，离线编码两个版本。
+[安装消费者](../../tests/packaging/gpu/lifecycle.cpp)拒绝缺少入口的候选后仍画出红色，
+迁移并发布后画出蓝色。排空旧设备，复用 CPU 侧定义和实例，在新设备重新准备后仍为蓝色。
+Windows Vulkan 共享、静态和 Chrome WebGPU 均通过 4×4 回读，输出
+`shader-update-ok`、`device-rebuild-ok` 和 `gpu-live-ok`。覆盖请求校验失败与主动关闭，
+未模拟驱动创建失败、设备意外丢失或运行时文件监听。
+
 ## Slang 源码泛型特化
 
 Windows 共享与静态 Shader Tools 的源码和安装消费者均通过

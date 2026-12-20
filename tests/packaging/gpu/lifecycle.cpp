@@ -90,6 +90,111 @@ template <class T> bool collect(gpu::request<T>& pending, T& owner) {
   owner = std::move(*value).value();
   return true;
 }
+#ifdef GRANIT_TEST_RELOAD_STAGES
+// 只有 CPU 制品和实例跨设备。每次重建重新准备并发布，旧快照保留到新候选就绪。
+struct reload_case {
+  gpu::shader_library original = gpu::shader_library::load_encoded(reload_stages::original).value();
+  gpu::shader_library updated = gpu::shader_library::load_encoded(reload_stages::updated).value();
+
+  static rd::material_template definition(const gpu::shader_library& lib) {
+    rd::parameter_desc fields[] = {{7, "color", "tint", caors::vec4{0, 1, 0, 1}}};
+    return rd::material_template::create("reload", lib, "fs", "fs", 0, fields).value();
+  }
+  rd::material_instance instance{definition(original)};
+  std::optional<rd::prepared_material> pending;
+  std::optional<rd::draw_pipeline_request> resolving;
+  gpu::graphics_pipeline pipeline;
+  gpu::texture_request allocating;
+  std::optional<gpu::texture_view_request> viewing;
+  gpu::texture_view target;
+  std::optional<gpu::readback> pixels;
+  unsigned round{};
+
+  void start(gpu::device& d) {
+    if (!round)
+      CHECK_STEP(instance.set(7, caors::vec4{1, 0, 0, 1}).ok());
+    else
+      CHECK_STEP(instance.current(d).failed());
+    allocating = d.request_texture(
+        {4, 4, 1, 1, {}, gpu::texture_usage::render_attachment | gpu::texture_usage::copy_src});
+    pending = instance.prepare(d).value();
+  }
+  bool advance(gpu::device& d) {
+    if (target.empty()) {
+      if (!viewing) {
+        auto image = allocating.try_take();
+        if (!image)
+          return false;
+        CHECK_STEP(image->ok());
+        viewing = d.request_texture_view(image->value().ref());
+      }
+      if (!collect(*viewing, target))
+        return false;
+      viewing.reset();
+    }
+    if (pending) {
+      auto ready = pending->poll(d);
+      CHECK_STEP(ready.ok());
+      if (!ready.value())
+        return false;
+      CHECK_STEP(instance.publish(d, std::move(*pending)).ok());
+      pending.reset();
+      auto& library = round ? updated : original;
+      resolving = rd::draw_pipeline_request::begin(d, instance.current(d).value(), library, "vs",
+                                                   "vs", gpu::texture_format::rgba8_unorm)
+                      .value();
+    }
+    if (resolving) {
+      auto result = resolving->try_take(d);
+      if (!result)
+        return false;
+      CHECK_STEP(result->ok());
+      pipeline = std::move(*result).value();
+      resolving.reset();
+      if (!round) {
+        auto invalid =
+            rd::draw_pipeline_request::begin(d, instance.current(d).value(), updated, "vs",
+                                             "missing", gpu::texture_format::rgba8_unorm);
+        CHECK_STEP(invalid.failed());
+      }
+      auto encoder = d.create_command_encoder().value();
+      CHECK_STEP(encoder
+                     .begin_render_pass(target.ref(), gpu::attachment_load::clear,
+                                        instance.current(d).value().group())
+                     .ok());
+      CHECK_STEP(encoder.draw(pipeline.ref(), 3).ok());
+      CHECK_STEP(encoder.end_pass().ok());
+      CHECK_STEP(encoder.read_texture(target.ref()).ok());
+      auto commands = std::move(encoder).finish().value();
+      auto sent = d.default_queue().submit(commands);
+      CHECK_STEP(sent.status == gpu::submit_status::accepted && sent.download);
+      pixels = sent.download;
+    }
+    auto result = pixels->status();
+    if (!result)
+      return false;
+    CHECK_STEP(result->ok());
+    auto bytes = result->value().bytes.view();
+    CHECK_STEP(bytes.size() == 64);
+    for (std::size_t i = 0; i < bytes.size(); ++i)
+      CHECK_STEP(bytes[i] ==
+                 ((i % 4 == 3 || i % 4 == (round ? 2u : 0u)) ? std::byte{255} : std::byte{}));
+    pixels.reset();
+    if (++round == 1) {
+      auto active = instance.current(d).value();
+      auto migration = instance.migrate(definition(updated)).value();
+      CHECK_STEP(migration.applied && migration.retained.size() == 1);
+      pending = instance.prepare(d).value();
+      CHECK_STEP(instance.current(d).value().group() == active.group());
+      return false;
+    }
+    pipeline.reset();
+    target.reset();
+    std::puts(round == 2 ? "shader-update-ok" : "device-rebuild-ok");
+    return true;
+  }
+};
+#endif
 struct binding_case {
   gpu::sampler_request compare_request;
   gpu::sampler comparison;
@@ -1481,6 +1586,10 @@ struct session {
 #ifdef GPU_TEST_IMGUI
   imgui_case ui;
 #endif
+#ifdef GRANIT_TEST_RELOAD_STAGES
+  std::optional<reload_case> reload;
+  std::optional<gpu::device> rebuilt;
+#endif
   stress_case stress;
   graph_test::scenario graph_case;
   material_test::replacement residency;
@@ -1538,6 +1647,11 @@ struct session {
     display,
     returning,
     local_close,
+#ifdef GRANIT_TEST_RELOAD_STAGES
+    updating,
+    reopening,
+    rebuilding,
+#endif
     loss,
     closing
   } step = phase::initial;
@@ -2107,6 +2221,16 @@ struct session {
       if (!mask->advance(*first))
         return false;
       mask.reset();
+#ifdef GRANIT_TEST_RELOAD_STAGES
+      reload.emplace();
+      reload->start(*first);
+      step = phase::updating;
+      break;
+    }
+    case phase::updating: {
+      if (!reload->advance(*first))
+        return false;
+#endif
       step = phase::display;
       break;
     }
@@ -2212,6 +2336,25 @@ struct session {
       CHECK_STEP(!second->close_status().drained());
       CHECK_STEP(!first->contains(full.ref()));
       full.reset();
+#ifdef GRANIT_TEST_RELOAD_STAGES
+      opening = root.request_device();
+      step = phase::reopening;
+      break;
+    case phase::reopening: {
+      auto opened = opening.try_take();
+      if (!opened)
+        return false;
+      CHECK_STEP(opened->ok());
+      rebuilt.emplace(std::move(*opened).value());
+      reload->start(*rebuilt);
+      step = phase::rebuilding;
+      break;
+    }
+    case phase::rebuilding:
+      if (!reload->advance(*rebuilt))
+        return false;
+      reload.reset();
+#endif
       // 请求进入后端后即撤销观察，实例仍必须能排空。
       {
         auto abandoned = root.request_device();

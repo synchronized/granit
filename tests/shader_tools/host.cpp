@@ -21,6 +21,71 @@ void check(bool ok, const char* message) {
   if (!ok)
     throw std::runtime_error(message);
 }
+// 同一份根源码，依赖更新改变输出通道。只有完整编译成功的版本才交付设备测试。
+void reload_assets(validation_tools tools, const fs::path& path) {
+  const target_profile targets[] = {{target::spirv, "portable"}, {target::wgsl, "portable"}};
+  std::string_view roots[] = {"reload.slang"};
+  std::string dependency;
+  tools.revision = caors::sha256_digest{};
+  program_cache cache(2);
+  auto build = [&] {
+    auto reader = [&](std::string_view file) -> build_result<std::optional<std::string>> {
+      if (file == roots[0])
+        return std::optional<std::string>{R"(
+#include "color.slangh"
+struct Params { float4 tint; };
+[[vk::binding(0,0)]] ConstantBuffer<Params> params;
+[shader("vertex")] float4 vs(uint i:SV_VertexID):SV_Position {
+  return float4(float2((i<<1)&2,i&2)*2.0-1.0,0,1);
+}
+[shader("fragment")] float4 fs():SV_Target {return shade(params.tint);}
+)"};
+      if (file == "color.slangh")
+        return std::optional{dependency};
+      return std::optional<std::string>{};
+    };
+    auto session = build_session::open({{}, reader}, tools).value();
+    auto catalog = session.analyze(roots).value();
+    auto shader = session.resolve(catalog, {}).value();
+    auto plan = session.plan(shader, {"default", {}, targets}).value();
+    return cache.compile(session, plan);
+  };
+  dependency = "float4 shade(float4 c){return c;}";
+  auto old = build().value();
+  auto invalid = tools;
+  invalid.tint.clear();
+  // 保持源码可分析，在校验阶段模拟工具失败，随后重新读取旧版本。
+  std::swap(tools, invalid);
+  dependency = "float4 shade(float4 c){return c.bgra;}";
+  check(build().failed(), "无效候选意外交付");
+  std::swap(tools, invalid);
+  dependency = "float4 shade(float4 c){return c;}";
+  check(build().value().artifact == old.artifact, "失败覆盖旧缓存");
+  dependency = "float4 shade(float4 c){return c.bgra;}";
+  auto next = build().value();
+  check(!next.reused && next.artifact != old.artifact, "未重编译依赖");
+  std::ofstream out(path);
+  out.exceptions(std::ios::badbit | std::ios::failbit);
+  out << "#define GRANIT_TEST_RELOAD_STAGES 1\nnamespace reload_stages {\n";
+  for (auto& version : {old.artifact, next.artifact}) {
+    std::string name = version == old.artifact ? "original" : "updated";
+    std::string rows;
+    for (auto& target : version->targets) {
+      for (auto& entry : target.entries) {
+        auto id =
+            name + entry.emitted_name + (target.profile.format == target::spirv ? "spv" : "wgsl");
+        out << "inline constexpr unsigned char " << id << "[] = {";
+        auto bytes = encode_stage(entry).value();
+        for (std::size_t i = 0; i < bytes.size(); ++i)
+          out << (i % 24 ? " " : "\n") << std::to_integer<unsigned>(bytes[i]) << ",";
+        out << "};\n";
+        rows += "{\"" + entry.emitted_name + "\", std::as_bytes(std::span(" + id + "))},\n";
+      }
+    }
+    out << "inline const granit::gpu::encoded_shader " << name << "[] = {\n" << rows << "};\n";
+  }
+  out << "}\n";
+}
 void program_cache_contract(validation_tools tools) {
   const target_profile both[] = {{target::wgsl, "portable"}, {target::spirv, "portable"}};
   const target_profile reversed[] = {both[1], both[0]};
@@ -1217,6 +1282,10 @@ void definitions(const fs::path& root, const fs::path& output) {
 }
 }
 int main(int argc, char** argv) try {
+  if (argc == 5 && std::string_view(argv[1]) == "--reload") {
+    reload_assets({argv[2], argv[3]}, argv[4]);
+    return 0;
+  }
   if (argc == 4 && std::string_view(argv[1]) == "--cache") {
     program_cache_contract({argv[2], argv[3]});
     return 0;
