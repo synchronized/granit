@@ -8,26 +8,61 @@
 ## 100–102 从导入资源开始
 
 从 `GranitGPU` 包链接静态目标 `granit::render_graph`，它公开依赖 `granit::gpu`。
-包含 `<granit/render_graph/graph.h>`。下例省略错误分支，
-两个外部缓冲区由宿主持有。声明读写只描述依赖，实际复制将在录制阶段指定。
+下例在设备线程启动一次 256 字节的离屏复制和回读。宿主传入两个不同的缓冲区，
+源数据须在提交前完成初始化。返回的 `execution` 由宿主跨事件持有。
+在 [独立消费者](../../../tests/packaging/gpu/graph_case.h) 中还可看到中间临时资源与多批次复用。
 
 ```cpp
+#include <granit/render_graph/graph.h>
+
 namespace rg = granit::render_graph;
 namespace gpu = granit::gpu;
-rg::builder b;
-auto src = b.import_buffer("src", 256, gpu::buffer_usage::copy_src).value();
-auto usage = gpu::buffer_usage::copy_dst | gpu::buffer_usage::copy_src;
-auto dst = b.import_buffer("dst", 256, usage).value();
-auto copy = b.add_pass("copy").value();
-if (b.read(copy, src.initial()).failed()) return;
-auto written = b.write(copy, dst.initial(), rg::write_mode::discard).value();
-auto consume = b.add_pass("consume").value();
-if (b.read(consume, written).failed()) return;
-auto definition = std::move(b).finish().value();
 
-rg::binding inputs[] = {{src, from.ref()}, {dst, to.ref()}};
-if (definition.validate_imports(device, inputs).failed()) return;
+caors::result<rg::execution, rg::issue>
+start_copy(const gpu::device& device, gpu::buffer_ref from, gpu::buffer_ref to) {
+  rg::builder b;
+  auto src = b.import_buffer("src", 256, gpu::buffer_usage::copy_src);
+  if (src.failed()) return caors::unexpected{src.error()};
+  auto usage = gpu::buffer_usage::copy_dst | gpu::buffer_usage::copy_src;
+  auto dst = b.import_buffer("dst", 256, usage);
+  if (dst.failed()) return caors::unexpected{dst.error()};
+
+  auto copy = b.add_pass("copy");
+  if (copy.failed()) return caors::unexpected{copy.error()};
+  auto input = src.value().initial();
+  if (auto r = b.read(copy.value(), input); r.failed()) return caors::unexpected{r.error()};
+  auto out = b.write(copy.value(), dst.value().initial(), rg::write_mode::discard,
+                     {}, rg::coverage::full);
+  if (out.failed()) return caors::unexpected{out.error()};
+  struct transfer { rg::version src, dst; };
+  auto record = b.record(copy.value(), transfer{input, out.value()},
+                         [](const transfer& data, rg::recorder& r) {
+                           r.copy_buffer(data.src, {0, 256}, data.dst, 0);
+                         });
+  if (record.failed()) return caors::unexpected{record.error()};
+
+  auto read = b.add_pass("download");
+  if (read.failed()) return caors::unexpected{read.error()};
+  if (auto r = b.read(read.value(), out.value()); r.failed()) return caors::unexpected{r.error()};
+  if (auto r = b.side_effect(read.value()); r.failed()) return caors::unexpected{r.error()};
+  auto download = b.record(read.value(), out.value(), [](const auto& v, rg::recorder& r) {
+    r.read_buffer(v, {0, 256});
+  });
+  if (download.failed()) return caors::unexpected{download.error()};
+
+  auto definition = std::move(b).finish();
+  if (definition.failed()) return caors::unexpected{definition.error()};
+  auto plan = definition.value().compile();
+  if (plan.failed()) return caors::unexpected{plan.error()};
+  rg::execution run(plan.value());
+  rg::binding inputs[] = {{src.value(), from}, {dst.value(), to}};
+  if (auto r = run.begin(device, inputs); r.failed()) return caors::unexpected{r.error()};
+  return run;
+}
 ```
+
+这里以回读的 `side_effect` 保留依赖链。只需写入外部缓冲区时，可省略回读通道，
+改用 `b.output(out.value())` 保留复制结果。`record` 回调使用 `write` 返回的新版本。
 
 - builder 单线程构建，复制名字，槽和 Pass 分别要求非空、无内嵌零且名称唯一。
   每个 Pass 至少有一次访问。成功冻结后只读，旧 builder 拒绝继续使用。
@@ -38,13 +73,13 @@ if (definition.validate_imports(device, inputs).failed()) return;
 - 每次准备时传入完整绑定表，顺序任意。缓冲区至少满足字节数，纹理尺寸、层数、
   mip 和格式精确匹配，用途可为超集。拒绝缺失、重复、跨图、跨设备、过期及别名。
   检查仅在调用期借用，不能代替录制时重新解析和提交时的初始化校验。
-  宿主按设备线程约定保活资源，直至命令取得实际引用。预检不录制或提交工作。
+  宿主保活动态导入资源至提交接纳或放弃本批。预检不录制或提交工作。
 - 定义和导入校验错误通过 `caors::result<T, rg::issue>` 返回，失败不发布新版本。
   构建阶段的标准容器分配沿用宿主异常配置。下节介绍编译计划与录制校验。
 
 ## 103–110 临时资源与计划
 
-在导入目标缓冲区 `dst` 后，可先清零临时缓冲区，再复制到外部。为展示错误边界，
+另起一份构建器 `b`，令 `dst` 为已导入的目标槽。可先清零临时缓冲区，再复制到外部。为展示错误边界，
 下例只在声明成功后冻结图，省略创建失败的处理。
 
 ```cpp
@@ -77,7 +112,7 @@ auto plan = std::move(b).finish().value().compile().value();
   回调不得重入、保存录制器或自行提交。声明范围之外的访问导致整次录制失败。
 - `output` 标记需要的末版，`side_effect` 保留有外部作用的 Pass。`after` 仅约束顺序。
   编译检查循环，按数据依赖保留生产者，独立节点按声明序稳定排序。
-  计划中检查顺序、裁剪、依赖和首次至末次使用，不持有设备或实际分配。
+  计划记录顺序、裁剪、依赖和首次至末次使用。临时分配属于执行对象，固定导入纹理由图定义保活。
 - `validate_recording()` 会实际调用保留的回调，验证清零、复制、回读或单层单级
   附件清除是否越界，检查完整写入承诺后丢弃指令。重复校验会重复调用回调。
   同一图的计划共享函数，重入或并发录制会失败。
@@ -87,18 +122,28 @@ auto plan = std::move(b).finish().value().compile().value();
 执行对象绑定一份不可变计划，宿主保留对象和外部资源。在设备线程启动一次工作，
 在后续事件循环中轮询准备并统一提交。回执中的观察者和回读按 GPU Core 契约使用。
 
-```cpp
-rg::execution run(plan);
-rg::binding bindings[] = {{dst, target.ref()}};
-if (run.begin(device, bindings, 4096).failed()) return;
+下例接续 `start_copy`，由宿主在推进 `instance::poll()` 后调用。外层空值表示仍在等待。
+一旦取得回执，先判断是否接纳，再观察完成和回读。不要在每次轮询时重建执行对象。
 
-// 每次宿主推进实例后调用，等待期间保留 run。
-auto ready = run.poll(device);
-if (ready.failed() || !ready.value()) return;
-auto submitted = run.submit(device);
-if (submitted.failed()) return;
-auto receipt = std::move(submitted).value();
+```cpp
+std::optional<caors::result<gpu::submit_receipt, rg::issue>>
+step_copy(rg::execution& run, const gpu::device& device) {
+  auto ready = run.poll(device);
+  if (ready.failed()) return caors::result<gpu::submit_receipt, rg::issue>{
+      caors::unexpected{ready.error()}};
+  if (!ready.value()) return std::nullopt;
+  return run.submit(device);
+}
 ```
+
+| 调用方观察到的结果 | 下一步 |
+|---|---|
+| 外层为空 | 保留执行对象和缓冲区，返回事件循环。 |
+| 图错误 | 记录 `rg::issue`。检查资源和调用顺序，放弃本批可调用 `reset()`。 |
+| `rejected_reusable` | 保留同一批。容量不足先推进实例，未初始化读先补交上传，修复后重试 `submit`。 |
+| `rejected_consumed` | 原命令已被消费，不能重试原批。排查原因后决定是否重新准备。 |
+| `indeterminate` | 禁止重放，进入设备故障处理，继续推进清理。 |
+| `accepted` | 停止调用 `step_copy`。保留 `observer` 与 `download`，分别轮询 `status()`。仅成功回读后使用字节。 |
 
 - `begin` 复制借用标识，检查完整绑定、预估临时资源逻辑字节并录制符号操作。
   预算覆盖计划中实际保留的临时资源，实际分配仍受设备预算限制。无保留操作不提交。
@@ -240,7 +285,7 @@ GPU 编码时复核归属、有效期、布局和附件格式。绘制失败时�
 
 ### 输出到交换链
 
-[查看器](../../../examples/model_viewer/main.cpp)先按交换链的实际颜色格式准备
+[查看器](../../../examples/model_viewer/viewer.h)先按交换链的实际颜色格式准备
 `encode_srgb`，将 `post_filter::to_surface(input)` 作为最后一个特性加入定义。
 它声明采样读和副作用，通过 `recorder::draw_to_surface` 绘制。每次执行至多写入一个
 取得图像，图内不发布可供后续采样的版本。编译计划不持有窗口或取得资格。

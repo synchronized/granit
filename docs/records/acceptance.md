@@ -5,6 +5,19 @@
 
 [实施计划](../plans/implementation.md) · [交付缺口](../plans/implementation.md#gneiss-交付缺口核对)
 
+## 渲染图使用侧评审
+
+在[模块盘点](#公共头与命名基线)所用的 Windows Clang Release 安装环境中，将
+[图示例](../design/rendering/render-graph.md)的 `start_copy` 与 `step_copy` 放入同一个
+临时 C++ 消费者，只链接 `granit::render_graph`。Vulkan 上故意不初始化源缓冲区，
+观察到 `rejected_reusable` 和 `uninitialized_read`。同队列补交 256 字节上传，
+重试原执行对象后，完成与回读成功，逐字节匹配 0–255，关闭排空。
+
+另行重跑现有 Windows Vulkan 安装消费者和 Debug 查看器，得到 `graph-decisions-ok`、
+`graph-execution-ok`、`gpu-live-ok` 和 `viewer-dual-present-ok`。
+核对[窗口调用](../../examples/model_viewer/viewer.h)与[提交实现](../../src/render_graph/execution.cpp)
+的图像重试边界。没有在本轮重跑浏览器或 Linux。
+
 ## 公共头与命名基线
 
 [使用侧清单](../plans/public-api-review.md) · [公共命名](../design/architecture.md#公共命名与身份)
