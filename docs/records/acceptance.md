@@ -5,6 +5,28 @@
 
 [实施计划](../plans/implementation.md) · [交付缺口](../plans/implementation.md#gneiss-交付缺口核对)
 
+## 通用渲染到跨模块消费
+
+[使用侧评审 P2–P7](../plans/public-api-review.md)基于 `cd0d16ed` 至 `c90ab7a6` 的文档变更，
+运行时代码和公共头与 `b6873157` 一致。以下为本轮实际复核。
+
+- P2 使用 Windows Clang Release 安装包的临时独立消费者，无设备构造材质实例。
+  首次写入相同默认值建立显式覆盖，第二次写入相同覆盖仍增加修订。随后用错误类型
+  修改另一项失败，先前写入保留。场景快照容量设为 1，持有旧快照时应用下一批成功，
+  发布返回 `capacity`，重复应用返回 `invalid_sequence`。释放旧快照后只重试发布成功。
+- P2–P6 Windows Clang Debug 根工程 12 项通过。模拟设备覆盖管线实例准备、历史发布、
+  设备丢失、关闭与诊断失败。安装消费者检查可选项跳过、必需输入缺失、几何保活、
+  跨设备拒绝、实例分批、材质发布及图像回读。Windows Vulkan 共享 Release 沿用
+  [本轮渲染图复验](#渲染图使用侧评审)的完整运行，另跑静态 Debug 和 Chrome WebGPU
+  静态 Release。三者均输出 `geometry-retained-ok`、`material-pipeline-reuse-ok`、
+  `forward-pixels-ok` 和 `gpu-live-ok`。
+- P6 现有 Debug 目录残留的 ImGui 程序启动失败，该预设本次没有生成对应目标。
+  使用当前 Windows 共享 Release SDK 单独配置 [ImGui 消费者](../../tests/packaging/imgui/CMakeLists.txt)，
+  `imgui.contract`、`imgui.live` 和 `imgui.live.surfaces` 均通过。
+- P7 Windows 共享和静态 Shader Tools 测试各 4 项通过。运行库消费者使用此前生成的
+  双目标制品。查看器 Debug 隐藏窗口像素检查通过，双窗口结果见渲染图复验。
+  未在本轮手工拖动窗口调整尺寸，未覆盖 Linux。材质批量编辑候选接口尚未实现，不计入测试。
+
 ## 渲染图使用侧评审
 
 在[模块盘点](#公共头与命名基线)所用的 Windows Clang Release 安装环境中，将

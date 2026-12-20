@@ -6,7 +6,8 @@
 [组件与链接方式](../reference/modules.md) · [评审方法](../design/public-api.md) ·
 [实施任务](implementation.md) · [编译核对](../records/acceptance.md#公共头与命名基线)
 
-P0 已完成模块盘点，P1 已走读渲染图。P2–P7 按下表逐条走读，优先验证现有接口能否完成任务。
+P0–P7 使用侧走读已完成。各节区分现状、评审建议和未验证路径。
+[验证范围](../records/acceptance.md#通用渲染到跨模块消费)不包含候选接口实现。
 这里只评审 Granit 独立使用路径。宿主负责窗口、事件循环、资产来源和发布策略。
 Slang 泛型与设备重建的剩余验证保留在[原计划](implementation.md)，不计入本轮成果。
 
@@ -28,8 +29,8 @@ Slang 泛型与设备重建的剩余验证保留在[原计划](implementation.md
 ## 模块清单与验收问题
 
 文件名相对 [include/granit](../../include/granit)。本表按调用任务归类，覆盖源码树的
-32 个 C++ 公共头。生成头、标准着色器源文件和第三方头另计。每行的检查是后续评审问题，
-现有测试可提供部分证据，不据此推定缺少实现。
+32 个 C++ 公共头。生成头、标准着色器源文件和第三方头另计。表中问题用于复核使用路径，
+不据此推定缺少实现。
 
 ### P1 渲染图
 
@@ -56,6 +57,27 @@ Slang 泛型与设备重建的剩余验证保留在[原计划](implementation.md
 | `scene.h` | 更新对象、发布快照、两个视图消费 | 分开处理同步点、快照容量和过期对象。视图关闭时终止[驻留需求反馈](../design/integration/streaming.md)，资源加载由宿主决定。见[场景测试](../../tests/rendering/scene_test.cpp)。 |
 | `material.h` | 编辑、准备、发布、迁移 | 核对数值批量失败、撤回晚到候选、清除最后一项设备资源后换设备。保留已验的[跨 Program 映射](../records/acceptance.md#跨-program-材质映射与管线复用)，单独复审 [edit 与当前快照](../../tests/packaging/gpu/material_case.h)。 |
 
+**P2 结论**　建议先调整材质数值编辑。保留几何、场景和绘制列表的分工。
+
+- `geometry_buffer::adopt` 成功后由共享几何接管缓冲区，校验失败时原所有者仍可用。
+  `geometry::create` 和 `mesh::create` 分别检查顶点解释和图元范围。保留两步，
+  避免把顶点格式、拓扑和材质槽的错误混在一起。
+- 单对象增量用只有一项的 `change` 列表。`apply` 成功后序号已经消耗，即使 `publish`
+  因容量不足失败也只需释放旧读者并重试发布。增加单对象快捷函数无法消除这一边界。
+- `draw_list` 复制绘制依赖，排序键由调用方定义，空键隔开不可跨越的区间。
+  批次与当前顺序绑定。先完成排序，再按设备绑定预算分批，最后逐批打包。
+  保留自定义排序权，通用层不替标准技术猜测透明物体顺序。
+- `set` 连续修改两项时，第二项失败不会撤回第一项。`edit(device, {}, changes)`
+  能整批校验，但纯 CPU 编辑没有对应重载。重复写入同一个显式数值也会递增修订，
+  使未发布候选过期。与 v0.280 GMS18–24 的无变化不升版要求存在差异。
+
+建议在 `material_instance` 增加 **候选** `edit(std::span<const parameter_edit>)`，
+与设备版共用数值校验和提交逻辑。保留 `set` 和 `clear_override` 作为单项入口。
+直接资源捕获仍需设备。首次显式写入默认值应建立覆盖，已有覆盖相同才算无变化。
+失败或无变化保留修订与候选，有变化整批只升一次。暂不合并资源清除和数值编辑，
+也不引入第二套事务对象。实施前用重复 ID、非有限值、批内清除、准备中重复写及
+设备资源捕获失败核对行为。现有调用方若靠重复写使候选失效，需要同步复核。
+
 ### P3 自定义管线
 
 [rendering/pipeline.h](../../include/granit/rendering/pipeline.h) 的工厂产生每个特性的状态。
@@ -65,6 +87,15 @@ Slang 泛型与设备重建的剩余验证保留在[原计划](implementation.md
   需要提供的签名，以及必需输入缺失、可选项未就绪和构图失败分别如何定位。
 - P3.2 一个设备上的两个视图独立实例化。验证失败后序号、特性状态、`built_frame`
   和历史纹理能否安全复用。`publish_history` 仅返回布尔值，检查调用方能否决定重试或丢弃。
+
+**P3 结论**　保留按视图实例化与可选跳过。工厂按设备构造状态，`prepare`
+返回 `readiness`，`build` 返回成功标志。可选特性只能在开始构图前跳过。
+必需项等待时检查 `pipeline_error.index` 和 `reason`，可重用帧序号，
+特性自己的准备进度仍在。详见[实现](../../src/rendering/pipeline.cpp)。
+
+`publish_history` 的 `false` 不能区分未完成和过期。宿主可先检查提交状态与队列完成点，
+未完成则稍后检查，已完成但发布失败可丢弃本次历史。保持现有返回值，
+待出现需要按具体失败原因恢复的调用方再评估细分错误。新一轮准备会撤销旧发布资格。
 
 ### P4 标准效果
 
@@ -79,6 +110,16 @@ Slang 泛型与设备重建的剩余验证保留在[原计划](implementation.md
 | `canvas/canvas.h`、`debug/debug_draw.h`、`text/text.h` | P4.4 同帧叠加画布、调试图元与文字，验证字形上传未完成及视口变化时的处理。 |
 | `picking/picking.h` | P4.5 `try_take` 双层可选值分别表示等待与背景。分开验证命中、背景、对象过期和重复取值。 |
 
+**P4 结论**　保留按需组合。`forward_recipe::compose` 接收已准备的场景和色调映射，
+应用明确选择曝光和输出编码。按[查看器](../../examples/model_viewer/viewer.h)的顺序，
+准备环境、阴影与场景后再装配配方。阴影 `begin` 的布尔值表示缓存命中，
+`poll` 交付绘制依赖，实际写入由主图执行。不能把命中解释为本帧 GPU 已完成。
+
+画布、文字和调试绘制保留独立准备与交付。字形未就绪时，调用方可以延后文字层；
+不能据此假定库会自动替换字体。拾取外层空值继续等待，成功的内层空值表示背景，
+`stale_object` 表示旧快照的对象已失效。建议保留三个语义并在调用处显式分支，
+避免对结果连续取值。见[拾取接口](../../include/granit/standard/picking/picking.h)。
+
 ### P5 设备与提交
 
 | 入口（`gpu/`） | 验收任务 |
@@ -87,6 +128,12 @@ Slang 泛型与设备重建的剩余验证保留在[原计划](implementation.md
 | `device.h`、`surface_source.h` | P5.2 对照[呈现契约](../design/gpu/presentation-api.md)，核对帧租约、窗口重配、最后一次呈现与关闭顺序。 |
 | `device.h` | P5.3 串联[传输](../design/gpu/transfer-api.md)、[命令](../design/gpu/command-recording.md)和[绑定](../design/gpu/binding-pipeline.md)，验证上传、回读、保活和提交失败的重试资格。 |
 | `shader_library.h` | P5.4 同一 CPU 制品交付两台设备。区分静态绑定预检、实际布局错误和后端模块失败，核对调用方保留旧版本的责任。 |
+
+**P5 结论**　保留实例统一推进和独立回执。启动中退出时不再交付新设备，
+继续推进至 `drained()`。资源预检不能替代最终绑定校验，命令保活不能替代提交接纳。
+CPU 库可共用，模块按设备分别持有，新候选失败时旧版本由调用方保留。
+帧租约、图像资格、提交观察者和呈现回执分别管理，不能合并为一次布尔成功。
+见[设备生命周期消费者](../../tests/packaging/gpu/lifecycle.cpp)。
 
 ### P6 诊断与适配
 
@@ -98,6 +145,12 @@ Slang 泛型与设备重建的剩余验证保留在[原计划](implementation.md
   [适配器消费者](../../tests/packaging/imgui/live.h)检查捕获、推进、发布、取走与解除绑定，
   包括纹理冲突和宿主提前关闭。
 
+**P6 结论**　保留按需诊断和宿主依赖注入。`inspect` 的 `truncated` 表示输出不完整，
+记录 ID 用于关联，不能当作资源句柄。报告空间不足时仍应读取设备首错和排空状态。
+SDL 视频与窗口由宿主维护，ImGui 纹理登记也需要宿主参与。按
+`capture → advance → publish → take` 使用，准备中不得重复捕获或直接解除绑定。
+[冲突测试](../../tests/packaging/imgui/main.cpp)与真实纹理表测试分别覆盖非法输入和发布冲突。
+
 ### P7 跨模块消费
 
 - P7.1 [Shader Tools](../design/rendering/shader-tools-api.md) 的 `shader_tools/` 下，
@@ -107,6 +160,19 @@ Slang 泛型与设备重建的剩余验证保留在[原计划](implementation.md
 - P7.2 对照[模型查看器](../guides/model-viewer.md)，从空应用走通启动、首帧、调整尺寸和关闭。
   标注哪些对象跨帧持有、哪些结果只能取一次、哪些等待要继续推进实例。示例展示正常用法，
   故障注入和双端像素断言留在 `tests/`。
+
+**P7 结论**　维持宿主工具与目标运行库分包。宿主编译并编码阶段，目标用
+`shader_library::load_encoded` 恢复制品，窗口应用负责推进、呈现和关闭。
+[独立消费者](../../tests/packaging/gpu/CMakeLists.txt)和[查看器](../../examples/model_viewer/viewer.h)
+分别说明安装依赖与实际调用。避免把查看器的等待循环提升成通用阻塞接口。
+
+| 调用方要判断什么 | 入口 | 恢复方式 |
+|---|---|---|
+| 设备是否继续推进 | `instance::poll` | 宿主事件循环调用，关闭期间继续推进 |
+| 当前批次是否准备好 | `execution::poll`、`prepared_material::poll` | 成功值为假继续等待，失败按各自契约恢复 |
+| 一次性结果是否已交付 | 设备请求和绘制请求的 `try_take` | 外层空值等待，取到后检查成功或错误，不重复取走 |
+| 是否发布新状态 | `scene::publish`、`material_instance::publish` | 前者可能需释放读者，后者需确认候选修订仍有效 |
+| 是否可重放 | `submit_receipt`、`present_receipt` | 分开处理提交接纳和呈现资格，禁止因呈现暂忙重放提交 |
 
 ## 评审出口
 
