@@ -7,12 +7,12 @@
 #include <numeric>
 
 namespace granit::rendering {
-scene_result<draw_list> draw_list::collect(const gpu::device& device, const view& camera) {
-  auto* source = camera.source();
+scene_result<draw_list> draw_list::collect(const gpu::device& device, const visibility& objects) {
+  auto* source = objects.source();
   if (!source)
     return caors::unexpected{scene_issue::invalid_view};
   draw_list result;
-  for (auto& hit : camera.visible()) {
+  for (auto& hit : objects.visible()) {
     if (!hit.resident)
       continue;
     auto& row = source->objects()[hit.index];

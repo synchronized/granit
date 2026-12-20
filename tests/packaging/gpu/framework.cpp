@@ -11,7 +11,10 @@ int main() {
     return 1;
   auto material = rd::material_template::create(
       {.family = "", .library = {}, .shader = "", .entry = "", .binding = 0, .parameters = {}});
-  return scene.publish().ok() && material.failed() &&
+  rd::view observed;
+  auto snapshot = scene.publish();
+  return snapshot.ok() && observed.consume(snapshot.value(), {}, {32, 16}).ok() &&
+                 observed.objects().visible().empty() && material.failed() &&
                  material.error() == rd::material_issue::invalid_definition
              ? 0
              : 1;

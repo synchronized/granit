@@ -62,14 +62,14 @@ bool clip_line(vertex& a, vertex& b) {
   return a.clip[3] > 0 && b.clip[3] > 0;
 }
 struct batch {
-  visibility mode;
+  debug_visibility mode;
   std::uint32_t first, count;
 };
 struct debug_geometry {
   std::vector<vertex> vertices;
   std::vector<batch> batches;
   std::size_t budget;
-  bool append(visibility mode, std::span<const vertex> data) {
+  bool append(debug_visibility mode, std::span<const vertex> data) {
     if (data.size() > UINT32_MAX - vertices.size() ||
         data.size() + vertices.size() > budget / sizeof(vertex))
       return false;
@@ -128,7 +128,8 @@ debug_result<void> debug_list::append(std::span<const world_primitive> commands)
   for (auto& cmd : commands)
     if (!std::visit(
             [](auto& item) {
-              return (item.mode == visibility::depth_test || item.mode == visibility::always) &&
+              return (item.mode == debug_visibility::depth_test ||
+                      item.mode == debug_visibility::always) &&
                      valid(item);
             },
             cmd))
@@ -191,7 +192,7 @@ material_result<debug_request> debug_request::begin(const gpu::device& d, gpu::s
   constexpr gpu::vertex_attribute attrs[] = {{0, 0, 0, gpu::vertex_format::float4},
                                              {1, 0, 16, gpu::vertex_format::float4}};
   for (auto& b : s->mesh.batches) {
-    bool always = b.mode == visibility::always;
+    bool always = b.mode == debug_visibility::always;
     if (s->pipelines[always])
       continue;
     auto req = detail::draw_access::prepare(
@@ -264,7 +265,7 @@ std::optional<material_result<debug_layer>> debug_request::try_take(const gpu::d
       return fail(upload_failed);
   }
   for (auto& b : s.mesh.batches)
-    out.draws.push_back({out.pipelines[b.mode == visibility::always].ref(),
+    out.draws.push_back({out.pipelines[b.mode == debug_visibility::always].ref(),
                          {},
                          static_cast<std::uint32_t>(s.mesh.vertices.size()),
                          {{out.buffer.ref(), 0}},

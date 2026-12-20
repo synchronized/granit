@@ -121,7 +121,7 @@ struct reload_case {
   rd::mesh model;
   rd::scene world{2};
   rd::object_id ids[2];
-  std::array<rd::view, 2> retained;
+  std::array<rd::visibility, 2> retained;
   struct sample {
     gpu::readback pixels;
     unsigned mask;
@@ -144,7 +144,7 @@ struct reload_case {
         {4, 4, 1, 1, {}, gpu::texture_usage::render_attachment | gpu::texture_usage::copy_src});
   }
 
-  std::array<rd::view, 2> publish(gpu::device& d) {
+  std::array<rd::visibility, 2> publish(gpu::device& d) {
     std::array<rd::object, 2> objects;
     for (unsigned i = 0; i < 2; ++i) {
       auto& item = objects[i];
@@ -164,7 +164,7 @@ struct reload_case {
       std::copy(created.begin(), created.end(), ids);
     }
     auto snapshot = world.publish().value();
-    std::array<rd::view, 2> views;
+    std::array<rd::visibility, 2> views;
     for (unsigned i = 0; i < 2; ++i) {
       float x = objects[i].world[3][0];
       caors::math::frustum clip = {{{1, 0, 0}, 1 - x}, {{-1, 0, 0}, 1 + x}, {{0, 1, 0}, 1},
@@ -174,7 +174,7 @@ struct reload_case {
     return views;
   }
 
-  void draw(gpu::device& d, const std::array<rd::view, 2>& views,
+  void draw(gpu::device& d, const std::array<rd::visibility, 2>& views,
             const gpu::graphics_pipeline& selected, bool updated_color, bool eight = false) {
     for (unsigned i = 0; i < 2; ++i) {
       auto list = rd::draw_list::collect(d, views[i]).value();

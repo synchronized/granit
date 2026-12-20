@@ -4,6 +4,8 @@
 #include <catch2/catch_test_macros.hpp>
 #include <cmath>
 #include <granit/rendering/draw.h>
+#include <granit/rendering/view.h>
+#include <limits>
 namespace granit::rendering {
 namespace {
 object placeholder(float x) {
@@ -57,7 +59,7 @@ TEST_CASE("共享快照按版本计费，发布背压不回滚已应用序号", 
   object items[] = {placeholder(2), placeholder(2.1f), placeholder(0)};
   items[2].bounds = caors::math::aabb{{-2, -2, -2}, {-1, -1, -1}};
   auto ids = world.replace({1, 0}, items).value();
-  view slow, fast;
+  visibility slow, fast;
   {
     auto first = world.publish().value();
     auto bytes = world.stats().bytes;
@@ -95,7 +97,7 @@ TEST_CASE("共享快照按版本计费，发布背压不回滚已应用序号", 
   CHECK(next.revision() == 3);
 }
 TEST_CASE("快视图先关闭后慢视图仍能跨基线和场景寿命读取旧版本", "[lifecycle]") {
-  view slow;
+  visibility slow;
   object_id original;
   {
     scene world(2);
@@ -103,7 +105,7 @@ TEST_CASE("快视图先关闭后慢视图仍能跨基线和场景寿命读取旧
     original = world.replace({1, 0}, items).value().front();
     REQUIRE(slow.consume(world.publish().value(), box(), {0, 0, 0}).ok());
     {
-      view fast;
+      visibility fast;
       REQUIRE(fast.consume(*slow.source(), box(), {12, 0, 0}).ok());
       CHECK(slow.source()->holders() == 2);
       REQUIRE(world.replace({2, 0}, items).ok());
@@ -122,7 +124,7 @@ TEST_CASE("快视图先关闭后慢视图仍能跨基线和场景寿命读取旧
   CHECK(slow.source()->applied() == sync_point{1, 0});
   REQUIRE(slow.source()->objects().size() == 1);
   CHECK(slow.source()->objects().front().id == original);
-  view peer;
+  visibility peer;
   REQUIRE(peer.consume(*slow.source(), box(), {12, 0, 0}).ok());
   slow = {};
   REQUIRE(peer.demands().size() == 1);
@@ -153,7 +155,7 @@ TEST_CASE("反馈区分局部撤销、空集、丢包与来源关闭", "[lifecyc
   REQUIRE(peer.publish().ok());
   demand_source a, b;
   auto cursor = a.cursor(), second = b.cursor();
-  view v;
+  visibility v;
   CHECK(a.full(v).failed());
   REQUIRE(v.consume(world.publish().value(), box(), {0, 0, 0}).ok());
   auto batch = a.full(v).value();
@@ -187,5 +189,75 @@ TEST_CASE("反馈区分局部撤销、空集、丢包与来源关闭", "[lifecyc
   CHECK_FALSE(cursor.accept(delayed, world));
   CHECK_FALSE(a.close().ok());
   CHECK(second.accept(b.full(v).value(), world));
+}
+
+TEST_CASE("通用视图按输出独立剔除，移轴与逆矩阵使用同一投影", "[lifecycle]") {
+  scene world(1);
+  object items[] = {placeholder(0), placeholder(2.25f)};
+  for (auto& item : items)
+    std::get<caors::math::sphere>(item.bounds).radius = .01f;
+  REQUIRE(world.replace({1, 0}, items).ok());
+  auto source = world.publish().value();
+  view left, right;
+  camera c{.eye = {0, 0, 3}, .orthographic_height = 2};
+  REQUIRE(left.consume(source, c, {200, 100}).ok());
+  REQUIRE(left.objects().visible().size() == 1);
+  CHECK(left.objects().visible()[0].desired == 0);
+  c.horizontal_shift = -.25f;
+  c.eye.z = 12;
+  REQUIRE(right.consume(source, c, {200, 100}, viewport{200, 100}).ok());
+  REQUIRE(right.objects().visible().size() == 2);
+  CHECK(right.objects().visible()[0].desired == 1);
+  CHECK(left.objects().visible().size() == 1);
+  CHECK(left.viewpoint().eye.z == 3);
+  REQUIRE(right.consume(source, c, {100, 100}).ok());
+  CHECK(right.objects().visible().size() == 1);
+  for (bool perspective : {false, true}) {
+    if (perspective)
+      c.orthographic_height.reset();
+    REQUIRE(right.consume(source, c, {200, 100}).ok());
+    auto clip = right.view_projection() * caors::math::vec4{0, 0, 0, 1};
+    CHECK(std::abs(clip.x / clip.w - c.horizontal_shift) < .00001f);
+    auto point = right.inverse_view_projection() * clip;
+    CHECK(std::abs(point.z / point.w) < .001f);
+    CHECK(clip.z > 0);
+    CHECK(clip.z < clip.w);
+  }
+}
+
+TEST_CASE("视图更新拒绝退化输入，保留整份上次观察", "[lifecycle]") {
+  scene world(2);
+  object items[]{placeholder(0)};
+  REQUIRE(world.replace({1, 0}, items).ok());
+  auto source = world.publish().value();
+  view observed;
+  CHECK_FALSE(observed.objects().source());
+  REQUIRE(observed.consume(source, {.eye = {0, 0, 2}}, {16, 9}).ok());
+  REQUIRE(world.replace({2, 0}, {}).ok());
+  auto next = world.publish().value();
+  auto original = observed.view_projection();
+  for (auto bad :
+       {camera{.forward = {}}, camera{.up = {0, 0, 1}}, camera{.near_distance = 0},
+        camera{.far_distance = .01f}, camera{.vertical_fov = 4}, camera{.orthographic_height = 0},
+        camera{.horizontal_shift = std::numeric_limits<float>::infinity()}}) {
+    CHECK(observed.consume(next, bad, {8, 8}).error() == scene_issue::invalid_view);
+  }
+  CHECK(observed.consume(next, {}, {0, 9}).failed());
+  CHECK(observed.consume(next, {}, {16, 9}, viewport{8, 9}).failed());
+  CHECK(observed.consume(next, {}, {16, 9}, viewport{16, 9, 1, 0}).failed());
+  CHECK(observed.area() == viewport{16, 9});
+  CHECK(observed.viewpoint().eye.z == 2);
+  CHECK(observed.view_projection() == original);
+  REQUIRE(observed.objects().source());
+  CHECK(observed.objects().source()->revision() == source.revision());
+  CHECK(observed.objects().visible().size() == 1);
+  REQUIRE(observed.consume(next, {}, {8, 8}).ok());
+  CHECK(observed.objects().visible().empty());
+  auto moved = std::move(observed);
+  CHECK_FALSE(observed.objects().source());
+  REQUIRE(moved.objects().source());
+  auto transferred = std::move(next);
+  CHECK(observed.consume(next, {}, {8, 8}).error() == scene_issue::invalid_view);
+  CHECK(observed.consume(transferred, {}, {8, 8}).ok());
 }
 } // namespace granit::rendering

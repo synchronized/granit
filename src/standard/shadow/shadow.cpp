@@ -52,7 +52,7 @@ scene_result<void> shadow_plan::append(const snapshot& source, vec eye, matrix v
     for (int r = 0; r < 4; ++r)
       if (!std::isfinite(vp[c][r]))
         return invalid;
-  view layer;
+  visibility layer;
   auto status = layer.consume(source, m::extract_frustum<m::clip_depth::zero_to_one>(vp), eye);
   if (status.failed())
     return caors::unexpected{status.error()};

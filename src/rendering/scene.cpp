@@ -222,9 +222,9 @@ scene_result<snapshot> scene::publish() {
     return snapshot(std::move(s));
   });
 }
-scene_result<void> view::consume(snapshot source, caors::math::frustum f, math_vec eye) {
+scene_result<void> visibility::consume(snapshot source, caors::math::frustum f, math_vec eye) {
   using namespace caors::math;
-  if (!finite(eye))
+  if (!source.data_ || !finite(eye))
     return caors::unexpected{invalid_view};
   for (auto* plane : {&f.left, &f.right, &f.top, &f.bottom, &f.near_plane, &f.far_plane}) {
     auto n = plane->normal;
@@ -279,7 +279,7 @@ scene_result<void> view::consume(snapshot source, caors::math::frustum f, math_v
   });
 }
 
-scene_result<feedback> demand_source::make_batch(const view* v, feedback_kind kind,
+scene_result<feedback> demand_source::make_batch(const visibility* v, feedback_kind kind,
                                                  std::span<const object_id> ids) {
   if (!origin_ || (v && !v->source()))
     return caors::unexpected{invalid_view};

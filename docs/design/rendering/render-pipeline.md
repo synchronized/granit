@@ -412,7 +412,7 @@ debug.clear(); // Canvas 已复制几何
 不写深度。可显式选择始终可见。相同空间内保持追加顺序。
 
 ```cpp
-rd::world_primitive bounds[] = {rd::world_line{start, end, 2, rd::visibility::depth_test}};
+rd::world_primitive bounds[] = {rd::world_line{start, end, 2, rd::debug_visibility::depth_test}};
 auto submitted = debug.append(bounds);
 // 固定视图投影与物理目标尺寸，准备完成后可清空列表。
 auto request = rd::debug_request::begin(device, library, debug, view_projection, extent, format);

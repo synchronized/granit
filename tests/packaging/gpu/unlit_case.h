@@ -4,6 +4,7 @@
 #pragma once
 #include "../../support/shaders/shaders.h"
 #include "image_regression.h"
+#include <caors/math/projection.h>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -334,10 +335,10 @@ public:
     items.push_back(solid);
     replacement_ = solid;
     expected_ = world_.replace({1, 0}, items).value().back();
-    rd::view view;
+    rd::visibility view;
     UNLIT_CHECK(view.consume(world_.publish().value(), clip, {0, 0, 10}).ok());
     auto list = rd::draw_list::collect(d, view).value();
-    rd::view shifted;
+    rd::visibility shifted;
     caors::math::frustum left = {{{1, 0, 0}, 2},  {{-1, 0, 0}, 0}, {{0, 1, 0}, 1},
                                  {{0, -1, 0}, 1}, {{0, 0, 1}, 1},  {{0, 0, -1}, 1}};
     UNLIT_CHECK(shifted.consume(*view.source(), left, {-1, 0, 10}).ok());
@@ -444,7 +445,7 @@ struct alpha_transition {
       UNLIT_CHECK(replaced == 2);
       rd::scene scene(1);
       UNLIT_CHECK(scene.replace({1, 0}, objects).ok());
-      rd::view view;
+      rd::visibility view;
       caors::math::frustum clip = {{{1, 0, 0}, 1},  {{-1, 0, 0}, 1}, {{0, 1, 0}, 1},
                                    {{0, -1, 0}, 1}, {{0, 0, 1}, 1},  {{0, 0, -1}, 1}};
       UNLIT_CHECK(view.consume(scene.publish().value(), clip, {0, 0, 100}).ok());
@@ -517,7 +518,7 @@ class scenario {
       rd::world_point l{{.25f, 0, .9f}, {0, 1, 0, 1}}, r{{.75f, 0, .9f}, {0, 1, 0, 1}},
           t{{.5f, .25f, .9f}, {0, 1, 0, 1}};
       rd::world_primitive primitives[] = {
-          rd::world_line{a, b, 1}, rd::world_triangle{l, r, t, rd::visibility::always},
+          rd::world_line{a, b, 1}, rd::world_triangle{l, r, t, rd::debug_visibility::always},
           rd::world_line{{{-1, -.8125f, -1}, {1, 0, 0, 1}}, {{1, -.8125f, 1}, {0, 0, 1, 1}}, 1}};
       UNLIT_CHECK(list.append(primitives).ok());
       caors::math::mat4_t<float> vp{1.f};
@@ -605,9 +606,16 @@ class scenario {
   std::optional<rd::environment_light> env_;
   std::optional<rd::opaque_request> sky_request_;
   std::optional<rd::forward_opaque> sky_;
+  // 手工路径独立构造 32×16 的正交投影，对照通用视图的完整像素结果。
+  static auto comparison_matrix() {
+    namespace m = caors::math;
+    // 水平移轴一个像素，直接指定非对称边界。
+    return m::orthographic_rh_zo(-1.0625f, .9375f, -.5f, .5f, 1.6f, 5.f) *
+           m::look_at_rh(caors::vec3{0, 0, 3}, caors::vec3{}, caors::vec3{0, 1, 0});
+  }
   bool prepare_mesh(gpu::device& device) {
     // 用同一遮挡场景对照线性 LDR 和完整 HDR 管线的结果。
-    const auto scene_case = round_ == 35 ? 22u : round_;
+    const auto scene_case = round_ >= 35 ? 22u : round_;
     const auto scene_format = round_ >= 31 ? gpu::texture_format::rgba16_float : format;
     if (scene_case >= 22 && scene_case < 26 && !env_) {
       if (!upload_env_) {
@@ -627,6 +635,8 @@ class scenario {
                                    scene_case == 24 ? std::numbers::pi_v<float> / 2 : 0};
       upload_env_.reset();
       caors::math::mat4_t<float> inv{1.f};
+      if (round_ == 36)
+        UNLIT_CHECK(caors::math::try_inverse(comparison_matrix(), inv));
       auto bad = *env_;
       bad.lux = -1;
       UNLIT_CHECK(
@@ -655,6 +665,8 @@ class scenario {
       feature_ = maps->value();
       auto light = rd::forward_lighting::pack({0, 0, 3}, sources).value();
       caors::math::mat4_t<float> vp{1.f};
+      if (round_ == 36)
+        vp = comparison_matrix();
       UNLIT_CHECK(rd::opaque_request::begin_shadowed_scene(device, receivers_, scene_format, light,
                                                            vp, *shaders_, maps->value(), 1)
                       .failed());
@@ -755,7 +767,7 @@ class scenario {
     }
     rd::scene scene(1);
     UNLIT_CHECK(scene.replace({1, 0}, objects).ok());
-    rd::view camera;
+    rd::visibility camera;
     caors::math::frustum clip = {{{1, 0, 0}, 1},  {{-1, 0, 0}, 1}, {{0, 1, 0}, 1},
                                  {{0, -1, 0}, 1}, {{0, 0, 1}, 1},  {{0, 0, -1}, 1}};
     if (scene_case == 26) {
@@ -782,19 +794,32 @@ class scenario {
       cam.orthographic_height = 2;
       cam.far_distance = 5;
       rd::shadow_settings settings{128, 2};
-      if (round_ == 35) {
+      if (round_ == 36) {
         // 与手工组合路径共用场景。让输入和协调器先析构，独立推进迁移后的视图。
         auto renderer = rd::forward_renderer::create(device, *shaders_, *mapper_, *env_).value();
-        rd::forward_input input{camera,
-                                cam,
-                                caors::math::mat4_t<float>{1.f},
-                                std::get<rd::directional_light>(sources[0]),
-                                settings,
-                                {2, 2}};
+        // 近裁剪面排除遮挡物，但完整快照仍须让它投射阴影。
+        cam.near_distance = 1.6f;
+        cam.orthographic_height = 1;
+        cam.aspect = 2.125f;
+        rd::view observed;
+        rd::forward_input input{
+            observed, std::get<rd::directional_light>(sources[0]), settings, {2, 2}};
         rd::forward_view_state first, second;
+        UNLIT_CHECK(renderer.begin(device, first, input).error() ==
+                    rd::material_issue::invalid_parameter);
+        rd::camera lens{.eye = cam.eye,
+                        .near_distance = 1.6f,
+                        .far_distance = 5,
+                        .orthographic_height = 1,
+                        .horizontal_shift = .0625f};
+        UNLIT_CHECK(observed.consume(*camera.source(), lens, {32, 16}).ok());
+        UNLIT_CHECK(observed.objects().visible().size() == 2);
         UNLIT_CHECK(renderer.begin(device, first, input).ok());
         UNLIT_CHECK(renderer.begin(device, first, input).error() == rd::material_issue::not_ready);
         UNLIT_CHECK(renderer.begin(device, second, input).ok());
+        // 后续观察不能覆盖已启动的投影，第二个状态仍须匹配手工路径。
+        lens.horizontal_shift = 0;
+        UNLIT_CHECK(observed.consume(*camera.source(), lens, {16, 16}).ok());
         first.invalidate();
         UNLIT_CHECK(first.try_take(device)->error() == rd::material_issue::stale);
         comparison_ = std::move(second);
@@ -831,7 +856,7 @@ public:
         return false;
       picking_.reset();
     }
-    if (round_ == 36)
+    if (round_ == 37)
       return canvas_.advance(device);
     if (round_ >= 28 && (!mapper_ || (round_ >= 33 && !fxaa_) || (round_ >= 34 && !srgb_))) {
       auto effect = !mapper_ ? rd::post_effect::tone_map
@@ -915,7 +940,7 @@ public:
           return std::to_integer<int>(data[(32 * 8 + x) * 4 + c]);
         };
         if (round_ >= 31) {
-          if (round_ == 35) {
+          if (round_ >= 35) {
             auto filmic = [](float value) {
               float x = value / 255.f / 1.2f;
               return 255.f * x * (x + .1f) / (x * (x + .6f) + .15f);
@@ -926,6 +951,13 @@ public:
             UNLIT_CHECK(std::abs(channel(24, 0) - filmic(238)) < 3);
             UNLIT_CHECK(channel(8, 3) == 255 && channel(24, 3) == 255);
             result_.reset();
+            // 第 35 轮保留原有固定图像基线，第 36 轮使用真实投影逐字节对照两条路径。
+            if (round_ == 35) {
+              env_.reset();
+              sky_.reset();
+              ++round_;
+              return false;
+            }
             if (reference_.empty()) {
               reference_.assign(data.begin(), data.end());
               return false;
@@ -1108,7 +1140,7 @@ public:
         recipe.add(round_ == 1 ? rd::requirement::optional : rd::requirement::required,
                    [pass](const auto&) { return pass; });
       } else if constexpr (requires { pass.depth(); }) {
-        rd::manual_exposure exposure{2, round_ == 31 || round_ == 35 ? 2.f : 3.f};
+        rd::manual_exposure exposure{2, round_ == 31 || round_ >= 35 ? 2.f : 3.f};
         UNLIT_CHECK(rd::forward_recipe::compose(pass, *mapper_, {1000, 0}).failed());
         UNLIT_CHECK(mapper_->apply(key).failed());
         rd::blackboard empty;
@@ -1182,7 +1214,7 @@ public:
       }
       auto count = round_ < 19 || round_ >= 25 || reuse_ ? 0u : round_ == 20 ? 1u : 2u;
       auto order = built.plan.order();
-      if (round_ == 35) {
+      if (round_ >= 35) {
         count = 2;
         UNLIT_CHECK(order.size() == 5 && order[3] == "tone_map" && order[4] == "readback");
       } else if (round_ >= 31) {
@@ -1197,7 +1229,7 @@ public:
           UNLIT_CHECK(order[3] == "encode_srgb");
       } else
         UNLIT_CHECK(order.size() == 2 + count);
-      if ((round_ >= 19 && round_ < 25) || round_ == 35) {
+      if ((round_ >= 19 && round_ < 25) || round_ >= 35) {
         UNLIT_CHECK(order[count] == "opaque");
         for (unsigned i = 0; i < count; ++i)
           UNLIT_CHECK(order[i].starts_with("shadow."));

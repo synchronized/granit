@@ -48,6 +48,25 @@ GPU 关闭时读取 `close_status()`。可选的 [format_fault](../design/diagno
 图编译后可通过 `compiled_plan::pass_decisions()` 查看保留与裁剪原因。
 构造执行对象时按需开启分配跟踪，见[图诊断](../design/rendering/render-graph.md#115-从调用方解释图执行)。
 
+## 相机与视图
+
+相机描述从哪里看以及如何投影。通用 `view` 保存用这台相机、按指定输出尺寸观察一份
+场景快照的结果。例如，同一场景同时绘制到宽屏主窗口和方形预览时，可以共用相机参数，
+分别更新两个 `view`。预览的水平视野更窄，画面两侧的物体可能只出现在主窗口。
+这两个结果都可以用于自定义绘制，无需创建前向渲染器。
+
+链接 `granit::rendering`，包含 [view.h](../../include/granit/rendering/view.h)。
+`view.consume(snapshot, camera, output)` 以 `gpu::pixel_extent` 推导宽高比。相机使用右手坐标，
+深度范围为零到一。默认透视，设置 `orthographic_height` 后使用正交投影。
+`horizontal_shift` 是光轴的 NDC 横坐标，正值向右。可选第四参数 `viewport` 仅支持全幅。
+零尺寸、非全幅区域和无效投影返回 `invalid_view`，更新失败保留原结果。
+
+- `view.objects()` 返回只读 `visibility`，可传给 `draw_list::collect` 和 `demand_source`。
+  借用到下次成功更新或销毁。自定义视锥直接调用
+  [visibility::consume](../../include/granit/rendering/scene.h)，无需相机或前向渲染器。
+- `frame.scene_view` 可省略。提供时借用至构建返回，未更新或尺寸不符返回 `invalid_frame`。
+  宿主负责保证准备和构建使用同一次观察，并维护帧的相机、投影身份和切镜标记。
+
 ## 材质与前向渲染
 
 - [material_template::create](../../include/granit/rendering/material.h) 接收
@@ -56,6 +75,8 @@ GPU 关闭时读取 `close_status()`。可选的 [format_fault](../design/diagno
   未找到返回 `invalid_parameter`。高频编辑复用 ID，保留 prepare/publish 的快照边界。
 - [forward_renderer](../../include/granit/standard/forward/forward.h) 与
   `forward_view_state` 属于 `granit::rendering`，链接 `granit::standard`。
+  `forward_input.scene_view` 借用到 `begin` 返回。前向路径从同一次观察取得视点、
+  投影和逆矩阵，使用完整快照选取阴影投射物。
   共享配置可复制，视图状态只移动。状态绑定首次启动的配置，换配置前先失效。
   重复启动返回 `not_ready`，空闲取值返回 `stale`。错误设备不能消费本轮结果。
   准备阶段可上传数据，最终图提交与呈现由调用方负责。

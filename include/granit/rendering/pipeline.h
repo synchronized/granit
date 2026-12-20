@@ -3,7 +3,7 @@
 
 #pragma once
 #include <granit/render_graph/graph.h>
-#include <granit/rendering/scene.h>
+#include <granit/rendering/view.h>
 #include <unordered_map>
 
 namespace granit::rendering {
@@ -36,7 +36,7 @@ struct frame {
   std::uint32_t width{}, height{};
   gpu::texture_format format{};
   bool cut{};
-  const view* scene_view{};
+  const view* scene_view{}; ///< 可选借用至构建返回。须已成功更新且尺寸与本帧一致。
 };
 struct feature_input {
   const gpu::device& device;

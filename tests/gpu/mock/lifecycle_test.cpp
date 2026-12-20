@@ -505,7 +505,7 @@ TEST_CASE("拾取拒绝损坏编号，区分背景、失败和提交后换代", 
     item.materials = {material.current(d).value()};
     rd::scene world(1);
     auto id = world.replace({1, 0}, {&item, 1}).value().front();
-    rd::view camera;
+    rd::visibility camera;
     caors::math::frustum clip = {{{1, 0, 0}, 1},  {{-1, 0, 0}, 1}, {{0, 1, 0}, 1},
                                  {{0, -1, 0}, 1}, {{0, 0, 1}, 1},  {{0, 0, -1}, 1}};
     REQUIRE(camera.consume(world.publish().value(), clip, {0, 0, 10}).ok());
@@ -731,10 +731,20 @@ TEST_CASE("管线实例独立准备，历史只发布已完成的同代输出", 
   auto a = def.instantiate(d).value();
   auto b = def.instantiate(d).value();
   rd::frame f{1, 4, 8, 3, 2, texture_format::rgba8_unorm};
+  rd::view observed;
+  f.scene_view = &observed;
+  CHECK(a.build(d, f).error().code == rd::pipeline_issue::invalid_frame);
+  rd::scene world(1);
+  REQUIRE(world.replace({1, 0}, {}).ok());
+  auto source = world.publish().value();
+  REQUIRE(observed.consume(source, {}, {4, 2}).ok());
+  CHECK(a.build(d, f).error().code == rd::pipeline_issue::invalid_frame);
+  REQUIRE(observed.consume(source, {}, {3, 2}).ok());
   CHECK(a.build(d, f).error().reason == rd::readiness::pending);
   auto first = a.build(d, f).value();
   CHECK(b.build(d, f).error().reason == rd::readiness::pending);
   auto other = b.build(d, f).value();
+  f.scene_view = nullptr;
   auto req =
       d.request_texture({3, 2, 1, 1, f.format, texture_usage::copy_dst | texture_usage::sampled});
   root.poll();

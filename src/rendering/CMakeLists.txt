@@ -6,7 +6,8 @@ add_library(granit_rendering STATIC
   geometry.cpp
   material.cpp
   pipeline.cpp
-  scene.cpp)
+  scene.cpp
+  view.cpp)
 add_library(granit::rendering ALIAS granit_rendering)
 set_target_properties(granit_rendering PROPERTIES EXPORT_NAME rendering POSITION_INDEPENDENT_CODE ON)
 target_link_libraries(granit_rendering PUBLIC granit::render_graph granit::gpu caors::math caors::containers)
@@ -17,7 +18,8 @@ target_sources(granit_rendering PUBLIC FILE_SET HEADERS BASE_DIRS "${root}/inclu
     "${root}/include/granit/rendering/geometry.h"
     "${root}/include/granit/rendering/material.h"
     "${root}/include/granit/rendering/pipeline.h"
-    "${root}/include/granit/rendering/scene.h")
+    "${root}/include/granit/rendering/scene.h"
+    "${root}/include/granit/rendering/view.h")
 install(TARGETS granit_rendering EXPORT GranitRendering
   ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}"
   FILE_SET HEADERS DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")

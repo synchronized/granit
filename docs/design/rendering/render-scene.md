@@ -46,8 +46,8 @@ item.levels = {{0, std::nullopt}, {10, mesh}};
 item.materials = {surface};
 auto ids = world.replace({1, 0}, std::span(&item, 1)).value();
 auto first = world.publish().value();
-rd::view camera;
-if (camera.consume(first, frustum, {0, 0, 0}).failed()) return;
+rd::visibility visible;
+if (visible.consume(first, frustum, {0, 0, 0}).failed()) return;
 item.levels[0].resident = mesh;
 rd::change updates[] = {{rd::operation::update, ids[0], item}};
 if (world.apply({1, 1}, updates).failed()) return;
@@ -60,7 +60,7 @@ auto second = world.publish();
 - 快照按发布修订固定内容和依赖，不保留外部输入借用。容量按同时存活的完整版本计，
   同一版本的多个读者共享计费。满时只重试发布，已接纳的增量不重放。统计为快照
   自有的逻辑字节，几何、材质及 GPU 分配独立计费。
-- 每个 View 独立持有快照。视锥外剔除，触边保留。LOD 按到世界包围体中心的距离选择，
+- 每个 `visibility` 独立持有快照。视锥外剔除，触边保留。LOD 按到世界包围体中心的距离选择，
   首级从零开始，阈值严格递增。优先选目标级或更粗的驻留级，再尝试更细级。
   无可用级时只报告需求。宿主负责加载和提交下一次替换，绘制前仍需复核设备归属。
 
@@ -70,7 +70,7 @@ auto second = world.publish();
 复制世界变换并保活几何和材质版本。调用方按本次绘制语义提供排序键。
 
 ```cpp
-auto draws = rd::draw_list::collect(device, camera).value();
+auto draws = rd::draw_list::collect(device, visible).value();
 std::vector<std::optional<std::uint64_t>> keys(draws.packets().size());
 // 只为允许重排的区间填写键，其余保持原位置。
 if (draws.sort(keys).failed()) return;

@@ -8,6 +8,10 @@
 
 ## Unreleased
 
+- [通用视图](docs/reference/modules.md#相机与视图)统一相机、全幅视口和可见性。
+  原 `view::consume(snapshot, frustum, eye)` 迁至 `visibility`，调试绘制的同名枚举改为
+  `debug_visibility`。`forward_input` 使用 `scene_view` 取代 `visible`、`camera` 和
+  `view_projection`，下游需更新源码并重新编译。
 - 材质模板的长参数创建接口改为 `material_template_desc`，调用方需迁移到
   [具名字段](docs/design/rendering/material.md)。新增 `find_parameter` 查询逻辑 ID。
 - 宿主工具新增 `build_session::compile_program`，用于自动初次导入默认 Program。

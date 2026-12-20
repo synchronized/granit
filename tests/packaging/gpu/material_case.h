@@ -351,7 +351,7 @@ public:
           // 两个视图共享同一对象。缺少第 2 级时向第 3 级回退，保留原始需求。
           caors::math::frustum clip = {{{1, 0, 0}, 1},  {{-1, 0, 0}, 1}, {{0, 1, 0}, 1},
                                        {{0, -1, 0}, 1}, {{0, 0, 1}, 1},  {{0, 0, -1}, 1}};
-          rd::view game, debug;
+          rd::visibility game, debug;
           MATERIAL_CHECK(game.consume(snapshot, clip, {30, 0, 0}).ok());
           MATERIAL_CHECK(debug.consume(snapshot, clip, {0, 0, 0}).ok());
           MATERIAL_CHECK(game.visible().size() == 2 && game.visible()[0].resident == 3);
@@ -378,12 +378,12 @@ public:
           MATERIAL_CHECK(!world.contains(id));
           return snapshot;
         }();
-        rd::view camera;
+        rd::visibility camera;
         caors::math::frustum clip = {{{1, 0, 0}, 1},  {{-1, 0, 0}, 1}, {{0, 1, 0}, 1},
                                      {{0, -1, 0}, 1}, {{0, 0, 1}, 1},  {{0, 0, -1}, 1}};
         {
           // 相机只看到前两个物体，光源视图还必须收集画面外的投影物。
-          rd::view receiver, light;
+          rd::visibility receiver, light;
           MATERIAL_CHECK(receiver.consume(scene_snapshot, clip, {0, 0, 0}).ok());
           clip.right.distance = 4;
           MATERIAL_CHECK(light.consume(scene_snapshot, clip, {0, 0, 0}).ok());
@@ -396,7 +396,7 @@ public:
         MATERIAL_CHECK(camera.consume(scene_snapshot, clip, {0, 0, 0}).ok());
         MATERIAL_CHECK(camera.visible().size() == 5 && camera.visible()[0].resident == 1);
         MATERIAL_CHECK(camera.demands().size() == 5 && camera.demands()[0].desired == 0);
-        rd::view distant;
+        rd::visibility distant;
         MATERIAL_CHECK(distant.consume(scene_snapshot, clip, {20, 0, 0}).ok());
         MATERIAL_CHECK(distant.demands().empty());
         rd::demand_source near_source, far_source;

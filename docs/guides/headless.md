@@ -56,12 +56,13 @@ cmake --build build/shader-example
 
 ## 添加第二个视图
 
-1. 两个 `view` 消费同一场景快照，各自传入裁剪平面和相机位置。共用一次创建的
+1. 两个 `view` 消费同一场景快照，各自传入 `camera` 和输出像素尺寸。共用一次创建的
    `forward_renderer`，为每个视图保留一个 `forward_view_state`。
-2. 在同一设备线程分别调用 `renderer.begin(device, state, input)`。begin 返回后可释放
-   输入。等待期间交替推进两个状态，宿主调用 `instance.poll()`，再检查
+2. 将成功更新的视图传给 `forward_input.scene_view`，在同一设备线程分别调用
+   `renderer.begin(device, state, input)`。begin 返回后可释放输入。等待期间交替推进两个状态，宿主调用 `instance.poll()`，再检查
    `state.try_take(device)`。空值表示等待，失败时不要继续使用该轮结果。
-3. 成功时从 recipe.color 接入自定义通道。完成实例化、构图、执行准备后提交。
+3. 若等待期间输出尺寸或格式已改变，丢弃旧结果并重新准备。否则从 `recipe.color`
+   接入自定义通道，完成实例化、构图、执行准备后提交。
    窗口呈现可参考[查看器](../../examples/model_viewer/viewer.h)追加界面和编码通道的方式。
 4. 停止一个视图时释放它的状态或调用 `invalidate()`。另一个视图可继续推进。
    状态移动会转移缓存和准备中的工作。在途 GPU 提交仍须按[关闭约定](../tutorials/device.md)排空。

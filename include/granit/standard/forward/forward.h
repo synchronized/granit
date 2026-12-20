@@ -20,11 +20,9 @@ struct forward_recipe {
           std::span<const post_filter> filters = {});
 };
 
-/** 单方向光、环境与天空。visible 仅借用到 begin 返回，矩阵使用零到一深度。 */
+/** 单方向光、环境与天空。scene_view 仅借用到 begin 返回，矩阵使用零到一深度。 */
 struct forward_input {
-  const view& visible;
-  shadow_camera camera;
-  caors::math::mat4_t<float> view_projection;
+  const view& scene_view;
   directional_light sun{};
   shadow_settings shadows{};
   manual_exposure exposure{};

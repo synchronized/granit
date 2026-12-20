@@ -59,6 +59,7 @@ struct snapshot_object {
 };
 /** 只读版本，副本共享底层存储，可跨视图持有。 */
 class snapshot {
+  friend class visibility;
   friend class demand_source;
   friend class scene;
   struct data;
@@ -105,7 +106,7 @@ struct lod_demand {
   std::size_t desired;
 };
 /** 单视图持有当前快照。每个视图独立推进，失败保留先前结果。 */
-class view {
+class visibility {
   std::optional<snapshot> source_;
   std::vector<visible_object> visible_;
   std::vector<lod_demand> demands_;
@@ -114,7 +115,9 @@ public:
   /** 六个面向内的世界空间裁剪平面，自动归一化。 */
   [[nodiscard]] scene_result<void> consume(snapshot, caors::math::frustum, caors::vec3 eye);
   /** 返回结果借用至下一次成功消费或释放视图。 */
-  [[nodiscard]] const snapshot* source() const noexcept { return source_ ? &*source_ : nullptr; }
+  [[nodiscard]] const snapshot* source() const noexcept {
+    return source_ && source_->data_ ? &*source_ : nullptr;
+  }
   [[nodiscard]] std::span<const visible_object> visible() const noexcept { return visible_; }
   [[nodiscard]] std::span<const lod_demand> demands() const noexcept { return demands_; }
 };
@@ -155,18 +158,19 @@ public:
 class demand_source {
   std::shared_ptr<const void> origin_ = std::make_shared<int>();
   std::uint64_t serial_{};
-  scene_result<feedback> make_batch(const view*, feedback_kind, std::span<const object_id>);
+  scene_result<feedback> make_batch(const visibility*, feedback_kind, std::span<const object_id>);
 
 public:
   demand_source() = default;
   demand_source(const demand_source&) = delete;
   demand_source& operator=(const demand_source&) = delete;
   [[nodiscard]] feedback_cursor cursor() const { return feedback_cursor(origin_); }
-  [[nodiscard]] scene_result<feedback> full(const view& v) {
+  [[nodiscard]] scene_result<feedback> full(const visibility& v) {
     return make_batch(&v, feedback_kind::full, {});
   }
   /** 仅替换指定对象。范围内没有条目的对象撤销需求。 */
-  [[nodiscard]] scene_result<feedback> partial(const view& v, std::span<const object_id> ids) {
+  [[nodiscard]] scene_result<feedback> partial(const visibility& v,
+                                               std::span<const object_id> ids) {
     return make_batch(&v, feedback_kind::partial, ids);
   }
   [[nodiscard]] scene_result<feedback> close() {

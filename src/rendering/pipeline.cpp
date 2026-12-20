@@ -23,7 +23,9 @@ pipeline_result<pipeline> pipeline_definition::instantiate(const gpu::device& d)
 pipeline_result<built_frame> pipeline::build(const gpu::device& d, const frame& next) {
   if (queue_.check(d, gpu::queue_operation::graphics).failed())
     return caors::unexpected{pipeline_error{pipeline_issue::device}};
-  if (!next.width || !next.height || next.serial <= last_.serial)
+  if (!next.width || !next.height || next.serial <= last_.serial ||
+      (next.scene_view && (!next.scene_view->objects().source() ||
+                           next.scene_view->area() != viewport{next.width, next.height})))
     return caors::unexpected{pipeline_error{pipeline_issue::invalid_frame}};
   // 新一轮准备开始后，旧提交即使晚到也不能重新安装已失效的历史。
   token_.reset();

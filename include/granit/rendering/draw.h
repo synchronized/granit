@@ -30,7 +30,7 @@ class draw_list {
 
 public:
   /** 设备线程核验归属，无驻留级的对象仅在视图中保留需求。 */
-  [[nodiscard]] static scene_result<draw_list> collect(const gpu::device&, const view&);
+  [[nodiscard]] static scene_result<draw_list> collect(const gpu::device&, const visibility&);
   /** 借用至重排或列表释放。 */
   [[nodiscard]] std::span<const draw_packet> packets() const noexcept { return packets_; }
   /** 每个包一个键。空键保持原位并分隔可稳定排序的区间。 */

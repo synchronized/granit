@@ -39,6 +39,19 @@ Web 消费者首次在 Standard 链接完成前安装，混用旧静态库导致
 本轮未执行 Linux、七组候选 SDK、发布下载复核或真实 Gneiss 接入。
 03b、05b 和异步适配仍按需求评估。发布验收以[固定候选](../guides/release.md)为准。
 
+### 通用视图迁移复验
+
+在 `ce7a795c` 之后的本地实现上，Windows Clang 共享 Debug 的 CTest 通过 12/12。
+覆盖同一快照的独立剔除和 LOD、正交与透视移轴、非法更新保留旧结果、移动及尺寸不匹配。
+另运行前向示例、查看器像素回读、取消和双窗口呈现。共享 Release 安装包通过 Slang
+绘制消费者和场景基准的运行检查，未据此比较性能。
+
+Windows Vulkan 共享 Release、静态 Debug 和 Chrome WebGPU 分别通过
+[安装消费者](../../tests/packaging/gpu/unlit_case.h)的原有固定图像基线与新增的
+32×16 移轴正交对照。主视锥排除遮挡物，阴影仍使用完整快照。启动后更新输入视图，
+取回结果与同后端独立构造非对称投影的手工路径逐字节相同。此次未复验 Linux、MSVC
+或任意子矩形视口。
+
 ## API-00 使用侧基线
 
 [目标程序与候选签名](../design/public-api.md#api-00-使用侧评审稿)。

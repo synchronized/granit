@@ -229,7 +229,7 @@ void scene() {
     {
       auto frame = world.publish().value();
       auto issued = clock_type::now();
-      rd::view camera;
+      rd::visibility camera;
       VERIFY(camera.consume(frame, clip, {0, 0, 0}).ok());
       auto consumed = clock_type::now();
       update.add(i, t, applied);

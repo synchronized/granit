@@ -10,7 +10,8 @@ add_executable(granit_gpu_contract
   "${root}/src/render_graph/ranges.cpp" "${root}/src/render_graph/compile.cpp"
   "${root}/src/render_graph/recording.cpp" "${root}/src/render_graph/execution.cpp"
   "${root}/src/rendering/geometry.cpp" "${root}/src/rendering/material.cpp"
-  "${root}/src/rendering/draw.cpp" "${root}/src/rendering/scene.cpp" ../rendering/scene_test.cpp
+  "${root}/src/rendering/draw.cpp" "${root}/src/rendering/scene.cpp"
+  "${root}/src/rendering/view.cpp" ../rendering/scene_test.cpp
   "${root}/src/standard/material/surface.cpp" ../standard/material/surface_test.cpp
   "${root}/src/standard/environment/environment.cpp" ../standard/environment/environment_test.cpp
   "${root}/src/standard/shadow/shadow_cache.cpp"

@@ -24,15 +24,15 @@ struct world_point {
   caors::vec3 position{};
   caors::vec4 color{1, 1, 1, 1};
 };
-enum class visibility { depth_test, always };
+enum class debug_visibility { depth_test, always };
 struct world_line {
   world_point from, to;
   float width = 1;
-  visibility mode = visibility::depth_test;
+  debug_visibility mode = debug_visibility::depth_test;
 };
 struct world_triangle {
   world_point a, b, c;
-  visibility mode = visibility::depth_test;
+  debug_visibility mode = debug_visibility::depth_test;
 };
 using world_primitive = std::variant<world_line, world_triangle>;
 enum class debug_issue { invalid_parameter, capacity };

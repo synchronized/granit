@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Granit contributors
 
+#include <cmath>
 #include <granit/standard/forward/forward.h>
 
 namespace granit::rendering {
@@ -52,21 +53,29 @@ material_result<void> forward_renderer::begin(const gpu::device& d, forward_view
     return caors::unexpected{material_issue::not_ready};
   if (state.data_ && state.data_->owner != data_)
     return caors::unexpected{material_issue::incompatible};
-  caors::math::mat4_t<float> inverse{};
-  if (!input.visible.source() || !caors::math::try_inverse(input.view_projection, inverse) ||
-      input.exposure.linear_scale().failed())
+  const auto& scene = input.scene_view;
+  const auto& visible = scene.objects();
+  if (!visible.source() || input.exposure.linear_scale().failed())
     return caors::unexpected{material_issue::invalid_parameter};
+  const auto& c = scene.viewpoint();
+  const auto area = scene.area();
+  // 对称阴影包围体要覆盖移轴后较宽的一侧，投影物仍从完整快照中选取。
+  const float aspect =
+      float(area.width) / float(area.height) * (1.f + std::abs(c.horizontal_shift));
+  const shadow_camera coverage{
+      c.eye,           c.forward,      c.up,           aspect,
+      c.near_distance, c.far_distance, c.vertical_fov, c.orthographic_height};
   light lights[]{input.sun};
-  auto lighting = forward_lighting::pack(input.camera.eye, lights);
-  auto plan =
-      shadow_plan::directional(*input.visible.source(), input.camera, input.sun, input.shadows);
+  auto lighting = forward_lighting::pack(c.eye, lights);
+  auto plan = shadow_plan::directional(*visible.source(), coverage, input.sun, input.shadows);
   if (lighting.failed() || plan.failed())
     return caors::unexpected{material_issue::invalid_parameter};
-  auto list = draw_list::collect(d, input.visible);
+  auto list = draw_list::collect(d, visible);
   if (list.failed())
     return caors::unexpected{material_issue::incompatible};
-  auto sky = opaque_request::begin_sky(d, gpu::texture_format::rgba16_float, inverse,
-                                       data_->library, data_->environment);
+  auto sky = opaque_request::begin_sky(d, gpu::texture_format::rgba16_float,
+                                       scene.inverse_view_projection(), data_->library,
+                                       data_->environment);
   if (sky.failed())
     return caors::unexpected{sky.error()};
   if (!state.data_)
@@ -80,7 +89,7 @@ material_result<void> forward_renderer::begin(const gpu::device& d, forward_view
   s.owner = data_;
   s.pending.emplace(forward_view_state::state::work{std::move(list).value(),
                                                     lighting.value(),
-                                                    input.view_projection,
+                                                    scene.view_projection(),
                                                     input.exposure,
                                                     std::move(sky).value(),
                                                     {},

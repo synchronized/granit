@@ -6,7 +6,6 @@
 #include "model.h"
 #include <SDL3/SDL.h>
 #include <algorithm>
-#include <caors/math/projection.h>
 #include <caors/profiling/profiling.h>
 #include <cmath>
 #include <cstdio>
@@ -246,7 +245,6 @@ SDL_Surface* update_window(SDL_Window* window, std::span<const std::byte> bytes)
 
 void run(host& h, window_owner& window, const std::vector<viewer::part>& parts, bool direct,
          auto& output, SDL_Window* second = nullptr) {
-  namespace m = caors::math;
   auto& orbit = h.orbit;
   // 加载器已将整个场景居中。按变换后的顶点计算实际包围球。
   for (auto& part : parts) {
@@ -365,30 +363,21 @@ void run(host& h, window_owner& window, const std::vector<viewer::part>& parts, 
               .capture(*ImGui::GetDrawData(), {},
                        ImGui::GetPlatformIO().DrawCallback_ResetRenderState)
               .ok());
-    rd::shadow_camera camera;
+    rd::camera camera;
     auto viewpoint = orbit;
     if (index)
       viewpoint.yaw += .8f;
     camera.forward = -viewpoint.direction();
     camera.eye = orbit.target - camera.forward * orbit.distance;
-    camera.aspect = float(pixels.width) / pixels.height;
     camera.near_distance = orbit.radius * .05f;
     camera.far_distance = orbit.distance + orbit.radius * 2.1f;
     camera.vertical_fov = orbit.fov;
-    auto projection = m::perspective_rh_zo(camera.vertical_fov, camera.aspect, camera.near_distance,
-                                           camera.far_distance);
-    // 非对称视锥给面板留空，阴影视锥保守覆盖移轴后的左右边界。
-    projection[2][0] = -.23f;
-    camera.aspect *= 1.23f;
-    auto vp = projection * m::look_at_rh(camera.eye, orbit.target, camera.up);
+    camera.horizontal_shift = .23f; // 给左侧面板留空。
     rd::view view;
-    auto bounds = m::extract_frustum<m::clip_depth::zero_to_one>(vp);
-    check(view.consume(source, bounds, camera.eye).ok());
+    check(view.consume(source, camera, pixels).ok());
     check(forward
               .begin(d, state,
-                     {.visible = view,
-                      .camera = camera,
-                      .view_projection = vp,
+                     {.scene_view = view,
                       .sun = {{.5f, -.8f, -1}, h.light},
                       .shadows = {.resolution = 1024, .cascade_count = 1, .depth_bias = .004f},
                       .exposure = {0, h.exposure}})

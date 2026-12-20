@@ -2,7 +2,6 @@
 // Copyright (c) 2026 Granit contributors
 
 #include "host.h"
-#include <caors/math/projection.h>
 #include <granit/standard/forward/forward.h>
 #include <granit/standard/material/surface.h>
 #include <standard.h>
@@ -73,20 +72,14 @@ void render(host& h, gpu::device& d) {
   rd::environment_light light{h.wait([&] { return env.try_take(d); })};
   auto renderer = get(rd::forward_renderer::create(d, lib, tone, light));
   rd::forward_view_state state;
-  rd::shadow_camera camera;
+  rd::camera camera;
   camera.eye = {0, 0, 2};
-  auto vp = m::perspective_rh_zo(camera.vertical_fov, camera.aspect, camera.near_distance,
-                                 camera.far_distance) *
-            m::look_at_rh(camera.eye, caors::vec3{}, camera.up);
   rd::view view;
-  check(view.consume(source, m::extract_frustum<m::clip_depth::zero_to_one>(vp), camera.eye).ok());
-  check(renderer
-            .begin(d, state,
-                   {.visible = view,
-                    .camera = camera,
-                    .view_projection = vp,
-                    .shadows = {.resolution = 256, .cascade_count = 1}})
-            .ok());
+  check(view.consume(source, camera, {128, 128}).ok());
+  check(
+      renderer
+          .begin(d, state, {.scene_view = view, .shadows = {.resolution = 256, .cascade_count = 1}})
+          .ok());
   auto recipe = h.wait([&] { return state.try_take(d); });
   recipe.definition.add(rd::requirement::required,
                         [key = recipe.color](const auto&) { return download{key}; });

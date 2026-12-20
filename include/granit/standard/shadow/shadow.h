@@ -21,7 +21,7 @@ struct shadow_settings {
 struct shadow_layer {
   caors::math::mat4_t<float> view_projection;
   float near_distance, far_distance;
-  view casters;
+  visibility casters;
 };
 /** 独立生成光源视图并持有快照。失败不发布部分级联。 */
 class shadow_plan {

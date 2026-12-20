@@ -101,7 +101,7 @@ std::array<rd::draw_list, 2> scene_packets(gpu::device& d, gpu::buffer&& vertice
     caors::math::frustum clip = {{{1, 0, 0}, radius - x}, {{-1, 0, 0}, radius + x},
                                  {{0, 1, 0}, 1},          {{0, -1, 0}, 1},
                                  {{0, 0, 1}, 1},          {{0, 0, -1}, 1}};
-    rd::view view;
+    rd::visibility view;
     CHECK_STEP(view.consume(snapshot, clip, {x, 0, 0}).ok());
     return rd::draw_list::collect(d, view).value();
   };
