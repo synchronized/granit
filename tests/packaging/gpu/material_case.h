@@ -506,8 +506,10 @@ public:
           instance->migrate(surface(true).with_program("auxiliary", surface()).value()).value();
       MATERIAL_CHECK(migration.applied && migration.retained.size() == 3);
       MATERIAL_CHECK(instance->prepare(d).ok());
-      MATERIAL_CHECK(instance->set(7, caors::vec4{0, 0, 1, 1}).ok());
       candidate = instance->prepare(d).value();
+      auto prepared_revision = instance->revision();
+      MATERIAL_CHECK(instance->edit(tint).ok());
+      MATERIAL_CHECK(instance->revision() == prepared_revision);
       MATERIAL_CHECK(instance->edit(d, resources).failed());
       MATERIAL_CHECK(instance->prepare(peer).failed());
       step = phase::second;

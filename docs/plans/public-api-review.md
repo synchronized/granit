@@ -7,7 +7,7 @@
 [实施任务](implementation.md) · [编译核对](../records/acceptance.md#公共头与命名基线)
 
 P0–P7 使用侧走读已完成。各节区分现状、评审建议和未验证路径。
-[验证范围](../records/acceptance.md#通用渲染到跨模块消费)不包含候选接口实现。
+[原始走读](../records/acceptance.md#通用渲染到跨模块消费)与[材质编辑验收](../records/acceptance.md#材质数值批量编辑)分别记录。
 这里只评审 Granit 独立使用路径。宿主负责窗口、事件循环、资产来源和发布策略。
 Slang 泛型与设备重建的剩余验证保留在[原计划](implementation.md)，不计入本轮成果。
 
@@ -23,7 +23,7 @@ Slang 泛型与设备重建的剩余验证保留在[原计划](implementation.md
 | GRO 资源所有权 | `device.create_buffer(desc)` 直接返回所有者 | `request_buffer` 返回请求，宿主推进后取值。沿用已确认的异步模型，检查退出时仍能排空。 |
 | GFP 帧与呈现 | `try_acquire`、`present`、`request_reconfigure` | [现行呈现](../design/gpu/presentation-api.md)另有回执和图像处置结果。需要据此决定保留、重试还是停止使用图像。 |
 | GSC 场景同步 | 分项创建、更新、删除和发布 | `scene::replace` 全量替换，`apply` 批量增量，`publish` 单独交付快照。先验证单对象编辑是否易用。 |
-| GMS 材质系统 v0.280 | `instance.apply(changes)` 一次混合修改 | `set` 可直接编辑单个数值，`edit` 批量入口要求设备。无设备时多次数值修改缺少一次原子提交入口，P2 核对实际需求。 |
+| GMS 材质系统 v0.280 | `instance.apply(changes)` 一次混合修改 | `set` 编辑单个数值，`edit(changes)` 批量编辑数值。捕获资源时使用带设备的 `edit`。 |
 | Shader Tools 仓内草案 | 单列 `diagnostic.h` | 现有 `diagnostic`、`build_error` 在 `source.h`。候选拆分不作为安装要求。 |
 
 ## 模块清单与验收问题
@@ -57,7 +57,7 @@ Slang 泛型与设备重建的剩余验证保留在[原计划](implementation.md
 | `scene.h` | 更新对象、发布快照、两个视图消费 | 分开处理同步点、快照容量和过期对象。视图关闭时终止[驻留需求反馈](../design/integration/streaming.md)，资源加载由宿主决定。见[场景测试](../../tests/rendering/scene_test.cpp)。 |
 | `material.h` | 编辑、准备、发布、迁移 | 核对数值批量失败、撤回晚到候选、清除最后一项设备资源后换设备。保留已验的[跨 Program 映射](../records/acceptance.md#跨-program-材质映射与管线复用)，单独复审 [edit 与当前快照](../../tests/packaging/gpu/material_case.h)。 |
 
-**P2 结论**　建议先调整材质数值编辑。保留几何、场景和绘制列表的分工。
+**P2 结论**　已调整材质数值编辑。保留几何、场景和绘制列表的分工。
 
 - `geometry_buffer::adopt` 成功后由共享几何接管缓冲区，校验失败时原所有者仍可用。
   `geometry::create` 和 `mesh::create` 分别检查顶点解释和图元范围。保留两步，
@@ -67,16 +67,9 @@ Slang 泛型与设备重建的剩余验证保留在[原计划](implementation.md
 - `draw_list` 复制绘制依赖，排序键由调用方定义，空键隔开不可跨越的区间。
   批次与当前顺序绑定。先完成排序，再按设备绑定预算分批，最后逐批打包。
   保留自定义排序权，通用层不替标准技术猜测透明物体顺序。
-- `set` 连续修改两项时，第二项失败不会撤回第一项。`edit(device, {}, changes)`
-  能整批校验，但纯 CPU 编辑没有对应重载。重复写入同一个显式数值也会递增修订，
-  使未发布候选过期。与 v0.280 GMS18–24 的无变化不升版要求存在差异。
-
-建议在 `material_instance` 增加 **候选** `edit(std::span<const parameter_edit>)`，
-与设备版共用数值校验和提交逻辑。保留 `set` 和 `clear_override` 作为单项入口。
-直接资源捕获仍需设备。首次显式写入默认值应建立覆盖，已有覆盖相同才算无变化。
-失败或无变化保留修订与候选，有变化整批只升一次。暂不合并资源清除和数值编辑，
-也不引入第二套事务对象。实施前用重复 ID、非有限值、批内清除、准备中重复写及
-设备资源捕获失败核对行为。现有调用方若靠重复写使候选失效，需要同步复核。
+- [数值批量编辑](../design/rendering/material.md#123126-从参数到-uniform)已支持无设备调用。
+  单项写入、清除和设备混合编辑共用数值校验。原先依赖重复赋值撤销准备的调用方，
+  应直接放弃该候选或发起新准备。资源清除仍独立处理。
 
 ### P3 自定义管线
 

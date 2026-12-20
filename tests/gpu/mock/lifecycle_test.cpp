@@ -973,7 +973,15 @@ TEST_CASE("材质独立持有采样资源，混合修改失败回滚，最后一
     REQUIRE(a.has_override(1).value());
     REQUIRE(a.prepare(d).ok());
     auto pending = a.prepare(d).value();
-    CHECK(a.edit(d, mixed, values).failed());
+    REQUIRE(a.edit(values).ok());
+    REQUIRE(a.edit(d, {}, values).ok());
+    REQUIRE(a.set(1, caors::vec4{0, 0, 1, 1}).ok());
+    CHECK(a.edit(repeated).failed());
+    CHECK(a.edit(wrong_type).failed());
+    rd::parameter_edit clear[] = {{1, std::nullopt}};
+    CHECK(a.edit(d, mixed, clear).failed());
+    CHECK(a.has_override(1).value());
+    CHECK(a.revision() == revision + 1);
     CHECK(a.prepare(d, inputs).failed());
     CHECK(a.prepare(peer).error() == rd::material_issue::device_mismatch);
     CHECK(pending.poll(d).ok());

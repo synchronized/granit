@@ -31,6 +31,19 @@ if (instance.set(7, caors::vec4{1, 0, 0, 1}).failed()) return;
 auto packed = instance.pack().value();
 ```
 
+无设备时，在同一实例上同时设置和清除多个数值覆盖。例如另一个模板定义了
+颜色（ID 3）和系数（ID 4），一次编辑可以修改颜色并让系数恢复继承。
+
+```cpp
+rd::parameter_edit changes[] = {
+    {3, caors::vec4{1, 0, 0, 1}},
+    {4, std::nullopt}};
+if (instance.edit(changes).failed()) return;
+```
+
+- `edit(changes)` 只在调用期间借用列表。重复 ID、类型不匹配、未知 ID 或非有限值
+  使整批失败。失败、空列表和覆盖不变时保留修订及未发布候选。实际改变时整批只升一次。
+  首次写入等于默认值的数值会建立显式覆盖，模板迁移时仍保留该选择。
 - `instance.has_override(7)` 查询是否显式写入，包括写入与默认值相等的值。
   `instance.clear_override(7)` 恢复当前模板的默认值。两个接口都拒绝未知 ID。
   实际清除只递增一次修订并撤销未发布候选。重复清除成功且不撤销候选。
@@ -92,8 +105,9 @@ auto candidate = instance.prepare(device).value();
   资源必须匹配当前模板、设备和采样用途。数值可写入新值或用 `std::nullopt`
   清除显式覆盖。整批有改动时只递增一次修订，撤销旧候选。校验失败保留原状态。
 - 未指定的资源参数沿用已有选择。只改数值也可直接用 `set`。
-  连续调用 `set` 分别生效。当前重复写入相同数值也会递增修订并使旧候选过期。
-  多项数值需一起生效时使用 `edit(device, {}, values)`。
+  连续调用 `set` 分别生效。重复写入相同的数值覆盖不会撤销候选，
+  `edit(device, {}, values)` 校验设备关联后沿用纯数值规则。
+  非空资源列表仍按重新捕获处理，成功后会更新修订。
   `prepare(device, resources)` 仅补齐缺少的资源参数，临时输入仍须保活至发布。
   重复提供已选择的参数、缺项或设备不匹配均会失败。放弃候选不会清除持续选择。
 - `clear_resource(id)` 清除单项。重复清除尚未选择的资源参数成功且不改变修订。

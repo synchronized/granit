@@ -139,6 +139,8 @@ class material_instance {
   std::optional<material> current_;
   struct selection;
   std::unique_ptr<selection> selected_;
+  material_result<bool> validate_edits(std::span<const parameter_edit>) const;
+  void commit_edits(std::span<const parameter_edit>);
   material_result<caors::shared_byte_buffer> pack_layout(const material_template&) const;
 
 public:
@@ -156,6 +158,10 @@ public:
   /** 恢复模板默认值。实际清除时才递增修订并撤回未发布候选，已发布快照不变。 */
   [[nodiscard]] material_result<void> clear_override(parameter_id);
   [[nodiscard]] material_result<parameter_value> get(parameter_id) const;
+  /** 在实例控制线程批量设置或清除数值覆盖，无需设备。输入只借用至返回。
+   * 重复 ID 或非法数值使整批失败。失败及无变化保留修订和待发布候选。
+   * 首次显式写入默认值也建立覆盖。有变化时整批只升一次修订。 */
+  [[nodiscard]] material_result<void> edit(std::span<const parameter_edit> parameters);
   /** 在设备线程一次提交资源和数值修改。每个参数 ID 只能出现一次，失败无副作用。
    * 资源按参数 ID 增量选择，成功后可释放原所有者。清空前只允许在同一设备继续准备。 */
   [[nodiscard]] material_result<void> edit(const gpu::device&,

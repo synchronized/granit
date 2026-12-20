@@ -5,6 +5,19 @@
 
 [实施计划](../plans/implementation.md) · [交付缺口](../plans/implementation.md#gneiss-交付缺口核对)
 
+## 材质数值批量编辑
+
+[使用方式](../design/rendering/material.md#123126-从参数到-uniform) ·
+[数值测试](../../tests/rendering/material_test.cpp) · [安装消费者](../../tests/packaging/gpu/material_case.h)
+
+- Windows Clang Debug 根工程 12 项通过，生命周期组 87 个用例通过。
+  空列表、重复覆盖、首次显式默认值、同批设置和清除、重复 ID、未知 ID、
+  非有限值和类型错误均检查修订和覆盖。模拟设备检查混合编辑捕获失败后候选仍可轮询。
+- 重建 Windows Vulkan 共享 Release、静态 Debug 及 Chrome WebGPU 静态 Release 安装消费者。
+  在迁移并开始准备后用无设备重载重复写入颜色，修订保持不变，原候选成功发布，
+  主入口及附加入口回读一致，三端均通过 `material-publication-ok` 与 `gpu-live-ok`。
+  以下较早的 P2 走读记录保留调整前的对照行为。
+
 ## 通用渲染到跨模块消费
 
 [使用侧评审 P2–P7](../plans/public-api-review.md)基于 `cd0d16ed` 至 `c90ab7a6` 的文档变更，

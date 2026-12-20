@@ -215,15 +215,8 @@ material_result<void> material_instance::set_alpha_mode(alpha_mode mode) {
   return {};
 }
 material_result<void> material_instance::set(parameter_id id, parameter_value value) {
-  auto params = definition_.parameters();
-  auto i = locate(params, id);
-  if (i == params.size() || params[i].initial.index() != value.index() || !finite(value) ||
-      revision_ == UINT64_MAX)
-    return caors::unexpected{invalid_parameter};
-  overrides_[i] = value;
-  ++revision_;
-  pending_.reset();
-  return {};
+  const parameter_edit item{id, std::move(value)};
+  return edit({&item, 1});
 }
 material_result<bool> material_instance::has_override(parameter_id id) const {
   if (definition_.data_->resource(id))
@@ -235,17 +228,8 @@ material_result<bool> material_instance::has_override(parameter_id id) const {
   return overrides_[i].has_value();
 }
 material_result<void> material_instance::clear_override(parameter_id id) {
-  auto i = locate(definition_.parameters(), id);
-  if (i == overrides_.size())
-    return caors::unexpected{invalid_parameter};
-  if (!overrides_[i])
-    return {};
-  if (revision_ == UINT64_MAX)
-    return caors::unexpected{invalid_parameter};
-  overrides_[i].reset();
-  ++revision_;
-  pending_.reset();
-  return {};
+  const parameter_edit item{id, std::nullopt};
+  return edit({&item, 1});
 }
 material_result<parameter_value> material_instance::get(parameter_id id) const {
   auto params = definition_.parameters();
@@ -254,18 +238,12 @@ material_result<parameter_value> material_instance::get(parameter_id id) const {
     return caors::unexpected{invalid_parameter};
   return overrides_[i].value_or(params[i].initial);
 }
-material_result<void> material_instance::edit(const gpu::device& d,
-                                              std::span<const material_resources> resources,
-                                              std::span<const parameter_edit> parameters) {
-  if (selected_ && !selected_->valid_for(d))
-    return caors::unexpected{device_mismatch};
-  auto fields = definition_.parameters();
-
-  if (revision_ == UINT64_MAX || parameters.size() > fields.size())
+material_result<bool>
+material_instance::validate_edits(std::span<const parameter_edit> parameters) const {
+  const auto fields = definition_.parameters();
+  if (parameters.size() > fields.size())
     return caors::unexpected{invalid_parameter};
-  if (resources.size() > definition_.resource_parameters().size())
-    return caors::unexpected{invalid_resource};
-  bool changed = !resources.empty();
+  bool changed = false;
   for (std::size_t i = 0; i < parameters.size(); ++i) {
     const auto& item = parameters[i];
     auto index = locate(fields, item.id);
@@ -275,40 +253,67 @@ material_result<void> material_instance::edit(const gpu::device& d,
         (item.value &&
          (item.value->index() != fields[index].initial.index() || !finite(*item.value))))
       return caors::unexpected{invalid_parameter};
-    changed |= item.value.has_value() || overrides_[index].has_value();
+    // 比较覆盖本身，不能把首次显式写入默认值误判为无变化。
+    changed |= overrides_[index] != item.value;
   }
-  if (!changed)
-    return {};
-  // 在副本中取得所有新依赖。失败时只释放临时身份，旧选择及候选仍有效。
-  if (!resources.empty()) {
-    auto next = selected_ ? std::make_unique<selection>(*selected_) : std::make_unique<selection>();
-    for (std::size_t i = 0; i < resources.size(); ++i) {
-      const auto& input = resources[i];
-      auto before = resources.first(i);
-      auto* field = definition_.data_->resource(input.id);
-      if (!field || std::ranges::find(before, input.id, &material_resources::id) != before.end() ||
-          std::holds_alternative<gpu::texture_view_ref>(input.resource) !=
-              (field->kind == gpu::binding_kind::texture_2d))
-        return caors::unexpected{invalid_resource};
-      selection::entry item{input, {}};
-      auto code = std::visit([&](auto& ref) { return item.dependency.capture(d, ref); },
-                             item.input.resource);
-      if (code != caors::errc::success)
-        return caors::unexpected{code == caors::errc::out_of_memory ? allocation_failed
-                                                                    : invalid_resource};
-      auto slot = std::ranges::find_if(next->entries,
-                                       [&](const auto& old) { return old.input.id == input.id; });
-      if (slot == next->entries.end())
-        next->entries.push_back(std::move(item));
-      else
-        *slot = std::move(item);
-    }
-    selected_ = std::move(next);
-  }
+  if (changed && revision_ == UINT64_MAX)
+    return caors::unexpected{invalid_parameter};
+  return changed;
+}
+void material_instance::commit_edits(std::span<const parameter_edit> parameters) {
+  auto fields = definition_.parameters();
   for (const auto& item : parameters)
     overrides_[locate(fields, item.id)] = item.value;
   ++revision_;
   pending_.reset();
+}
+material_result<void> material_instance::edit(std::span<const parameter_edit> parameters) {
+  auto changed = validate_edits(parameters);
+  if (changed.failed())
+    return caors::unexpected{changed.error()};
+  if (changed.value())
+    commit_edits(parameters);
+  return {};
+}
+material_result<void> material_instance::edit(const gpu::device& d,
+                                              std::span<const material_resources> resources,
+                                              std::span<const parameter_edit> parameters) {
+  if (selected_ && !selected_->valid_for(d))
+    return caors::unexpected{device_mismatch};
+  if (resources.empty())
+    return edit(parameters);
+  if (revision_ == UINT64_MAX)
+    return caors::unexpected{invalid_parameter};
+  if (resources.size() > definition_.resource_parameters().size())
+    return caors::unexpected{invalid_resource};
+  auto changed = validate_edits(parameters);
+  if (changed.failed())
+    return caors::unexpected{changed.error()};
+  // 在副本中取得所有新依赖。失败时只释放临时身份，旧选择及候选仍有效。
+  auto next = selected_ ? std::make_unique<selection>(*selected_) : std::make_unique<selection>();
+  for (std::size_t i = 0; i < resources.size(); ++i) {
+    const auto& input = resources[i];
+    auto before = resources.first(i);
+    auto* field = definition_.data_->resource(input.id);
+    if (!field || std::ranges::find(before, input.id, &material_resources::id) != before.end() ||
+        std::holds_alternative<gpu::texture_view_ref>(input.resource) !=
+            (field->kind == gpu::binding_kind::texture_2d))
+      return caors::unexpected{invalid_resource};
+    selection::entry item{input, {}};
+    auto code =
+        std::visit([&](auto& ref) { return item.dependency.capture(d, ref); }, item.input.resource);
+    if (code != caors::errc::success)
+      return caors::unexpected{code == caors::errc::out_of_memory ? allocation_failed
+                                                                  : invalid_resource};
+    auto slot = std::ranges::find_if(next->entries,
+                                     [&](const auto& old) { return old.input.id == input.id; });
+    if (slot == next->entries.end())
+      next->entries.push_back(std::move(item));
+    else
+      *slot = std::move(item);
+  }
+  selected_ = std::move(next);
+  commit_edits(parameters);
   return {};
 }
 material_result<void> material_instance::clear_resource(parameter_id id) {

@@ -22,6 +22,39 @@ gpu::shader_library fixture(std::uint64_t offset = 16) {
   return gpu::shader_library::load(artifacts).value();
 }
 }
+TEST_CASE("无设备数值批量编辑按覆盖意图提交，失败不改变任何字段", "[lifecycle]") {
+  parameter_desc fields[] = {{3, "color", "color", caors::vec4{}}, {4, "factor", "factor", 0.5f}};
+  material_instance instance(
+      material_template::create("surface", fixture(), "f", "main", 0, fields).value());
+  auto revision = instance.revision();
+  CHECK(instance.edit({}).ok());
+  CHECK(instance.revision() == revision);
+  parameter_edit batch[] = {{4, 0.5f}, {3, caors::vec4{1}}};
+  REQUIRE(instance.edit(batch).ok());
+  CHECK(instance.has_override(4).value());
+  ++revision;
+  CHECK(instance.revision() == revision);
+  CHECK(instance.edit(batch).ok());
+  CHECK(instance.set(3, caors::vec4{1}).ok());
+  CHECK(instance.revision() == revision);
+
+  batch[0].value.reset();
+  for (auto bad : {parameter_edit{4, 0.f}, parameter_edit{99, 0.f}, parameter_edit{3, 1u},
+                   parameter_edit{3, caors::vec4{NAN}}}) {
+    batch[1] = bad;
+    REQUIRE(instance.edit(batch).error() == material_issue::invalid_parameter);
+    CHECK(instance.revision() == revision);
+    CHECK(instance.has_override(4).value());
+    CHECK(std::get<caors::vec4>(instance.get(3).value()) == caors::vec4{1});
+  }
+  batch[1] = {3, caors::vec4{2}};
+  REQUIRE(instance.edit(batch).ok());
+  CHECK(instance.revision() == revision + 1);
+  CHECK_FALSE(instance.has_override(4).value());
+  CHECK(std::get<float>(instance.get(4).value()) == 0.5f);
+  CHECK(std::get<caors::vec4>(instance.get(3).value()) == caors::vec4{2});
+}
+
 TEST_CASE("材质仅映射指定组，同名成员和同号资源不能跨组补足", "[lifecycle]") {
   constexpr auto fs = gpu::shader_stage::fragment;
   using kind = gpu::binding_kind;
