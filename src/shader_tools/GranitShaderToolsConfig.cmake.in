@@ -10,7 +10,7 @@ endif()
 @granit_caors_consumer@
 if(NOT TARGET slang::slang)
   if(GRANIT_SLANG_ROOT)
-    file(TO_CMAKE_PATH "${GRANIT_SLANG_ROOT}/cmake" _granit_slang_dir)
+    file(TO_CMAKE_PATH "${GRANIT_SLANG_ROOT}" _granit_slang_dir)
     find_dependency(slang @granit_slang_version@ EXACT CONFIG PATHS "${_granit_slang_dir}"
       NO_DEFAULT_PATH)
     unset(_granit_slang_dir)
