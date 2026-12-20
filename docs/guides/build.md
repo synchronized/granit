@@ -11,6 +11,29 @@
 - 根工程通过 CaorsBuild 缓存 Vulkan-Headers 1.4.350 和 Volk 1.4.350，编译 Granit 不要求安装完整 Vulkan SDK。
 - 运行 Vulkan 后端仍需要操作系统中可用的 Vulkan loader 和显卡驱动。
 
+## 使用发布源码包
+
+从采用[源码发布流程](release.md)的版本下载 `granit-X.Y.Z.tar.gz`，按该版本清单
+核对摘要后解包。归档根目录 `granit/` 包含 CMake 工程、许可、公共头和源码。
+v0.76.0 仍使用[该版本的二进制包](../versions/v0.76.0.md)。
+
+父工程可直接消费解包目录，复用[宿主的 CaorsBuild 和 Caors](third-party-dependencies.md)。
+宿主与插件应链接同一共享运行库。
+
+```cmake
+add_subdirectory(granit)
+target_link_libraries(app PRIVATE granit::standard)
+```
+
+独立构建需关闭测试。预设、示例、测试与依赖缓存不随精简包分发，
+离线时需事先准备 CaorsBuild 和所选平台的依赖缓存。Web 仍需 Emscripten 和 Port。
+
+```sh
+cmake -S granit -B out -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
+cmake --build out
+cmake --install out --prefix sdk
+```
+
 ## 使用预设
 
 ```sh
@@ -81,10 +104,10 @@ Linux 共享版安装的 Granit GPU 使用 `$ORIGIN` 查找同目录的 Caors。
 将 Caors 的共享库目录加入 `LD_LIBRARY_PATH`。同目录部署示例见
 [独立消费者](../../tests/packaging/gpu/CMakeLists.txt)。
 
-独立构建精确使用 Caors 0.17.0。可通过 `caors_DIR` 指定安装包目录。
+独立构建精确使用 Caors 0.18.0。可通过 `caors_DIR` 指定安装包目录。
 未找到 SDK 时从[锁定的发布附件](../../cmake/dependencies/caors_pin.cmake)构建。
 作为子工程时，父工程可直接提供目标，或只锁定 `caors` 让 Granit 引入。
-后者不会自动搜索系统 SDK。子工程接受 0.17.x，安装包要求与构建时的版本和链接模式一致。
+后者不会自动搜索系统 SDK。子工程接受 0.18.x，安装包要求与构建时的版本和链接模式一致。
 `GRANIT_CAORS_SOURCE_DIR` 可显式指定该运行库源码，优先于自动查包。
 安装 Granit 不会安装 Caors。根 CI 的 `scripts/check_core.cmake` 使用相同入口。
 
@@ -139,7 +162,7 @@ target_link_libraries(app PRIVATE granit::standard)
 
 请使用干净的安装前缀。标准材质包含
 `<granit/standard/material/surface.h>`，Forward 配方包含
-`<granit/standard/forward/forward.h>`，着色器包含路径为 `granit/standard/hlsl/`。
+`<granit/standard/forward/forward.h>`，着色器包含路径为 `granit/standard/slang/`。
 通用头路径和 C++ 命名空间保持不变。具体目录见[目标布局](../design/architecture.md#目标目录与实际依赖)。
 
 ### 验证无窗口设备
@@ -171,7 +194,9 @@ target_link_libraries(app PRIVATE granit::standard)
   `http://127.0.0.1:8000/lifecycle.html`。只有 `gpu-live-ok` 表示真实设备用例通过。
   在 `lifecycle.html` 或静态测试目录 `contract-tests/progress.html` 的地址后追加
   `?loss=close-first` 或 `?loss=poll-first`，分别复核注入后先关闭或先推进。
-  测试页用 Promise 模拟丢失通知，未触发硬件故障。在途程序还会延迟交付队列完成通知，
+  测试页用 Promise 模拟丢失通知，未触发硬件故障。安装消费者应依次输出
+  `inject-loss`、`fault-report-ok` 和 `gpu-live-ok`，核对[关闭报告](../design/diagnostics-testing.md#203-从关闭快照生成故障报告)。
+  在途程序还会延迟交付队列完成通知，
   输出 `inject-loss`、`release-progress`、`retired-and-drained` 和 `gpu-live-ok` 才算通过。
   正常 `progress.html` 的前两项为 `hold-progress`、`host-event`。
   `lifecycle.html?startup` 测首次启动后立即退出，依次输出 `host-event`、
@@ -190,10 +215,11 @@ target_link_libraries(app PRIVATE granit::standard)
 ## 宿主着色器工具
 
 [Shader Tools](../../src/shader_tools/CMakeLists.txt) 是独立宿主静态库。
-准备宿主版 Caors 及 CaorsBuild、锁定的 DXC/Tint 工具包
-和与宿主匹配的 DXC 开发文件（`dxcapi.h` 与 `dxcompiler` 链接库）。
-Windows 可通过 `VULKAN_SDK` 指定开发文件，运行时使用工具包的 `dxcompiler.dll`。
-测试还需要 Python 3 和 `spirv-val`。下例的 `package` 为解包根目录。
+宿主使用 Caors 的 `base`、`identity` 组件与 CaorsBuild。Slang SDK 锁定为
+2026.24.1，Windows 和 Linux x86_64 可按[锁定摘要](../../cmake/dependencies/slang.cmake)
+下载到 CaorsBuild 缓存。离线时复用缓存，或用 `GRANIT_SLANG_ROOT` 指定解包根目录。
+SDK 采用 Apache-2.0 WITH LLVM-exception 许可。
+构建测试还需要 Python 3、`spirv-val` 和 Tint。下例的 `package` 为 Tint 工具包根目录。
 
 ```sh
 cmake -S src/shader_tools -B build/host -G Ninja -DCMAKE_BUILD_TYPE=Release \
@@ -206,21 +232,30 @@ cmake --install build/host --prefix build/host-sdk
 ```
 
 安装消费者用 `find_package(GranitShaderTools CONFIG REQUIRED)` 和 `granit::shader_tools`。
-需要自行提供 DXC 库和运行时。工具包不复制到 GPU Core 或浏览器。
-用 `python src/shader_tools/translate.py input.spv output.wgsl --tint <路径> --validator <路径>`
-执行翻译和验证，安装后脚本位置由 `GRANIT_TRANSLATE_SCRIPT` 给出。
-[样例检查](../../tests/shader_tools/portable.py)默认不写源码树。需要更新时按
+消费者通过 `GRANIT_SLANG_ROOT` 或 CMake 包路径提供相同版本的宿主 Slang SDK，并确保
+运行时能找到 Slang 动态库。目标 GPU 库和浏览器无需安装编译器。
+用 `python src/shader_tools/validate.py input.spv input.wgsl --tint <路径> --validator <路径>`
+独立验证两个目标。安装后脚本位置由 `GRANIT_VALIDATE_SCRIPT` 给出。
+[granit_shader_compiler](../../tools/shader_compiler/main.cpp) 是构建树中的标准着色器工具。
+参数依次为 SDK 的 include 目录、输出目录和 spirv-val 绝对路径，生成带反射的 Vulkan
+`standard.h`。追加 Tint 绝对路径时生成双端编码表，并输出 .spv、.wgsl 和各 Program 的依赖计数，
+供离线核对。
+[查看器](model-viewer.md)使用前一种模式。宿主静态库的安装导出不包含工具可执行文件。
+
+[双端检查](../../tests/shader_tools/portable.py)默认核对 `tests/support/shaders/portable.h`。
+该基准让交叉编译和独立安装测试无需运行宿主编译器。需要更新时按
 `ctest --test-dir build/host -N -V` 列出的 portable 命令追加 `--write`，
 核对生成差异，再运行两个后端的独立消费者。
 
-复验安装交付时，宿主工具使用宿主版 Caors，标准 HLSL 从待验收的目标 SDK 读取。
+复验安装交付时，宿主工具使用宿主版 Caors，标准 Slang 从待验收的目标 SDK 读取。
 以下示例假设目标 SDK 已安装到 `build/gpu-sdk`，宿主工具已安装到 `build/host-sdk`。
-保持宿主工具的构建类型和链接方式与安装的宿主库匹配。
+将 `slang_sdk` 设为 Slang SDK 根目录。保持宿主工具的构建类型和链接方式与安装的宿主库匹配。
 
 ```sh
 cmake -S tests/shader_tools -B build/shader-consumer -G Ninja -DCMAKE_BUILD_TYPE=Release \
   "-DCMAKE_PREFIX_PATH=$PWD/build/host-sdk;$PWD/build/caors-sdk" \
   "-DGRANIT_SHADER_TOOLCHAIN_ROOT=$package" \
+  "-DGRANIT_SLANG_ROOT=$slang_sdk" \
   "-DGRANIT_TEST_STANDARD_INCLUDE_DIR=$PWD/build/gpu-sdk/include"
 cmake --build build/shader-consumer
 ctest --test-dir build/shader-consumer --output-on-failure
@@ -230,7 +265,14 @@ ctest --test-dir build/shader-consumer --output-on-failure
 显式指定后缺少标准着色器即失败。测试输入样例和比对基准仍来自本仓库，
 宿主工具不链接目标 GPU 库。
 
-独立资源构建目标把 SPIR-V 与 WGSL 一起写入构建目录。以下以桌面共享库为例，
+`granit_test_assets` 按[绘制组合](../../tools/shader_compiler/main.cpp)调用
+[Program 联合编译](../design/rendering/shader.md#program-联合编译)。标准源码中未标注阶段的
+`main` 由宿主显式指定阶段。多个组合共享同一入口时，只有代码和布局一致才打包一份。
+非标准的单入口回归样例继续使用 `compile_slang`。打包前独立复核实际交付文件的反射与槽位。
+
+独立资源构建目标写出双目标回归基准 `portable.h` 与[阶段制品](../design/rendering/shader.md#从-program-到运行库)
+`standard.h`。指定后者时，`lifecycle` 整批解码并逐字节比对当前平台代码，使用解码结果绘制。
+以下以桌面共享库为例，
 把生成文件显式传给安装消费者。切换到 Web 时沿用同一份文件，改用目标工具链、
 静态 SDK 与浏览器运行入口。
 
@@ -239,10 +281,15 @@ cmake --build build/shader-consumer --target granit_test_assets
 cmake -S tests/packaging/gpu -B build/asset-client -G Ninja -DCMAKE_BUILD_TYPE=Release \
   -DBUILD_SHARED_LIBS=ON -DGPU_TEST_LIVE=ON \
   "-DCMAKE_PREFIX_PATH=$PWD/build/gpu-sdk;$PWD/build/caors-sdk" \
-  "-DGRANIT_TEST_PORTABLE_HEADER=$PWD/build/shader-consumer/assets/portable.h"
+  "-DGRANIT_TEST_PORTABLE_HEADER=$PWD/build/shader-consumer/assets/portable.h" \
+  "-DGRANIT_TEST_ENCODED_HEADER=$PWD/build/shader-consumer/assets/standard.h"
 cmake --build build/asset-client
 ctest --test-dir build/asset-client --output-on-failure
 ```
 
-未指定制品时沿用仓库样例。指定文件不存在时配置失败。修改 HLSL 后需要重新执行
-资源构建目标并重新构建消费者。
+使用本版生成的 `standard.h` 时，常规真实设备测试还应依次输出
+`pipeline-specialization-ok`、`scene-reload-ok`、
+`shader-update-ok`、`device-rebuild-ok` 和 `gpu-live-ok`。见[双视图验收](../records/acceptance.md#着色器更新和设备重建)。
+
+未指定制品时沿用仓库样例。指定文件不存在时配置失败。修改 Slang 或从 v1 升级到 v2 阶段制品时，
+使用匹配版本的宿主工具重新执行资源构建目标并重新构建消费者。

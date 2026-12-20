@@ -11,7 +11,7 @@
 
 namespace granit::gpu::detail {
 struct binding_limits {
-  pipeline_limits pipeline{1, true, true, {65535, 65535, 65535}};
+  pipeline_limits pipeline{4, true, true, {65535, 65535, 65535}};
   std::uint32_t groups{4}, bindings{1000};
   std::uint64_t alignment[2]{256, 256};
   std::uint64_t range[2]{16384, 134217728};
@@ -43,6 +43,7 @@ struct module_source {
 };
 struct pipeline_state {
   std::string entry, fragment;
+  std::array<std::vector<pipeline_constant>, 2> constants;
   std::uint32_t samples{};
   depth_state depth{};
   blend_mode blend{};
@@ -86,8 +87,19 @@ struct resource_record : publication_count {
 };
 using resources = resource_table<resource_record>;
 
+inline bool valid_sample(const resource_record& obj, request_stage kind) noexcept {
+  if (obj.kind != kind || obj.chain)
+    return false;
+  if (kind == request_stage::sampler)
+    return obj.sampling.compare == compare_mode::disabled;
+  return kind == request_stage::texture_view && obj.view.layer_count == 1 &&
+         (obj.image.usage | texture_usage::sampled) == obj.image.usage;
+}
+
 class pipeline_cache;
+retained retain_group(resources&, bind_group_ref) noexcept;
 binding_limits query_binding_limits(native_task&) noexcept;
+caors::errc check_shader_bindings(const binding_limits&, std::span<const reflected_entry>) noexcept;
 bool compatible(const binding_data&, const shader_binding&);
 native_resource* create_pipeline(native_task&, const resource_record&, const resource_params&);
 native_resource* create_bindings(native_task&, const resource_record&);

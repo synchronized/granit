@@ -5,6 +5,7 @@
 #include <caors/profiling/profiling.h>
 #endif
 #include "graph_case.h"
+#include "mask_case.h"
 #include "material_case.h"
 #include "unlit_case.h"
 #ifdef GPU_TEST_IMGUI
@@ -40,6 +41,7 @@ namespace sdl = granit::integration::sdl3;
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 #ifdef __EMSCRIPTEN__
 #include <emscripten.h>
@@ -89,6 +91,263 @@ template <class T> bool collect(gpu::request<T>& pending, T& owner) {
   owner = std::move(*value).value();
   return true;
 }
+#ifdef GRANIT_TEST_RELOAD_STAGES
+// 只有 CPU 制品和实例跨设备。每次重建重新准备并发布，旧快照保留到新候选就绪。
+struct reload_case {
+  gpu::shader_library original = gpu::shader_library::load_encoded(reload_stages::original).value();
+  gpu::shader_library updated = gpu::shader_library::load_encoded(reload_stages::updated).value();
+
+  static rd::material_template definition(const gpu::shader_library& lib, unsigned slot) {
+    rd::parameter_desc fields[] = {{7, "color", "tint", caors::vec4{0, 1, 0, 1}}};
+    return rd::material_template::create(slot ? "accent" : "base", lib, "fs", "fs", 0, fields)
+        .value();
+  }
+  rd::material_instance instances[2]{rd::material_instance{definition(original, 0)},
+                                     rd::material_instance{definition(original, 1)}};
+  std::optional<rd::prepared_material> pending[2];
+  std::optional<rd::draw_pipeline_request> resolving;
+  gpu::graphics_pipeline pipeline, previous;
+  std::array<std::optional<rd::draw_pipeline_request>, 3> overrides;
+  std::array<gpu::graphics_pipeline, 2> specialized;
+  gpu::texture_request allocating;
+  std::optional<gpu::texture_view_request> viewing;
+  gpu::texture_view target;
+  gpu::buffer_request vertices;
+  rd::mesh model;
+  rd::scene world{2};
+  rd::object_id ids[2];
+  std::array<rd::view, 2> retained;
+  struct sample {
+    gpu::readback pixels;
+    unsigned mask;
+  };
+  std::vector<sample> samples;
+  unsigned round{};
+
+  void start(gpu::device& d) {
+    if (!round) {
+      CHECK_STEP(instances[0].set(7, caors::vec4{1, 0, 0, 1}).ok());
+      CHECK_STEP(instances[1].set(7, caors::vec4{1, 1, 0, 1}).ok());
+    }
+    for (unsigned i = 0; i < 2; ++i) {
+      if (round)
+        CHECK_STEP(instances[i].current(d).failed());
+      pending[i] = instances[i].prepare(d).value();
+    }
+    vertices = d.request_buffer({36, gpu::buffer_usage::vertex});
+    allocating = d.request_texture(
+        {4, 4, 1, 1, {}, gpu::texture_usage::render_attachment | gpu::texture_usage::copy_src});
+  }
+
+  std::array<rd::view, 2> publish(gpu::device& d) {
+    std::array<rd::object, 2> objects;
+    for (unsigned i = 0; i < 2; ++i) {
+      auto& item = objects[i];
+      float x = i ? 2.0f : -2.0f;
+      item.world[3][0] = x;
+      item.bounds = caors::math::sphere{{x, 0, 0}, 0.25f};
+      item.levels = {{0, model}};
+      item.materials = {instances[i].current(d).value()};
+    }
+    if (round == 1) {
+      rd::change changes[] = {{rd::operation::update, ids[0], objects[0]},
+                              {rd::operation::update, ids[1], objects[1]}};
+      CHECK_STEP(world.apply({1, 1}, changes).ok());
+    } else {
+      auto created = world.replace({1, 0}, objects).value();
+      CHECK_STEP(created.size() == 2);
+      std::copy(created.begin(), created.end(), ids);
+    }
+    auto snapshot = world.publish().value();
+    std::array<rd::view, 2> views;
+    for (unsigned i = 0; i < 2; ++i) {
+      float x = objects[i].world[3][0];
+      caors::math::frustum clip = {{{1, 0, 0}, 1 - x}, {{-1, 0, 0}, 1 + x}, {{0, 1, 0}, 1},
+                                   {{0, -1, 0}, 1},    {{0, 0, 1}, 1},      {{0, 0, -1}, 1}};
+      CHECK_STEP(views[i].consume(snapshot, clip, {x, 0, 0}).ok());
+    }
+    return views;
+  }
+
+  void draw(gpu::device& d, const std::array<rd::view, 2>& views,
+            const gpu::graphics_pipeline& selected, bool updated_color, bool eight = false) {
+    for (unsigned i = 0; i < 2; ++i) {
+      auto list = rd::draw_list::collect(d, views[i]).value();
+      CHECK_STEP(list.packets().size() == 1);
+      auto& packet = list.packets().front();
+      CHECK_STEP(packet.id == ids[i]);
+      auto current = instances[i].current(d).value();
+      CHECK_STEP((packet.binding.group() == current.group()) == (round == 0 || updated_color));
+      // 顶点由 VertexID 生成，视图决定对象，绘制范围和绑定取自同一个快照。
+      auto encoder = d.create_command_encoder().value();
+      CHECK_STEP(
+          encoder
+              .begin_render_pass(target.ref(), gpu::attachment_load::clear, packet.binding.group())
+              .ok());
+      CHECK_STEP(encoder.draw(selected.ref(), packet.part.count).ok());
+      CHECK_STEP(encoder.end_pass().ok());
+      CHECK_STEP(encoder.read_texture(target.ref()).ok());
+      auto commands = std::move(encoder).finish().value();
+      auto sent = d.default_queue().submit(commands);
+      CHECK_STEP(sent.status == gpu::submit_status::accepted && sent.download);
+      // 从低位到高位为 RGBA。原版红、黄，更新后蓝、品红。
+      auto mask = updated_color ? (i ? 13u : 12u) : (i ? 11u : 9u);
+      samples.push_back({*sent.download, eight ? 14u : mask});
+    }
+  }
+
+  bool advance(gpu::device& d) {
+    if (model.primitives().empty()) {
+      auto result = vertices.try_take();
+      if (!result)
+        return false;
+      CHECK_STEP(result->ok());
+      auto buffer = rd::geometry_buffer::adopt(d, std::move(*result).value()).value();
+      rd::vertex_stream streams[] = {{buffer, 0, 12}};
+      rd::vertex_attribute attrs[] = {{0, 0, 0, rd::vertex_format::float3}};
+      auto geometry = rd::geometry::create(d, 3, streams, attrs).value();
+      rd::primitive parts[] = {{geometry, 0, 3, 0}};
+      model = rd::mesh::create(d, parts, 1).value();
+    }
+    if (target.empty()) {
+      if (!viewing) {
+        auto image = allocating.try_take();
+        if (!image)
+          return false;
+        CHECK_STEP(image->ok());
+        viewing = d.request_texture_view(image->value().ref());
+      }
+      if (!collect(*viewing, target))
+        return false;
+      viewing.reset();
+    }
+    if (pending[0]) {
+      bool complete = true;
+      for (auto& candidate : pending) {
+        auto ready = candidate->poll(d);
+        CHECK_STEP(ready.ok());
+        complete &= ready.value();
+      }
+      if (!complete)
+        return false;
+      for (unsigned i = 0; i < 2; ++i) {
+        CHECK_STEP(instances[i].publish(d, std::move(*pending[i])).ok());
+        pending[i].reset();
+      }
+      auto& library = round ? updated : original;
+      if (!round) {
+        auto* shader = library.find("fs", gpu::target_shader_format());
+        CHECK_STEP(shader);
+        auto* entry = shader->reflection.find("fs", gpu::shader_stage::fragment);
+        CHECK_STEP(entry && entry->constants.size() == 1);
+        CHECK_STEP(entry->constants.front().default_value == 4);
+        CHECK_STEP(!entry->specialize("vertex_shift", 8));
+        // 请求返回后复用同一块栈内存。编号从当前目标制品反射取得。
+        gpu::pipeline_constant value{};
+        for (unsigned i = 0; i < overrides.size(); ++i) {
+          // 第三个请求使用合法范围内、模块未声明的编号。
+          auto resolved = entry->specialize("sample_count", i == 0 ? 4 : 8);
+          CHECK_STEP(resolved);
+          value = *resolved;
+          if (i == 2)
+            value.id ^= 1u;
+          overrides[i] =
+              rd::draw_pipeline_request::begin(d, instances[0].current(d).value(), library, "vs",
+                                               "vs", gpu::texture_format::rgba8_unorm, {}, {}, {},
+                                               {{}, std::span(&value, 1)})
+                  .value();
+        }
+      }
+      resolving = rd::draw_pipeline_request::begin(d, instances[0].current(d).value(), library,
+                                                   "vs", "vs", gpu::texture_format::rgba8_unorm)
+                      .value();
+    }
+    bool waiting = false;
+    for (unsigned i = 0; i < overrides.size(); ++i) {
+      if (!overrides[i])
+        continue;
+      auto result = overrides[i]->try_take(d);
+      if (!result) {
+        waiting = true;
+        continue;
+      }
+      if (i == 2) {
+        CHECK_STEP(result->failed());
+      } else {
+        CHECK_STEP(result->ok());
+        specialized[i] = std::move(*result).value();
+      }
+      overrides[i].reset();
+    }
+    if (waiting)
+      return false;
+    if (resolving) {
+      auto result = resolving->try_take(d);
+      if (!result)
+        return false;
+      CHECK_STEP(result->ok());
+      pipeline = std::move(*result).value();
+      resolving.reset();
+      if (!round) {
+        auto invalid =
+            rd::draw_pipeline_request::begin(d, instances[0].current(d).value(), updated, "vs",
+                                             "missing", gpu::texture_format::rgba8_unorm);
+        CHECK_STEP(invalid.failed());
+      }
+      auto views = publish(d);
+      draw(d, views, pipeline, round != 0);
+      if (!round) {
+        draw(d, views, specialized[0], false);
+        draw(d, views, specialized[1], false, true);
+        specialized = {};
+        retained = std::move(views);
+      }
+      if (round == 1) {
+        CHECK_STEP(retained[0].source()->revision() < views[0].source()->revision());
+        CHECK_STEP(world.stats().live == 2);
+        // 新版已经提交，再从旧视图收集，防止原地覆盖参数或读到最新绑定。
+        draw(d, retained, previous, false);
+        retained = {};
+        previous.reset();
+        CHECK_STEP(world.stats().live == 1);
+      }
+    }
+    for (auto& sample : samples) {
+      auto result = sample.pixels.status();
+      if (!result)
+        return false;
+      CHECK_STEP(result->ok());
+      auto bytes = result->value().bytes.view();
+      CHECK_STEP(bytes.size() == 64);
+      for (std::size_t i = 0; i < bytes.size(); ++i)
+        CHECK_STEP(bytes[i] == ((sample.mask & (1u << (i % 4))) ? std::byte{255} : std::byte{}));
+    }
+    samples.clear();
+    if (++round == 1) {
+      std::puts("pipeline-specialization-ok");
+      previous = std::move(pipeline);
+      for (unsigned i = 0; i < 2; ++i) {
+        auto active = instances[i].current(d).value();
+        auto migration = instances[i].migrate(definition(updated, i)).value();
+        CHECK_STEP(migration.applied && migration.retained.size() == 1);
+        if (i)
+          CHECK_STEP(instances[i].set(7, caors::vec4{1, 0, 1, 1}).ok());
+        pending[i] = instances[i].prepare(d).value();
+        CHECK_STEP(instances[i].current(d).value().group() == active.group());
+      }
+      return false;
+    }
+    world = rd::scene{2};
+    model = {};
+    pipeline.reset();
+    target.reset();
+    if (round == 2)
+      std::puts("scene-reload-ok");
+    std::puts(round == 2 ? "shader-update-ok" : "device-rebuild-ok");
+    return true;
+  }
+};
+#endif
 struct binding_case {
   gpu::sampler_request compare_request;
   gpu::sampler comparison;
@@ -273,7 +532,8 @@ struct pipeline_case {
   gpu::texture_view_request colors[2];
   gpu::texture_view targets[2];
   gpu::shader_reflection reflected;
-  gpu::shader_module_request vs, fs, cs;
+  gpu::shader_module_request vs, fs, cs, peer_cs;
+  gpu::shader_module peer_compute;
   gpu::shader_module vertex, fragment, compute;
   gpu::bind_group_layout_request group_requests[2];
   gpu::bind_group_layout groups[2];
@@ -294,29 +554,25 @@ struct pipeline_case {
   gpu::pipeline_layout additional[3];
   gpu::compute_pipeline_request unbound;
   unsigned checked{};
-  void start(gpu::device& d) {
+  void start(gpu::device& d, gpu::device& peer) {
 #ifdef __EMSCRIPTEN__
     simple = d.request_shader_module(gpu::shader_code::wgsl(portable::empty_text));
     vs = d.request_shader_module(gpu::shader_code::wgsl(portable::triangle_text));
     fs = d.request_shader_module(gpu::shader_code::wgsl(portable::sample_text));
-    auto code = gpu::shader_code::wgsl(portable::dynamic_text);
 #else
     simple = d.request_shader_module(gpu::shader_code::validated_spirv(portable::empty_words));
     vs = d.request_shader_module(gpu::shader_code::validated_spirv(portable::triangle_words));
     fs = d.request_shader_module(gpu::shader_code::validated_spirv(portable::sample_words));
-    auto code = gpu::shader_code::validated_spirv(portable::dynamic_words);
 #endif
-    gpu::shader_binding requirements[] = {
-        {0, 0, gpu::binding_kind::storage_buffer, gpu::shader_stage::compute, 16}};
-    gpu::shader_member members[] = {{"dest", 0, 0, 0, 16, 16, 16, 0}};
-    gpu::reflected_entry entries[] = {{"main", gpu::shader_stage::compute, requirements, members}};
-    gpu::shader_artifact artifacts[] = {
-        {"scale", code, gpu::shader_reflection::create(entries).value()}};
+    gpu::shader_artifact artifacts[] = {portable::dynamic_artifact("scale")};
     auto library = gpu::shader_library::load(artifacts).value();
     auto* selected = library.find("scale", gpu::target_shader_format());
     CHECK_STEP(selected);
     reflected = selected->reflection;
+    CHECK_STEP(d.check_shader_bindings(reflected.entries()).ok());
     cs = d.request_shader_module(selected->code);
+    CHECK_STEP(peer.check_shader_bindings(reflected.entries()).ok());
+    peer_cs = peer.request_shader_module(selected->code);
     gpu::binding_layout field[] = {
         {0, gpu::binding_kind::uniform_buffer, gpu::shader_stage::compute, 16, true}};
     dynamic_request = d.request_bind_group_layout(field);
@@ -380,14 +636,14 @@ struct pipeline_case {
     }
     filter.reset();
     // 绑定组与实际绘制的管线分别使用顺序不同的等价布局。
-    gpu::bind_group_layout_ref refs[] = {inputs.ref()};
+    gpu::bind_group_layout_ref refs[] = {inputs.ref(), inputs.ref()};
     equivalent_request = d.request_pipeline_layout(refs);
     auto stale = inputs.ref();
     CHECK_STEP(stale != reordered.ref());
     inputs.reset();
     CHECK_STEP(!d.contains(stale) && d.contains(reordered.ref()));
     CHECK_STEP(d.request_pipeline_layout(refs).try_take()->failed());
-    refs[0] = reordered.ref();
+    refs[0] = refs[1] = reordered.ref();
     layouts[2] = d.request_pipeline_layout(refs);
     reordered.reset();
     return true;
@@ -405,6 +661,14 @@ struct pipeline_case {
         return false;
     if (!collect(equivalent_request, equivalent))
       return false;
+    if (!collect(peer_cs, peer_compute))
+      return false;
+    // 两个请求共享已释放的 CPU 库输入，模块身份和释放仍各自归属设备。
+    const auto peer_id = peer_compute.ref();
+    CHECK_STEP(peer.contains(peer_id) && !d.contains(peer_id));
+    CHECK_STEP(d.contains(compute.ref()) && !peer.contains(compute.ref()));
+    peer_compute.reset();
+    CHECK_STEP(!peer.contains(peer_id) && d.contains(compute.ref()));
     auto stale = equivalent.ref();
     CHECK_STEP(stale != owners[2].ref());
     equivalent.reset();
@@ -527,14 +791,22 @@ struct pipeline_case {
       {
         GRANIT_GPU_SCOPE(encoder, "draw group");
         CHECK_STEP(encoder.insert_debug_marker("prepare").ok());
-        CHECK_STEP(encoder.begin_render_pass(view, load, sampling[i].ref()).ok());
+        // 第二组也必须排除附件别名。合法时两组复用同一视图，只转换一次。
+        gpu::bind_group_ref groups[] = {sampling[i].ref(), sampling[1 - i].ref()};
+        CHECK_STEP(encoder.begin_render_pass(view, load, groups).failed());
+        groups[1] = sampling[i].ref();
+        CHECK_STEP(encoder.begin_render_pass(view, load, groups).ok());
         CHECK_STEP(encoder.insert_debug_marker("draw").ok());
         CHECK_STEP(encoder.begin_compute_pass().failed());
         CHECK_STEP(encoder.clear_buffer(storage.ref(), 0, 16).failed());
         CHECK_STEP(encoder.dispatch(kernel.ref(), binding.ref(), 1).failed());
         CHECK_STEP(encoder.draw(mismatch.ref(), 3, tint_offset).failed());
         CHECK_STEP(encoder.draw(graphics.ref(), 3).failed());
-        std::uint32_t offsets[]{tint_offset[0] * 2};
+        CHECK_STEP(encoder.draw(graphics.ref(), 3, tint_offset).failed());
+        std::uint32_t offsets[]{0, tint_offset[0] * 2};
+        CHECK_STEP(encoder.draw(graphics.ref(), 3, offsets).failed());
+        offsets[1] = 0;
+        offsets[0] = tint_offset[0] * 2;
         CHECK_STEP(encoder.draw(graphics.ref(), 3, offsets).failed());
         offsets[0] = 0;
         CHECK_STEP(encoder.draw(graphics.ref(), 3, offsets).ok());
@@ -587,7 +859,7 @@ struct pipeline_case {
     CHECK_STEP(encoder.insert_debug_marker("dispatch").ok());
     CHECK_STEP(encoder.begin_compute_pass().failed());
     auto caps = d.pipeline_limits();
-    CHECK_STEP(caps.graphics && caps.max_bind_groups == 1 && caps.dynamic_offsets);
+    CHECK_STEP(caps.graphics && caps.max_bind_groups >= 4 && caps.dynamic_offsets);
     CHECK_STEP(encoder.dispatch(kernel.ref(), 1).failed());
     CHECK_STEP(encoder.dispatch(empty_kernel.ref(), binding.ref(), 1).failed());
     for (unsigned i = 0; i < 3; ++i) {
@@ -1467,10 +1739,15 @@ struct session {
 #ifdef GPU_TEST_IMGUI
   imgui_case ui;
 #endif
+#ifdef GRANIT_TEST_RELOAD_STAGES
+  std::optional<reload_case> reload;
+  std::optional<gpu::device> rebuilt;
+#endif
   stress_case stress;
   graph_test::scenario graph_case;
   material_test::replacement residency;
   material_test::scenario materials;
+  std::optional<mask_test::scenario> mask;
   unlit_test::scenario unlit;
   gpu::buffer_request geometry_request;
   std::optional<gpu::readback> geometry_bytes;
@@ -1519,9 +1796,15 @@ struct session {
     graph_execution,
     geometry,
     materials,
+    coverage,
     display,
     returning,
     local_close,
+#ifdef GRANIT_TEST_RELOAD_STAGES
+    updating,
+    reopening,
+    rebuilding,
+#endif
     loss,
     closing
   } step = phase::initial;
@@ -1958,7 +2241,7 @@ struct session {
         CHECK_STEP(unavailable.failed() &&
                    unavailable.error().code() == caors::make_error_code(caors::errc::unsupported));
       }
-      pipelines.start(*first);
+      pipelines.start(*first, *second);
       step = phase::prepare;
       break;
     }
@@ -2083,6 +2366,24 @@ struct session {
 #endif
       if (!materials.advance(*first, *second) || !unlit.advance(*first))
         return false;
+      mask.emplace();
+      step = phase::coverage;
+      break;
+    }
+    case phase::coverage: {
+      if (!mask->advance(*first))
+        return false;
+      mask.reset();
+#ifdef GRANIT_TEST_RELOAD_STAGES
+      reload.emplace();
+      reload->start(*first);
+      step = phase::updating;
+      break;
+    }
+    case phase::updating: {
+      if (!reload->advance(*first))
+        return false;
+#endif
       step = phase::display;
       break;
     }
@@ -2109,11 +2410,12 @@ struct session {
         auto color = chain.configuration().value().color.format;
         auto pipeline =
             color == pipelines.format ? pipelines.graphics.ref() : pipelines.mismatch.ref();
-        CHECK_STEP(encoder
-                       .begin_render_pass(image.view(), gpu::attachment_load::clear,
-                                          pipelines.sampling[0].ref())
-                       .ok());
-        CHECK_STEP(encoder.draw(pipeline, 3, pipelines.tint_offset).ok());
+        const gpu::bind_group_ref groups[] = {pipelines.sampling[0].ref(),
+                                              pipelines.sampling[0].ref()};
+        const std::uint32_t offsets[] = {pipelines.tint_offset[0], 0};
+        CHECK_STEP(
+            encoder.begin_render_pass(image.view(), gpu::attachment_load::clear, groups).ok());
+        CHECK_STEP(encoder.draw(pipeline, 3, offsets).ok());
         CHECK_STEP(encoder.end_pass().ok());
         auto commands = std::move(encoder).finish().value();
 #ifdef __EMSCRIPTEN__
@@ -2187,6 +2489,25 @@ struct session {
       CHECK_STEP(!second->close_status().drained());
       CHECK_STEP(!first->contains(full.ref()));
       full.reset();
+#ifdef GRANIT_TEST_RELOAD_STAGES
+      opening = root.request_device();
+      step = phase::reopening;
+      break;
+    case phase::reopening: {
+      auto opened = opening.try_take();
+      if (!opened)
+        return false;
+      CHECK_STEP(opened->ok());
+      rebuilt.emplace(std::move(*opened).value());
+      reload->start(*rebuilt);
+      step = phase::rebuilding;
+      break;
+    }
+    case phase::rebuilding:
+      if (!reload->advance(*rebuilt))
+        return false;
+      reload.reset();
+#endif
       // 请求进入后端后即撤销观察，实例仍必须能排空。
       {
         auto abandoned = root.request_device();
@@ -2207,7 +2528,13 @@ struct session {
         return false;
       CHECK_STEP(root.close_status().error().failed() == (loss_order != 0));
       CHECK_STEP(root.close_status().device_lost() == (loss_order != 0));
+      char report[128];
+      auto text = root.close_status().format_fault(report);
+      CHECK_STEP(text.empty() == (loss_order == 0));
       if (loss_order) {
+        CHECK_STEP(text.starts_with("first=device_lost "));
+        CHECK_STEP(text.ends_with("device_lost=true blocked_on=none drained=true"));
+        std::puts("fault-report-ok");
         CHECK_STEP(first->close_status().first_fault() == gpu::close_fault::device_lost);
         CHECK_STEP(first->close_status().drained());
         CHECK_STEP(first->error().failed());

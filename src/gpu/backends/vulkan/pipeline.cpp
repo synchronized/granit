@@ -40,6 +40,14 @@ native_resource* create_shader(native_task& task, shader_code code) noexcept {
     return out;
   }
   out->reflected = true;
+  if (!task.draw_parameters) {
+    for (std::uint32_t i = 0; i < out->reflection.capability_count; ++i) {
+      if (out->reflection.capabilities[i].value == SpvCapabilityDrawParameters) {
+        out->code = caors::errc::unsupported;
+        return out;
+      }
+    }
+  }
   VkShaderModule module{};
   auto result = task.functions.vkCreateShaderModule(task.device, &info, nullptr, &module);
   if (result == VK_SUCCESS)
@@ -63,6 +71,12 @@ bool check_binding(const SpvReflectDescriptorBinding& b, const binding_data& lay
                           : binding_kind::storage_buffer;
     if (!uniform && !readonly && stage != shader_stage::compute)
       return false;
+    if (stage == shader_stage::vertex && !uniform && readonly) {
+      if (auto stride = granit::detail::object_stride(b)) {
+        req.min_size = stride;
+        break;
+      }
+    }
     // 运行时数组至少绑定一个完整元素，实际元素数由分派时的绑定范围决定。
     if (stage == shader_stage::compute) {
       if (auto stride = granit::detail::runtime_storage_stride(b)) {
@@ -85,7 +99,7 @@ bool check_binding(const SpvReflectDescriptorBinding& b, const binding_data& lay
     req.kind = binding_kind::sampler;
     break;
   case SPV_REFLECT_DESCRIPTOR_TYPE_SAMPLED_IMAGE:
-    // DXC 对普通 Texture2D 也可输出 Depth=2（未指明）。只有 1 明确声明深度图。
+    // 普通 Texture2D 也允许 Depth=2（未指明）。只有 1 明确声明深度图。
     if (b.image.dim != SpvDim2D || b.image.arrayed || b.image.ms || b.image.depth == 1)
       return false;
     req.kind = binding_kind::texture_2d;
@@ -107,7 +121,7 @@ static_assert(!fits_workgroup(65536, 65536, 1, {65536, 65536, 1}, 1024));
 static_assert(!fits_workgroup(8, 0, 1, {256, 256, 64}, 256));
 bool check_entry(const SpvReflectEntryPoint& entry, const binding_data& layout, shader_stage stage,
                  const VkPhysicalDeviceLimits& caps, vertex_layout vertices,
-                 const SpvReflectEntryPoint* producer) {
+                 const SpvReflectEntryPoint* producer, bool depth_only) {
   if (entry.used_push_constant_count)
     return false;
   for (unsigned i = 0; i < entry.descriptor_set_count; ++i) {
@@ -152,6 +166,8 @@ bool check_entry(const SpvReflectEntryPoint& entry, const binding_data& layout, 
         return false;
     }
   }
+  if (stage == shader_stage::fragment && depth_only)
+    return entry.output_variable_count == 0;
   if (stage == shader_stage::fragment)
     return entry.output_variable_count == 1 && entry.output_variables[0]->location == 0 &&
            entry.output_variables[0]->format == SPV_REFLECT_FORMAT_R32G32B32A32_SFLOAT;
@@ -217,7 +233,7 @@ VkResult graphics(native_task& task, vertex_layout input, depth_state depth, ble
   }
   VkPipelineColorBlendStateCreateInfo blend{};
   blend.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
-  blend.attachmentCount = 1;
+  blend.attachmentCount = format == VK_FORMAT_UNDEFINED ? 0u : 1u;
   blend.pAttachments = &color;
   VkDynamicState states[] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
   VkPipelineDynamicStateCreateInfo dynamic{};
@@ -226,7 +242,7 @@ VkResult graphics(native_task& task, vertex_layout input, depth_state depth, ble
   dynamic.pDynamicStates = states;
   VkPipelineRenderingCreateInfo rendering{};
   rendering.sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO;
-  rendering.colorAttachmentCount = 1;
+  rendering.colorAttachmentCount = blend.attachmentCount;
   rendering.pColorAttachmentFormats = &format;
   VkGraphicsPipelineCreateInfo info{};
   info.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
@@ -275,6 +291,9 @@ native_resource* create_pipeline(native_task& task, const resource_record& recor
   std::string names[] = {std::string(params.entry.name), std::string(params.fragment.name)};
   const SpvReflectEntryPoint* producer = nullptr;
   VkPipelineShaderStageCreateInfo stages[2]{};
+  VkSpecializationInfo specialization[2]{};
+  std::vector<VkSpecializationMapEntry> maps[2];
+  std::vector<std::int32_t> values[2];
   for (unsigned i = 0; i < (compute ? 1u : 2u); ++i) {
     auto& module = static_cast<module_allocation&>(*deps[i + 1]->native);
     auto stage = compute ? shader_stage::compute
@@ -287,13 +306,40 @@ native_resource* create_pipeline(native_task& task, const resource_record& recor
                          : VK_SHADER_STAGE_VERTEX_BIT;
     info.module = module.handle;
     info.pName = names[i].c_str();
+    auto& constants = record.bindings->pipeline->constants[i];
+    if (!constants.empty()) {
+      // 驱动可能忽略未知 ID。先核对模块声明，再传递紧密排列的值。
+      auto& reflection = module.reflection;
+      for (auto c : constants) {
+        bool valid = false;
+        for (std::uint32_t j = 0; j < reflection.spec_constant_count; ++j) {
+          auto& spec = reflection.spec_constants[j];
+          if (spec.constant_id != c.id)
+            continue;
+          auto* type = spec.type_description;
+          valid = type && type->op == SpvOpTypeInt && type->traits.numeric.scalar.width == 32 &&
+                  type->traits.numeric.scalar.signedness == 1;
+          break;
+        }
+        if (!valid) {
+          out->code = caors::errc::invalid_argument;
+          return out.release();
+        }
+        auto offset = static_cast<std::uint32_t>(values[i].size() * sizeof(c.value));
+        maps[i].push_back({c.id, offset, sizeof(c.value)});
+        values[i].push_back(c.value);
+      }
+      specialization[i] = {static_cast<std::uint32_t>(maps[i].size()), maps[i].data(),
+                           values[i].size() * sizeof(std::int32_t), values[i].data()};
+      info.pSpecializationInfo = &specialization[i];
+    }
     bool found = false;
     for (unsigned j = 0; j < module.reflection.entry_point_count; ++j) {
       auto& entry = module.reflection.entry_points[j];
       if (static_cast<unsigned>(entry.shader_stage) == static_cast<unsigned>(info.stage) &&
           names[i] == entry.name) {
         found = check_entry(entry, *deps[0]->bindings, stage, properties.limits, params.vertices,
-                            producer);
+                            producer, params.color == texture_format::none);
         if (stage == shader_stage::vertex)
           producer = &entry;
         break;
@@ -313,7 +359,9 @@ native_resource* create_pipeline(native_task& task, const resource_record& recor
     result = task.functions.vkCreateComputePipelines(task.device, task.cache, 1, &info, nullptr,
                                                      &out->handle);
   } else
-    result = graphics(task, params.vertices, params.depth, params.blend, color_format(params.color),
+    result = graphics(task, params.vertices, params.depth, params.blend,
+                      params.color == texture_format::none ? VK_FORMAT_UNDEFINED
+                                                           : color_format(params.color),
                       layout, stages, out->handle);
   return finish(out.release(), result);
 }

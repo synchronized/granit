@@ -2,7 +2,7 @@
 # Copyright (c) 2026 Granit contributors
 
 name: Setup Granit Shader Toolchain
-description: 恢复、下载并校验锁定的 DXC/Tint 工具链，返回无需版本目录知识的根路径。
+description: 恢复、下载并校验锁定的 Tint 验证工具，返回无需版本目录知识的根路径。
 
 inputs:
   destination:

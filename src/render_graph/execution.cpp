@@ -27,14 +27,24 @@ struct attachment {
   std::optional<gpu::texture_view_request> request, depth_request;
 };
 template <class T>
-caors::result<bool, issue> collect(std::optional<gpu::request<T>>& pending, T& owner) {
+caors::result<bool, issue> collect(std::optional<gpu::request<T>>& pending, T& owner,
+                                   allocation_decision* decision = nullptr) {
   if (!pending)
     return true;
   auto ready = pending->try_take();
   if (!ready)
     return false;
-  if (ready->failed())
+  if (ready->failed()) {
+    if (decision) {
+      decision->status = allocation_status::failed;
+      decision->failure = ready->error().issue;
+      decision->required = ready->error().required;
+      decision->available = ready->error().available;
+    }
     return caors::unexpected{issue::allocation_failed};
+  }
+  if (decision)
+    decision->status = allocation_status::allocated;
   owner = std::move(*ready).value();
   pending.reset();
   return true;
@@ -112,18 +122,21 @@ struct execution::state {
   gpu::texture_view_ref bound;
   bool prepared{};
 
-  caors::result<bool, issue> prepare(const gpu::device& device) {
+  caors::result<bool, issue> prepare(const gpu::device& device,
+                                     std::span<allocation_decision> decisions) {
     if (prepared)
       return true;
-    for (auto& o : objects) {
+    for (std::size_t i = 0; i < objects.size(); ++i) {
+      auto& o = objects[i];
+      auto* decision = decisions.empty() ? nullptr : &decisions[i];
       if (o.buffer_request) {
-        auto done = collect(o.buffer_request, o.buffer);
+        auto done = collect(o.buffer_request, o.buffer, decision);
         if (done.failed() || !done.value())
           return done;
         o.bytes = o.buffer.ref();
       }
       if (o.image_request) {
-        auto done = collect(o.image_request, o.texture);
+        auto done = collect(o.image_request, o.texture, decision);
         if (done.failed() || !done.value())
           return done;
         o.image = o.texture.ref();
@@ -201,11 +214,30 @@ struct execution::state {
     return true;
   }
 };
-execution::execution(compiled_plan plan) : plan_(std::move(plan)) {}
+execution::execution(compiled_plan plan, allocation_tracking tracking) : plan_(std::move(plan)) {
+  if (tracking == allocation_tracking::enabled)
+    decisions_.emplace();
+}
 execution::execution(execution&&) noexcept = default;
 execution& execution::operator=(execution&&) noexcept = default;
 execution::~execution() = default;
-void execution::reset() noexcept { state_.reset(); }
+std::span<const allocation_decision> execution::allocations() const noexcept {
+  return decisions_ ? std::span<const allocation_decision>(*decisions_)
+                    : std::span<const allocation_decision>{};
+}
+void execution::reset() noexcept {
+  state_.reset();
+  if (decisions_)
+    decisions_->clear();
+}
+void execution::abandon() noexcept {
+  // 保留已经观察到的结果。未取回的异步请求随批次释放，不能当作分配失败。
+  state_.reset();
+  if (decisions_)
+    for (auto& item : *decisions_)
+      if (item.status == allocation_status::pending)
+        item.status = allocation_status::abandoned;
+}
 std::size_t execution::reused() const noexcept { return state_ ? state_->reused : 0; }
 caors::result<void, issue> execution::begin(const gpu::device& device,
                                             std::span<const binding> inputs, std::uint64_t budget) {
@@ -221,9 +253,20 @@ caors::result<void, issue> execution::begin(const gpu::device& device,
     return caors::unexpected{issue::invalid_execution};
   auto& resources = plan.source->resources;
   std::vector<bool> required(resources.size());
+  if (decisions_) {
+    decisions_->clear();
+    decisions_->reserve(resources.size());
+    for (auto& resource : resources)
+      decisions_->push_back({resource.name});
+  }
   for (auto i : plan.schedule)
-    for (auto& a : plan.source->passes[i].accesses)
-      required[a.resource_index] = resources[a.resource_index].transient;
+    for (auto& a : plan.source->passes[i].accesses) {
+      auto index = a.resource_index;
+      required[index] = resources[index].transient;
+      if (decisions_)
+        (*decisions_)[index].status =
+            required[index] ? allocation_status::not_requested : allocation_status::imported;
+    }
   for (std::size_t i = 0; i < resources.size(); ++i) {
     if (!required[i])
       continue;
@@ -231,8 +274,15 @@ caors::result<void, issue> execution::begin(const gpu::device& device,
     auto* buffer = std::get_if<gpu::buffer_desc>(&desc);
     auto bytes =
         buffer ? buffer->size : gpu::detail::texture_bytes(std::get<gpu::texture_desc>(desc));
-    if (!bytes || bytes > budget)
+    if (!bytes || bytes > budget) {
+      if (decisions_) {
+        auto& item = (*decisions_)[i];
+        item.status = allocation_status::budget_exceeded;
+        item.required = bytes;
+        item.available = budget;
+      }
       return caors::unexpected{issue::budget_exceeded};
+    }
     budget -= bytes;
   }
   batch->inputs.assign(inputs.begin(), inputs.end());
@@ -264,18 +314,30 @@ caors::result<void, issue> execution::begin(const gpu::device& device,
   for (auto& b : batch->inputs)
     bind(b);
   // 每个执行对象固定一份计划，只有同一设备且前一批已成功退休时才能整批复用。
-  bool reuse = false;
-  if (state_ && state_->queue.check(device, gpu::queue_operation::transfer).ok()) {
+  auto reason = reuse_reason::no_previous;
+  if (state_) {
+    // 完成失败会关闭旧设备，切换设备重试时仍保留原始失败事实。
     auto status = state_->submitted->status();
-    reuse = status && status->ok();
+    if (status && status->failed())
+      reason = reuse_reason::previous_failed;
+    else if (state_->queue.check(device, gpu::queue_operation::transfer).failed())
+      reason = reuse_reason::incompatible_device;
+    else
+      reason = status ? reuse_reason::previous_succeeded : reuse_reason::in_flight;
   }
+  const bool reuse = reason == reuse_reason::previous_succeeded;
   if (!reuse)
-    reset();
+    state_.reset();
   for (std::size_t i = 0; i < resources.size(); ++i) {
     if (!required[i])
       continue;
     auto& o = batch->objects[i];
     auto& desc = resources[i].desc;
+    if (decisions_) {
+      auto& item = (*decisions_)[i];
+      item.reuse = reason;
+      item.status = reuse ? allocation_status::reused : allocation_status::pending;
+    }
     if (reuse) {
       o = std::move(state_->objects[i]);
       ++batch->reused;
@@ -292,17 +354,18 @@ caors::result<bool, issue> execution::poll(const gpu::device& device) {
   if (!state_ || state_->submitted)
     return caors::unexpected{issue::invalid_execution};
   if (state_->queue.check(device, gpu::queue_operation::transfer).failed()) {
-    reset();
+    abandon();
     return caors::unexpected{issue::invalid_execution};
   }
   auto valid = graph(plan_.data_->source).validate_imports(device, state_->inputs);
   if (valid.failed()) {
-    reset();
+    abandon();
     return caors::unexpected{valid.error()};
   }
-  auto result = state_->prepare(device);
+  auto result = state_->prepare(device, decisions_ ? std::span(*decisions_)
+                                                   : std::span<allocation_decision>{});
   if (result.failed())
-    reset();
+    abandon();
   return result;
 }
 caors::result<gpu::submit_receipt, issue> execution::submit(const gpu::device& device) {
@@ -333,7 +396,7 @@ caors::result<gpu::submit_receipt, issue> execution::submit_impl(const gpu::devi
       state_->bound = view;
       auto recorded = state_->record(device);
       if (recorded.failed()) {
-        reset();
+        abandon();
         return caors::unexpected{recorded.error()};
       }
     }
@@ -350,7 +413,7 @@ caors::result<gpu::submit_receipt, issue> execution::submit_impl(const gpu::devi
     state_->inputs.clear();
     state_->operations.clear();
   } else if (receipt.status != gpu::submit_status::rejected_reusable)
-    reset();
+    abandon();
   return receipt;
 }
 } // namespace granit::render_graph

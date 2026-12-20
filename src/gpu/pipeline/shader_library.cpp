@@ -68,6 +68,17 @@ bool valid_entry(const reflected_entry& entry) {
       (entry.stage != shader_stage::vertex && entry.stage != shader_stage::fragment &&
        entry.stage != shader_stage::compute))
     return false;
+  if (entry.constants.size() > 65536 ||
+      (entry.stage == shader_stage::compute && !entry.constants.empty()))
+    return false;
+  for (std::size_t i = 0; i < entry.constants.size(); ++i) {
+    auto& c = entry.constants[i];
+    if (!valid_name(c.name) || c.id > 65535)
+      return false;
+    for (auto& prior : entry.constants.first(i))
+      if (prior.name == c.name || prior.id == c.id)
+        return false;
+  }
   for (std::size_t i = 0; i < entry.bindings.size(); ++i) {
     auto& b = entry.bindings[i];
     if (b.visibility != entry.stage || b.kind > binding_kind::sampler ||
@@ -116,6 +127,7 @@ struct shader_reflection::storage {
   struct interface {
     std::vector<shader_binding> bindings;
     std::vector<shader_member> members;
+    std::vector<reflected_constant> constants;
   };
   std::deque<std::string> names;
   std::deque<interface> interfaces;
@@ -142,8 +154,12 @@ shader_reflection::create(std::span<const reflected_entry> entries) noexcept {
         member.name = data->names.emplace_back(member.name);
         info.members.push_back(member);
       }
-      data->entries.push_back(
-          {data->names.emplace_back(entry.name), entry.stage, info.bindings, info.members});
+      for (auto c : entry.constants) {
+        c.name = data->names.emplace_back(c.name);
+        info.constants.push_back(c);
+      }
+      data->entries.push_back({data->names.emplace_back(entry.name), entry.stage, info.bindings,
+                               info.members, info.constants});
     }
     shader_reflection result;
     result.data_ = std::move(data);

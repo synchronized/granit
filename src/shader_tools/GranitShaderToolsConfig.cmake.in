@@ -3,15 +3,19 @@
 
 @PACKAGE_INIT@
 include(CMakeFindDependencyMacro)
-set_and_check(GRANIT_TRANSLATE_SCRIPT "@PACKAGE_CMAKE_INSTALL_DATADIR@/GranitShaderTools/translate.py")
+set_and_check(GRANIT_VALIDATE_SCRIPT "@PACKAGE_CMAKE_INSTALL_DATADIR@/GranitShaderTools/validate.py")
 if(NOT TARGET caors::caors)
-  find_dependency(caors @granit_caors_version@ EXACT CONFIG COMPONENTS base)
+  find_dependency(caors @granit_caors_version@ EXACT CONFIG COMPONENTS base identity)
 endif()
 @granit_caors_consumer@
-if(NOT TARGET GranitShaderTools::dxc)
-  find_library(GRANIT_DXC_LIBRARY dxcompiler HINTS "${GRANIT_SHADER_TOOLCHAIN_ROOT}/lib"
-    "$ENV{VULKAN_SDK}/Lib" REQUIRED)
-  add_library(GranitShaderTools::dxc UNKNOWN IMPORTED)
-  set_target_properties(GranitShaderTools::dxc PROPERTIES IMPORTED_LOCATION "${GRANIT_DXC_LIBRARY}")
+if(NOT TARGET slang::slang)
+  if(GRANIT_SLANG_ROOT)
+    file(TO_CMAKE_PATH "${GRANIT_SLANG_ROOT}" _granit_slang_dir)
+    find_dependency(slang @granit_slang_version@ EXACT CONFIG PATHS "${_granit_slang_dir}"
+      NO_DEFAULT_PATH)
+    unset(_granit_slang_dir)
+  else()
+    find_dependency(slang @granit_slang_version@ EXACT CONFIG)
+  endif()
 endif()
 include("${CMAKE_CURRENT_LIST_DIR}/GranitShaderToolsTargets.cmake")

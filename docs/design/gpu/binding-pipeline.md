@@ -35,6 +35,27 @@ auto pipeline_request = device.request_pipeline_layout(groups);
 [独立消费者](../../../tests/packaging/gpu/lifecycle.cpp)覆盖两组布局、交换组号、
 偏移对齐和跨设备拒绝。
 
+### 设备绑定预检
+
+应用拿到 [Shader Library](../rendering/shader.md#从-program-到运行库) 的入口后，可在宿主线程
+同步调用 `device.check_shader_bindings`。传一对顶点和片元入口，顺序不限，
+或传单个计算入口。此调用只借用输入到返回，不创建设备对象。
+
+```cpp
+// vertex 和 fragment 是从各自反射快照查到的入口。
+gpu::reflected_entry stages[] = {*vertex, *fragment};
+auto checked = device.check_shader_bindings(stages);
+if (checked.failed()) return report(checked.error());
+```
+
+预检按静态绑定计算。同组同槽跨阶段必须同类，取更大的最小范围，整条布局计一次，
+每个可见阶段各计一次。使用当前设备授予的组数、编号、范围、各类资源和累计额度。
+声明冲突返回 `invalid_argument`，设备或管线路径不支持返回 `unsupported`，
+关闭后返回 `cancelled`。
+
+预检只覆盖所选入口的绑定需求。最终布局可能有额外槽位、更宽的可见性或动态绑定，
+创建布局和管线时仍需检查。离线限制见 [Portable 资源预算](../rendering/shader.md#portable-资源预算)。
+
 ### 等价布局与独立所有权
 
 调用方直接使用描述数组，不需要计算键或管理缓存。同一设备上，以下两个请求可以分别取值、
@@ -61,7 +82,7 @@ auto for_pipeline = device.request_bind_group_layout(fields);
 ### 动态偏移与小常量
 
 在布局中为缓冲区设置 `dynamic = true`，绑定组给出固定基址和单条记录大小。
-`pipeline_limits().dynamic_offsets` 表示录制支持。按绑定编号升序为每个动态项提供一个
+`pipeline_limits().dynamic_offsets` 表示录制支持。按组号、组内绑定编号升序为每个动态项提供一个
 32 位无符号字节偏移，静态项不占位。每次调用复制数组。数量、对应类型对齐或
 基址加偏移后的完整范围不合法时返回 `invalid_argument`，可以修正后重新录制该次调用。
 
@@ -86,9 +107,21 @@ Storage 可按 `storage_offset_alignment` 切片，也可绑定固定长度数�
 ## 从入口创建管线
 
 先用 `device.pipeline_limits()` 查询当前能录制的管线。`graphics` 表示图形路径可用，
-`max_workgroups` 分别限制分派的三个轴。当前最多一组。
-独立布局仍按 `binding_limits()` 创建。多组、图形可写 Storage、
-计算纹理或采样器在创建管线时返回 `unsupported`。
+`max_bind_groups` 限制图形管线组数，`max_workgroups` 分别限制分派的三个轴。
+独立布局按 `binding_limits()` 创建。图形可写 Storage、计算多组、计算纹理或采样器
+在创建管线时返回 `unsupported`。
+
+图形通道接受单个 `bind_group_ref`、引用数组或 `std::span<const bind_group_ref>`。
+数组按管线布局的组号连续排列，未使用的中间组也要创建空布局和空组。
+例如相机在组 0，对象表在组 3，两个中间组可以复用同一空组。
+
+```cpp
+const gpu::bind_group_ref groups[] = {camera.ref(), empty.ref(), empty.ref(), objects.ref()};
+auto started = encoder.begin_render_pass(target.ref(), gpu::attachment_load::clear, groups);
+```
+
+录制成功后可以释放各组的公开所有者。绘制前检查组数和每组布局是否匹配，
+提交时检查所有输入范围是否已初始化。纯深度通道使用同一规则。
 
 无绑定计算入口使用零组布局，在计算通道内调用 `encoder.dispatch(kernel.ref(), 1)`。
 单组布局必须显式传入匹配的组。传错组数或超出任一轴限制时拒绝该次录制。
@@ -153,7 +186,7 @@ auto draw = device.request_graphics_pipeline(desc, pipeline_use::warmup);
 取走结果后释放，取消仍需推进至该请求排空。满额立即返回 `request_issue::warmup_full`，
 本项未排队，可稍后重试。普通请求不占用或受限于该额度。
 
-首批可移植图形用例以顶点编号生成三角列表，片元在位置 0 输出四分量浮点颜色。
+首批可移植颜色用例以顶点编号生成三角列表，片元在位置 0 输出四分量浮点颜色。
 单个 RGBA8、BGRA8 Unorm 或 RGBA16Float 颜色附件，单采样，默认无混合，可选[顶点流](#顶点流索引与实例)和[深度附件](#152-深度附件)。原生端要求动态渲染。
 计算样例使用固定工作组大小。原生端按实际入口检查阶段、设备工作组限制和静态绑定范围，
 计算 Storage 允许[单一运行时数组](../rendering/shader.md#宿主编译与定义)。
@@ -234,6 +267,16 @@ Layout key 规范化并比较完整描述。共享内部不可变记录，每个
 
 三类缓存与布局复用各自按作用域判断，未规定四个独立管理器。创建合并与对象复用必须采用一致的等价判断。单个等待者退出不撤销已接纳创建，过时代次的结果不得进入新设备缓存。Portable 路径先验收显式绑定与 Uniform Lowering，再验证可选扩展。
 
+## 图形管线特化
+
+`gpu::graphics_pipeline_desc::specialization` 及 `draw_pipeline_request::begin` 的末参数
+按顶点、片元入口分别借用 `pipeline_constant` 序列至请求返回。首批覆盖资源接口与布局
+不随取值变化的有符号 32 位整数。调用方通过
+[入口反射](../../reference/modules.md)按声明名取值，也可直接提供 0 到 65535 的目标 ID。
+不推断两端编号相同。未传项使用模块默认值，不从回译的代码推测默认值。
+每阶段按 ID 排序，重复 ID 失败。省略和显式提供相同默认值可分别创建。
+取值不参与离线变体键。业务允许值由调用方核对。
+
 ## 152 深度附件
 
 标准不透明路径采用右手视图，近面深度 0、远面 1，清除为 1，比较用 less 且写入。
@@ -245,7 +288,30 @@ GPU 层以 `graphics_pipeline_desc::depth` 指定比较和写入，两者参与�
 单层单级，结束后保存。保留操作需在提交顺序上已初始化。输入检查失败不进入通道，
 管线与实际深度附件不匹配时拒绝绘制。已录制的命令保留附件直到安全退休。
 
+纯深度通道使用同一套管线、深度比较与初始化规则。示例省略请求推进和错误处理。
+
+```cpp
+gpu::graphics_pipeline_desc desc{layout.ref(), vertex, fragment};
+desc.color = gpu::texture_format::none;
+desc.depth = {gpu::compare_mode::less, true};
+auto request = device.request_graphics_pipeline(desc);
+// 等宿主推进并取回 pipeline 后录制。
+if (encoder.begin_depth_pass({depth_view.ref()}, group.ref()).failed()) return;
+if (encoder.draw(pipeline.ref(), 3).failed()) return;
+if (encoder.end_pass().failed()) return;
+```
+
+`none` 仅表示管线不绑定颜色附件，不能用于纹理创建。仍需提供无颜色输出的片元入口，
+可按阈值丢弃片元。必须启用深度比较并保持默认混合模式。仅颜色、颜色加深度与纯深度
+管线互不兼容。纯深度结果可在下一通道加载，当前不支持将深度纹理作为采样输入。
+标准阴影仍使用[编码颜色的阴影图](../rendering/render-pipeline.md)。
+
 ## 顶点流、索引与实例
+
+图形管线可将对象表作为顶点阶段的只读 Storage。Vulkan 对运行时结构数组
+支持从偏移零开始的单个数组，每个元素由紧排的 float4 字段组成。
+布局的最小绑定范围至少容纳一条完整记录。调用方按实际实例数检查容量，
+绑定起点只应用一次。宿主 shader_tools 的通用反射仍有独立限制。
 
 `graphics_pipeline_desc::vertices` 借用流布局和属性到创建请求返回，按流下标绑定。
 本版支持 8 个流、16 个位置，四字节对齐，步长 4–2048，属性不跨步长。

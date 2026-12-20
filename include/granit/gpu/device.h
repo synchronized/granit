@@ -23,6 +23,7 @@ struct device_limits {
   std::uint64_t max_buffer_size{};
 };
 class surface_ref;
+struct reflected_entry;
 enum class surface_kind : std::uint8_t { win32, xcb, wayland, canvas };
 /** 宿主对象只借用。平台工厂见 surface_source.h，选择器只借用到创建返回。 */
 class surface_source;
@@ -83,7 +84,13 @@ struct buffer_desc {
   bool require_mapping{};
 };
 
-enum class texture_format : std::uint8_t { rgba8_unorm, bgra8_unorm, depth32_float, rgba16_float };
+enum class texture_format : std::uint8_t {
+  rgba8_unorm,
+  bgra8_unorm,
+  depth32_float,
+  rgba16_float,
+  none
+};
 /** 离屏线性颜色格式。窗口格式仍以实际表面能力为准。 */
 [[nodiscard]] constexpr bool is_color_format(texture_format f) noexcept {
   return f == texture_format::rgba8_unorm || f == texture_format::bgra8_unorm ||
@@ -249,6 +256,7 @@ struct inspection {
 namespace detail {
 class link;
 struct binding_access;
+struct sample_access;
 struct resource_id {
   std::uint64_t data[2]{};
   friend bool operator==(resource_id, resource_id) noexcept = default;
@@ -261,6 +269,7 @@ template <request_stage Kind> class resource_ref {
   friend class upload_batch;
   friend class acquired_image;
   friend struct detail::binding_access;
+  friend struct detail::sample_access;
   friend class device;
   template <class> friend class resource;
   detail::resource_id id_{};
@@ -272,6 +281,25 @@ public:
 };
 using bind_group_layout_ref = resource_ref<request_stage::bind_group_layout>;
 using bind_group_ref = resource_ref<request_stage::bind_group>;
+/** 通道只读输入，按组号从零连续排列。空布局也需提供对应的空组。
+ * 多组数组借用至开始通道调用返回，成功后命令保活所有组及其资源。
+ */
+class render_bindings {
+  bind_group_ref single_{};
+  std::span<const bind_group_ref> groups_{};
+
+public:
+  render_bindings() = default;
+  render_bindings(bind_group_ref group) noexcept : single_(group) {}
+  render_bindings(std::span<const bind_group_ref> groups) noexcept : groups_(groups) {}
+  template <std::size_t N>
+  render_bindings(const bind_group_ref (&groups)[N]) noexcept : groups_(groups) {}
+  [[nodiscard]] std::span<const bind_group_ref> groups() const noexcept {
+    if (single_ == bind_group_ref{})
+      return groups_;
+    return {&single_, 1};
+  }
+};
 using compute_pipeline_ref = resource_ref<request_stage::compute_pipeline>;
 using graphics_pipeline_ref = resource_ref<request_stage::graphics_pipeline>;
 using pipeline_layout_ref = resource_ref<request_stage::pipeline_layout>;
@@ -336,7 +364,18 @@ struct geometry_input {
 };
 /** 直通或预乘源颜色叠加到预乘目标。 */
 enum class blend_mode : std::uint8_t { replace, source_over, premultiplied_over };
-/** 三角列表。一个颜色附件，可选深度与混合。 */
+/** 目标入口的显式数字 ID 和有符号 32 位特化值。ID 须在 0 到 65535 之间。 */
+struct pipeline_constant {
+  std::uint32_t id{};
+  std::int32_t value{};
+  friend bool operator==(pipeline_constant, pipeline_constant) noexcept = default;
+};
+/** 数组借用至请求返回。阶段内 ID 唯一，省略项沿用默认值。
+ * 调用方保证声明为 i32，值合法，且不改变资源接口、数据布局或阶段接口。 */
+struct graphics_specialization {
+  std::span<const pipeline_constant> vertex{}, fragment{};
+};
+/** 三角列表。color 为 none 时只使用深度附件，须启用深度比较，片元入口无颜色输出。 */
 struct graphics_pipeline_desc {
   pipeline_layout_ref layout{};
   shader_entry vertex{}, fragment{};
@@ -345,6 +384,7 @@ struct graphics_pipeline_desc {
   depth_state depth{};
   vertex_layout vertices{};
   blend_mode blend{};
+  graphics_specialization specialization{};
 };
 enum class shader_stage : std::uint8_t { vertex = 1, fragment = 2, compute = 4 };
 constexpr shader_stage operator|(shader_stage a, shader_stage b) noexcept {
@@ -363,6 +403,7 @@ struct binding_limits {
 };
 /** 录制器当前可用的管线能力。工作组上限按 X、Y、Z 排列，区别于着色器局部大小。 */
 struct pipeline_limits {
+  /** 图形管线支持的组数上限。计算管线最多使用第零组。 */
   std::uint32_t max_bind_groups{};
   bool dynamic_offsets{};
   bool graphics{};
@@ -471,6 +512,10 @@ public:
   constexpr close_progress(bool done, caors::errc code, close_blocker blocker,
                            close_fault first = close_fault::none, bool lost = false) noexcept
       : done_(done), code_(code), blocker_(blocker), first_(first), lost_(lost) {}
+  /** 将首错和当前关闭事实写入调用方缓冲区，不追加终止符。返回值借用缓冲区。
+   * 无首错或容量不足时不写入并返回空视图。独立快照可跨线程使用，无需设备或日志。 */
+  [[nodiscard]] GRANIT_GPU_API std::string_view
+  format_fault(std::span<char> storage) const noexcept;
   [[nodiscard]] close_fault first_fault() const noexcept { return first_; }
   /** 首个故障之后发生的设备丢失也保留。实例范围覆盖全部子设备。 */
   [[nodiscard]] bool device_lost() const noexcept { return lost_; }
@@ -614,7 +659,8 @@ GRANIT_GPU_API caors::errc record_pass(recording*, pass_action, resource_id = {}
                                        std::span<const std::uint32_t> = {}, resource_id depth = {},
                                        attachment_load depth_load = {}, float depth_clear = 1,
                                        const geometry_input* geometry = nullptr,
-                                       std::string_view name = {}) noexcept;
+                                       std::string_view name = {},
+                                       std::span<const bind_group_ref> inputs = {}) noexcept;
 GRANIT_GPU_API caors::errc end_recording(recording*) noexcept;
 struct timeline;
 struct observation;
@@ -640,6 +686,7 @@ struct resource_params {
   depth_state depth{};
   vertex_layout vertices{};
   blend_mode blend{};
+  graphics_specialization specialization{};
 };
 class GRANIT_GPU_API link {
 public:
@@ -696,6 +743,7 @@ public:
   bool take(link& output, request_error& error) noexcept;
   device_limits limits() const noexcept;
   binding_limits binding_caps() const noexcept;
+  caors::result<void> check_shader_bindings(std::span<const reflected_entry>) const noexcept;
   pipeline_limits pipeline_caps() const noexcept;
   caors::result<void> import_cache(std::span<const std::byte>) const noexcept;
   caors::result<caors::byte_buffer> export_cache() const noexcept;
@@ -706,6 +754,8 @@ public:
 
 private:
   friend struct timeline;
+  friend struct sample_access;
+  caors::errc retain_sample(resource_id, request_stage, link&) const noexcept;
   explicit link(state* ptr) noexcept : ptr_(ptr) {}
   state* ptr_{};
   caors::errc immediate_{caors::errc::invalid_argument};
@@ -1091,19 +1141,27 @@ public:
   /** 开始单颜色附件渲染，结束时保存。单层单 mip，输入组仅支持只读资源。 */
   [[nodiscard]] caors::result<void> begin_render_pass(texture_view_ref view,
                                                       attachment_load load = attachment_load::clear,
-                                                      bind_group_ref inputs = {},
+                                                      render_bindings inputs = {},
                                                       depth_attachment depth = {},
                                                       std::string_view debug_name = {}) noexcept {
-    if (load > attachment_load::load)
+    if (view.id_ == detail::resource_id{} || load > attachment_load::load)
       return checked(caors::errc::invalid_argument);
     return checked(detail::record_pass(work_.ptr_,
                                        load == attachment_load::clear ? detail::pass_action::clear
                                                                       : detail::pass_action::load,
-                                       view.id_, inputs.id_, 1, 1, 1, {}, depth.view.id_,
-                                       depth.load, depth.clear, nullptr, debug_name));
+                                       view.id_, {}, 1, 1, 1, {}, depth.view.id_, depth.load,
+                                       depth.clear, nullptr, debug_name, inputs.groups()));
   }
-  /** 使用通道声明的第零组绘制三角列表，顶点编号从零开始。
-   * 按绑定编号升序传入所有动态字节偏移，返回前复制。数量、对齐或范围错误可修正重试。
+  /** 仅绑定单层单 mip 的 depth32_float 附件。输入组只读，结束时保存深度。 */
+  [[nodiscard]] caors::result<void> begin_depth_pass(depth_attachment depth,
+                                                     render_bindings inputs = {},
+                                                     std::string_view debug_name = {}) noexcept {
+    return checked(detail::record_pass(work_.ptr_, detail::pass_action::clear, {}, {}, 1, 1, 1, {},
+                                       depth.view.id_, depth.load, depth.clear, nullptr, debug_name,
+                                       inputs.groups()));
+  }
+  /** 使用通道声明的所有组绘制三角列表，顶点编号从零开始。
+   * 按组号、组内绑定编号升序传入所有动态字节偏移，返回前复制。数量、对齐或范围错误可修正重试。
    */
   [[nodiscard]] caors::result<void> draw(graphics_pipeline_ref pipeline, std::uint32_t vertices,
                                          std::span<const std::uint32_t> offsets = {}) noexcept {
@@ -1356,6 +1414,8 @@ private:
 
 /** 唯一设备所有者。由创建实例的宿主线程使用。销毁请求局部关闭，不等待。 */
 class device {
+  friend struct detail::sample_access;
+
 public:
   /** 以下采集操作在宿主协调线程串行调用。关闭或无时间戳能力时拒绝启动。 */
   [[nodiscard]] profile_capabilities profiling_capabilities() const noexcept {
@@ -1482,6 +1542,13 @@ public:
   }
   /** 在分配子区间前读取设备对齐要求。关闭后返回零值。 */
   [[nodiscard]] gpu::binding_limits binding_limits() const noexcept { return link_.binding_caps(); }
+  /** 宿主线程同步预检一个计算入口或一对顶点和片元入口的静态绑定。输入仅借用至返回。
+   * 同槽跨阶段共享。声明冲突返回 invalid_argument，额度不足返回 unsupported。
+   * 不创建设备资源，不替代最终布局、动态偏移和管线验证。关闭后返回 cancelled。 */
+  [[nodiscard]] caors::result<void>
+  check_shader_bindings(std::span<const reflected_entry> entries) const noexcept {
+    return link_.check_shader_bindings(entries);
+  }
   /** 关闭后返回零能力。布局描述能力另见 binding_limits()。 */
   [[nodiscard]] gpu::pipeline_limits pipeline_limits() const noexcept {
     return link_.pipeline_caps();
@@ -1534,7 +1601,8 @@ public:
                                                      .samples = desc.samples,
                                                      .depth = desc.depth,
                                                      .vertices = desc.vertices,
-                                                     .blend = desc.blend},
+                                                     .blend = desc.blend,
+                                                     .specialization = desc.specialization},
                                                     debug_name));
   }
   /** 仅检查当前设备的有效借用，不延长寿命。 */

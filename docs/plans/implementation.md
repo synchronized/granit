@@ -5,70 +5,43 @@
 
 [路线图](../roadmap.md) · [验收记录](../records/acceptance.md) · [目标契约](../design/README.md)
 
+## 公共 API 评审
+
+[全模块使用侧评审](public-api-review.md)已完成 P0–P7 走读。
+已接入[纯 CPU 数值批量编辑](../records/acceptance.md#材质数值批量编辑)。任务编号和其他验收状态保持不变。
+
+## Slang 专题 v0.59
+
+对照[专题契约](../design/rendering/shader.md#slang-专题-v059)和联合设计 v0.280，
+Granit 范围已完成[本地验收](../records/acceptance.md#slang-专题本地收口)。
+下表只核对专题增量，不改变各任务整体状态。
+
+| GRANIT | 使用路径 | 验收证据 |
+|---|---|---|
+| 086–089 | Slang 源码分析、入口配对、构建计划与依赖变更 | [联合编译](../records/acceptance.md#shader-tools-联合编译)、[缓存](../records/acceptance.md#program-编译缓存)、[入口泛型](../records/acceptance.md#宿主入口泛型特化) |
+| 086、090、094 | 阶段制品交接、设备隔离与绘制 | [制品解码](../records/acceptance.md#阶段制品交接)、[标准着色器双端回读](../records/acceptance.md#标准-program-双端像素验收)、[四组分批](../records/acceptance.md#四组材质与实例分批) |
+| 123–126、130 | 材质参数映射、绑定预检与管线解析 | [资源预算](../records/acceptance.md#shader-资源预算)、[管线复用](../records/acceptance.md#跨-program-材质映射与管线复用)、[整数特化](../records/acceptance.md#图形管线整数特化) |
+| 127–130、162 | 候选失败保留旧快照、成功后整体替换 | [场景重载和设备重建](../records/acceptance.md#着色器更新和设备重建)、[透明模式切换](../records/acceptance.md#标准场景透明模式切换) |
+
+自定义注解和链接常量待有具体调用需求时单列。业务允许值、编辑器资产关联、
+Cooker 交付闭包、脚本代理和私有实例策略由上层负责，不计入 Granit 验收。
+
 ## Tracy 专题 v0.1.2
 
 [调用方契约](../design/diagnostics-testing.md#gpu-性能分析专题-v012)以 v0.75.0 为起点。
 GT01–06 依次覆盖 Caors CPU 部署、204 调试区间、092 双端时间戳、093 采集交付、
-物理通道与图关联、V1–V10 和曲线基准。GT07-A 必须实测，GT07-B 待探针通过且另获批准。
-GT-RD 按外部捕获环境核验。[专题验收](../records/gpu-profiling.md)列出缺口。下表的可选分类保留原始路线图口径。
+物理通道与图关联、V1–V10 和曲线基准。GT07-A 实测发现反例，GT07-B 暂缓。
+GT-RD 已通过外部抓帧验证。[专题验收](../records/gpu-profiling.md)列出缺口。下表的可选分类保留原始路线图口径。
 
 ## Gneiss 交付缺口核对
 
-核对基线为 Granit `dc895c0e`、Gneiss `d4cb62f0` 与 v0.269 的 F03、GIP。
-下表按相同证据合并连续编号，每项只计一次。按初次审计时的阶段划分，174 项必需任务中，43 项在已通过的
-M0–M2 范围内，108 项属于正在收口的 M3–M7，23 项属于 M8–M9。
-阶段通过只覆盖当时声明的范围。后两组已有实现和测试，不能将 131 项视为待开发量。
-四项可选能力另列。正式交接以 216 固定可消费版本为准，不等待 Gneiss 实现。
+以 [v0.76.0 交接审计](../records/v0.76-audit.md)为当前基线。
+原始 178 项的编号、证据边界与可选范围见[逐项索引](../records/v0.76-audit.md#逐项索引)。
+M0–M2 的 43 项已有[分阶段记录](../records/acceptance.md)，M3–M9 的 135 项保留在下表。
 
-| 编号 | 核对结果 | 证据与剩余检查 |
-|---|---|---|
-| 000–007 | 已验证 | 基线、处置、构建和可控后端见当前入口。跨平台分发归 211–213。 |
-| 010–025 | 已验证 | 025 覆盖双后端设备生命周期。故障注入与真实设备丢失需分开报告。 |
-| 030–048 | 已验证 | 048 覆盖无窗口绘制、计算、回读及失败路径。 |
-| 050–056、061–062 | 已实现，有实机证据 | [窗口消费者](../../tests/packaging/gpu/lifecycle.cpp)覆盖桌面双窗口，浏览器另有双 Canvas 记录。[Linux Wayland 和 XCB](../records/acceptance.md#linux-桌面复验)双窗通过软件驱动验证。 |
-| 057–059、063 | 已验证 | [跨平台呈现与关闭](../records/acceptance.md#063-跨平台呈现与关闭)覆盖 Windows 基础路径、Linux 软件驱动 EXT、浏览器末帧延迟及帧槽复用。设备丢失为注入。 |
-| 070–078 | 已实现 | 对照分配预算与实际占用，复验在途上传、回读取消和乱序回收。 |
-| 079–085 | 已实现 | 汇总布局复用、动态偏移、单次创建、无缓存及预热失败路径。 |
-| 086–090 | 已实现 | [同源 HLSL 检查](../../tests/shader_tools/portable.py)与运行时消费者已有覆盖。双目标结果见 [094 复验](../records/acceptance.md#094-便携路径复验)。 |
-| 094 | 已验证便携路径 | Windows Vulkan 与浏览器 WebGPU 分别验证实际分配、传输、布局和同源输出。范围见 M4。 |
-| 100–110 | 已实现 | [图编译测试](../../tests/render_graph/compile_test.cpp)覆盖依赖、裁剪和寿命。 |
-| 111–117 | 已实现 | [图消费者](../../tests/packaging/gpu/graph_case.h)和 M7 绘制已有覆盖。按真实附件与绑定复核计划重用、拒绝和池化。 |
-| 118 | 已验证 | 串行单队列图覆盖双后端执行、重绑与回读，模拟接纳不明及分批退休。 |
-| 120–135 | 已实现 | [材质与场景消费者](../../tests/packaging/gpu/material_case.h)覆盖替换、旧版本和快照保活。 |
-| 136–147 | 已实现 | 远近视图、分批、Feature、历史和需求反馈已有分项测试。Windows 双窗口组合见[窗口输出复验](../records/acceptance.md#窗口输出复验)。 |
-| 148 | 已验证 | 双后端核对旧快照与材质像素，场景测试覆盖两种视图关闭顺序。 |
-| 150–162 | 已实现 | [标准绘制消费者](../../tests/packaging/gpu/unlit_case.h)与 M7 各节记录覆盖光照、阴影、环境及透明。 |
-| 163–172 | 已实现 | 汇总后处理、Canvas、文字、调试绘制、拾取、ImGui 与 Forward 的输出及失败测试。 |
-| 173–174 | 单采样基线已验证 | [标准效果与窗口组合](../records/acceptance.md#174-标准效果与窗口组合)已复验 Windows 和 Linux Wayland 双窗、ImGui 和 Forward。已核对异格式等待、可选绘制跳过、必需输出失败与重试。 |
-| 180 | 已验证 | Windows 共享与 Web 静态安装消费者覆盖启动、绘制、失败和退出。 |
-| 181 | 已验证 | 独立宿主从 SDK 编译 HLSL，同一份双目标制品由两端安装消费者使用。 |
-| 182–183 | 已验证 | 两端安装消费者覆盖场景更新后旧快照保活、自定义特性的组合与缺失输入。 |
-| 184 | 已验证 | 双后端核对缺级拒绝与补齐、离散 LOD、单来源撤销和新旧分配峰值。 |
-| 185 | 已验证 | 180–184 覆盖公开接口与安装消费，隔离部署另验 213。 |
-| 200–201 | 已验证 | 从资源、命令和已接纳提交查询有界保活路径，覆盖身份失效和诊断副本寿命。 |
-| 202–203 | 部分验证 | 分层结果见 M9。真实驱动丢失未复现，故障注入单独记录。 |
-| 204 | 必需标记已验证 | Vulkan 与 WebGPU 均已验证[命令标记](../records/acceptance.md#204-命令调试标记)。外部捕获可选。 |
-| 205 | 离屏基线已验证 | [五组整图回归](../records/acceptance.md#205-整幅图像回归)覆盖 Windows Vulkan 和 Chrome WebGPU，Linux 软件驱动另有复验。 |
-| 206 | 离屏基线已验证 | [离屏压力测试](../records/acceptance.md#206-离屏压力与满载关闭)覆盖队列满载、重试、回读和退出排空。长测限 Windows Vulkan。 |
-| 207–210 | Windows 原生基准已验证 | [图编译执行、材质准备与发布、场景更新与快照、传输延迟和预算](../records/acceptance.md#207210-原生模块基准)。尚无跨平台性能结论。 |
-| 211–213 | 部分验证 | [安装与部署](../records/acceptance.md#211213-安装与部署)覆盖 Windows 静态与共享、浏览器 WebGPU，Windows 共享另做完整隔离。[Linux 双编译器](../records/acceptance.md#linux-桌面复验)静态与共享均通过。仍需 202 前置与发行候选复验。 |
-| 214 | 已退役 | [旧版隔离核对](../records/acceptance.md#214-旧版隔离核对)已验证归档恢复。当前源码移除旧版目录，旧 SDK 停止常规发布。 |
-| 215 | 已验证 | [独立示例](../records/acceptance.md#215-独立示例)已用 Windows 和 [Linux 共享 SDK](../records/acceptance.md#linux-桌面复验) 重建。见[公共目标与示例](../reference/modules.md)。 |
-| 216 | 未达到交接条件 | [Windows 联合 SDK 预审](../records/acceptance.md#216-交接预审)已核对源码摘要与文件清单。仍需完整矩阵和正式候选制品。 |
-| 060 | 可选，部分验证 | SDL3 适配器已有 Win32 消费证据，不要求 GPU Core 链接 SDL3。 |
-| 091 | 可选，未找到完整公共实现 | 内部资源槽不等同于公开资源表。 |
-| 092–093 | 专题内必需 | 已有[通道计时与采集](../guides/gpu-profiling.md)，专题单独验收。 |
-
-### 优先核对的使用路径
-
-1. Windows 已验证[图输出到交换链](../design/rendering/render-graph.md#输出到交换链)。
-   [Viewer 双窗测试](../guides/model-viewer.md#新架构桌面示例)按 GSC26–27、GWP20/41 共享
-   Snapshot 和 Device，验证不同尺寸的 View 分别提交、暂停、恢复与独立关闭。
-   原离屏测试仍负责像素比较。待复验其他目标平台及延迟退休时的资源占用。
-2. 继续分列可控故障、软件驱动与硬件证据。有支持增强路径的硬件时复验 057 的呈现 Fence。
-3. 按已验证的 094、118、148、174 和 185 继续核对交付矩阵。Gneiss 的 World 同步、资产调度和
-   实际接入仍由消费方负责。联调时核对双方 Caors 版本与摘要，重编宿主与插件并核验
-   最终进程运行库身份。
+七个运行库 SDK 已预发布并复核下载。216 仍待签发。
+[v0.77.0 建议计划](v0.77.0.md)优先验证图诊断与包清单，再汇总故障和平台证据。
+真实 Gneiss 接入由消费方负责。
 
 ## 如何读表
 
@@ -166,9 +139,9 @@ M0–M2 范围内，108 项属于正在收口的 M3–M7，23 项属于 M8–M9�
 | GRANIT-085 | Warmup | 分开验证驱动预热与驻留预热，容量受限时逐项报告，普通创建与预热共享设施且不重复创建。 | 083 | — |
 | GRANIT-086 | Reflection | GSH11–15：独立不可变 Reflection、Entry/Binding/Layout，不替代 Access Tracking。 | 004 | — |
 | GRANIT-087 | Shader Library | 无 Device 加载 CPU Library，验证多设备 Module Cache 隔离，更新失败不替换可用版本。 | 086, 033 | — |
-| GRANIT-088 | Compiler | GSH01–08/GSL：按[HLSL 编译基线](../design/rendering/shader.md#语言与编译)实现独立于 Device 的宿主编译器，注入 Include Resolver，验证实际目标格式。 | 003 | — |
+| GRANIT-088 | Compiler | GSH01–08/GSL：按[Slang 编译基线](../design/rendering/shader.md#语言与编译)实现独立于 Device 的宿主编译器，注入 Include Resolver，验证实际目标格式。 | 003 | — |
 | GRANIT-089 | Definition IR | 从 Definition IR 验证 pass、property、variant 与 state 的关联。错误引用给出可定位诊断，避免依赖特定文件语法。 | 003 | — |
-| GRANIT-090 | Portable Profile | 用同一份 HLSL 源码在声明的 Native 与 Web 目标编译并核对反射和布局。越过 portable 限制应诊断，未运行目标单列。对照 Native Vulkan 的 SPIR-V 与浏览器 WebGPU 的 WGSL 实际输出。 | 086, 088, 089 | — |
+| GRANIT-090 | Portable Profile | 用同一份 Slang 源码在声明的 Native 与 Web 目标编译并核对反射和布局。越过 portable 限制应诊断，未运行目标单列。对照 Native Vulkan 的 SPIR-V 与浏览器 WebGPU 的 WGSL 实际输出。 | 086, 088, 089 | — |
 | GRANIT-091 | Resource Table | GBP18–29：可选 Resource Table，版本保活、容量、Slot Generation 与保守访问。不阻塞 Explicit Binding。 | 035, 020 | — |
 | GRANIT-092 | Timestamp | 可选。验证时间戳支持探测、可用性和时钟域。不可用时继续渲染，不以 CPU 时间填补 GPU 结果。 | 039, 019 | — |
 | GRANIT-093 | Profiler | 可选。延迟查询结果并关闭分析，验证异步交付和安全回收，不强制普通帧等待。缺失样本明确标识。 | 092, 076 | — |
@@ -193,7 +166,7 @@ M0–M2 范围内，108 项属于正在收口的 M3–M7，23 项属于 M8–M9�
 | GRANIT-112 | Allocation | GRG：临时分配预算及失败回滚。 | 110, 071 | — |
 | GRANIT-113 | RHI Access | GRG：统一 RHI Access Tracking，不建立第二套 Barrier 权威。按实际队列顺序衔接录制摘要，逻辑版本不代替物理同步。 | 105, 043 | — |
 | GRANIT-114 | Recording Submission | GRG：统一提交，已接纳工作不回滚。 | 111, 113, 041 | — |
-| GRANIT-115 | Inspector | GRG：检查图依赖、裁剪及资源寿命。 | 110 | — |
+| GRANIT-115 | Inspector | GRG：检查图依赖、裁剪及资源寿命，核对[裁剪和分配原因](../design/rendering/render-graph.md#115-从调用方解释图执行)。 | 110 | — |
 | GRANIT-116 | Plan Reuse | GRG：复用前验证拓扑及绑定兼容。 | 114 | — |
 | GRANIT-117 | Pooling | GRG：安全池化，复用不等于实际释放。 | 112, 020 | — |
 | GRANIT-118 | M5 验收 | GRG：综合验收图依赖、真实执行及失败路径。 | — | 114, 115, 116, 117 |
@@ -280,7 +253,7 @@ M0–M2 范围内，108 项属于正在收口的 M3–M7，23 项属于 M8–M9�
 | GRANIT-200 | Resource Inspector | TST/CI/BM/PKG/AFR：有界资源检查及身份验证。 | 011, 007 | — |
 | GRANIT-201 | Retention Diagnostics | TST/CI/BM/PKG/AFR：实际保活关系与诊断寿命。 | 018, 020, 007 | — |
 | GRANIT-202 | Validation Matrix | TST/CI/BM/PKG/AFR：CPU/Mock/真实 Backend 分层验收。 | — | 025, 048, 063, 094, 118, 148, 174, 185 |
-| GRANIT-203 | Fault Report | TST/CI/BM/PKG/AFR：故障注入、Device Lost 及实际失败事实。 | 006, 022 | — |
+| GRANIT-203 | Fault Report | TST/CI/BM/PKG/AFR：故障注入、Device Lost 及[实际失败事实](../design/diagnostics-testing.md#203-从关闭快照生成故障报告)。 | 006, 022 | — |
 | GRANIT-204 | Capture | TST/CI/BM/PKG/AFR：Debug Marker 与可选 Capture。 | 039, 007 | — |
 | GRANIT-205 | Image Regression | TST/CI/BM/PKG/AFR：实际图像输出及明确容差。 | 045 | 174 |
 | GRANIT-206 | Stress | TST/CI/BM/PKG/AFR：长期压力、容量及资源释放。 | — | 185, 174 |

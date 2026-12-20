@@ -20,6 +20,8 @@ permissions:
 
 jobs:
   gate:
+    outputs:
+      source_sha256: ${{ steps.source.outputs.sha256 }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
@@ -38,6 +40,19 @@ jobs:
           python3 scripts/ci_scope.py policy
           python3 -m unittest discover -s tests/ci
 
+      - id: source
+        name: 从冻结提交生成唯一源码包
+        run: |
+          git archive --format=tar.gz --prefix=granit/ -o granit-source.tar.gz \
+            "$GITHUB_SHA" CMakeLists.txt LICENSE cmake include src
+          echo "sha256=$(sha256sum granit-source.tar.gz | cut -d ' ' -f1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: source-${{ github.run_attempt }}
+          path: granit-source.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+
   sdk:
     needs: gate
     strategy:
@@ -55,6 +70,7 @@ jobs:
     with:
       preset: ${{ matrix.preset }}
       candidate: true
+      source_sha256: ${{ needs.gate.outputs.source_sha256 }}
       desktop: true
 
   bundle:
@@ -64,6 +80,10 @@ jobs:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
+      - uses: actions/download-artifact@v7
+        with:
+          name: source-${{ github.run_attempt }}
+          path: inputs/source-${{ github.run_attempt }}
       - uses: actions/download-artifact@v7
         with:
           pattern: sdk-*-${{ github.run_attempt }}

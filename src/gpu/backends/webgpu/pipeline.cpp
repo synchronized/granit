@@ -191,12 +191,32 @@ native_resource* create_pipeline(native_task& task, const resource_record& recor
   auto fragment = WGPU_FRAGMENT_STATE_INIT;
   fragment.module = module(2);
   fragment.entryPoint = {params.fragment.name.data(), params.fragment.name.size()};
-  fragment.targetCount = 1;
-  fragment.targets = &target;
+  if (params.color != texture_format::none) {
+    fragment.targetCount = 1;
+    fragment.targets = &target;
+  }
   auto info = WGPU_RENDER_PIPELINE_DESCRIPTOR_INIT;
   info.layout = layout;
   info.vertex.module = module(1);
   info.vertex.entryPoint = entry;
+  // 带数字 ID 的 WGSL override 使用十进制键。键字符串保留至异步创建调用返回。
+  std::vector<std::string> keys[2];
+  std::vector<WGPUConstantEntry> entries[2];
+  auto specialize = [&](unsigned i, auto& stage) {
+    auto& constants = record.bindings->pipeline->constants[i];
+    keys[i].reserve(constants.size());
+    for (auto c : constants) {
+      auto& key = keys[i].emplace_back(std::to_string(c.id));
+      auto item = WGPU_CONSTANT_ENTRY_INIT;
+      item.key = {key.data(), key.size()};
+      item.value = c.value;
+      entries[i].push_back(item);
+    }
+    stage.constantCount = entries[i].size();
+    stage.constants = entries[i].data();
+  };
+  specialize(0, info.vertex);
+  specialize(1, fragment);
   WGPUVertexBufferLayout streams[8]{};
   WGPUVertexAttribute attrs[16]{};
   constexpr WGPUVertexFormat formats[] = {WGPUVertexFormat_Float32, WGPUVertexFormat_Float32x2,

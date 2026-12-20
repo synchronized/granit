@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Granit contributors
 
-#include "../../../examples/common/portable.h"
 #include "../../packaging/gpu/pipeline_words.h"
+#include "../../support/shaders/portable.h"
 #include "command/recording.h"
 #include "command/timeline.h"
 #include "pipeline/pipeline_cache.h"
@@ -16,7 +16,9 @@
 #include <granit/standard/text/text.h>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
+#include <algorithm>
 #include <new>
 #include <thread>
 #include <type_traits>
@@ -87,8 +89,10 @@ struct simulated_commands final : recorded_work {
 simulated_commands* latest_commands{};
 std::unique_ptr<recorded_work> begin_commands(native_task&) noexcept {
   latest_commands = new (std::nothrow) simulated_commands;
-  if (latest_commands)
+  if (latest_commands) {
     latest_commands->rendering = true;
+    latest_commands->max_bind_groups = binding_limits{}.groups;
+  }
   return std::unique_ptr<recorded_work>(latest_commands);
 }
 native_resource* create_buffer(native_task&, buffer_desc d, memory_account& account) noexcept {
@@ -400,6 +404,52 @@ device open_ready(instance& root) {
   root.poll();
   return std::move(*opening.try_take()).value();
 }
+TEST_CASE("反射绑定预检复用实际设备的阶段与布局额度", "[lifecycle]") {
+  auto root = create_instance().value();
+  {
+    auto d = open_ready(root);
+    shader_binding vs[] = {{0, 0, binding_kind::uniform_buffer, shader_stage::vertex, 16}};
+    shader_binding fs[] = {{0, 0, binding_kind::uniform_buffer, shader_stage::fragment, 32}};
+    reflected_entry pair[] = {{"vs", shader_stage::vertex, vs}, {"fs", shader_stage::fragment, fs}};
+    CHECK(d.check_shader_bindings(pair).ok());
+    impl::binding_limits caps;
+    caps.total[0] = 1;
+    CHECK(impl::check_shader_bindings(caps, pair) == caors::errc::success);
+    fs[0].group = 1;
+    CHECK(impl::check_shader_bindings(caps, pair) == caors::errc::unsupported);
+    fs[0].group = 0;
+    fs[0].kind = binding_kind::read_only_storage;
+    CHECK(d.check_shader_bindings(pair).error().code() ==
+          caors::make_error_code(caors::errc::invalid_argument));
+    fs[0].kind = binding_kind::uniform_buffer;
+    fs[0].min_size = d.binding_limits().max_uniform_binding_size + 1;
+    CHECK(d.check_shader_bindings(pair).error().code() ==
+          caors::make_error_code(caors::errc::unsupported));
+    std::array<shader_binding, 13> many{};
+    for (unsigned i = 0; i < many.size(); ++i)
+      many[i] = {i % 4, i, binding_kind::uniform_buffer, shader_stage::fragment, 16};
+    pair[1].bindings = std::span(many).first(12);
+    CHECK(d.check_shader_bindings(pair).ok());
+    pair[1].bindings = many;
+    CHECK(d.check_shader_bindings(pair).error().code() ==
+          caors::make_error_code(caors::errc::unsupported));
+    shader_binding buffer[] = {{0, 0, binding_kind::storage_buffer, shader_stage::compute, 16}};
+    reflected_entry cs[] = {{"cs", shader_stage::compute, buffer}};
+    CHECK(d.check_shader_bindings(cs).ok());
+    buffer[0].group = 1;
+    CHECK(d.check_shader_bindings(cs).failed());
+    CHECK(d.check_shader_bindings({}).failed());
+    CHECK(d.check_shader_bindings(std::span(pair).first(1)).failed());
+    d.request_close();
+    CHECK(d.check_shader_bindings(cs).error().code() ==
+          caors::make_error_code(caors::errc::cancelled));
+  }
+  root.request_close();
+  for (int i = 0; i < 8; ++i)
+    root.poll();
+  CHECK(root.close_status().drained());
+}
+
 TEST_CASE("拾取拒绝损坏编号，区分背景、失败和提交后换代", "[lifecycle]") {
   namespace rd = granit::rendering;
   auto root = create_instance().value();
@@ -419,7 +469,7 @@ TEST_CASE("拾取拒绝损坏编号，区分背景、失败和提交后换代", 
         {"canvas_solid", shader_code::validated_spirv(portable::canvas_solid_words),
          shader_reflection::create(fs).value()}};
     auto lib = shader_library::load(code).value();
-    rd::parameter_desc fields[] = {{1, "color", "tint", rd::float4{1, 0, 0, 1}}};
+    rd::parameter_desc fields[] = {{1, "color", "tint", caors::vec4{1, 0, 0, 1}}};
     rd::material_instance material(
         rd::material_template::create("m", lib, "sample", "main", 0, fields).value());
     auto candidate = material.prepare(d).value();
@@ -597,13 +647,24 @@ TEST_CASE("深度附件保留按提交顺序校验，拒绝跨设备和不匹配
     auto foreign = make(peer, depth, 8);
     auto e = d.create_command_encoder().value();
     CHECK(e.begin_render_pass(z.ref()).failed());
+    CHECK(e.begin_render_pass({}, attachment_load::clear, {}, {z.ref()}).failed());
+    CHECK(e.begin_depth_pass({}).failed());
+    CHECK(e.begin_depth_pass({foreign.ref()}).failed());
+    CHECK(e.begin_depth_pass({color.ref()}).failed());
+    CHECK(e.begin_depth_pass({z.ref(), attachment_load::clear, -1.f}).failed());
     for (auto ref : {small.ref(), foreign.ref(), color.ref()})
       CHECK(e.begin_render_pass(color.ref(), attachment_load::clear, {}, {ref}).failed());
     CHECK(e.begin_render_pass(color.ref(), attachment_load::clear, {},
                               {z.ref(), attachment_load::clear, 1.25f})
               .failed());
+    bool depth_only = GENERATE(false, true);
     auto record_depth = [&](attachment_load load) {
-      REQUIRE(e.begin_render_pass(color.ref(), attachment_load::clear, {}, {z.ref(), load}).ok());
+      if (depth_only) {
+        REQUIRE(e.begin_depth_pass({z.ref(), load}).ok());
+        CHECK(e.begin_depth_pass({z.ref()}).failed());
+      } else {
+        REQUIRE(e.begin_render_pass(color.ref(), attachment_load::clear, {}, {z.ref(), load}).ok());
+      }
       REQUIRE(e.end_pass().ok());
       auto cmd = std::move(e).finish().value();
       e = d.create_command_encoder().value();
@@ -713,6 +774,330 @@ TEST_CASE("管线实例独立准备，历史只发布已完成的同代输出", 
     root.poll();
   CHECK(root.close_status().drained());
 }
+TEST_CASE("材质重发布按实际程序、附件和深度状态复用管线", "[lifecycle]") {
+  namespace rd = granit::rendering;
+  auto root = create_instance().value();
+  {
+    auto d = open_ready(root);
+    auto* task = latest;
+    auto view = [&] {
+      auto image = d.request_texture({4, 4, 1, 1, {}, texture_usage::sampled});
+      root.poll();
+      auto owner = std::move(*image.try_take()).value();
+      auto request = d.request_texture_view(owner.ref());
+      root.poll();
+      return std::move(*request.try_take()).value();
+    };
+    constexpr auto fs = shader_stage::fragment;
+    shader_binding bindings[] = {{0, 0, binding_kind::uniform_buffer, fs, 32},
+                                 {0, 1, binding_kind::texture_2d, fs}};
+    shader_member fields[] = {{"opacity", 0, 0, 0, 16, 16}, {"cutoff", 0, 0, 16, 16, 16}};
+    reflected_entry fragment[] = {{"main", fs, bindings, fields}};
+    reflected_entry vertex[] = {{"main", shader_stage::vertex}};
+    auto layout = shader_reflection::create(fragment).value();
+    shader_artifact code[] = {
+        {"vs", shader_code::validated_spirv(portable::fullscreen_words),
+         shader_reflection::create(vertex).value()},
+        {"color", shader_code::validated_spirv(portable::mask_color_words), layout},
+        {"shadow", shader_code::validated_spirv(portable::mask_shadow_words), layout},
+        {"depth", shader_code::validated_spirv(portable::mask_depth_words),
+         shader_reflection::create(portable::mask_depth_entries).value()}};
+    auto lib = shader_library::load(code).value();
+    auto make = [&](std::string_view name) {
+      rd::parameter_desc values[] = {{1, "color", "opacity", caors::vec4{1}},
+                                     {2, "limit", "cutoff", caors::vec4{0.5f}}};
+      rd::resource_parameter_desc resources[] = {{3, "mask", binding_kind::texture_2d, {1}}};
+      if (name == "depth") {
+        values[0].member = "density";
+        values[1].member = "threshold";
+        resources[0].bindings = {3};
+      }
+      return rd::material_template::create("leaf", lib, name, "main", name == "depth" ? 2 : 0,
+                                           values, resources, rd::alpha_parameters{1, 2})
+          .value();
+    };
+    auto definition = [&](std::string_view name) {
+      return make(name)
+          .with_program("depth", make("depth"))
+          .value()
+          .with_program("shadow", make("shadow"))
+          .value();
+    };
+    rd::material_instance leaf(definition("color"));
+    REQUIRE(leaf.set_alpha_mode(rd::alpha_mode::mask).ok());
+    auto bind = [&] {
+      auto image = view();
+      rd::material_resources resource[] = {{3, image.ref()}};
+      REQUIRE(leaf.edit(d, resource).ok());
+    };
+    auto publish = [&] {
+      auto candidate = leaf.prepare(d).value();
+      for (int i = 0; i < 24; ++i) {
+        root.poll();
+        auto before = task->submits;
+        auto ready = candidate.poll(d);
+        REQUIRE(ready.ok());
+        if (task->submits != before)
+          impl::latest_commands->safe = true;
+        if (ready.value())
+          break;
+      }
+      REQUIRE(leaf.publish(d, std::move(candidate)).ok());
+      return leaf.current(d).value();
+    };
+    // 缓存持有弱引用，测试期间保留每份已交付的管线。
+    std::vector<graphics_pipeline> owners;
+    auto pipeline = [&](rd::material m, texture_format format, depth_state state) {
+      auto request =
+          rd::draw_pipeline_request::begin(d, m, lib, "vs", "main", format, state).value();
+      for (int i = 0; i < 8; ++i) {
+        root.poll();
+        if (auto result = request.try_take(d)) {
+          REQUIRE(result->ok());
+          owners.push_back(std::move(*result).value());
+          return;
+        }
+      }
+      FAIL("绘制管线未就绪");
+    };
+    auto draw = [&](rd::material m) {
+      pipeline(m, texture_format::rgba8_unorm, {});
+      pipeline(m.program("depth").value(), texture_format::none, {compare_mode::less, true});
+      pipeline(m.program("shadow").value(), texture_format::rgba8_unorm,
+               {compare_mode::less, true});
+    };
+    auto count = impl::pipeline_creations;
+    bind();
+    auto first = publish();
+    // 显式传入布局，确保失败来自联合预检，且不会向后端提交任何模块。
+    auto before = impl::module_creations;
+    auto reject = [&](binding_kind kind, std::uint64_t size, unsigned slot = 0) {
+      shader_binding field[] = {{0, slot, kind, shader_stage::vertex, size}};
+      reflected_entry input[] = {{"main", shader_stage::vertex, field}};
+      shader_artifact changed[] = {{"vs", code[0].code, shader_reflection::create(input).value()}};
+      auto candidate = shader_library::load(changed).value();
+      bind_group_layout_ref groups[] = {first.layout()};
+      auto result = rd::draw_pipeline_request::begin(d, first, candidate, "vs", "main",
+                                                     texture_format::rgba8_unorm, {}, groups);
+      REQUIRE(result.failed());
+      CHECK(result.error() == rd::material_issue::incompatible);
+      CHECK(impl::module_creations == before);
+    };
+    reject(binding_kind::uniform_buffer, 16, 2);
+    reject(binding_kind::read_only_storage, 16);
+    reject(binding_kind::uniform_buffer, d.binding_limits().max_uniform_binding_size + 1);
+    draw(first);
+    REQUIRE(impl::pipeline_creations == count + 3);
+    REQUIRE(leaf.set(1, caors::vec4{1, 0, 0, 1}).ok());
+    draw(publish());
+    REQUIRE(leaf.set(2, caors::vec4{0.25f}).ok());
+    draw(publish());
+    bind();
+    auto replacement = publish();
+    CHECK(first.group() != replacement.group());
+    draw(replacement);
+    CHECK(impl::pipeline_creations == count + 3);
+    // 只替换主入口的代码，两个附加程序保持原样。
+    REQUIRE(leaf.migrate(definition("shadow")).value().applied);
+    auto edited = publish();
+    draw(edited);
+    CHECK(impl::pipeline_creations == count + 4);
+    pipeline(edited, texture_format::rgba8_unorm, {compare_mode::less, true});
+    CHECK(impl::pipeline_creations == count + 4);
+    pipeline(edited, texture_format::rgba8_unorm, {compare_mode::equal, false});
+    pipeline(edited, texture_format::bgra8_unorm, {});
+    CHECK(impl::pipeline_creations == count + 6);
+    draw(first);
+    CHECK(impl::pipeline_creations == count + 6);
+  }
+  root.request_close();
+  for (int i = 0; i < 16; ++i)
+    root.poll();
+  CHECK(root.close_status().drained());
+}
+
+TEST_CASE("材质独立持有采样资源，混合修改失败回滚，最后一次清除解除设备关联", "[lifecycle]") {
+  namespace rd = granit::rendering;
+  auto root = create_instance().value();
+  std::optional<rd::material_instance> survivor;
+  {
+    auto d = open_ready(root);
+    auto* task = latest;
+    auto peer = open_ready(root);
+    auto resolve = [&](auto request) {
+      root.poll();
+      auto result = request.try_take();
+      REQUIRE(result);
+      REQUIRE(result->ok());
+      return std::move(*result).value();
+    };
+    shader_binding bindings[] = {{0, 0, binding_kind::uniform_buffer, shader_stage::fragment, 16},
+                                 {0, 1, binding_kind::texture_2d, shader_stage::fragment},
+                                 {0, 2, binding_kind::sampler, shader_stage::fragment}};
+    shader_member members[] = {{"tint", 0, 0, 0, 16, 16}};
+    reflected_entry entries[] = {{"main", shader_stage::fragment, bindings, members}};
+    shader_artifact code[] = {{"sample", shader_code::validated_spirv(portable::sample_words),
+                               shader_reflection::create(entries).value()}};
+    rd::parameter_desc fields[] = {{1, "color", "tint", caors::vec4{1, 0, 0, 1}}};
+    rd::resource_parameter_desc resources[] = {{101, "image", binding_kind::texture_2d, {1}},
+                                               {202, "filter", binding_kind::sampler, {2}}};
+    auto definition = rd::material_template::create("a", shader_library::load(code).value(),
+                                                    "sample", "main", 0, fields, resources)
+                          .value();
+    rd::material_instance a(definition), b(definition);
+    auto view = [&](device& device, texture_usage usage) {
+      auto image = resolve(device.request_texture({4, 4, 1, 1, {}, usage}));
+      return resolve(device.request_texture_view(image.ref()));
+    };
+    auto texture = view(d, texture_usage::sampled);
+    auto invalid = view(d, texture_usage::render_attachment);
+    auto filter = resolve(d.request_sampler());
+    auto foreign = resolve(peer.request_sampler());
+    rd::material_resources inputs[] = {{101, texture.ref()}, {202, filter.ref()}};
+    rd::material_resources mixed[] = {{101, texture.ref()}, {202, foreign.ref()}};
+    rd::material_resources unavailable[] = {{101, invalid.ref()}};
+    rd::parameter_edit values[] = {{1, caors::vec4{0, 0, 1, 1}}};
+    auto revision = a.revision();
+    CHECK(a.edit(d, mixed, values).error() == rd::material_issue::invalid_resource);
+    CHECK(a.edit(d, unavailable).failed());
+    rd::material_resources duplicate[] = {inputs[0], inputs[0]};
+    rd::parameter_edit repeated[] = {values[0], values[0]};
+    rd::parameter_edit wrong_type[] = {{1, 1.0f}};
+    CHECK(a.edit(d, duplicate).failed());
+    CHECK(a.edit(d, inputs, repeated).failed());
+    CHECK(a.edit(d, inputs, wrong_type).failed());
+    CHECK_FALSE(a.has_override(1).value());
+    CHECK(a.revision() == revision);
+    REQUIRE(a.edit(d, inputs, values).ok());
+    REQUIRE(b.edit(d, inputs).ok());
+    CHECK(a.revision() == revision + 1);
+    REQUIRE(a.has_override(1).value());
+    REQUIRE(a.prepare(d).ok());
+    auto pending = a.prepare(d).value();
+    REQUIRE(a.edit(values).ok());
+    REQUIRE(a.edit(d, {}, values).ok());
+    REQUIRE(a.set(1, caors::vec4{0, 0, 1, 1}).ok());
+    CHECK(a.edit(repeated).failed());
+    CHECK(a.edit(wrong_type).failed());
+    rd::parameter_edit clear[] = {{1, std::nullopt}};
+    CHECK(a.edit(d, mixed, clear).failed());
+    CHECK(a.has_override(1).value());
+    CHECK(a.revision() == revision + 1);
+    CHECK(a.prepare(d, inputs).failed());
+    CHECK(a.prepare(peer).error() == rd::material_issue::device_mismatch);
+    CHECK(pending.poll(d).ok());
+    texture.reset();
+    filter.reset();
+    CHECK_FALSE(d.contains(std::get<texture_view_ref>(inputs[0].resource)));
+    CHECK_FALSE(d.contains(std::get<sampler_ref>(inputs[1].resource)));
+    CHECK(a.edit(d, inputs).failed());
+    CHECK(b.edit(d, inputs).failed());
+    CHECK(a.clear_resource(0).failed());
+    REQUIRE(a.clear_resource(101).ok());
+    CHECK(pending.poll(d).error() == rd::material_issue::stale);
+    CHECK(a.prepare(d).failed());
+    CHECK(a.edit(peer, {mixed + 1, 1}).error() == rd::material_issue::device_mismatch);
+    REQUIRE(a.clear_resource(202).ok());
+    REQUIRE(a.edit(peer, {mixed + 1, 1}).ok());
+    auto peer_view = view(peer, texture_usage::sampled);
+    rd::material_resources temporary[] = {{101, peer_view.ref()}};
+    REQUIRE(a.prepare(peer, temporary).ok());
+    // 模拟新布局，图像参数换到两个新槽。原 View 与 Sampler 的公开 Ref 均已失效。
+    shader_binding moved[] = {{0, 0, binding_kind::uniform_buffer, shader_stage::fragment, 16},
+                              {0, 3, binding_kind::sampler, shader_stage::fragment},
+                              {0, 4, binding_kind::texture_2d, shader_stage::fragment},
+                              {0, 5, binding_kind::texture_2d, shader_stage::fragment}};
+    entries[0].bindings = moved;
+    code[0].reflection = shader_reflection::create(entries).value();
+    auto library = shader_library::load(code).value();
+    rd::resource_parameter_desc mapped[] = {{202, "new_filter", binding_kind::sampler, {3}},
+                                            {101, "new_image", binding_kind::texture_2d, {4, 5}}};
+    auto build = [&] {
+      return rd::material_template::create("a", library, "sample", "main", 0, fields, mapped);
+    };
+    auto compatible = build().value().with_program("extra", definition).value();
+    mapped[0].id = 101;
+    mapped[1].id = 303;
+    auto incompatible = build().value();
+    CHECK(definition.with_program("bad", incompatible).failed());
+    auto original = b.revision();
+    auto candidate = b.prepare(d).value();
+    auto rejected = b.migrate(incompatible).value();
+    CHECK_FALSE(rejected.applied);
+    CHECK(rejected.incompatible == std::vector<rd::parameter_id>{101});
+    CHECK(rejected.removed == std::vector<rd::parameter_id>{202});
+    CHECK(b.revision() == original);
+    CHECK(candidate.poll(d).ok());
+    auto kept = b.migrate(compatible).value();
+    REQUIRE(kept.applied);
+    CHECK(kept.retained == std::vector<rd::parameter_id>{101, 202});
+    CHECK(b.revision() == original + 1);
+    CHECK(candidate.poll(d).error() == rd::material_issue::stale);
+    CHECK(b.has_override(101).value());
+    auto next = b.prepare(d).value();
+    auto submitted = task->submits;
+    for (int i = 0; i < 8; ++i) {
+      root.poll();
+      auto ready = next.poll(d);
+      REQUIRE(ready.ok());
+      if (ready.value())
+        break;
+      // 仅在新提交产生时访问命令。下次推进可能已退休上一条命令。
+      if (task->submits > submitted) {
+        impl::latest_commands->safe = true;
+        submitted = task->submits;
+      }
+    }
+    REQUIRE(b.publish(d, std::move(next)).ok());
+    auto snapshot = b.current(d).value();
+    auto extra = snapshot.program("extra").value();
+    CHECK(extra.revision() == snapshot.revision());
+    CHECK(extra.group() != snapshot.group());
+    CHECK(snapshot.program("unknown").failed());
+    CHECK(extra.program("extra").failed());
+
+    // 主入口已完成，附加入口的上传仍在途。此时不能只发布主入口。
+    auto partial = b.prepare(d).value();
+    auto before = task->submits;
+    for (int i = 0; i < 12 && task->submits < before + 2; ++i) {
+      root.poll();
+      REQUIRE_FALSE(partial.poll(d).value());
+      if (task->submits == before + 1 && submitted == before) {
+        impl::latest_commands->safe = true;
+        submitted = task->submits;
+      }
+    }
+    REQUIRE(task->submits == before + 2);
+    CHECK(b.publish(d, std::move(partial)).error() == rd::material_issue::not_ready);
+    CHECK(b.current(d).value().group() == snapshot.group());
+    REQUIRE(b.set(1, caors::vec4{0, 0, 1, 1}).ok());
+    impl::latest_commands->safe = true;
+    root.poll();
+    CHECK(partial.poll(d).error() == rd::material_issue::stale);
+    CHECK(b.current(d).value().program("extra").value().group() == extra.group());
+    REQUIRE(b.migrate(incompatible, rd::migration_policy::drop_incompatible).value().applied);
+    CHECK_FALSE(b.has_override(101).value());
+    CHECK(b.current(d).value().group() == snapshot.group());
+    CHECK(b.current(d).value().program("extra").value().group() == extra.group());
+    rd::material_resources peer_input[] = {{303, peer_view.ref()}};
+    REQUIRE(b.edit(peer, peer_input).ok());
+    REQUIRE(b.clear_resource(303).ok());
+    REQUIRE(b.migrate(compatible).value().applied);
+    REQUIRE(b.clear_resource(202).ok());
+    REQUIRE(b.clear_resource(101).ok());
+    auto last = b.revision();
+    CHECK(b.clear_resource(101).ok());
+    CHECK(b.revision() == last);
+    CHECK(a.migrate(definition).value().applied);
+    survivor.emplace(std::move(a));
+  }
+  root.request_close();
+  for (int i = 0; i < 12; ++i)
+    root.poll();
+  CHECK(root.close_status().drained());
+  REQUIRE(survivor->clear_resource(202).ok());
+}
+
 TEST_CASE("材质失败和迟到候选不撤回有效快照，设备预算按实际绑定寿命归还", "[lifecycle]") {
   namespace rd = granit::rendering;
   auto root = create_instance().value();
@@ -728,7 +1113,7 @@ TEST_CASE("材质失败和迟到候选不撤回有效快照，设备预算按实
     reflected_entry entries[] = {{"main", shader_stage::fragment, bindings, members}};
     shader_artifact code[] = {{"sample", shader_code::validated_spirv(portable::sample_words),
                                shader_reflection::create(entries).value()}};
-    rd::parameter_desc fields[] = {{1, "color", "tint", rd::float4{1, 0, 0, 1}}};
+    rd::parameter_desc fields[] = {{1, "color", "tint", caors::vec4{1, 0, 0, 1}}};
     auto definition = rd::material_template::create("a", shader_library::load(code).value(),
                                                     "sample", "main", 0, fields)
                           .value();
@@ -746,12 +1131,20 @@ TEST_CASE("材质失败和迟到候选不撤回有效快照，设备预算按实
       REQUIRE(candidate.poll(d).value());
       return candidate;
     };
+    REQUIRE(instance.set(1, caors::vec4{1, 0, 0, 1}).ok());
+    {
+      auto stale = prepare();
+      REQUIRE(instance.clear_override(1).ok());
+      CHECK(instance.publish(d, std::move(stale)).error() == rd::material_issue::stale);
+    }
+    root.poll();
     auto first = prepare();
+    REQUIRE(instance.clear_override(1).ok());
     CHECK(other.publish(d, std::move(first)).error() == rd::material_issue::stale);
     REQUIRE(instance.publish(d, std::move(first)).ok());
     auto original = instance.current(d).value().group();
     auto late = prepare();
-    CHECK(instance.set(1, rd::float4{0, 0, 1, 1}).ok());
+    CHECK(instance.set(1, caors::vec4{0, 0, 1, 1}).ok());
     auto blocked = instance.prepare(d).value();
     root.poll();
     CHECK(blocked.poll(d).error() == rd::material_issue::allocation_failed);
@@ -763,6 +1156,9 @@ TEST_CASE("材质失败和迟到候选不撤回有效快照，设备预算按实
     REQUIRE(instance.publish(d, std::move(next)).ok());
     CHECK_FALSE(d.contains(original));
     CHECK(instance.current(d).value().revision() == instance.revision());
+    auto published = instance.revision();
+    REQUIRE(instance.clear_override(1).ok());
+    CHECK(instance.current(d).value().revision() == published);
   }
   root.poll();
   CHECK(d.memory_usage().value().resources.backing == 0);
@@ -883,7 +1279,8 @@ TEST_CASE("后续图提交接纳不明不覆盖已接纳点，两批临时资源
   REQUIRE(b.record(pass, out, [](const rg::version& dst, rg::recorder& r) {
              r.clear_buffer(dst, {0, 64});
            }).ok());
-  rg::execution exec(std::move(b).finish().value().compile().value());
+  rg::execution exec(std::move(b).finish().value().compile().value(),
+                     rg::allocation_tracking::enabled);
   auto prepare = [&] {
     REQUIRE(exec.begin(d).ok());
     root.poll();
@@ -901,11 +1298,14 @@ TEST_CASE("后续图提交接纳不明不覆盖已接纳点，两批临时资源
   auto* second = prepare();
   std::weak_ptr<impl::resource_record> second_use = second->uses.front().target;
   CHECK(exec.reused() == 0);
+  REQUIRE(exec.allocations().size() == 1);
+  CHECK(exec.allocations()[0].reuse == rg::reuse_reason::in_flight);
   second->decision = impl::submission_evidence::indeterminate;
   auto result = exec.submit(d).value();
   CHECK(result.status == submit_status::indeterminate);
   CHECK(result.issue == submit_issue::admission_unknown);
   CHECK_FALSE(result.observer);
+  CHECK(exec.allocations()[0].status == rg::allocation_status::allocated);
   CHECK(exec.submit(d).failed());
   REQUIRE(tracked.latest());
   CHECK(tracked.latest()->point() == accepted.observer->point());
@@ -942,6 +1342,55 @@ TEST_CASE("后续图提交接纳不明不覆盖已接纳点，两批临时资源
   CHECK(d.close_status().first_fault() == close_fault::admission_unknown);
 }
 
+TEST_CASE("图诊断区分前批失败、跨设备与预检拒绝", "[graph]") {
+  namespace rg = granit::render_graph;
+  auto root = create_instance().value();
+  auto device_a = open_ready(root);
+  auto device_b = open_ready(root);
+  rg::builder graph;
+  auto pass = graph.add_pass("clear").value();
+  auto data = graph.create_buffer("scratch", 16, buffer_usage::copy_dst).value();
+  auto value = graph.write(pass, data, rg::write_mode::discard, {}, rg::coverage::full).value();
+  REQUIRE(graph.output(value).ok());
+  REQUIRE(graph
+              .record(pass, value,
+                      [](const auto& dst, rg::recorder& r) { r.clear_buffer(dst, {0, 16}); })
+              .ok());
+  rg::execution run(std::move(graph).finish().value().compile().value(),
+                    rg::allocation_tracking::enabled);
+  auto prepare = [&](const device& d, rg::reuse_reason expected) {
+    REQUIRE(run.begin(d).ok());
+    REQUIRE(run.allocations().size() == 1);
+    CHECK(run.allocations()[0].reuse == expected);
+    CHECK(run.allocations()[0].status == rg::allocation_status::pending);
+    REQUIRE(run.begin(d).failed());
+    CHECK(run.allocations()[0].reuse == expected);
+    root.poll();
+    REQUIRE(run.poll(d).value());
+    CHECK(run.allocations()[0].status == rg::allocation_status::allocated);
+  };
+  prepare(device_a, rg::reuse_reason::no_previous);
+  auto first = run.submit(device_a).value();
+  REQUIRE(first.observer);
+  impl::latest_commands->safe = true;
+  root.poll();
+  REQUIRE(first.observer->status()->ok());
+  prepare(device_b, rg::reuse_reason::incompatible_device);
+  auto second = run.submit(device_b).value();
+  REQUIRE(second.observer);
+  impl::latest_commands->invalid = true;
+  root.poll();
+  REQUIRE(second.observer->status()->failed());
+  CHECK(device_b.close_status().first_fault() == close_fault::completion_failed);
+  REQUIRE(run.begin(device_b).failed());
+  CHECK(run.allocations()[0].reuse == rg::reuse_reason::incompatible_device);
+  prepare(device_a, rg::reuse_reason::previous_failed);
+  run.reset();
+  root.request_close();
+  for (int i = 0; i < 8; ++i)
+    root.poll();
+  CHECK(root.close_status().drained());
+}
 TEST_CASE("图执行在设备预算不足时回滚，在途资源不回池，完成后复用", "[graph]") {
   namespace rg = granit::render_graph;
   auto root = create_instance().value();
@@ -952,7 +1401,8 @@ TEST_CASE("图执行在设备预算不足时回滚，在途资源不回池，完
   root.poll();
   auto d = std::move(*opening.try_take()).value();
   rg::pass_observer tracked, culled;
-  auto build = [&](unsigned count) {
+  auto build = [&](unsigned count,
+                   rg::allocation_tracking tracking = rg::allocation_tracking::enabled) {
     rg::builder b;
     auto unused = b.add_pass("unused").value();
     auto temp = b.create_buffer("unused", 64, buffer_usage::copy_dst).value();
@@ -969,12 +1419,35 @@ TEST_CASE("图执行在设备预算不足时回滚，在途资源不回池，完
                  r.clear_buffer(dst, {0, 64});
                }).ok());
     }
-    return rg::execution(std::move(b).finish().value().compile().value());
+    return rg::execution(std::move(b).finish().value().compile().value(), tracking);
   };
+  // 用相同的设备预算核对诊断开关不增加 GPU 分配，也不阻碍提前放弃后的释放。
+  for (auto mode : {rg::allocation_tracking::disabled, rg::allocation_tracking::enabled}) {
+    auto trial = build(1, mode);
+    REQUIRE(trial.begin(d).ok());
+    root.poll();
+    REQUIRE(trial.poll(d).value());
+    CHECK(trial.allocations().empty() == (mode == rg::allocation_tracking::disabled));
+    CHECK(d.memory_usage().value().resources.backing == 64);
+    trial.reset();
+    root.poll();
+    CHECK(d.memory_usage().value().resources.backing == 0);
+  }
   auto denied = build(2);
+  REQUIRE(denied.begin(d, {}, 64).error() == rg::issue::budget_exceeded);
+  REQUIRE(denied.allocations().size() == 3);
+  CHECK(denied.allocations()[1].status == rg::allocation_status::not_requested);
+  CHECK(denied.allocations()[2].status == rg::allocation_status::budget_exceeded);
   REQUIRE(denied.begin(d).ok());
   root.poll();
   REQUIRE(denied.poll(d).error() == rg::issue::allocation_failed);
+  REQUIRE(denied.allocations().size() == 3);
+  CHECK(denied.allocations()[0].status == rg::allocation_status::unused);
+  CHECK(denied.allocations()[1].status == rg::allocation_status::allocated);
+  CHECK(denied.allocations()[2].status == rg::allocation_status::failed);
+  CHECK(denied.allocations()[2].failure == request_issue::budget_limit);
+  denied.reset();
+  CHECK(denied.allocations().empty());
   root.poll();
   CHECK(d.memory_usage().value().resources.backing == 0);
   auto run = build(1);
@@ -1766,6 +2239,69 @@ TEST_CASE("耗尽前拒绝且不消费命令", "[lifecycle]") {
   CHECK(input.calls == 33);
 }
 
+TEST_CASE("报告空间不足不影响首错、迟到丢失和关闭排空", "[fault][diagnostics]") {
+  for (bool close_first : {false, true}) {
+    CAPTURE(close_first);
+    signal failed;
+    auto root = create_instance().value();
+    auto owner = open_ready(root);
+    char storage[128]{'!'};
+    CHECK(owner.close_status().format_fault(storage).empty());
+    CHECK(storage[0] == '!');
+    auto command = record(failed);
+    auto queue = owner.default_queue();
+    auto observed = impl::timeline::submit(queue, command).observer;
+    REQUIRE(observed);
+    if (close_first)
+      root.request_close();
+    failed.update = {caors::errc::backend_failure, false, false, false};
+    root.poll();
+    const auto initial = owner.close_status();
+    REQUIRE(initial.first_fault() == close_fault::completion_failed);
+    REQUIRE(initial.error().failed());
+    REQUIRE_FALSE(initial.device_lost());
+    REQUIRE(observed->status());
+    CHECK(observed->status()->failed());
+    CHECK(initial.format_fault({}).empty());
+    auto text = initial.format_fault(storage);
+    REQUIRE(text.starts_with("first=completion_failed code="));
+    REQUIRE(text.ends_with("device_lost=false blocked_on=safety drained=false"));
+    char limited[128]{};
+    const auto size = text.size();
+    CHECK(initial.format_fault({limited, size - 1}).empty());
+    CHECK(std::ranges::all_of(limited, [](char c) { return c == 0; }));
+    CHECK(initial.format_fault({limited, size}) == text);
+    root.request_close();
+    failed.update.lost = true;
+    root.poll();
+    const auto loss = owner.close_status();
+    CHECK(loss.first_fault() == close_fault::completion_failed);
+    CHECK(loss.device_lost());
+    CHECK(loss.blocked_on() == close_blocker::safety);
+    CHECK(failed.retired == 0);
+    CHECK(loss.format_fault({limited, 1}).empty());
+    CHECK(root.close_status().device_lost());
+    failed.update.safe = true;
+    root.poll();
+    CHECK(failed.retired == 1);
+    CHECK(failed.destroyed == 0);
+    CHECK(owner.close_status().blocked_on() == close_blocker::callback);
+    CHECK_FALSE(root.close_status().drained());
+    failed.update.quiet = true;
+    for (int i = 0; i < 4; ++i)
+      root.poll();
+    CHECK(failed.destroyed == 1);
+    CHECK(failed.retired == 1);
+    CHECK(observed->status()->failed());
+    const auto final = root.close_status();
+    CHECK(final.drained());
+    CHECK(final.first_fault() == close_fault::completion_failed);
+    CHECK(final.error().code() == initial.error().code());
+    CHECK(final.format_fault(limited).ends_with("device_lost=true blocked_on=none drained=true"));
+    CHECK(initial.format_fault(limited) == text);
+  }
+}
+
 TEST_CASE("接纳不明只关闭本设备，迟到丢失不能替代使用结束证据", "[lifecycle]") {
   signal known, unknown;
   auto root = create_instance().value();
@@ -1784,6 +2320,8 @@ TEST_CASE("接纳不明只关闭本设备，迟到丢失不能替代使用结束
   CHECK_FALSE(cmd);
   CHECK(owner.close_status().first_fault() == close_fault::admission_unknown);
   CHECK_FALSE(owner.close_status().device_lost());
+  char report[128];
+  CHECK(owner.close_status().format_fault({report, 1}).empty());
   CHECK(root.close_status().error().failed());
   CHECK(owner.close_status().blocked_on() == close_blocker::safety);
   auto retry = record(unknown);
@@ -1809,6 +2347,9 @@ TEST_CASE("接纳不明只关闭本设备，迟到丢失不能替代使用结束
   root.poll();
   CHECK(unknown.retired == 1);
   CHECK(unknown.destroyed == 0);
+  auto text = owner.close_status().format_fault(report);
+  CHECK(text.starts_with("first=admission_unknown "));
+  CHECK(text.ends_with("device_lost=true blocked_on=callback drained=false"));
   CHECK(owner.close_status().blocked_on() == close_blocker::callback);
   CHECK_FALSE(owner.close_status().drained());
   unknown.update.quiet = true;
@@ -2231,11 +2772,25 @@ TEST_CASE("离线反射与制品深复制输入，错误候选不影响当前版
 }
 
 TEST_CASE("同设备合并模块请求，跨设备隔离且候选失败可重试", "[lifecycle]") {
+  // 同一逻辑名称的两个片元制品，分别代表依赖更新前后的库快照。
+  // 模拟设备固定接收 SPIR-V，不能按宿主平台选择 WGSL。
+  auto load = [](auto& words, auto& entries) {
+    shader_artifact artifact{"surface", shader_code::validated_spirv(words),
+                             shader_reflection::create(entries).value()};
+    return shader_library::load({&artifact, 1}).value();
+  };
+  auto active = load(portable::mask_color_words, portable::mask_color_entries);
+  auto candidate = load(portable::mask_shadow_words, portable::mask_shadow_entries);
+  auto lookup = [](const shader_library& lib) {
+    auto* artifact = lib.find("surface", target_shader_format());
+    REQUIRE(artifact);
+    return artifact->code;
+  };
   auto root = create_instance().value();
   auto first = open_ready(root);
   auto second = open_ready(root);
   auto count = impl::module_creations;
-  auto code = shader_code::validated_spirv(comp_words);
+  auto code = lookup(active);
   auto abandoned = first.request_shader_module(code);
   auto* callback = impl::last_module;
   callback->pending = 1;
@@ -2250,12 +2805,13 @@ TEST_CASE("同设备合并模块请求，跨设备隔离且候选失败可重试
   callback->pending = 0;
   root.poll();
   auto current = std::move(*keep.try_take()).value();
-  auto replacement = shader_code::validated_spirv(vert_words);
+  auto replacement = lookup(candidate);
   auto failed = first.request_shader_module(replacement);
   impl::last_module->code = caors::errc::backend_failure;
   root.poll();
   REQUIRE(failed.try_take()->failed());
-  auto hit = first.request_shader_module(code);
+  auto hit = first.request_shader_module(lookup(active));
+  auto peer_hit = second.request_shader_module(lookup(active));
   auto retry = first.request_shader_module(replacement);
   REQUIRE(impl::module_creations == count + 4);
   root.poll();
@@ -2263,7 +2819,18 @@ TEST_CASE("同设备合并模块请求，跨设备隔离且候选失败可重试
   REQUIRE(alias.ref() != current.ref());
   alias.reset();
   CHECK(first.contains(current.ref()));
-  CHECK(retry.try_take()->ok());
+  REQUIRE(peer_hit.try_take()->ok());
+  auto updated = std::move(*retry.try_take()).value();
+  CHECK(first.contains(updated.ref()));
+  CHECK_FALSE(second.contains(updated.ref()));
+  CHECK(second.contains(other.ref()));
+  // 第一个设备已完成重试，第二个仍可独立创建同一份新代码。
+  auto peer_update = second.request_shader_module(lookup(candidate));
+  REQUIRE(impl::module_creations == count + 5);
+  root.poll();
+  REQUIRE(peer_update.try_take()->ok());
+  CHECK(first.contains(current.ref()));
+  CHECK(second.contains(other.ref()));
   root.request_close();
   for (int i = 0; i < 6; ++i)
     root.poll();
@@ -2353,6 +2920,101 @@ TEST_CASE("管线索引碰撞仍需比较模块原文与固定状态", "[lifecyc
   CHECK(a == same);
 }
 
+TEST_CASE("图形输入按组检查设备、失效身份与组数上限，失败后仍可录制", "[lifecycle]") {
+  auto root = create_instance().value();
+  {
+    auto d = open_ready(root);
+    auto peer = open_ready(root);
+    auto resolve = [&](auto r) {
+      root.poll();
+      auto v = r.try_take();
+      REQUIRE(v);
+      REQUIRE(v->ok());
+      return std::move(*v).value();
+    };
+    auto make = [&](device& owner) {
+      auto layout = resolve(owner.request_bind_group_layout({}));
+      return resolve(owner.request_bind_group(layout.ref(), {}));
+    };
+    auto a = make(d);
+    auto b = make(d);
+    auto other = make(peer);
+    auto image = resolve(d.request_texture(
+        {8, 8, 1, 1, texture_format::depth32_float, texture_usage::render_attachment}));
+    auto z = resolve(d.request_texture_view(image.ref()));
+    auto e = d.create_command_encoder().value();
+    bind_group_ref inputs[]{a.ref(), other.ref()};
+    CHECK(e.begin_depth_pass({z.ref()}, inputs).failed());
+    inputs[1] = b.ref();
+    b.reset();
+    CHECK(e.begin_depth_pass({z.ref()}, inputs).failed());
+    REQUIRE(d.pipeline_limits().max_bind_groups == 4);
+    bind_group_ref many[]{a.ref(), a.ref(), a.ref(), a.ref(), a.ref()};
+    CHECK(e.begin_depth_pass({z.ref()}, many).failed());
+    REQUIRE(e.begin_depth_pass({z.ref()}, std::span<const bind_group_ref>(many, 4)).ok());
+    a.reset();
+    REQUIRE(e.end_pass().ok());
+    REQUIRE(std::move(e).finish().ok());
+  }
+  root.request_close();
+  for (int i = 0; i < 8; ++i)
+    root.poll();
+  CHECK(root.close_status().drained());
+}
+
+TEST_CASE("图形特化按阶段、编号和值合并在途请求", "[lifecycle]") {
+  auto root = create_instance().value();
+  {
+    auto d = open_ready(root);
+    auto resolve = [&](auto request) {
+      root.poll();
+      auto result = request.try_take();
+      REQUIRE(result);
+      REQUIRE(result->ok());
+      return std::move(*result).value();
+    };
+    auto layout = resolve(d.request_pipeline_layout({}));
+    auto vs = resolve(d.request_shader_module(shader_code::validated_spirv(vert_words)));
+    auto fs = resolve(d.request_shader_module(shader_code::validated_spirv(frag_words)));
+    graphics_pipeline_desc desc{layout.ref(), {vs.ref(), "main"}, {fs.ref(), "main"}};
+    pipeline_constant values[] = {{7, 4}, {0, -1}};
+    desc.specialization.fragment = values;
+    auto count = impl::pipeline_creations;
+    auto first = d.request_graphics_pipeline(desc);
+    auto* pending = impl::last_pipeline;
+    pending->pending = 1;
+    std::swap(values[0], values[1]);
+    auto same = d.request_graphics_pipeline(desc);
+    REQUIRE(impl::pipeline_creations == count + 1);
+    values[1].value = 8;
+    auto changed = d.request_graphics_pipeline(desc);
+    REQUIRE(impl::pipeline_creations == count + 2);
+    desc.specialization = {values, {}};
+    auto vertex = d.request_graphics_pipeline(desc);
+    REQUIRE(impl::pipeline_creations == count + 3);
+    for (auto invalid : {0u, 65536u}) {
+      values[1].id = invalid;
+      auto rejected = d.request_graphics_pipeline(desc).try_take();
+      REQUIRE(rejected);
+      REQUIRE(rejected->failed());
+    }
+    CHECK(impl::pipeline_creations == count + 3);
+    pending->pending = 0;
+    auto a = resolve(std::move(first));
+    auto b = resolve(std::move(same));
+    auto c = resolve(std::move(changed));
+    auto v = resolve(std::move(vertex));
+    values[1] = {7, 4};
+    desc.specialization = {{}, values};
+    auto reused = resolve(d.request_graphics_pipeline(desc));
+    CHECK(impl::pipeline_creations == count + 3);
+  }
+  root.request_close();
+  for (int i = 0; i < 8; ++i)
+    root.poll();
+  CHECK(root.close_status().drained());
+}
+
 TEST_CASE("顶点输入按真实范围验证布局、初始化、跨设备与退休", "[lifecycle]") {
   auto root = create_instance().value();
   {
@@ -2385,6 +3047,17 @@ TEST_CASE("顶点输入按真实范围验证布局、初始化、跨设备与退
       root.poll();
       REQUIRE(r.try_take()->failed());
     };
+    desc.color = texture_format::none;
+    reject();
+    desc.depth = {compare_mode::less, true};
+    desc.blend = blend_mode::source_over;
+    reject();
+    desc.blend = blend_mode::replace;
+    auto depth_pipeline = resolve(d.request_graphics_pipeline(desc));
+    desc.color = texture_format::rgba8_unorm;
+    auto color_depth = resolve(d.request_graphics_pipeline(desc));
+    CHECK(depth_pipeline.ref() != color_depth.ref());
+    desc.depth = {};
     attrs[0].location = 0;
     reject();
     attrs[0].location = 1;

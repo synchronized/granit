@@ -8,6 +8,29 @@
 
 ## Unreleased
 
+- 宿主着色器工具统一使用 Slang 源码。`build_session` 支持按 Program 联合编译
+  SPIR-V 和 WGSL，`program_cache` 按实际读取的 include 和 import
+  [复核依赖](docs/design/rendering/shader.md#宿主增量编译)，失败保留上次成功制品。
+- [阶段制品](docs/design/rendering/shader.md#从-program-到运行库)升级至 v2。
+  运行库拒绝旧格式，请使用配套宿主工具重新生成制品。图形管线支持按名称设置
+  `i32` 特化常量。材质可跨 Program 映射参数和资源，场景更新失败时可继续使用旧快照。
+
+- 渲染与标准效果的浮点向量统一使用 `caors::vec2/3/4`。移除 `granit::rendering` 下的
+  `float2/3/4` 数组别名。调用方需同步更新材质参数、颜色和坐标类型并重新编译。
+  顶点格式枚举与着色器数据布局保持不变。
+
+- Caors 升级至 [0.18.0](https://github.com/synchronized/caors-core/releases/tag/v0.18.0)。
+  父工程请统一使用 0.18.x，宿主与插件使用相同版本重新构建，动态部署时共享一份运行库。
+
+- GPU 关闭快照新增 `format_fault()`，可在无日志时查看首错、设备丢失和排空进度。
+
+- 常规发布改为[源码包](docs/guides/build.md#使用发布源码包)、发布清单和校验文件。
+  七个二进制 SDK 保留在 CI 内部验收，宿主着色器工具链继续独立分发。
+
+- 渲染图新增 `compiled_plan::pass_decisions()` 与 `execution::allocations()`，
+  可核对通道裁剪、临时资源预算、异步分配和复用原因。执行跟踪默认关闭。
+  `execution` 的构造签名和对象布局变化，使用方需要重编。
+
 ## 0.76.0 - 2026-12-17（预发布）
 
 - GPU Core 支持异步采集 Render 和 Compute 通道耗时，按设备能力降级。

@@ -5,9 +5,11 @@
 
 ## 当前阶段
 
-当前重点是验证 Gneiss 接入前的交付条件。M0–M2、M4–M6 和 M8 已有范围内的
-[验收记录](records/acceptance.md)。M3 仍需跨平台呈现证据，M7 仍需综合核对标准效果。
-M9 正在验证诊断、回归、性能与分发。具体任务和验收前置见[实施计划](plans/implementation.md)。
+[v0.76.0](versions/v0.76.0.md) 已预发布。M3 跨平台呈现和 M7 单采样标准效果均有
+[阶段验收记录](records/acceptance.md)。[交接审计](records/v0.76-audit.md)列出仍需复核的范围。
+[图诊断已复验](records/acceptance.md#115-与-118-图诊断复验)。下一步按
+[v0.77.0 计划](plans/v0.77.0.md)补齐 SDK 交付证据，
+再核对 216。任务和前置见[实施计划](plans/implementation.md)。
 
 ## 阶段与出口
 

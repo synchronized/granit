@@ -15,7 +15,7 @@ using enum pick_issue;
 constexpr auto format = gpu::texture_format::rgba8_unorm;
 using matrix = caors::math::mat4_t<float>;
 struct instance {
-  float4 columns[4], id, pixel;
+  caors::vec4 columns[4], id, pixel;
 };
 static_assert(sizeof(instance) == 96);
 bool finite_matrix(const matrix& m) {
@@ -119,8 +119,9 @@ pick_result<pick_request> pick_request::begin(const gpu::device& d, gpu::shader_
     return caors::unexpected{invalid_parameter};
   auto* fs = library.find("canvas_solid", gpu::target_shader_format());
   auto* entry = fs ? fs->reflection.find("main", gpu::shader_stage::fragment) : nullptr;
-  float4 pixel{float(extent.width), float(extent.height), float(extent.width) - 2.f * point.x - 1.f,
-               2.f * point.y + 1.f - float(extent.height)};
+  caors::vec4 pixel{float(extent.width), float(extent.height),
+                    float(extent.width) - 2.f * point.x - 1.f,
+                    2.f * point.y + 1.f - float(extent.height)};
   for (auto batch : batches.value()) {
     auto& packet = packets[batch.first];
     if (packet.binding.alpha() == alpha_mode::blend || packet.binding.discarded())

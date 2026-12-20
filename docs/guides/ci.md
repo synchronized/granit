@@ -19,6 +19,15 @@ git diff --check
 cmake -DGRANIT_SOURCE_DIR=. -P tests/cmake/check_documentation.cmake
 ```
 
+Windows 和 Web 作业复用 [caors-ci v0.1.0](https://github.com/synchronized/caors-ci/tree/v0.1.0)
+的工具链 Action，按完整提交固定。升级时同步核对 [Core](../../.github/workflows/core.yml)
+与 [Shader 工具链](../../.github/workflows/package-shader-toolchain.yml) 的引用。
+
+- Windows SDK 使用 MSVC 14.41，运行器缺少时允许安装。Shader 工具链选用已安装的
+  最新 x64 工具集，按实际版本隔离 Tint 缓存。
+- Web 使用 Emscripten 5.0.6，Action 管理缓存和激活，预设读取导出的 `EMSDK`。
+- Linux SDK 保留包含 Vulkan、Mesa、Wayland 和 Xvfb 的固定镜像。
+
 [Quick Check](../../.github/workflows/quick-check.yml)在 PR 和手动运行时按改动范围选择检查。
 同一 PR 更新时取消过时的快速检查。所有 PR 运行差异、文档、规范锁文件和交付脚本测试。
 [分类脚本](../../scripts/ci_scope.py)按目标与来源提交的共同祖先计算累计差异，
@@ -79,7 +88,7 @@ Linux 的 `viewer.present` 必须单独运行并输出 `viewer-dual-present-ok`�
 
 Linux 桌面作业在构建测试库时启用 `GRANIT_GPU_TEST_RETIREMENT_TRACE`。
 本地在 Vulkan 构建中设置 `-DBUILD_TESTING=ON -DGRANIT_GPU_TEST_RETIREMENT_TRACE=ON`，
-重建后运行查看器的 `--present-smoke`。只依据实际成功的后端调用区分两条路径。
+重建后运行 `granit_viewer_tests` 的 `--present-smoke`。只依据实际成功的后端调用区分两条路径。
 
 - `retire-queue-idle-ok` 表示基础路径等待呈现队列空闲成功。
 - `retire-release-ok` 表示取消的图像已显式归还，`retire-present-fence-ok` 表示
@@ -91,7 +100,8 @@ Linux 桌面作业在构建测试库时启用 `GRANIT_GPU_TEST_RETIREMENT_TRACE`
 ## 整幅图像回归
 
 按[实机步骤](build.md#验证无窗口设备)运行安装消费者的 `lifecycle --live` 或浏览器
-`lifecycle.html`。常规场景须先看到 `image-regression-ok`，最后看到 `gpu-live-ok`。
+`lifecycle.html`。常规场景应依次输出 `alpha-transition-ok`、`image-regression-ok`
+和 `gpu-live-ok`。
 单独运行 CTest 的 CPU 用例只验证比较规则。
 
 [参考图](../../tests/packaging/gpu/image_regression.h)用固定轮廓和调色板描述 32×16

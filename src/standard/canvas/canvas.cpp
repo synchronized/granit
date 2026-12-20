@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Granit contributors
 
 #include "../../rendering/draw_access.h"
+#include "../../rendering/vector_checks.h"
 #include <algorithm>
 #include <cmath>
 #include <granit/standard/canvas/canvas.h>
@@ -14,9 +15,6 @@ namespace {
 bool valid(canvas_rect r) {
   return std::isfinite(r.x) && std::isfinite(r.y) && std::isfinite(r.width) &&
          std::isfinite(r.height) && r.width >= 0 && r.height >= 0;
-}
-bool finite(auto values) {
-  return std::ranges::all_of(values, [](float v) { return std::isfinite(v); });
 }
 bool textured(const canvas_state& state) { return state.image != gpu::texture_view_ref{}; }
 gpu::scissor_rect pixels(canvas_rect r, canvas_viewport viewport, std::uint32_t width,
@@ -42,8 +40,8 @@ material_result<void> canvas_list::append(std::span<const canvas_vertex> vertice
       (style.clip && !valid(*style.clip)))
     return caors::unexpected{invalid_parameter};
   for (auto& v : vertices)
-    if (!finite(v.position) || !finite(v.uv) || !finite(v.color) || v.color[0] < 0 ||
-        v.color[1] < 0 || v.color[2] < 0 || v.color[3] < 0 || v.color[3] > 1)
+    if (!detail::finite_components(v.position) || !detail::finite_components(v.uv) ||
+        !detail::finite_components(v.color, 0.f) || v.color.a > 1)
       return caors::unexpected{invalid_parameter};
   for (auto i : indices)
     if (i >= vertices.size())
@@ -62,7 +60,7 @@ material_result<void> canvas_list::append(std::span<const canvas_vertex> vertice
     batches_.push_back({style, first, count});
   return {};
 }
-material_result<void> canvas_list::fill_rect(canvas_rect r, float4 color, canvas_state style) {
+material_result<void> canvas_list::fill_rect(canvas_rect r, caors::vec4 color, canvas_state style) {
   if (!valid(r) || r.width == 0 || r.height == 0)
     return caors::unexpected{material_issue::invalid_parameter};
   auto right = r.x + r.width, bottom = r.y + r.height;
@@ -107,8 +105,8 @@ material_result<canvas_request>
 canvas_request::begin(const gpu::device& d, gpu::shader_library library, gpu::texture_format format,
                       canvas_viewport viewport, const canvas_list& list, std::size_t budget) {
   using enum material_issue;
-  if (!finite(viewport.origin) || !finite(viewport.extent) || viewport.extent[0] <= 0 ||
-      viewport.extent[1] <= 0 || !gpu::is_color_format(format))
+  if (!detail::finite_components(viewport.origin) || !detail::finite_components(viewport.extent) ||
+      viewport.extent[0] <= 0 || viewport.extent[1] <= 0 || !gpu::is_color_format(format))
     return caors::unexpected{invalid_parameter};
   if (d.default_queue().check(d, gpu::queue_operation::graphics).failed())
     return caors::unexpected{device_mismatch};
@@ -205,7 +203,8 @@ std::optional<material_result<canvas_layer>> canvas_request::try_take(const gpu:
     if (ready->failed())
       return fail(allocation_failed);
     out.geometry = std::move(*ready).value();
-    static_assert(sizeof(canvas_vertex) == 32);
+    static_assert(sizeof(canvas_vertex) == 32 && offsetof(canvas_vertex, position) == 0 &&
+                  offsetof(canvas_vertex, uv) == 8 && offsetof(canvas_vertex, color) == 16);
     constexpr gpu::vertex_stream_layout streams[] = {{sizeof(canvas_vertex)}};
     constexpr gpu::vertex_attribute attrs[] = {{0, 0, 0, gpu::vertex_format::float2},
                                                {1, 0, 8, gpu::vertex_format::float2},

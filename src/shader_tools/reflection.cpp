@@ -12,7 +12,114 @@ struct reflected {
   SpvReflectShaderModule module{};
   ~reflected() { spvReflectDestroyShaderModule(&module); }
 };
+bool describe(field_layout& field, const SpvReflectTypeDescription* type, const char* name) {
+  if (!type || type->traits.numeric.scalar.width != 32)
+    return false;
+  if (name)
+    field.name = name;
+  field.lanes = std::max(1u, type->traits.numeric.vector.component_count);
+  if (type->type_flags & SPV_REFLECT_TYPE_FLAG_INT)
+    field.scalar =
+        type->traits.numeric.scalar.signedness ? scalar_kind::int32 : scalar_kind::uint32;
+  else if (!(type->type_flags & SPV_REFLECT_TYPE_FLAG_FLOAT))
+    return false;
+  return field.lanes <= 4 && field.size >= field.element_size() &&
+         field.offset % field.alignment() == 0 &&
+         (!field.stride ||
+          (field.stride >= field.element_size() && field.stride % field.alignment() == 0 &&
+           std::uint64_t(field.count) * field.stride <= field.size));
 }
+
+// 这里只核对物理布局，业务参数身份必须来自同一份源码定义。
+bool equivalent(const resource_layout& a, const resource_layout& b) {
+  if (a.group != b.group || a.binding != b.binding || a.kind != b.kind || a.min_size != b.min_size)
+    return false;
+  if (a.kind == resource_kind::uniform && b.fields.size() == 1) {
+    auto& packed = b.fields.front();
+    // Tint 用 uint4 数组保存原始字节，读取时再 bitcast。只接受完整等长的块。
+    if (packed.offset == 0 && packed.lanes == 4 && packed.stride == 16 &&
+        packed.scalar == scalar_kind::uint32 && packed.name == "inner" &&
+        packed.size == a.min_size && std::uint64_t(packed.count) * 16 == a.min_size)
+      return true;
+  }
+  return std::ranges::equal(a.fields, b.fields, [](const auto& x, const auto& y) {
+    return x.offset == y.offset && x.size == y.size && x.count == y.count && x.stride == y.stride &&
+           x.scalar == y.scalar && x.lanes == y.lanes;
+  });
+}
+}
+caors::result<void, diagnostic> validate_portable_budget(const portable_interface& layout) {
+  auto reject = [&](std::string message) {
+    return caors::unexpected{diagnostic{layout.entry, std::move(message)}};
+  };
+  auto excess = [](std::string_view field, std::uint64_t actual, std::uint64_t limit) {
+    return std::string(field) + " " + std::to_string(actual) + " 超过 portable 上限 " +
+           std::to_string(limit);
+  };
+  const bool compute = layout.target == stage::compute;
+  if (compute) {
+    auto& size = layout.workgroup;
+    constexpr unsigned axes[] = {128, 128, 64};
+    constexpr const char* names[] = {"工作组 X", "工作组 Y", "工作组 Z"};
+    for (unsigned i = 0; i < 3; ++i) {
+      if (!size[i])
+        return reject("工作组各轴必须非零");
+      if (size[i] > axes[i])
+        return reject(excess(names[i], size[i], axes[i]));
+    }
+    // 先检查各轴，再求积，避免外部传入的超大尺寸溢出。
+    const auto invocations = size[0] * size[1] * size[2];
+    if (invocations > 128)
+      return reject(excess("工作组调用数", invocations, 128));
+  } else if (layout.target != stage::vertex && layout.target != stage::fragment)
+    return reject("未知着色器阶段");
+
+  unsigned uniforms = 0, storage = 0, textures = 0, samplers = 0;
+  for (auto& r : layout.resources) {
+    auto fail = [&](std::string message) {
+      return caors::unexpected{diagnostic{layout.entry + " [" + std::to_string(r.group) + "][" +
+                                              std::to_string(r.binding) + "]",
+                                          std::move(message)}};
+    };
+    if (r.group >= 4)
+      return fail(excess("组号", r.group, 3));
+    if (compute && r.group)
+      return fail("当前计算管线仅支持第零组");
+    switch (r.kind) {
+    case resource_kind::uniform:
+      if (++uniforms > 12)
+        return fail(excess("Uniform 数量", uniforms, 12));
+      if (r.min_size > 16384)
+        return fail(excess("Uniform 字节数", r.min_size, 16384));
+      break;
+    case resource_kind::storage:
+    case resource_kind::read_only_storage:
+      if (r.kind == resource_kind::storage && !compute)
+        return fail("当前图形管线不支持可写 Storage");
+      if (++storage > 4)
+        return fail(excess("Storage 数量", storage, 4));
+      if (r.min_size > 134217728)
+        return fail(excess("Storage 字节数", r.min_size, 134217728));
+      break;
+    case resource_kind::texture_2d:
+      if (compute)
+        return fail("当前计算管线不支持采样纹理");
+      if (++textures > 16)
+        return fail(excess("采样纹理数量", textures, 16));
+      break;
+    case resource_kind::sampler:
+      if (compute)
+        return fail("当前计算管线不支持采样器");
+      if (++samplers > 16)
+        return fail(excess("采样器数量", samplers, 16));
+      break;
+    default:
+      return fail("未知资源种类");
+    }
+  }
+  return {};
+}
+
 caors::result<portable_interface, diagnostic>
 reflect_portable(std::span<const std::uint32_t> words) {
   auto fail = [](std::string message, std::string where = "SPIR-V") {
@@ -50,9 +157,11 @@ reflect_portable(std::span<const std::uint32_t> words) {
       auto& b = *set.bindings[j];
       auto location =
           out.entry + " [" + std::to_string(b.set) + "][" + std::to_string(b.binding) + "]";
-      if (b.set || b.count != 1 || b.array.dims_count)
-        return fail("仅支持第零组的单资源绑定", location);
+      if (b.count != 1 || b.array.dims_count)
+        return fail("仅支持单资源绑定", location);
       resource_layout item{b.set, b.binding, resource_kind::uniform, {}};
+      if (b.name)
+        item.name = b.name;
       switch (b.descriptor_type) {
       case SPV_REFLECT_DESCRIPTOR_TYPE_SAMPLER:
         item.kind = resource_kind::sampler;
@@ -63,22 +172,45 @@ reflect_portable(std::span<const std::uint32_t> words) {
         item.kind = resource_kind::texture_2d;
         break;
       case SPV_REFLECT_DESCRIPTOR_TYPE_UNIFORM_BUFFER:
+        // std140 末尾可能有填充。Web 端按整块读取，绑定须覆盖完整块。
+        item.min_size = b.block.padded_size;
         for (unsigned k = 0; k < b.block.member_count; ++k) {
-          auto& f = b.block.members[k];
+          auto& member = b.block.members[k];
+          // Slang 的 std140 数组可能包在等大小的单字段结构中，只解开这一层。
+          bool wrapped = member.member_count == 1 && !member.array.dims_count &&
+                         member.members[0].array.dims_count == 1 && member.members[0].offset == 0 &&
+                         member.members[0].size == member.size;
+          auto& f = wrapped ? member.members[0] : member;
           if (f.member_count || !f.size || f.array.dims_count > 1 || f.numeric.matrix.column_count)
             return fail("仅支持平铺标量、向量和一维定长数组", location);
           auto count = f.array.dims_count ? f.array.dims[0] : 1u;
           if (!count || (f.array.dims_count && !f.array.stride))
             return fail("数组布局不确定", location);
-          item.fields.push_back({f.offset, f.size, count, f.array.stride});
+          item.fields.push_back({member.offset, f.size, count, f.array.stride});
+          if (!describe(item.fields.back(), f.type_description, member.name) ||
+              member.offset > UINT32_MAX - f.size)
+            return fail("不支持该 Uniform 字段的类型或布局", location);
+          item.min_size = std::max(item.min_size, member.offset + f.size);
         }
         break;
       case SPV_REFLECT_DESCRIPTOR_TYPE_STORAGE_BUFFER: {
+        bool readonly = (b.decoration_flags & SPV_REFLECT_DECORATION_NON_WRITABLE) != 0 ||
+                        b.resource_type == SPV_REFLECT_RESOURCE_FLAG_SRV;
+        if (out.target == stage::vertex && readonly) {
+          item.kind = resource_kind::read_only_storage;
+          item.min_size = granit::detail::object_stride(b);
+          if (!item.min_size)
+            return fail("顶点只读对象表需要紧排 float4 记录", location);
+          break;
+        }
         auto stride = granit::detail::runtime_storage_stride(b);
         if (out.target != stage::compute || !stride)
           return fail("仅支持计算可写 Storage 的紧排标量、二或四分量向量运行时数组", location);
         item.kind = resource_kind::storage;
         item.fields.push_back({0, stride, 0, stride});
+        if (!describe(item.fields.back(), b.block.members[0].type_description, b.name))
+          return fail("不支持该 Storage 元素", location);
+        item.min_size = stride;
         break;
       }
       default:
@@ -87,7 +219,38 @@ reflect_portable(std::span<const std::uint32_t> words) {
       out.resources.push_back(std::move(item));
     }
   }
-  std::ranges::sort(out.resources, {}, &resource_layout::binding);
+  std::ranges::sort(out.resources, {}, [](const auto& resource) {
+    return std::pair{resource.group, resource.binding};
+  });
   return out;
+}
+
+caors::result<portable_interface, diagnostic>
+reflect_portable_pair(std::span<const std::uint32_t> native, std::span<const std::uint32_t> web) {
+  auto a = reflect_portable(native);
+  if (a.failed())
+    return a;
+  auto b = reflect_portable(web);
+  if (b.failed())
+    return b;
+  auto& x = a.value();
+  auto& y = b.value();
+  if (x.entry != y.entry || x.target != y.target || !std::ranges::equal(x.workgroup, y.workgroup) ||
+      x.resources.size() != y.resources.size())
+    return caors::unexpected{diagnostic{x.entry, "双目标入口、阶段、工作组或绑定数量不一致"}};
+  for (std::size_t i = 0; i < x.resources.size(); ++i) {
+    auto& item = x.resources[i];
+    auto location =
+        x.entry + " [" + std::to_string(item.group) + "][" + std::to_string(item.binding) + "]";
+    if (!equivalent(item, y.resources[i]))
+      return caors::unexpected{diagnostic{location, "双目标资源类型或字段布局不一致"}};
+    for (std::size_t j = 0; j < item.fields.size(); ++j) {
+      auto& f = item.fields[j];
+      auto prior = std::span(item.fields).first(j);
+      if (f.name.empty() || std::ranges::find(prior, f.name, &field_layout::name) != prior.end())
+        return caors::unexpected{diagnostic{location, "原生制品缺少字段名称或名称重复"}};
+    }
+  }
+  return a;
 }
 } // namespace granit::shader_tools

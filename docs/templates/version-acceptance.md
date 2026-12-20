@@ -21,7 +21,7 @@
 - [ ] 公共头、导出目标、Caors 运行库和独立安装消费者。提供 C 绑定时补验 C11 与 ABI。
 - [ ] Emscripten 构建与 Chrome WebGPU 验收。
 - [ ] Documentation 与 `git diff --check`。
-- [ ] 候选 SDK 的安装审计、运行时依赖、manifest 和 SHA-256 校验。
+- [ ] 七组父工程使用同一源码摘要，内部 SDK 安装与依赖审计通过，发布目录仅含源码包、清单及校验文件。
 
 ## 发布条件
 

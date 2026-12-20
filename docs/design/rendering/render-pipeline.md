@@ -115,6 +115,8 @@ Feature 在 prepare/build 阶段解析本次所需的兼容组合，record 只�
 `publish_history`，保证传入的是该提交完整写入的单层单级颜色纹理。
 实例检查设备、提交成功、描述和最新构建身份，失败不接管纹理。首版只保留一份已完成结果，
 未完成时不等待。控制线程释放所有者，已接纳的命令按 GPU 规则保活。
+进入下一轮特性准备时就会撤销上一轮的历史发布资格，即便新一轮构建最终失败。
+这与帧序号不同，只有构建成功才消耗序号。需要复用历史时应在下一次准备前完成发布。
 
 ## 151 独立无光照输出
 
@@ -137,7 +139,7 @@ Feature 在 prepare/build 阶段解析本次所需的兼容组合，record 只�
 ## 153–156 米制世界与直接光照
 
 标准渲染统一 **1 世界单位 = 1 米**。宿主在场景提取时统一换算位置、模型尺寸、包围体、
-LOD 距离、相机裁剪距离、光源范围与阴影距离。方向和法线无量纲。自定义 HLSL 使用相同约定。
+LOD 距离、相机裁剪距离、光源范围与阴影距离。方向和法线无量纲。自定义 Slang 使用相同约定。
 采用右手坐标，视图朝负 Z，普通投影近面深度为 0，远面为 1。
 
 调用 `forward_lighting::pack(eye, lights)` 创建拥有型视图常量。颜色为非负线性 sRGB 乘数，
@@ -159,9 +161,9 @@ lux，点光和聚光用轴向光强 candela。局部光距离以米计，照度
 粗糙度下限 0.045。遮蔽参数留给间接光，直接光不乘环境遮蔽。自发光只加一次。
 参考 [Filament 材质模型](https://google.github.io/filament/Filament.html)。
 
-使用示例可参照[计算点光照的入口](../../../tests/shader_tools/lit.hlsl)，包含
-[直接光照函数](../../../include/granit/standard/hlsl/pbr.hlsli)后传入表面的世界位置与法线。
-[光源声明](../../../include/granit/standard/hlsl/lighting.hlsli)与材质声明可分别复用。
+使用示例可参照[计算点光照的入口](../../../tests/shader_tools/lit.slang)，包含
+[直接光照函数](../../../include/granit/standard/slang/pbr.slangh)后传入表面的世界位置与法线。
+[光源声明](../../../include/granit/standard/slang/lighting.slangh)与材质声明可分别复用。
 片元制品须保留三个标准材质成员和第二个 Uniform 的 rows 数组反射。
 
 ```cpp
@@ -269,6 +271,11 @@ N 为 2–1024 的二次幂，样本数为 16–4096。RGBA8 图集宽 max(6N, 3
 使用正向深度，透明绘制保留深度测试并关闭写入。相交图元不保证逐像素排序。
 透明片元提供直通颜色与独立透明度，颜色附件按 source-over 累积预乘结果。
 自定义标准网格入口使用相同约定，blend 变体的制品名为原名加 `_blend`。
+
+材质发布和场景交付是两个时点。切换模式时，调用方用新快照重新收集绘制包，交给
+`opaque_request::begin_scene` 准备。在 `try_take` 成功前保留上一次可用的
+`forward_opaque`，继续用它录制。请求失败时可修复后重新准备。成功后整体替换，
+避免把新绑定放进旧的排序和管线。见[切换验收](../../records/acceptance.md#标准场景透明模式切换)。
 
 ### 163 线性 HDR 目标
 

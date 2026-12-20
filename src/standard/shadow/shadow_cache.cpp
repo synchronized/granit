@@ -122,8 +122,10 @@ material_result<bool> shadow_cache::begin(const gpu::device& d, const shadow_pla
                   [](auto& p) { return p.binding.alpha() == alpha_mode::blend; });
     auto i = next->lists.size();
     next->lists.push_back(std::move(list).value());
-    image.rows[17][i] = layer.far_distance;
-    image.rows[18][i] = plan.depth_bias_;
+    // 阴影计划最多包含四层，每层对应一个向量分量。
+    const auto component = static_cast<int>(i);
+    image.rows[17][component] = layer.far_distance;
+    image.rows[18][component] = plan.depth_bias_;
     for (int c = 0; c < 4; ++c) {
       auto v = layer.view_projection[c];
       image.rows[4 * i + std::size_t(c)] = {v.x, v.y, v.z, v.w};

@@ -51,7 +51,8 @@ std::vector<part> load(const char* path) {
       if (auto* mat = prim.material) {
         require(mat->alpha_mode == cgltf_alpha_mode_opaque);
         auto& p = mat->pbr_metallic_roughness;
-        std::copy_n(p.base_color_factor, 4, out.color.begin());
+        auto& rgba = p.base_color_factor;
+        out.color = {rgba[0], rgba[1], rgba[2], rgba[3]};
         out.metallic = p.metallic_factor;
         out.roughness = p.roughness_factor;
         out.textures = p.base_color_texture.texture || p.metallic_roughness_texture.texture;

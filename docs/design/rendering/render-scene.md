@@ -74,15 +74,25 @@ auto draws = rd::draw_list::collect(device, camera).value();
 std::vector<std::optional<std::uint64_t>> keys(draws.packets().size());
 // 只为允许重排的区间填写键，其余保持原位置。
 if (draws.sort(keys).failed()) return;
-auto groups = draws.batches(128).value();
-auto matrices = draws.pack_instances({64, 0, 1024 * 1024}).value();
+// 每条记录 80 字节，矩阵从偏移零开始，单次绑定最多 128 条。
+rd::instance_layout layout{80, 0, 80 * 128, rd::matrix_order::rows};
+auto groups = draws.batches(layout).value();
+for (auto batch : groups) {
+  auto bytes = draws.pack_instances(layout, batch).value();
+  // 将 bytes 上传到该批绑定范围，使用 batch.count 个实例绘制。
+}
 ```
 
 相同键保持原顺序，空键隔断重排。分批不改变顺序，仅合并相邻且几何版本、
 绘制范围和实际材质绑定一致的图元。分批结果只适用于相同绘制条件，使用方仍须
-复核管线。实例布局按列写入四组 float4，步长和矩阵起点按 16 字节对齐。
-预算不足或布局越界时拒绝整批，未使用的填充字节清零。这里生成 CPU 数据，
-实际提交还需匹配顶点输入与着色器约定。
+复核管线。可直接给出最大实例数，也可按字节预算除以步长向下取整。预算需结合
+设备的 Storage 绑定上限设置，不足一条记录时分批失败。排序后须重新取得批次。
+
+矩阵默认按列写入四个 float4。入口读取四行时选择 `matrix_order::rows`。
+步长和矩阵起点按 16 字节对齐，填充清零。省略批次时打包整个列表。
+指定批次时只打包该非空范围，越界或超过预算即失败。每批首实例为零，
+`batch.first` 仅用于定位 CPU 包。共用缓冲区时，按设备对齐要求设置绑定起点，
+着色器只使用批内索引。
 
 ## 场景与几何
 

@@ -1,0 +1,46 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Granit contributors
+
+#pragma once
+#include <granit/shader_tools/reflection.h>
+#include <granit/shader_tools/variant.h>
+#include <variant>
+
+namespace granit::shader_tools {
+/** 入口使用的有符号 32 位管线特化项。声明名为逻辑键，编号仅适用于本目标阶段。 */
+struct specialization_constant {
+  std::string name;
+  std::uint32_t id{};
+  std::int32_t default_value{};
+  bool operator==(const specialization_constant&) const = default;
+};
+/** 单阶段实际入口、代码和该目标的物理反射。 */
+struct entry_artifact {
+  entry_ref source;
+  std::string emitted_name;
+  std::variant<std::vector<std::uint32_t>, std::string> code;
+  portable_interface layout;
+  /** WGSL 与同源 SPIR-V 核对后的接口。保留回译可能合并的原始成员。 */
+  std::optional<portable_interface> paired_layout{};
+  /** 按声明名排序。WGSL 使用原始目标的元数据，回译可能丢失特化项。 */
+  std::vector<specialization_constant> constants{};
+};
+/** 将未修改的成功编译入口编码为独立运行时制品。输入只借用至返回。
+ * 仅携带目标代码、实际入口及 GPU 所需布局。逻辑名称与交付策略由调用方指定。 */
+[[nodiscard]] caors::result<std::vector<std::byte>, diagnostic>
+encode_stage(const entry_artifact& entry);
+
+/** 已验证目标，摘要覆盖格式、配置、阶段和实际代码。 */
+struct target_artifact {
+  target_profile profile;
+  std::vector<entry_artifact> entries;
+  caors::sha256_digest digest;
+};
+/** 所有请求目标共同成功后返回。代码、布局及实际读取的源码均由结果持有。 */
+struct program_artifact {
+  variant_key key;
+  std::vector<target_artifact> targets;
+  std::vector<dependency> dependencies;
+  caors::sha256_digest fingerprint;
+};
+} // namespace granit::shader_tools

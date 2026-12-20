@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Granit contributors
 
 #pragma once
-#include "../../../examples/common/shaders.h"
+#include "../../support/shaders/shaders.h"
 #include <algorithm>
 #include <array>
 #include <cstdio>
@@ -22,29 +22,23 @@ namespace gpu = granit::gpu;
     }                                                                                              \
   } while (false)
 
-inline gpu::shader_library library() {
-  constexpr auto stage = gpu::shader_stage::fragment;
-  gpu::shader_binding bindings[] = {{0, 0, gpu::binding_kind::uniform_buffer, stage, 16},
-                                    {0, 1, gpu::binding_kind::texture_2d, stage},
-                                    {0, 2, gpu::binding_kind::sampler, stage}};
-  gpu::shader_member members[] = {{"tint", 0, 0, 0, 16, 16, 16, 1}};
-  gpu::reflected_entry entries[] = {{"main", stage, bindings, members}};
-  gpu::reflected_entry vertex[] = {{"main", gpu::shader_stage::vertex}};
-#ifdef __EMSCRIPTEN__
-  auto vs = gpu::shader_code::wgsl(portable::triangle_text);
-  auto fs = gpu::shader_code::wgsl(portable::sample_text);
-#else
-  auto vs = gpu::shader_code::validated_spirv(portable::triangle_words);
-  auto fs = gpu::shader_code::validated_spirv(portable::sample_words);
-#endif
-  gpu::shader_artifact artifacts[] = {
-      {"triangle", vs, gpu::shader_reflection::create(vertex).value()},
-      {"sample", fs, gpu::shader_reflection::create(entries).value()}};
+inline gpu::shader_library library(bool moved = false) {
+  gpu::shader_artifact artifacts[] = {portable::triangle_artifact(),
+                                      moved ? portable::sample_moved_artifact("sample")
+                                            : portable::sample_artifact()};
   return gpu::shader_library::load(artifacts).value();
 }
-inline rd::material_template surface() {
-  rd::parameter_desc fields[] = {{7, "颜色", "tint", rd::float4{1, 0, 0, 1}}};
-  return rd::material_template::create("surface", library(), "sample", "main", 0, fields).value();
+inline rd::material_template surface(bool moved = false) {
+  rd::parameter_desc fields[] = {{7, "颜色", "tint", caors::vec4{1, 0, 0, 1}}};
+  rd::resource_parameter_desc resources[] = {{101, "图像", gpu::binding_kind::texture_2d, {1}},
+                                             {202, "采样器", gpu::binding_kind::sampler, {2}}};
+  if (moved) {
+    resources[0].bindings = {3, 4};
+    resources[1].bindings = {5};
+  }
+  return rd::material_template::create("surface", library(moved), "sample", "main", 0, fields,
+                                       resources)
+      .value();
 }
 // 使用第二台设备的 1 MiB 硬上限。按库实际计费增量检查，不把它解释为驱动显存。
 class replacement {
@@ -137,7 +131,18 @@ public:
 };
 
 class scenario {
-  enum class phase { image, views, gap, first, pipeline, filled, second, results, complete };
+  enum class phase {
+    image,
+    views,
+    gap,
+    first,
+    pipeline,
+    filled,
+    second,
+    moved_pipeline,
+    results,
+    complete
+  };
   phase step = phase::image;
   gpu::buffer_request vertices;
   gpu::buffer allocation;
@@ -180,8 +185,8 @@ class scenario {
   std::optional<rd::prepared_material> candidate, late;
   std::optional<rd::draw_pipeline_request> resolving;
   gpu::graphics_pipeline pipeline;
-  gpu::command_buffer old;
-  std::optional<gpu::readback> red, blue;
+  gpu::command_buffer old, auxiliary;
+  std::optional<gpu::readback> red, blue, projected;
   template <class T> static bool collect(gpu::request<T>& request, T& owner) {
     if (!owner.empty())
       return true;
@@ -211,10 +216,14 @@ public:
     image = d.request_texture({32, 16, 2, 4, {}, usage});
     filter = d.request_sampler();
     instance.emplace(surface());
+    MATERIAL_CHECK(!instance->has_override(7).value());
+    MATERIAL_CHECK(instance->set(7, caors::vec4{1, 0, 0, 1}).ok());
+    MATERIAL_CHECK(instance->has_override(7).value());
+    MATERIAL_CHECK(instance->clear_override(7).ok());
   }
   bool advance(gpu::device& d, gpu::device& peer) {
     auto q = d.default_queue();
-    rd::material_resources resources[] = {{1, source.ref()}, {2, sampler.ref()}};
+    rd::material_resources resources[] = {{101, source.ref()}, {202, sampler.ref()}};
     switch (step) {
     case phase::image: {
       auto ready = image.try_take();
@@ -262,8 +271,8 @@ public:
                      denied.issue == gpu::submit_issue::uninitialized_read);
       layout.reset();
       overlap.reset();
-      resources[0] = {1, source.ref()};
-      resources[1] = {2, sampler.ref()};
+      resources[0] = {101, source.ref()};
+      resources[1] = {202, sampler.ref()};
       MATERIAL_CHECK(instance->prepare(peer, resources).failed());
       MATERIAL_CHECK(instance->prepare(d).failed());
       auto abandoned = instance->prepare(d, resources);
@@ -276,12 +285,21 @@ public:
       break;
     }
     case phase::first:
-    case phase::second: {
-      auto ready = candidate->poll(d);
-      MATERIAL_CHECK(ready.ok());
-      if (!ready.value())
-        return false;
-      MATERIAL_CHECK(instance->publish(d, std::move(*candidate)).ok());
+    case phase::second:
+    case phase::moved_pipeline: {
+      if (step == phase::moved_pipeline) {
+        auto result = resolving->try_take(d);
+        if (!result)
+          return false;
+        MATERIAL_CHECK(result->ok());
+        pipeline = std::move(*result).value();
+      } else {
+        auto ready = candidate->poll(d);
+        MATERIAL_CHECK(ready.ok());
+        if (!ready.value())
+          return false;
+        MATERIAL_CHECK(instance->publish(d, std::move(*candidate)).ok());
+      }
       auto active = instance->current(d).value();
       MATERIAL_CHECK(instance->current(peer).failed());
       if (step == phase::first) {
@@ -293,6 +311,17 @@ public:
         auto cancelled = request();
         resolving = request();
         step = phase::pipeline;
+      } else if (step == phase::second) {
+        // 附加入口沿用原布局，但读取本次发布的蓝色覆盖和新视图。
+        auto extra = active.program("auxiliary").value();
+        MATERIAL_CHECK(extra.revision() == active.revision());
+        MATERIAL_CHECK(extra.group() != active.group());
+        auxiliary = draw(d, extra);
+        // 换槽后重新解析管线。旧命令仍保活原管线和原绑定。
+        resolving = rd::draw_pipeline_request::begin(d, active, library(), "triangle", "main",
+                                                     gpu::texture_format::rgba8_unorm)
+                        .value();
+        step = phase::moved_pipeline;
       } else {
         MATERIAL_CHECK(instance->publish(d, std::move(*late)).error() == rd::material_issue::stale);
         MATERIAL_CHECK(instance->current(d).value().revision() == active.revision());
@@ -388,28 +417,43 @@ public:
         MATERIAL_CHECK(list.packets()[0].world[3][0] == 1 && list.packets()[1].world[3][0] == 0);
         MATERIAL_CHECK(list.packets()[2].world[3][0] == 2 && list.packets()[3].world[3][0] == 3);
         MATERIAL_CHECK(list.batches(0).failed());
-        auto groups = list.batches(2).value();
+        const rd::instance_layout limit{80, 16, 175};
+        auto groups = list.batches(limit).value();
+        MATERIAL_CHECK(list.batches(2).value().size() == groups.size());
         MATERIAL_CHECK(groups.size() == 3 && groups[0].count == 2 && groups[2].first == 4 &&
                        groups[2].count == 1);
+        MATERIAL_CHECK(list.pack_instances(limit, {0, 3}).failed());
+        MATERIAL_CHECK(list.pack_instances(limit, {4, 2}).failed());
         MATERIAL_CHECK(list.pack_instances({64, 0, 319}).failed());
         MATERIAL_CHECK(list.pack_instances({64, 16, 400}).failed());
         auto packed = list.pack_instances({80, 16, 400}).value();
         MATERIAL_CHECK(packed.view().size() == 400);
+        for (auto batch : groups) {
+          auto part = list.pack_instances(limit, batch).value();
+          MATERIAL_CHECK(part.view().size() == batch.count * limit.stride);
+          MATERIAL_CHECK(std::memcmp(part.view().data(),
+                                     packed.view().data() + batch.first * limit.stride,
+                                     part.view().size()) == 0);
+        }
         float x{};
+        auto rows = list.pack_instances({80, 0, 160, rd::matrix_order::rows}, groups[1]).value();
+        std::memcpy(&x, rows.view().data() + 12, 4);
+        MATERIAL_CHECK(x == 2);
         std::memcpy(&x, packed.view().data() + 64, 4);
         MATERIAL_CHECK(x == 1 && packed.view()[0] == std::byte{});
         auto current = draw(d, list.packets()[0].binding);
-        sampler.reset();
-        source.reset();
+        MATERIAL_CHECK(instance->clear_resource(101).ok());
+        MATERIAL_CHECK(instance->clear_resource(202).ok());
         instance.reset();
         candidate.reset();
         late.reset();
         target.reset();
         pipeline.reset();
-        auto a = q.submit(old), b = q.submit(current);
-        MATERIAL_CHECK(a.download && b.download);
+        auto a = q.submit(old), b = q.submit(current), c = q.submit(auxiliary);
+        MATERIAL_CHECK(a.download && b.download && c.download);
         red = a.download;
         blue = b.download;
+        projected = c.download;
         step = phase::results;
       }
       break;
@@ -445,17 +489,37 @@ public:
       MATERIAL_CHECK(q.submit(retry).status == gpu::submit_status::accepted);
       source = std::move(expanded);
       texture.reset();
-      resources[0] = {1, source.ref()};
-      MATERIAL_CHECK(instance->set(7, rd::float4{0, 0, 1, 1}).ok());
-      candidate = instance->prepare(d, resources).value();
+      resources[0] = {101, source.ref()};
+      // 两个材质独立捕获同一视图。第一次准备放弃后，原所有者释放不妨碍重试。
+      rd::material_instance other(surface());
+      MATERIAL_CHECK(other.edit(d, resources).ok());
+      const rd::parameter_edit tint[] = {{7, caors::vec4{0, 0, 1, 1}}};
+      auto before = instance->revision();
+      MATERIAL_CHECK(instance->edit(d, resources, tint).ok());
+      MATERIAL_CHECK(instance->revision() == before + 1);
+      source.reset();
+      sampler.reset();
+      MATERIAL_CHECK(!d.contains(std::get<gpu::texture_view_ref>(resources[0].resource)));
+      MATERIAL_CHECK(!d.contains(std::get<gpu::sampler_ref>(resources[1].resource)));
+      MATERIAL_CHECK(other.prepare(d).ok());
+      auto migration =
+          instance->migrate(surface(true).with_program("auxiliary", surface()).value()).value();
+      MATERIAL_CHECK(migration.applied && migration.retained.size() == 3);
+      MATERIAL_CHECK(instance->prepare(d).ok());
+      candidate = instance->prepare(d).value();
+      auto prepared_revision = instance->revision();
+      MATERIAL_CHECK(instance->edit(tint).ok());
+      MATERIAL_CHECK(instance->revision() == prepared_revision);
+      MATERIAL_CHECK(instance->edit(d, resources).failed());
+      MATERIAL_CHECK(instance->prepare(peer).failed());
       step = phase::second;
       break;
     }
     case phase::results: {
-      auto a = red->status(), b = blue->status();
-      if (!a || !b)
+      auto a = red->status(), b = blue->status(), c = projected->status();
+      if (!a || !b || !c)
         return false;
-      MATERIAL_CHECK(a->ok() && b->ok());
+      MATERIAL_CHECK(a->ok() && b->ok() && c->ok());
       auto pixel = [](auto& result) {
         auto bytes = result.value().bytes.view();
         MATERIAL_CHECK(bytes.size() == 32 * 16 * 4);
@@ -465,6 +529,9 @@ public:
       MATERIAL_CHECK(std::ranges::equal(pixel(*a), rgba));
       rgba = {{std::byte{0}, std::byte{128}, std::byte{127}, std::byte{255}}};
       MATERIAL_CHECK(std::ranges::equal(pixel(*b), rgba));
+      MATERIAL_CHECK(std::ranges::equal(pixel(*c), rgba));
+      projected.reset();
+      std::puts("material-programs-ok");
       red.reset();
       blue.reset();
       step = phase::complete;

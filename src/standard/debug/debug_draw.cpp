@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Granit contributors
 
+#include "../../rendering/vector_checks.h"
 #include <algorithm>
 #include <cmath>
 #include <granit/standard/debug/debug_draw.h>
@@ -10,7 +11,7 @@ namespace {
 using enum debug_issue;
 bool valid(const debug_point& v) {
   return std::isfinite(v.position[0]) && std::isfinite(v.position[1]) && v.color[3] <= 1 &&
-         std::ranges::all_of(v.color, [](float c) { return std::isfinite(c) && c >= 0; });
+         detail::finite_components(v.color, 0.f);
 }
 bool valid(const screen_line& l) {
   return valid(l.from) && valid(l.to) && std::isfinite(l.width) && l.width > 0;

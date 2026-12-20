@@ -5,8 +5,11 @@
 
 [设计索引](README.md) · [架构与公共边界](architecture.md) · [实施清单](../plans/implementation.md)
 
-从调用方要完成的工作开始评审。本文针对C++ GPU Core，设备初始化与队列检查已提供公开入口。已提供[缓冲区、纹理和视图请求与借用](gpu/resource-api.md)和提交观察类型，可通过[命令录制](gpu/command-recording.md)提交真实工作。B01/B02 已确认的名字沿用架构表，
+从调用方要完成的工作开始评审。跨模块问题见[使用侧清单](../plans/public-api-review.md)。本文以 C++ GPU Core 为起点，设备初始化与队列检查已提供公开入口。已提供[缓冲区、纹理和视图请求与借用](gpu/resource-api.md)和提交观察类型，可通过[命令录制](gpu/command-recording.md)提交真实工作。B01/B02 已确认的名字沿用架构表，
 已确认公共 C++ API 直接使用 [Caors 类型](caors-integration.md)。设备用法见[当前入口](gpu/device-api.md)。
+
+宿主端另见 [Shader Tools 公共 API 草案](rendering/shader-tools-api.md)，
+分别评审独立应用与 Gneiss Cooker 的调用路径。
 
 ## 今天能调用什么
 
@@ -53,7 +56,7 @@ M2 的[着色器模块请求](rendering/shader.md#033-从目标代码请求模�
 [材质](rendering/material.md#123126-从参数到-uniform)由 CPU 实例编辑，异步准备后在设备线程发布。
 [场景与视图](rendering/render-scene.md#131138-增量快照与可见性)共享已发布的不可变版本。
 
-使用[标准材质](rendering/material.md#150-标准材质与自定义-hlsl)、
+使用[标准材质](rendering/material.md#150-标准材质与自定义-slang)、
 [Forward 配方](rendering/render-pipeline.md#172-标准-forward-pbr-配方)或 Canvas 时，
 链接 `standard` 组件中的 `granit::standard`。它传递通用框架，仍使用
 `granit::rendering` 命名空间。只实现自定义特性时可以单独链接通用框架。

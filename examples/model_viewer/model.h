@@ -3,6 +3,7 @@
 
 #pragma once
 #include <array>
+#include <caors/math/types.h>
 #include <cstdint>
 #include <vector>
 
@@ -14,7 +15,7 @@ struct part {
   std::vector<vertex> vertices;
   std::vector<std::uint32_t> indices;
   std::array<float, 16> world;
-  std::array<float, 4> color{0.64f, 0.37f, 0.18f, 1};
+  caors::vec4 color{0.64f, 0.37f, 0.18f, 1};
   float metallic = .15f, roughness = .48f;
   bool textures{};
 };

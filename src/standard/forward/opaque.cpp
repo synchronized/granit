@@ -26,7 +26,7 @@ struct forward_opaque::data {
   std::vector<rg::opaque_draw> draws;
 };
 namespace {
-constexpr std::size_t light_bytes = forward_lighting::rows * sizeof(float4);
+constexpr std::size_t light_bytes = forward_lighting::rows * sizeof(caors::vec4);
 static_assert(light_bytes == 1040);
 constexpr auto fragment_stage = gpu::shader_stage::fragment;
 constexpr gpu::binding_layout lit_layout[] = {
@@ -86,14 +86,14 @@ struct opaque_request::lighting_job {
     std::vector<gpu::vertex_attribute> fields{};
   };
   std::vector<vertex_source> vertices;
-  std::vector<float4> transforms;
+  std::vector<caors::vec4> transforms;
   std::optional<gpu::buffer_request> instance_request;
   std::optional<forward_lighting> lights;
   std::optional<shadow_maps> maps;
-  std::array<float4, 20> constants{};
+  std::array<caors::vec4, 20> constants{};
   gpu::buffer_request shadow_request;
   gpu::buffer shadow_buffer;
-  std::array<float4, 6> environment_rows{};
+  std::array<caors::vec4, 6> environment_rows{};
   gpu::buffer_request env_request;
   gpu::buffer env_buffer;
   gpu::shader_library library;

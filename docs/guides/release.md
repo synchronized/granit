@@ -27,20 +27,37 @@
 - 合并后路径按普通 PR 完成集成，冻结实际 main 提交。若候选发生变更、无法快进或
   合并产生新 SHA，须在最终提交重新完成全部适用验收。不得复用临时合并提交的结果。
 
-手动选择对应分支，输入完整 `commit` 与 `version`（不带 v）。工作流核对版本与检出，
-执行文档门禁、Linux 四种配置、Windows 两种配置和 Emscripten。各作业在安装后生成
-含 `granit/` 与 `caors/` 的归档，解包后运行独立消费与部署检查。Linux Clang 共享另跑桌面。
-普通平台工作流与 PR 不生成候选归档。不要为同一轮候选重复派发相同平台。
+手动选择对应分支，输入完整 `commit` 与 `version`（不带 v）。工作流先核对版本、
+检出和文档，随后通过 `git archive` 从冻结提交生成一份[精简源码包](build.md#使用发布源码包)。
+七组作业分别下载并核对它的 SHA-256，从解包目录运行父工程消费。Linux 四组、
+Windows 两组和 Emscripten 仍执行平台编译、安装、迁移、独立消费和部署检查。
+Linux Clang 共享另跑桌面。普通平台工作流与 PR 不生成候选归档。
 
-七个 SDK 同属一次运行尝试，重跑部分失败作业不能混入上次制品。汇总前校验各归档
-与解包时的摘要。保存工作流链接、完整 SHA、运行 ID、尝试编号、制品 ID 和
-**工作流摘要页中的清单 SHA-256**，在制品过期前独立保存这一批文件与验收记录。
-准备发布的目录只包含七个归档、`release-manifest.json` 和 `SHA256SUMS`。
-此清单仅覆盖运行库 SDK。若交付范围不同，先调整清单并验收最终字节。
+汇总作业核对同一次运行尝试的源码包和七个内部 SDK，包括构建身份、源码摘要、
+依赖、许可文件及包内文件集。部分重跑不能混用旧制品。只从 `accepted-<SHA>-<尝试>`
+取出以下三个发布附件，不重新压缩。
 
-候选工作流仅覆盖上述平台构建和消费。按[验收模板](../templates/version-acceptance.md)
-另核实同提交的 Chrome、宿主工具、故障、许可和适用专项，记录审批和运行链接。
-任一必需项缺失均停止。禁止从不受信任的分支运行带发布凭据的代码。
+- `granit-X.Y.Z.tar.gz` 是七组父工程实际消费的同一份源码。
+- `release-manifest.json` 的 `artifacts` 列出源码包及逐文件大小与摘要，
+  `validation` 记录各平台的内部 SDK 摘要、组件、ABI 和[依赖来源](third-party-dependencies.md#sdk-许可文件)。
+- `SHA256SUMS` 覆盖源码包和清单。清单自身的可信 SHA-256 单独取自工作流摘要页。
+
+保存运行链接、完整 SHA、运行 ID、尝试编号、制品 ID、清单摘要与验收记录。
+按[验收模板](../templates/version-acceptance.md)另核实同提交的 Chrome、宿主工具、
+故障、许可和适用专项。任一必需项缺失均停止。禁止从不受信任的分支运行带发布凭据的代码。
+v0.76.0 的九个历史附件继续使用原有清单整批复核。
+
+## 单个 SDK 离线复核
+
+内部排查时从对应的 `sdk-<preset>-<尝试>` 取出归档，配合同轮外部清单、
+可信摘要和[校验脚本](../../scripts/release_assets.py)，用 Python 3.11 以上运行。
+
+```bash
+preset=windows-msvc-release
+python -I -S release_assets.py verify-sdk "granit-$preset.tar.gz" release-manifest.json "$preset" "$digest"
+```
+
+该命令只读检查指定平台包。草稿与公开下载均按下节核对完整发布目录。
 
 ## 只读核对与发布
 

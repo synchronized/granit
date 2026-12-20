@@ -5,6 +5,613 @@
 
 [实施计划](../plans/implementation.md) · [交付缺口](../plans/implementation.md#gneiss-交付缺口核对)
 
+## Slang 专题本地收口
+
+[核对范围](../plans/implementation.md#slang-专题-v059) · [调用示例](../design/rendering/shader-tools-api.md#两条使用路径)
+
+以 `46a77e7e` 的源码为准。MSVC 严格警告暴露了阴影层向量下标的隐式收窄和
+Vulkan 测试中 `VkBool32` 与 `bool` 的混用。阴影计划最多四层，按整数分量写入。
+测试按 `VK_TRUE` 和 `VK_FALSE` 校验设备特性，保留警告即错误。
+
+| 本地配置 | 验证结果 |
+|---|---|
+| Windows MSVC Release | 10/10，未开启真实设备测试 |
+| Windows Clang 共享 Release | 10/10，其中 Vulkan 退休测试在修正比较后另行复跑通过 |
+| Windows Clang 静态 Debug | 11/11 |
+| Windows Clang Debug 查看器 | 模型和相机 2/2，测试程序 `--check` 和 `--smoke` 通过 |
+| Emscripten Release | 9/9，浏览器单独验证 |
+| Windows Clang Release 宿主工具 | Caors 共享和静态配置下，工具与安装消费者各 4/4 |
+
+使用带宿主生成制品的独立安装消费者，在 Windows Vulkan 共享 Release、静态 Debug 和
+Chrome WebGPU 上分别核对 `material-mask-ok`、`pipeline-specialization-ok`、
+`alpha-transition-ok`、`image-regression-ok`、`scene-reload-ok`、`shader-update-ok`、
+`device-rebuild-ok` 与 `gpu-live-ok`。双端回归由测试程序承担，示例只演示公开接口。
+
+本机未启用 WSL，未验证 Linux。以上仅覆盖本专题的本地构建与运行，未执行远端合并或发布验收。
+
+## 标准场景透明模式切换
+
+[安装消费者](../../tests/packaging/gpu/unlit_case.h)在同一个材质实例上改变透明模式和
+自发光颜色。它同时用于左侧近层和右侧遮挡物之后的物体。按[整图规则](../guides/ci.md#整幅图像回归)
+核对五帧 32×16 RGBA8，右侧始终为 (0, 0, 64, 255)，背景保持全透明。
+
+| 帧 | 左侧预期 |
+|---|---|
+| 初始混合 | 近红远绿，(128, 64, 0, 191 或 192) |
+| 已发布蓝色不透明材质，新场景仍在准备 | 继续显示近红远绿 |
+| 不透明场景就绪 | 近层遮住绿色，(0, 0, 255, 255) |
+| 恢复红色混合材质，缺少混合入口而被拒绝，补齐后等待新场景 | 继续显示不透明蓝色 |
+| 混合场景就绪 | 恢复近红远绿 |
+
+Windows Vulkan 共享、静态和 Chrome WebGPU 均输出 `alpha-transition-ok`、
+`image-regression-ok` 与 `gpu-live-ok`。两次切换都观察到 `opaque_request::try_take`
+未就绪。由测试调用方保留上一版完整通道，未单独注入驱动管线编译延迟。
+
+## 宿主入口泛型特化
+
+[宿主契约](../../tests/shader_tools/host.cpp)按 `int`、受 `IFloat` 约束的类型、`bool`、
+`uint` 混排传参。修改调用方数组后，原计划仍生成旧代码。整数从 0 改成 1，
+逻辑键相同，计划指纹、SPIR-V 和 WGSL 片元代码均不同。缺参、错位、类型约束不满足、
+重复阶段、无关阶段和非法类型均拒绝。把整数 0 换成 `false` 不能复用有效缓存。
+Windows 共享与静态配置的源码、安装消费者各通过 4 项测试。下述更新回读也使用
+宿主特化的片元入口，启用时使用材质颜色，关闭时固定输出绿色。本次只绘制启用分支。
+
+## 着色器更新和设备重建
+
+[宿主测试](../../tests/shader_tools/host.cpp)修改 include 的颜色通道顺序。移除 Tint
+路径使候选校验失败，旧制品仍可命中。恢复工具后重编译，离线编码两个版本。
+[安装消费者](../../tests/packaging/gpu/lifecycle.cpp)用两个材质族和两个对象建立场景，
+每个视图只看到一个对象。按对象身份检查绘制包，按包内绑定和顶点数绘制。
+Windows Vulkan 共享、静态和 Chrome WebGPU 各完成以下 8 次 4×4 RGBA 全像素回读。
+
+| 提交顺序 | 左视图 | 右视图 |
+|---|---|---|
+| 拒绝缺少入口的管线请求后 | 红 | 黄 |
+| 两个材质迁移，左侧保留覆盖，右侧重新赋值，按原对象身份更新场景 | 蓝 | 品红 |
+| 提交新版后，从仍持有旧快照的视图重新收集并用旧管线绘制 | 红 | 黄 |
+| 排空旧设备，以同一组 CPU 资产和实例重建场景与设备资源 | 蓝 | 品红 |
+
+旧视图释放前后存活快照数从 2 降至 1。提交后立即释放旧视图和旧管线，再核对读回。
+三种配置均输出 `scene-reload-ok`、`shader-update-ok`、`device-rebuild-ok` 和 `gpu-live-ok`。
+本例使用顶点编号生成三角形，未模拟驱动创建失败、设备意外丢失或运行时文件监听。
+
+## 图形管线整数特化
+
+[宿主样例](../../tests/shader_tools/host.cpp)增加顶点专用 `vertex_shift` 后，
+核对原始 SPIR-V、WGSL 和 v2 制品。顶点常量编号 0，默认值 −1。片元 `sample_count`
+从编号 0 移到 1，默认值 4。两者均为 32 位有符号整数。安装消费者按名称赋值，
+片元入口查询顶点专用名称失败。本例两端编号恰好相同，未人为改写目标代码。
+[反射契约测试](../../tests/gpu/core/shader_codec_test.cpp)另验跨阶段同名不同编号、
+输入名称深复制和重复项拒绝。独立 v2 样本重算摘要后，旧版本、未知类型和越界编号均被拒绝。
+Windows 共享和静态 SDK、Emscripten 的资源测试均通过。
+
+[安装消费者](../../tests/packaging/gpu/lifecycle.cpp)使用同一组顶点与片元制品、
+同一布局和两份材质，发出请求后复用栈上输入。Windows Vulkan 共享、静态与 Chrome
+WebGPU 均输出 `pipeline-specialization-ok` 并正常排空。每种配置分别核对下列结果。
+
+| 片元输入 | 左视图 | 右视图 |
+|---|---|---|
+| 省略 | 红 | 黄 |
+| `sample_count` 取 4 | 红 | 黄 |
+| `sample_count` 取 8 | 青 | 青 |
+| 片元未声明的 ID 0 | 请求失败 | 不提交绘制 |
+
+[模拟设备](../../tests/gpu/mock/lifecycle_test.cpp)核对编号乱序合并在途请求、
+更换阶段或值独立创建、重复和越界编号拒绝、恢复旧输入复用。
+未覆盖计算管线、非整数类型或取值会改变资源接口的情况。
+
+## 管线特化产物探测
+
+Windows Slang 2026.24.1 独立命令行实验。为片元入口声明
+`[SpecializationConstant] const int shadow_sample_count = 4;`，红色通道输出
+`float(shadow_sample_count) / 8.0`。SPIR-V 1.3 含 `SpecId 0` 和 `OpSpecConstant`，
+原始 WGSL 含 `@id(0) override` 和默认值 4。按[宿主校验路径](../../src/shader_tools/artifact.cpp)
+用工具包 v20260720.160313 的 Tint 回译后只剩常量 0.5，特化标识丢失。
+两份 SPIR-V 均通过 `spirv-val --target-env vulkan1.1`。此结果只证明该样例的代码生成
+和校验行为，未验证管线传参或设备输出。
+
+## Slang 源码泛型特化
+
+Windows 共享与静态 Shader Tools 的源码和安装消费者均通过
+[granit.shader.program](../../tests/shader_tools/host.cpp)。
+片元入口显式调用类型、整数、布尔形参混排的泛型函数。以 `float4, 0, false` 为基线，
+分别将整数改为 1 和布尔值改为 `true`。两次修改均使 SPIR-V 与 WGSL 片元代码变化，
+保持本例无资源绑定的接口。此处仅验证源码特化和联合编译，不覆盖宿主直接传递泛型
+实参、缺参诊断或新入口的像素回读。
+
+## 材质数值批量编辑
+
+[使用方式](../design/rendering/material.md#123126-从参数到-uniform) ·
+[数值测试](../../tests/rendering/material_test.cpp) · [安装消费者](../../tests/packaging/gpu/material_case.h)
+
+- Windows Clang Debug 根工程 12 项通过，生命周期组 87 个用例通过。
+  空列表、重复覆盖、首次显式默认值、同批设置和清除、重复 ID、未知 ID、
+  非有限值和类型错误均检查修订和覆盖。模拟设备检查混合编辑捕获失败后候选仍可轮询。
+- 重建 Windows Vulkan 共享 Release、静态 Debug 及 Chrome WebGPU 静态 Release 安装消费者。
+  在迁移并开始准备后用无设备重载重复写入颜色，修订保持不变，原候选成功发布，
+  主入口及附加入口回读一致，三端均通过 `material-publication-ok` 与 `gpu-live-ok`。
+  以下较早的 P2 走读记录保留调整前的对照行为。
+
+## 通用渲染到跨模块消费
+
+[使用侧评审 P2–P7](../plans/public-api-review.md)基于 `cd0d16ed` 至 `c90ab7a6` 的文档变更，
+运行时代码和公共头与 `b6873157` 一致。以下为本轮实际复核。
+
+- P2 使用 Windows Clang Release 安装包的临时独立消费者，无设备构造材质实例。
+  首次写入相同默认值建立显式覆盖，第二次写入相同覆盖仍增加修订。随后用错误类型
+  修改另一项失败，先前写入保留。场景快照容量设为 1，持有旧快照时应用下一批成功，
+  发布返回 `capacity`，重复应用返回 `invalid_sequence`。释放旧快照后只重试发布成功。
+- P2–P6 Windows Clang Debug 根工程 12 项通过。模拟设备覆盖管线实例准备、历史发布、
+  设备丢失、关闭与诊断失败。安装消费者检查可选项跳过、必需输入缺失、几何保活、
+  跨设备拒绝、实例分批、材质发布及图像回读。Windows Vulkan 共享 Release 沿用
+  [本轮渲染图复验](#渲染图使用侧评审)的完整运行，另跑静态 Debug 和 Chrome WebGPU
+  静态 Release。三者均输出 `geometry-retained-ok`、`material-pipeline-reuse-ok`、
+  `forward-pixels-ok` 和 `gpu-live-ok`。
+- P6 现有 Debug 目录残留的 ImGui 程序启动失败，该预设本次没有生成对应目标。
+  使用当前 Windows 共享 Release SDK 单独配置 [ImGui 消费者](../../tests/packaging/imgui/CMakeLists.txt)，
+  `imgui.contract`、`imgui.live` 和 `imgui.live.surfaces` 均通过。
+- P7 Windows 共享和静态 Shader Tools 测试各 4 项通过。运行库消费者使用此前生成的
+  双目标制品。查看器 Debug 隐藏窗口像素检查通过，双窗口结果见渲染图复验。
+  未在本轮手工拖动窗口调整尺寸，未覆盖 Linux。材质批量编辑候选接口尚未实现，不计入测试。
+
+## 渲染图使用侧评审
+
+在[模块盘点](#公共头与命名基线)所用的 Windows Clang Release 安装环境中，将
+[图示例](../design/rendering/render-graph.md)的 `start_copy` 与 `step_copy` 放入同一个
+临时 C++ 消费者，只链接 `granit::render_graph`。Vulkan 上故意不初始化源缓冲区，
+观察到 `rejected_reusable` 和 `uninitialized_read`。同队列补交 256 字节上传，
+重试原执行对象后，完成与回读成功，逐字节匹配 0–255，关闭排空。
+
+另行重跑现有 Windows Vulkan 安装消费者和 Debug 查看器，得到 `graph-decisions-ok`、
+`graph-execution-ok`、`gpu-live-ok` 和 `viewer-dual-present-ok`。
+核对[窗口调用](../../examples/model_viewer/viewer.h)与[提交实现](../../src/render_graph/execution.cpp)
+的图像重试边界。没有在本轮重跑浏览器或 Linux。
+
+## 公共头与命名基线
+
+[使用侧清单](../plans/public-api-review.md) · [公共命名](../design/architecture.md#公共命名与身份)
+
+以 `b6873157` 的公共头为准，逐份比对本地 Windows 共享安装包与源码内容。
+用 Clang 23.1.7、Ninja、Release 和 C++20 为每个头单独编译一个只包含该头的翻译单元。
+
+- `GranitGPU` 的 24 个头通过。按组件使用导出目标，两个适配器额外提供宿主 SDL3
+  或 ImGui 头。计数不含生成的 `export.h`、`options.h` 和标准 Slang 源码。
+- `GranitShaderTools` 的 8 个头通过。首次配置缺少 Slang 包路径，
+  指向本地 Slang 2026.24.1 SDK 的 CMake 配置后通过。
+- v0.280 共享命名表与仓库 B01-D05 表的 Granit 项集合一致。三个命名空间下
+  31 个类型均通过全限定名 `sizeof` 编译检查。只核对可见性和完整类型，
+  未据此判断链接、运行结果或跨平台兼容性。
+
+## 跨 Program 材质映射与管线复用
+
+[材质绘制契约](../design/rendering/material.md#alpha-mask-与纯深度绘制) ·
+[独立安装消费者](../../tests/packaging/gpu/mask_case.h) · [测试着色器](../../tests/shader_tools/mask.slangh)
+
+- Windows Vulkan 共享 Release、静态 Debug 和 Chrome WebGPU 静态 Release 均通过
+  `material-mask-ok`、`material-pipeline-reuse-ok` 及 `gpu-live-ok`。
+- 深度入口交换透明度与阈值的偏移，更改字段名和默认值，将 Uniform 和纹理从槽
+  0、1 移至 2、3。主模板按 ID 提供数值和纹理。阈值依次为 0.5、1、0，
+  每轮核对颜色、纯深度相等探测和阴影各 16 个像素的全部通道。
+- 每轮重新解析四条绘制管线，保留上一轮所有者。后两轮逐项核对新旧公开身份不同、
+  底层记录 ID 相同且至少有两个公开身份。四个用途的记录彼此不同。
+  这里验证设备内仍存活的管线复用，不涉及驱动缓存持久化。
+
+## 绘制预检与模块隔离
+
+[绘制管线](../design/rendering/material.md#130-绘制管线解析) ·
+[模块测试](../../tests/gpu/mock/lifecycle_test.cpp) · [安装消费者](../../tests/packaging/gpu/lifecycle.cpp)
+
+- Windows Clang Debug 12 项通过，查看器像素和双窗口呈现通过。模拟设备确认槽位冲突、
+  Uniform 范围超限或布局缺槽时，绘制请求直接失败，后端模块创建次数不变。
+- Windows 动态和静态 Shader Tools 缓存测试确认更改导入文件后，SPIR-V 和 WGSL
+  的片元代码均改变。模拟设备用同名库快照注入候选模块失败，两个设备仍命中旧模块，
+  随后分别创建新模块。旧版本由调用方保留。
+- Windows Vulkan 共享 Release、静态 Debug 和 Chrome WebGPU 静态 Release 中，
+  两台逻辑设备从同一库请求相同计算代码，库释放后分别取得模块。互查身份被拒绝，
+  释放第二台设备的模块后第一台仍通过计算和图像回读。真实设备未注入后端更新故障。
+
+## Shader 资源预算
+
+[Portable 资源预算](../design/rendering/shader.md#portable-资源预算) ·
+[设备绑定预检](../design/gpu/binding-pipeline.md#设备绑定预检)
+
+- Windows 共享和静态 Shader Tools 的源码及安装消费者各通过 4 项测试。实际编译覆盖
+  跨组 12 与 13 个 uniform、顶点位置 16、256 次工作组调用和共享存储边界。
+  SPIR-V 和 WGSL 均接受 4096 个 `uint` 的共享数组，拒绝 4097 个。
+- Windows Clang Debug 根工程 12 项测试通过，模拟设备覆盖跨阶段绑定合并、冲突、
+  设备限额及关闭后调用。查看器通过隐藏窗口和双窗口呈现检查。
+- Windows Vulkan 共享 Release、静态 Debug 和 Chrome WebGPU 静态 Release 安装消费者
+  在创建模块前预检计算入口绑定，均通过图像、Forward、材质遮罩回读及 `gpu-live-ok`。
+
+## 阶段制品交接
+
+[公共接口](../design/rendering/shader.md#从-program-到运行库) ·
+[生成与复验](../guides/build.md#宿主着色器工具) ·
+[解码测试](../../tests/gpu/core/shader_codec_test.cpp)
+
+- Windows Clang Debug 根工程 12 项测试通过。检查截断、摘要损坏、版本及长度错误、
+  尾随数据、同格式重名、整批失败和输入释放后的读取。查看器通过隐藏窗口像素和双窗口呈现。
+- 用同一份双端编码表和回归基准构建 Windows 共享 Release、静态 Debug 和 Web 静态
+  Release 的独立安装消费者。22 个标准入口各有两种目标格式。按目标比对代码后，
+  Vulkan 与 Chrome WebGPU 均通过图像、Forward、材质遮罩回读及 `gpu-live-ok`。
+  Chrome 的 `broken` 诊断来自故意提交的无效 WGSL。
+- 验收覆盖 Granit 代码与反射的交接。未运行 Linux 或 Gneiss 的资产导入、打包和发布。
+
+## Program 编译缓存
+
+[公共调用](../design/rendering/shader.md#program-增量编译) ·
+[宿主契约测试](../../tests/shader_tools/host.cpp)
+
+- Windows Clang Release 在共享和静态 Caors 下分别构建 Shader Tools 与安装包独立消费者。
+  四种配置各通过 host、program、cache 和 portable 检查。新增导入路径用例单独复验 cache。
+- 验证双目标顺序归一、单目标隔离、会话移动、工作会话重建计划、工具链摘要变更、
+  跨线程及回调重入拒绝、零容量、最近使用顺序与淘汰后只读制品寿命。
+- 导入 `palette_color` 时先仅提供 `palette-color.slang`。新增优先路径
+  `palette_color.slang` 后，即使正文相同，复核旧计划仍报读取错误。
+  新会话重新分析后选择优先路径。另覆盖依赖删除、正文变化、读取异常与验证器缺失。
+- 使用宿主契约测试模拟 Cooker 的工作会话，未接入真实 Gneiss 资产队列、磁盘缓存或设备预算。
+  本轮未在 Linux 上运行验证器。
+
+## 查看器和回归测试分离
+
+- Windows Clang Debug 根工程 12 项测试通过。分别运行查看器测试程序的隐藏窗口回读、
+  设备初始化取消和双窗口呈现，确认相机输入、像素变化和交换链生命周期。
+- Windows Release 离线执行 [桌面安装验证](../../scripts/check_desktop.cmake)，
+  查看器 5 项、ImGui 3 项通过。使用本轮安装目录的标准源码重新生成 Vulkan 头，
+  关闭测试入口重建示例，确认 Ninja 构建图未引用测试目标或回归目录。
+  恢复测试入口后查看器 5 项复验通过。
+- [标准编译工具](../../tools/shader_compiler/main.cpp)在共享和静态 Caors 下分别从源码、
+  已安装的 Shader Tools 构建，各通过 3 项检查。生成的双端头与迁移后的基准逐字节一致。
+  Vulkan 和 Chrome WebGPU 消费者均通过图像、Forward 和材质遮罩回读。
+- 未在本机执行 Linux Wayland 验证。查看器使用 Vulkan 制品，浏览器覆盖来自独立消费者。
+
+## 标准 Program 双端像素验收
+
+[生成与安装步骤](../guides/build.md#宿主着色器工具) ·
+[组合清单](../../tools/shader_compiler/main.cpp) ·
+[设备消费者](../../tests/packaging/gpu/lifecycle.cpp)
+
+- Windows Clang Release 复用[源码分析](#shader-tools-源码分析)的工具配置。
+  共享和静态 Caors 的源码构建、安装后独立消费均通过三项 Shader Tools 测试。
+  18 个绘制组合覆盖标准库全部 22 个入口。共享阶段在不同组合中的目标代码与反射一致。
+  生成头与仓库基准逐字节相同，SHA-256 为
+  `353557b69e266fa20d7de28b6b3f3baa6c4ca431dafd6688506793fdfd59335b`。
+- 将同一个生成头通过 `GRANIT_TEST_PORTABLE_HEADER` 传给已有 Windows 共享及 Web
+  静态 GPU SDK 的全新消费者构建。Vulkan `lifecycle --live` 和 Chrome WebGPU
+  `lifecycle.html` 都返回 `image-regression-ok`、`forward-pixels-ok`、
+  `material-mask-ok` 与 `gpu-live-ok`。浏览器的 `broken` 语法诊断来自故意提交的无效模块。
+- 本轮验证标准代码生成和现有设备回读场景。未逐组合建立独立像素基准，
+  未覆盖 Linux 或真实 Gneiss Cooker。
+
+## Shader Tools 联合编译
+
+[公共契约](../design/rendering/shader.md#program-联合编译) ·
+[宿主消费](../../tests/shader_tools/host.cpp) · [复验入口](../../tests/shader_tools/CMakeLists.txt)
+
+使用[源码分析](#shader-tools-源码分析)的 Windows 环境，静态及共享 Caors 的源码构建、
+安装后独立消费均通过 `granit.shader.host`、`granit.shader.program`、
+`granit.shader.portable`。带空格的临时目录也通过安装消费者的 Program 用例。
+
+- 同模块及跨模块图形组合均能输出两端代码。分别验证单目标图形、WGSL 计算、
+  共享 Uniform、实际入口、依赖和目标摘要。跨会话计划、缺失验证器及第二目标失败
+  不交付部分结果。
+- 拒绝 location、分量数、插值、资源类型与字段类型冲突，并拒绝组号 4。
+  单独请求 WGSL 时，回译曾漏检等长的 `float4` 与 `uint4` 冲突。
+  加入同源 SPIR-V 复核后原用例失败如预期，合法请求仍只返回 WGSL。
+- 本轮未验证 Linux、真实 Gneiss Cooker、完整设备预算或新制品的双端像素结果。
+
+## Shader Tools 构建计划
+
+[计划接口](../design/rendering/shader.md#构建计划) · [宿主消费](../../tests/shader_tools/host.cpp)
+
+使用[源码分析](#shader-tools-源码分析)的 Windows 配置。共享和静态 Caors 的源码构建、
+安装后独立消费均通过 `granit.shader.host` 与 `granit.shader.portable`。
+
+- 交换目标顺序、用显式零代替默认零、提供合法但未消费的维度均保持原指纹。
+  目标集合变化只影响指纹，快照变更后旧定义被拒绝，重建定义产生新指纹。
+- 拒绝空目标、重复目标、未知配置、非法供值及条件宏冲突。真实 Slang 片元入口
+  被投影宏移除时，计划失败。
+- 同输入在独立工作线程重建后指纹一致。跨线程使用原会话、跨会话认领计划均被拒绝。
+  移动构造和赋值转移身份，原会话被覆盖后仍可读取旧计划。
+
+未覆盖 Linux、真实 Cooker 队列、联合链接或计划到双目标制品的端到端交付。
+
+## Shader Tools Program 配对
+
+沿用[源码分析](#shader-tools-源码分析)的 Windows 宿主环境，静态和共享 Caors 的
+源码构建及安装消费者均通过 `granit.shader.host` 和 `granit.shader.portable`。
+[消费用例](../../tests/shader_tools/host.cpp)使用 Slang 目录验证自动图形与计算组合、
+显式共享顶点与纯深度、函数体更新、新增入口不抢占、规则摘要和会话结束后的变体投影。
+
+缺失历史、切换来源、签名变化、快照不符、跨条件组合、孤立片元、重复键、
+同键换绑和孤立规则均拒绝。未覆盖源码内组合声明、联合链接或真实 Gneiss 持久化。
+
+## Shader Tools 源码分析
+
+[源码接口](../../include/granit/shader_tools/source.h) ·
+[独立消费者](../../tests/shader_tools/host.cpp) ·
+[构建方法](../guides/build.md#宿主着色器工具)
+
+Windows Clang 23.1.7 Release、Slang 2026.24.1。宿主工具为静态库，分别搭配
+Caors 0.18.0 共享库与静态库。源码构建与安装后的独立消费均通过
+`granit.shader.host` 和 `granit.shader.portable`。安装消费时使用同一前缀下对应的
+Caors SDK 和 CaorsBuild 配置。
+
+覆盖普通函数库、显式片元入口、顶点与片元互斥条件、计算入口、重复分析修订、
+读取错误、失败后恢复、重入、移动、跨线程拒绝和会话销毁后的目录读取。
+本轮未验 Linux、完整 Program 解析或真实 Gneiss 导入流程。
+
+## Shader Tools 会话原型
+
+[候选契约](../design/rendering/shader-tools-api.md) ·
+[独立实验](../../tests/shader_tools/session_probe/probe.cpp)
+
+Windows Clang 23.1.7 Release、Caors 0.18.0、Slang 2026.24.1。使用已安装的宿主 SDK，
+在仓库根目录执行以下命令，两个变量分别指向宿主安装前缀和 Slang SDK 根目录。
+
+```powershell
+cmake -S tests/shader_tools/session_probe -B build/session-probe -G Ninja `
+  -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_BUILD_TYPE=Release `
+  "-DCMAKE_PREFIX_PATH=$hostSdk" "-DGRANIT_SLANG_ROOT=$slangSdk"
+cmake --build build/session-probe
+ctest --test-dir build/session-probe --output-on-failure --repeat until-fail:5
+```
+
+- Slang 在三个宏配置中分别枚举顶点、片元及两者，能显式检查未标注片元函数。
+  原型逐条件检查入口名，拒绝跨条件拼接。同一条件新增片元后原配对仍有效，
+  新配对可独立建立，沿用旧键和旧证据换绑则失败。
+- 会话移动后原计划随身份转移。被覆盖、已销毁、其他线程或其他会话的身份均未通过。
+  两个异步任务在收集会话销毁后独立重建，源码或宏变化未通过编译前检查。
+  同输入经现有 `compile_slang` 生成的 SPIR-V 和 WGSL 各自逐字节一致。
+- 连续五次通过。实验固定单模块、无重载签名和工具链，按值核对源码、入口与宏。
+  配对和会话是实验内模型，未接入真实 Sidecar、正式计划摘要或 Gneiss 调度器。
+  未测吞吐量及跨平台一致性。
+
+## Slang 双目标反射与制品打包
+
+[使用契约](../design/rendering/shader.md#语言与编译) ·
+[混合字段](../../tests/shader_tools/mixed.slang) · [宿主消费](../../tests/shader_tools/host.cpp)
+
+- 37 组输入中，34 组将入口、绑定、成员及目标代码一起生成至示例头。另三组分别核对
+  混合字段、计算步长和不受支持的结构体。8 个叶片变体单独验证。
+  混合用例的最后一个标量结束于第 68 字节，最小绑定覆盖尾部填充后为 80 字节。
+  异阶段、绑定数量不符、同槽异长和非浮点顶点对象表均被拒绝。
+- 标准示例、材质换槽、遮罩和计算消费者使用生成的接口。四组探针经相同宿主入口核对
+  Mesh 和材质，组 3 的只读对象表步长为 80 字节。Vulkan 与 Chrome WebGPU 均通过
+  双视图分批、覆盖和像素回读。Model Viewer 通过模型、相机与像素检查。
+- Windows 共享及静态 Caors 独立安装消费者各通过 2/2。Windows Clang Release 共享
+  10/10、Debug 静态 11/11、Emscripten Release 9/9。首次并行复验中共享库压力测试在
+  关闭阶段超过 30 秒。保留原限制，单项连续两次及整套重跑通过，超时原因未确认。
+  未验 Linux、远端 CI 及 Gneiss 资产导入。
+
+## Slang 双目标迁移
+
+[宿主契约](../design/rendering/shader.md#语言与编译) · [复验步骤](../guides/build.md#宿主着色器工具)
+
+- Windows x64 使用 Slang 2026.24.1。联网冷配置下载并校验 SDK，离线配置复用缓存。
+  共享与静态 Caors 下宿主及其独立安装消费者各通过 2/2，Tint 单工具包通过清单校验。
+  [宿主测试](../../tests/shader_tools/host.cpp)覆盖受控 import、依赖失效、阶段冲突及跨组绑定。
+  [制品检查](../../tests/shader_tools/portable.py)对 36 组制品和 8 个叶片变体执行独立验证。
+- 实测同时指定位置和旧语义会使 WebGPU Mesh 顶点槽位偏移。改为只指定位置后，
+  对比原生与 WGSL 回译制品的输入输出槽位。Chrome WebGPU 通过图像回归、前向光照和
+  材质遮罩回读。Vulkan 验证层下完成真实设备生命周期，未报告验证错误。
+  Windows Clang Debug 的 model_viewer 通过模型、相机和像素测试。
+- Windows Clang Release 共享 10/10、Debug 静态 11/11、Emscripten Release 9/9。
+  [专项探针](../../tests/shader_tools/slang/probe.py)另用 slangc 检查 25 组双目标入口，
+  对 Mesh 与材质从两端反射生成一致的绑定表。Vulkan、Chrome 均通过双视图分批绘制。
+  专项生成器只覆盖连续 float4 记录。未验 Linux 和远端工作流。
+
+## HLSL 增量编译和材质管线复用
+
+[调用契约](../design/rendering/shader.md#宿主增量编译) · [宿主测试](../../tests/shader_tools/host.cpp)
+· [管线测试](../../tests/gpu/mock/lifecycle_test.cpp)
+
+- 叶片 12 次请求首次编译 8 份。重排宏后重建 0 份，修改裁剪 include 重建 4 份，
+  修改主文件重建 8 份。覆盖嵌套文件变化、依赖删除、解析器异常、恢复旧内容、
+  容量淘汰、零容量和外部快照寿命。相同输入跨缓存摘要相同，更换工具链摘要或依赖后不同。
+- 模拟设备保留颜色、深度、阴影三条管线。分别修改颜色、阈值和纹理后新增 0 条。
+  替换主入口代码新增 1 条，复用相同代码和深度状态新增 0 条，再修改深度状态、
+  颜色格式各新增 1 条。旧快照仍可复用原管线。
+- Windows Clang Release 宿主工具在共享和静态 Caors 0.18.0 下各通过 2/2，
+  两个独立安装消费者均通过。Windows 共享 Release、静态 Debug 和 Emscripten Release
+  的生命周期测试通过。未运行 Linux，未测真实驱动创建次数、Gneiss 持久化或 Slang 缓存。
+
+## Program 离线 Feature 投影
+
+[使用契约](../design/rendering/shader.md#按-program-投影离线-feature) · [样例](../../tests/shader_tools/leaf.slang)
+
+- 叶片的 AlphaTest、Detail 各取两个值，三个程序共请求 12 次。测试调用方按逻辑键去重，
+  实际编译颜色 4 个、深度 2 个、阴影 2 个。8 份 SPIR-V 均由 Tint 翻译为 WGSL，
+  原始和回译 SPIR-V 均经校验。只在 AlphaTest 开启时读取裁剪依赖。
+- 供值和声明重排不改变逻辑键，修改宏编码只改变编译输入。覆盖未确认消费、缺少必填值、
+  非法来源、越界、重复值、宏冲突及程序引用诊断。
+- Windows Clang Release 下，宿主工具分别链接动态和静态 Caors，两个配置各通过 2/2，
+  独立安装消费者均完成编译和运行。根工程复用已安装的动态 Caors，着色器测试 2/2。
+  未运行 Linux。本项不测设备管线重建次数或 Slang 特化。
+
+## Alpha Mask 颜色、深度与阴影覆盖
+
+[材质管线](../design/rendering/material.md#alpha-mask-与纯深度绘制) · [安装消费者](../../tests/packaging/gpu/mask_case.h)
+
+- 全屏三角形覆盖 4×4 像素，四列纹理 Alpha 字节分别为 0、64、128、255。
+  同一材质依次发布阈值 0.5、1、0，复用管线。三条路径各保留 8、4、16 个像素。
+  每次逐像素对照 CPU 预期并核对四个通道，包括阈值相等时保留。
+- 纯深度入口没有颜色输出。下一遍加载深度，使用无裁剪的相等测试显示已写入区域。
+  阴影入口共用标准 `cast.hlsl` 的编码函数，用 Alpha 区分零深度与透明清除值。
+- Windows Clang Release 共享库 10/10、Clang Debug 静态库 11/11、Emscripten Release 9/9，
+  宿主着色器工具 2/2。Vulkan 和 Chrome WebGPU 均输出 `material-mask-ok` 和 `gpu-live-ok`。
+  未运行 Linux。
+- 此项覆盖 HLSL 测试材质和真实附件，未覆盖标准场景自动选择投影物、级联和接收端过滤。
+
+## 多个片元入口共用材质参数
+
+[调用契约](../design/rendering/material.md#多个-program-共用一份材质参数)
+
+- CPU 测试用模拟反射将主模板的裁剪阈值映射到深度与阴影布局的不同位置，
+  检查默认值、覆盖和清除，拒绝未知 ID、类型冲突、重复用途、嵌套及跨族组合。
+- 模拟设备在主入口完成、附加入口仍上传时拒绝部分发布。重新编辑使整批候选过期，
+  两个旧绑定都保持可用。静态 Debug 增补测试曾发生一次崩溃，修正测试对模拟命令
+  的重复访问后，原随机种子 104609759 通过，Windows 两个配置各连续通过 20 次生命周期测试。
+- Windows Vulkan 和 Chrome WebGPU 安装消费者均输出 `material-programs-ok`。
+  旧命令回读红色，新主入口和附加入口分别用双槽和单槽采样，均回读
+  `(0, 128, 127, 255)`。此项验证共享数据的两份颜色输出，未验证真实深度和阴影裁剪。
+- Windows Clang Release 共享库 10/10、Clang Debug 静态库 11/11、Emscripten Release 9/9。
+  增补模拟设备用例后单独复测三项配置的生命周期测试。未运行 Linux。
+
+## 同族材质资源迁移
+
+[调用契约](../design/rendering/material.md#持续资源选择) · [Slang 专题](../plans/implementation.md#slang-专题-v059)
+
+- 模板测试覆盖 ID 和名称冲突、漏绑、重复映射与槽位类型错误。设备测试检查拒绝迁移后
+  旧候选仍可用，成功迁移撤销旧候选，显式丢弃不兼容选择后旧快照仍可用。
+- 安装消费者先录制旧命令，再释放原视图和采样器的所有者。纹理参数 101 从槽 1
+  展开到槽 3 和 4，采样器参数 202 从槽 2 移到槽 5。新模板重新准备、发布并解析管线。
+  Windows Vulkan 和 Chrome WebGPU 回读的 RGBA 分别为 `(255, 0, 0, 255)` 和 `(0, 128, 127, 255)`。
+- Windows Clang Release 共享库 10/10、Clang Debug 静态库 11/11、Emscripten Release 9/9，
+  宿主着色器工具 2/2。两端均输出 `material-publication-ok` 和 `gpu-live-ok`。未运行 Linux。
+- 使用 HLSL 样例验证第零组片元资源，未覆盖多 Program 投影或 Gneiss 资产重载。
+
+## 材质持续资源选择
+
+[调用契约](../design/rendering/material.md#持续资源选择) · [资源保活](../design/gpu/resource-ownership.md#采样资源持有)
+
+- 设备生命周期测试验证同一 View 和 Sampler 的独立捕获、公开 Ref 失效、
+  资源权限与类型、参数和绑定重复、跨设备整批拒绝及失败后旧候选仍可轮询。
+  部分清除保持设备关联，清空后可改用另一设备。持有选择不阻止设备关闭。
+- 安装消费者先录制旧绑定，再由两个材质捕获同一组资源。释放原 Owner 后放弃准备，
+  只改数值再准备并发布。清除选择、释放材质后才提交两份命令，分别检查旧、新像素。
+- Windows Clang Release 共享库 10/10、Clang Debug 静态库 11/11、Emscripten Release 9/9，
+  包括安装与父工程集成。Chrome 运行安装版 WebGPU 消费者得到
+  `material-publication-ok` 和 `gpu-live-ok`。未运行 Linux。
+- `2f92482b` 阶段仅按物理绑定号选择资源，跨模板迁移见上节。
+
+## Slang 专题 v0.59
+
+Windows，安装版 Granit GPU，Clang Release 共享库及 Emscripten Release 静态库。
+外部输入为 `gneiss-granit-slang-codex-v0.59/validation`，未随仓库分发。
+交接包的 33 个 Python 模型和 12 个 C++20 探针通过。以下为独立实验，未接入默认构建。
+
+### 首轮对照（36912658）
+
+使用 Vulkan SDK 的 `slangc 2025.11-12-gc5295eae2`。默认生成的 SPIR-V 1.5
+及入口 main 与本次消费条件不符，显式指定 `-profile spirv_1_3 -fvk-use-entrypoint-name`。
+原样组和对照组各有 23 对阶段产物，均通过 Vulkan 1.1 spirv-val、入口、Mesh 绑定和
+字段偏移、依赖及缺失 Program 诊断检查。叶片按颜色、深度、阴影分别生成 4、2、2 组。
+
+| 输入 | Windows Vulkan | Chrome WebGPU |
+|---|---|---|
+| 原样 Mesh | 23 个模块及四组读回通过 | 第三个模块 meshVS 失败，单独调用 getCompilationInfo 确认同一结构重复声明 location 0 |
+| 对照 Mesh | 23 个模块及四组读回通过 | 23 个模块及四组读回通过 |
+
+对照组只改构建目录中的输入副本。去掉 legacy.hlsli 的 POSITION 语义消除重复位置，
+并用 SV_VulkanInstanceID 使 SPIR-V 直接使用 InstanceIndex，原样组额外使用 BaseInstance
+和 DrawParameters。两种索引在非零首实例时需另测。这些改动仅用于定位差异。
+
+四组检查分别为绿色三角形、固定参数丢弃、固定参数细节颜色和开启 Detail 的颜色入口。
+后三组使用自制顶点入口传入 0.25。尚未绘制 Mesh、完整叶片深度和阴影，
+也未验证真实泛型特化、Linux 或生产编译器集成。
+
+### 固定版本复验（a109b20a）
+
+使用 [Slang v2026.24.1](https://github.com/shader-slang/slang/releases/tag/v2026.24.1)
+的 `slang-2026.24.1-windows-x86_64.zip`，下载后校验 SHA-256
+`ce59e80bc83f2d7356e77ee5bb91ba28fa22efed293c1215e1cf3ed99c2a4cd2`。
+探针默认检查工具版本，未将编译器加入 Granit 安装依赖。
+
+- 原样 Mesh 无需修改。Windows Vulkan 与 Chrome WebGPU 均加载 25 个模块，
+  各通过 10 组像素读回并正常排空。包含首轮四组以及颜色、深度、阴影各两组。
+- 输入透明度 0.25，绑定阈值 0.25 时保留，0.5 时丢弃。直接创建无颜色输出的
+  depthFS 管线时两端均失败。新增两个片段包装入口调用原深度或阴影函数并补颜色输出，
+  随后清除颜色、加载深度、等深重绘，验证实际深度写入。未验证纯深度管线。
+- 独立 WebGPU 页面使用原样 Mesh、64 字节视图和步长 80 的两条对象记录。
+  首实例为零时，绘制一个实例得到透明黑，两个实例得到红色。
+  对照绘制从实例一开始也得到红色。该页面直接使用浏览器设备，未通过 Granit 绘制 Mesh。
+- 原样 SPIR-V 反汇编仍含 InstanceIndex 减 BaseInstance，WGSL 直接使用 instance_index。
+  v0.59 规定首实例为零，两个后端均固定传零。非零值只用于观察差异，
+  未在 Vulkan 实测。尚需验证 Granit 多组绑定绘制、泛型特化和其他宿主平台。
+
+### 纯深度与 Mesh 消费者复验
+
+固定使用上述 2026.24.1 工具，移除两个颜色包装入口，新增一个单组 Mesh 顶点入口，
+合计 24 对阶段产物。Windows Vulkan 和 Chrome WebGPU 的安装版 Granit 消费者均通过以下检查。
+
+- 直接用原始 depthFS、shadowFS 创建无颜色附件管线。片元输入为 0.25，
+  阈值 0.25 保留、0.5 丢弃。下一次绘制加载深度并等深测试，连同颜色用例共 10 组读回。
+- 保留原始两组 Mesh 编译及加载。实际 Granit 绘制使用构建目录中的单组副本，
+  将对象表从组 3 绑定 0 改到组 0 绑定 1，采用 SV_VulkanInstanceID，首实例始终为零。
+  视图大小 64 字节，对象步长 80 字节。声明最小范围仅 64 字节时管线请求失败。
+  按两条记录绑定 160 字节，同一顶点流绘制一个实例得到全透明，两个实例得到全红，
+  验证完整 8 × 8 目标。原始多组布局尚未通过 Granit 绘制。
+- 所有读回完成后排空设备。标准阴影图仍将深度编码到颜色纹理，未切换到深度采样。
+
+Windows Clang Release 共享库 10/10、Clang Debug 静态库 11/11、
+Emscripten Release 9/9，含安装消费。覆盖纯深度加载前置、跨设备拒绝、
+管线缓存隔离、数值等值覆盖迁移、清除后候选过期与已发布快照保留。
+浏览器绘制由独立探针执行。未覆盖 Linux。
+
+### 原始 Mesh 多组绘制
+
+使用 Slang 2026.24.1 对 v0.59 的 validation/slang 再生成 24 对阶段产物。
+[安装消费者](../../tests/shader_tools/slang/draw.cpp) 在 Windows Vulkan 和 Chrome WebGPU
+保留单组对照，另以原始 meshVS、meshFS 绘制。视图为组 0 的 64 字节 Uniform，
+对象表为组 3 的 160 字节只读 Storage，组 1、2 复用空组。首实例为零。
+
+- 逐字节检查 8 × 8 目标。一个实例全透明，两个实例全红。仅平移相机后全透明，
+  仅反向平移第二条对象记录后恢复全红。最后一轮在开始通道后释放输入组和缓冲区所有者。
+- 无效组在通道开始时被拒绝。缺组、组序错误在绘制时被拒绝，之后仍可正常录制。
+- Vulkan 对声明 DrawParameters 的模块要求设备支持 shaderDrawParameters。
+  本次设备支持该能力，未在缺少该能力的硬件上复验。
+- 安装包生命周期场景还覆盖两组复用同一采样视图、第二组与附件冲突、动态偏移越界和重试。
+  Vulkan 校验层曾发现采样布局转换漏掉部分 mip，修正去重条件后，两个消费者均无校验错误。
+  Chrome WebGPU 同样通过生命周期和图像读回。
+- 原始 Mesh 仅有两个有效输入组，未验证四组均有业务数据、材质多组反射或容量分批。
+
+### 四组材质与实例分批
+
+在原始 meshVS 上增加[片元探针](../../tests/shader_tools/slang/material.slang)，
+固定版 Slang 共生成 25 对阶段产物。安装消费者手工声明测试接口，生成脚本核对两个
+目标的反射。视图和对象表仍在组 0、3。组 1 的光照与组 2 的材质均使用绑定 0、
+名为 color 的 16 字节向量。只将组 2 交给材质实例准备和发布。
+
+Windows Vulkan 和 Chrome WebGPU 均通过场景快照、视图、绘制列表和材质管线完成读回。
+三个对象使用同一几何和材质。每条记录 80 字节，矩阵按行写入，单批预算 160 字节。
+
+| 起始包 | 实例数 | 绑定范围 | 8 × 8 实测 |
+|---|---|---|---|
+| 0 | 2 | 起点零，160 字节 | 两个对象均移出视野，全部透明黑 |
+| 2 | 1 | 对齐后的非零起点，80 字节 | 原点对象可见，青色光照乘黄色材质，全部不透明绿 |
+
+首视图两批分别清除和读回，首实例均为零。第二视图使用同一场景快照，只保留首视图
+索引 1 的对象。核对带代次身份后，将该对象重新打包为批内索引 0，复用尾批范围，
+更新相机矩阵后全部为不透明绿。Windows Vulkan 已开启校验层，未报告校验错误。
+
+Windows Clang 共享 Release 10/10、静态 Debug 11/11、Emscripten Release 9/9，
+含安装消费。浏览器另运行生命周期消费者并读回图像。未覆盖自动生成材质映射或
+生产 Slang 工具链。
+
+### 复现
+
+按[宿主工具指南](../guides/build.md#宿主着色器工具)构建 `host_contract`，用
+`host` 指向它的可执行文件。将 slangc、spirv-val、spirv-dis、tint 加入 PATH。
+在仓库根目录执行以下命令。
+固定版本直接使用原样输入。旧工具对照可显式传 `--version 2025.11-12-gc5295eae2`，
+输入改写另加 `--adapt-mesh`。不同实验使用不同目录，生成后重新构建对应消费者。
+
+```sh
+python -B tests/shader_tools/slang/probe.py ../gneiss-granit-slang-codex-v0.59/validation/slang build/sl059/original --host "$host"
+cmake -S tests/shader_tools/slang -B build/sl059/native -G Ninja -DPROBE_DIR="$PWD/build/sl059/original" -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=clang++
+cmake --build build/sl059/native
+```
+
+配置前将 Granit 和 Caors 安装前缀加入 CMAKE_PREFIX_PATH 环境变量。
+运行 slang_draw。Windows 上另设 `VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation`
+和 `VK_LOADER_DEBUG=layer`，对 slang_draw 和安装消费者的 `lifecycle --live` 核对校验层
+加载日志，并检查有无 Validation Error 和 VUID。仅核对读回颜色无法排除布局错误。
+
+Web 使用独立目录、Emscripten 工具链和对应 Web 安装包，
+省略原生编译器选项。通过本地 HTTP 服务打开 lifecycle.html，成功时显示
+`slang-draw-ok`。另从生成目录提供 HTTP 服务，打开 mesh.html 检查 `mesh-ok`。
+
 ## Gneiss 交付核对
 
 ### 窗口输出复验
@@ -375,6 +982,19 @@ Vulkan 另测映射写入、GPU 复制、冲突拒绝与映射读取。WebGPU �
 最终保留接纳不明故障。此项只验证故障处理，未在真实驱动制造接纳不明。
 直接呈现的图输出目前只在 Windows 的 Viewer 验证。
 
+### 115 与 118 图诊断复验
+
+[编译测试](../../tests/render_graph/compile_test.cpp)覆盖七种保留和裁剪原因。
+[模拟测试](../../tests/gpu/mock/lifecycle_test.cpp)对照跟踪开关，两组 GPU backing
+均从 64 字节回落到零。另覆盖图预算不足、设备分配拒绝、在途与退休后复用、
+跨设备重试和接纳不明。完成失败后原设备拒绝新工作，切换设备后重新分配，
+诊断保留前批失败原因。故障由模拟后端注入。
+
+[安装消费者](../../tests/packaging/gpu/graph_case.h)在 Windows Vulkan 与 Chrome WebGPU
+检查导入重绑、预算拒绝、放弃和复用，输出 `graph-decisions-ok`。
+同一清除计划分别关闭、开启跟踪，4 × 2 纹理回读均为 32 个零字节。
+此处只核对声明资源与 GPU 占用，未测量诊断数组的 CPU 内存开销。
+
 ## M6 材质、几何与保留场景 · GSC/GMS/GRP
 
 120–122 已接入[几何与网格](../design/rendering/render-scene.md#120122-几何与网格)。
@@ -412,10 +1032,10 @@ Vulkan 另测映射写入、GPU 复制、冲突拒绝与映射读取。WebGPU �
 
 ## M7 标准渲染与示例 · GRP/GMS/GSC
 
-150–151 已接入[标准颜色材质](../design/rendering/material.md#150-标准材质与自定义-hlsl)
+150–151 已接入[标准颜色材质](../design/rendering/material.md#150-标准材质与自定义-slang)
 和[独立无光照特性](../design/rendering/render-pipeline.md#151-独立无光照输出)。
-[宿主](../../tests/shader_tools/host.cpp)校验[默认](../../include/granit/standard/hlsl/unlit.hlsl)
-与[自定义](../../tests/shader_tools/custom.hlsl)入口的双目标布局。
+[宿主](../../tests/shader_tools/host.cpp)校验[默认](../../include/granit/standard/slang/unlit.slang)
+与[自定义](../../tests/shader_tools/custom.slang)入口的双目标布局。
 [独立消费者](../../tests/packaging/gpu/unlit_case.h)复用同一组参数，组合绘制与回读并核对像素。
 无光照配置使用程序化三角形和只读常量。
 
@@ -428,7 +1048,7 @@ Vulkan 另测映射写入、GPU 复制、冲突拒绝与映射读取。WebGPU �
 
 153–156 已接入[米制世界、光源打包和直接光照](../design/rendering/render-pipeline.md#153156-米制世界与直接光照)。
 [打包测试](../../tests/standard/lighting/lighting_test.cpp)核对容量、单位、方向和非法参数。
-[自定义 HLSL 入口](../../tests/shader_tools/lit.hlsl)调用安装的光照函数，
+[自定义 HLSL 入口](../../tests/shader_tools/lit.slang)调用安装的光照函数，
 [独立消费者](../../tests/packaging/gpu/unlit_case.h)在固定着色点验证方向光、点光、聚光、
 多光源、无光照自发光和金属响应。验证使用线性 UNORM 目标，这些直接光照用例未覆盖 IBL 或 HDR。
 
@@ -576,6 +1196,22 @@ Windows Clang Debug 共享和静态构建均通过安装与父工程消费检查
 | Windows Vulkan | [安装消费者](../../tests/packaging/gpu/lifecycle.cpp)实际上传和回读索引 | 模型释放后公开身份失效，命令和在途提交仍指向同一记录。未强制触发驱动丢失 |
 | WebGPU | Chrome 的常规、双 Canvas 和缓冲区拒绝场景均输出 `resource-inspection-ok` | 两种丢失顺序使用注入。Node 只验证非浏览器入口 |
 
+### 203 无日志故障报告
+
+以 `c29e37a4` 加本轮[快照报告](../design/diagnostics-testing.md#203-从关闭快照生成故障报告)
+改动，Windows Clang Release 共享配置的故障、诊断及生命周期测试共 84 例、7514 条断言。
+[生产状态机与模拟后端](../../tests/gpu/mock/lifecycle_test.cpp)不安装日志接收器。
+分别先请求关闭或先报告完成失败，随后丢失设备。空缓冲区、差一个字节、恰好容纳、
+旧快照重读均按契约返回。接纳不明分支也保留首错，设备丢失后仍等待安全和回调证据，
+仅退休一次，其他设备继续接纳。日志禁用、关闭和满载另由模拟队列验证。
+
+- Windows Vulkan 共享 CTest 10/10。静态 Tracy Detailed 配置首次通过 10 项，
+  定向构建漏建 `granit_vulkan_retirement`，补建并重跑该项通过。两者均验证安装消费。
+- Emscripten Release CTest 9/9。Chrome WebGPU 在 `close-first` 与 `poll-first` 下
+  分别运行安装消费者和在途程序。
+  前者输出 `fault-report-ok`，后者等待释放通知后输出 `retired-and-drained`，
+  四次均输出 `gpu-live-ok`。注入使用测试页 Promise，未触发真实驱动丢失。
+
 ### 204 命令调试标记
 
 [命令标记契约](../design/diagnostics-testing.md#204-命令调试标记)通过
@@ -678,6 +1314,46 @@ Windows 共享的导入表中宿主、插件和 Granit 引用同名 Caors DLL，
 本轮未测 Linux，Web 与静态 Windows 未额外移走整个生产目录。SDK 许可检查只覆盖
 [列明文件](../guides/third-party-dependencies.md#sdk-许可文件)，尚未完成 216 的逐制品复核。
 211 的 202 前置仍有缺口。本次不涉及真实 Gneiss 接入。
+
+### 213 候选 SDK 逐文件复核
+
+以 `3a998660` 加本轮打包修改，Caors 0.17.0、CaorsBuild 0.1.0、Release，
+本地生成三个试包。归档前与解包后核对两个前缀，再用
+[发布脚本](../../scripts/release_assets.py)只读遍历，以下数量不含 `sdk.json`。
+
+| 试包 | 文件 | 验证范围 |
+|---|---:|---|
+| Windows MSVC 共享 | 842 | CTest 10/10，含安装迁移、独立消费和父工程 |
+| Windows MSVC 静态 | 840 | CTest 10/10，含安装迁移、独立消费和父工程 |
+| Emscripten 5.0.6 静态 | 833 | 打包专项，含独立消费和父工程，核对 Port 声明 |
+
+[发布流程测试](../../tests/ci/test_delivery.py)用七种配置的模拟包验证汇总和
+[单包离线命令](../guides/release.md#单个-sdk-离线复核)，覆盖文件篡改、多余文件、
+缺失库及许可证、链接断开、尝试混用、配置错误和跨平台依赖不一致。
+另按[留存摘要](v0.76-audit.md)复核 v0.76.0 公开下载副本的九个附件，旧包仅验证原有字段。
+
+本轮未生成 Linux 四包，未执行同轮七包实物汇总、草稿或公开下载，未重新做浏览器渲染验收。
+试包不代表发布候选，仍需在固定提交上核对分发范围和许可义务。
+
+### 213 源码包父工程试验
+
+按[源码优先消费试验](../plans/v0.77.0.md#源码优先消费试验)从 `e1579066` 生成精简归档。
+Windows x64 Clang 23.1.7、Ninja、Release 共享配置，父工程使用 CaorsBuild 0.1.0 和
+预热缓存，`HOST_CACHE` 模式离线引入 Caors 0.17.0，`GPU_SOURCE` 指向解包目录。
+消费者、框架、生命周期及宿主插件共享运行库共 4/4 通过。压缩包解压后的 tar 字节
+与构建输入一致。未运行真实 GPU，未改动 Gneiss 或正式发布附件。
+
+### 213 源码发布流程本地复验
+
+从 `42667ba7` 通过候选工作流的归档命令生成 163 个文件的试包，
+SHA-256 为 `cf100589a2ee5593e3fcc6b34fd2fadf9373d23b202710fb6dbe99bda267a8ec`。
+应用本轮验收脚本，Windows Clang 共享和 Emscripten 静态 Release 打包测试均通过。
+父工程使用各自解压出的源码，两个内部 SDK 的 `source_sha256` 均与试包一致。
+另从该包关闭测试，利用预置缓存完成 Windows Clang 静态独立构建和安装。
+
+发布脚本使用模拟七组输入核对三附件、源码替换、错误提交和混合尝试等情形。
+v0.76.0 历史公开下载副本通过原摘要复核。未运行新流程的远端七组候选、
+草稿或公开下载。此处 Windows Clang 不替代正式 MSVC 矩阵。
 
 ### 214 旧版隔离核对
 

@@ -16,6 +16,9 @@
   的头文件、编译要求和必要链接项。场景公开 Caors 数学类型与槽位身份，`granit::rendering`
   传递 `caors::math` 和 `caors::containers`。仅消费 GPU Core 时不引入 GLM 配置。
   内部使用容器、日志或模拟后端不会自动使这些组件成为公开依赖。
+- 渲染与标准效果的坐标、方向、颜色和材质向量使用 `caors::vec2`、`caors::vec3`、
+  `caors::vec4`。固定数量的元素集合仍用 `std::array`。顶点格式由 GPU 枚举表达，
+  [材质打包](rendering/material.md#123–126-从参数到-uniform)遵守实际反射布局。
 - 应用只链接 `granit::gpu` 即可消费其签名，不必手工补 Caors 路径或宏。独立使用其他
   Caors 能力的应用自行声明对应依赖。安装包仍须解析固定版本与匹配的链接方式。
 - 公共 C++ 类型涉及工具链、标准库、运行库和异常配置。错误值持有分类身份，
@@ -54,7 +57,7 @@ GPU Core 私有链接 `caors::platform` 和 `caors::containers`。静态包通�
 
 ## 上游交接基线
 
-[构建入口](../../cmake/dependencies/granit.cmake) 优先复用宿主运行库，独立构建锁定 Caors 0.17.0。
+[构建入口](../../cmake/dependencies/granit.cmake) 优先复用宿主运行库，独立构建锁定 Caors 0.18.0。
 独立的 CaorsBuild 0.1.0 按[发布包和摘要](../../cmake/dependencies/caors_pin.cmake)引入源码。
 安装包按构建时运行库版本与链接类型校验，
 无法仅凭版本证明来源。宿主和插件应共享同一动态库，测试比较两侧的错误域地址。

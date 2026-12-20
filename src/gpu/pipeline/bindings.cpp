@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <bit>
 #include <functional>
+#include <granit/gpu/shader_library.h>
 
 namespace granit::gpu::detail {
 struct binding_access {
@@ -20,6 +21,10 @@ struct binding_access {
     return get(table, ref.id_, Stage);
   }
 };
+
+retained retain_group(resources& table, bind_group_ref ref) noexcept {
+  return binding_access::get(table, ref);
+}
 
 namespace {
 using enum binding_kind;
@@ -69,10 +74,9 @@ bool matches(const binding_limits& caps, const binding_layout& field, const bind
   if (index >= 2 && (value.offset || value.size))
     return false;
   if (index == 3)
-    return obj.kind == request_stage::sampler && obj.sampling.compare == compare_mode::disabled;
+    return valid_sample(obj, request_stage::sampler);
   if (index == 2)
-    return obj.kind == request_stage::texture_view && obj.view.layer_count == 1 &&
-           (obj.image.usage | texture_usage::sampled) == obj.image.usage;
+    return valid_sample(obj, request_stage::texture_view);
   if (obj.kind != request_stage::buffer)
     return false;
   auto usage = index == 0 ? buffer_usage::uniform : buffer_usage::storage;
@@ -81,6 +85,54 @@ bool matches(const binding_limits& caps, const binding_layout& field, const bind
          (!index || value.size % 4 == 0) && value.offset <= obj.desc.size &&
          value.size <= obj.desc.size - value.offset;
 }
+}
+caors::errc check_shader_bindings(const binding_limits& caps,
+                                  std::span<const reflected_entry> entries) noexcept {
+  const bool compute = entries.size() == 1 && entries.front().stage == shader_stage::compute;
+  if (!compute) {
+    if (entries.size() != 2 ||
+        !((entries[0].stage == shader_stage::vertex &&
+           entries[1].stage == shader_stage::fragment) ||
+          (entries[1].stage == shader_stage::vertex && entries[0].stage == shader_stage::fragment)))
+      return invalid;
+    if (!caps.pipeline.graphics)
+      return errc::unsupported;
+  }
+  budget counts;
+  for (std::size_t i = 0; i < entries.size(); ++i) {
+    const auto& entry = entries[i];
+    for (std::size_t j = 0; j < entry.bindings.size(); ++j) {
+      const auto& b = entry.bindings[j];
+      auto same = [&](const shader_binding& other) {
+        return b.group == other.group && b.binding == other.binding;
+      };
+      if (b.visibility != entry.stage || b.kind > binding_kind::sampler ||
+          std::ranges::any_of(entry.bindings.first(j), same))
+        return invalid;
+      if (b.group >= caps.groups || (compute ? b.group != 0 || category(b.kind) >= 2
+                                             : b.group >= caps.pipeline.max_bind_groups ||
+                                                   b.kind == binding_kind::storage_buffer))
+        return errc::unsupported;
+      binding_layout field{b.binding, b.kind, b.visibility, b.min_size};
+      // 同一物理槽只计一次布局总量，同时计入两个阶段的可见额度。
+      if (!compute) {
+        auto other = entries[1 - i].bindings;
+        auto match = std::ranges::find_if(other, same);
+        if (match != other.end()) {
+          if (match->kind != b.kind)
+            return invalid;
+          if (i)
+            continue;
+          field.visibility = shader_stage::vertex | shader_stage::fragment;
+          field.min_size = std::max(b.min_size, match->min_size);
+        }
+      }
+      auto result = counts.add(caps, field);
+      if (result != errc::success)
+        return result;
+    }
+  }
+  return errc::success;
 }
 bool compatible(const binding_data& data, const shader_binding& req) {
   if (req.group >= data.dependencies.size() || !visible(req.visibility))
@@ -162,6 +214,13 @@ std::uint64_t pipeline_hash(const resource_record& record) {
   mix(static_cast<unsigned>(state.blend));
   mix(std::hash<std::string_view>{}(state.entry));
   mix(std::hash<std::string_view>{}(state.fragment));
+  for (auto& stage : state.constants) {
+    mix(stage.size());
+    for (auto c : stage) {
+      mix(c.id);
+      mix(static_cast<std::uint32_t>(c.value));
+    }
+  }
   for (std::size_t i = 1; i < deps.size(); ++i)
     mix(deps[i]->source->hash);
   return hash;
@@ -228,16 +287,20 @@ caors::errc prepare_bindings(native_task& task, resources& table,
   auto& data = *record->bindings;
   if (kind == request_stage::graphics_pipeline || kind == request_stage::compute_pipeline) {
     const bool graphics = kind == request_stage::graphics_pipeline;
-    if (graphics && (params.samples != 1 || params.blend > blend_mode::premultiplied_over ||
-                     params.depth.compare > compare_mode::always ||
-                     (params.depth.compare == compare_mode::disabled && params.depth.write) ||
-                     !is_color_format(params.color)))
+    if (graphics &&
+        (params.samples != 1 || params.blend > blend_mode::premultiplied_over ||
+         params.depth.compare > compare_mode::always ||
+         (params.depth.compare == compare_mode::disabled && params.depth.write) ||
+         (params.color == texture_format::none ? params.depth.compare == compare_mode::disabled ||
+                                                     params.blend != blend_mode::replace
+                                               : !is_color_format(params.color))))
       return errc::unsupported;
     auto layout = binding_access::get(table, params.layout);
     if (!layout)
       return invalid;
     const auto& groups = layout->bindings->dependencies;
-    if ((graphics && !caps.pipeline.graphics) || groups.size() > caps.pipeline.max_bind_groups)
+    if ((graphics && !caps.pipeline.graphics) ||
+        groups.size() > (graphics ? caps.pipeline.max_bind_groups : 1u))
       return errc::unsupported;
     for (auto& group : groups) {
       for (auto& field : group->bindings->fields) {
@@ -265,6 +328,21 @@ caors::errc prepare_bindings(native_task& task, resources& table,
     data.pipeline->depth = params.depth;
     data.pipeline->blend = params.blend;
     auto& state = *data.pipeline;
+    // 在查找在途请求前规范化，两个后端共用同一份有序数据。
+    if (graphics) {
+      auto copy = [](auto input, auto& out) {
+        if (input.size() > 65536)
+          return false;
+        out.assign(input.begin(), input.end());
+        std::ranges::sort(out, {}, &pipeline_constant::id);
+        return out.empty() ||
+               (out.back().id <= 65535 &&
+                std::ranges::adjacent_find(out, {}, &pipeline_constant::id) == out.end());
+      };
+      if (!copy(params.specialization.vertex, state.constants[0]) ||
+          !copy(params.specialization.fragment, state.constants[1]))
+        return invalid;
+    }
     auto [streams, attrs] = params.vertices;
     if (streams.size() > state.ends.size() || attrs.size() > 16)
       return errc::unsupported;

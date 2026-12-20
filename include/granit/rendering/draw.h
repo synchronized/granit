@@ -11,14 +11,17 @@ struct draw_packet {
   caors::math::mat4_t<float> world;
   primitive part;
   material binding;
-  caors::math::vec3_t<float> center{};
+  caors::vec3 center{};
 };
 struct draw_batch {
   std::size_t first;
   std::uint32_t count;
 };
+/** 仅指定对象表中的矩阵存储顺序，不改变场景的变换约定。 */
+enum class matrix_order { columns, rows };
 struct instance_layout {
   std::size_t stride{64}, matrix_offset{}, budget{SIZE_MAX};
+  matrix_order order{matrix_order::columns};
 };
 /** 单次绘制的 CPU 中间数据，不依赖原场景或视图的寿命。 */
 class draw_list {
@@ -34,7 +37,12 @@ public:
   [[nodiscard]] scene_result<void> sort(std::span<const std::optional<std::uint64_t>> keys);
   /** 同绘制条件下按连续兼容范围分批。排序后需重新取得批次。 */
   [[nodiscard]] scene_result<std::vector<draw_batch>> batches(std::uint32_t max_instances) const;
-  /** 按当前顺序打包列主序矩阵，容量按字节计。 */
+  /** 按单次绑定的字节预算分批，尾部不足一条记录的空间不计入容量。 */
+  [[nodiscard]] scene_result<std::vector<draw_batch>> batches(instance_layout layout) const;
+  /** 仅打包指定范围，首条矩阵从批内零号记录开始。排序后须重新取得批次。 */
+  [[nodiscard]] scene_result<caors::shared_byte_buffer> pack_instances(instance_layout,
+                                                                       draw_batch) const;
+  /** 按当前顺序打包矩阵，默认列主序，容量按字节计。 */
   [[nodiscard]] scene_result<caors::shared_byte_buffer> pack_instances(instance_layout) const;
 };
 } // namespace granit::rendering

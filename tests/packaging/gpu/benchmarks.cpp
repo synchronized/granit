@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Granit contributors
 
-#include "../../../examples/common/shaders.h"
+#include "../../support/shaders/shaders.h"
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -159,10 +159,10 @@ void graph(gpu::instance& root, gpu::device& device) {
 
 void material(gpu::instance& root, gpu::device& device) {
   using surface = rd::standard_surface;
-  rd::material_instance instance(surface::create(granit_examples::library(), "unlit").value());
+  rd::material_instance instance(surface::create(granit_tests::library(), "unlit").value());
   samples prepare, ready, publish;
   for (unsigned i = 0; i < warmup + count; ++i) {
-    VERIFY(instance.set(surface::base_color, rd::float4{float(i % 2), 0, 0, 1}).ok());
+    VERIFY(instance.set(surface::base_color, caors::vec4{float(i % 2), 0, 0, 1}).ok());
     auto t = clock_type::now();
     auto pending = instance.prepare(device).value();
     auto requested = clock_type::now();
@@ -181,7 +181,7 @@ void material(gpu::instance& root, gpu::device& device) {
 
   // 固定同一着色器和材质版本，独立记录管线请求到就绪的耗时。
   samples pipeline;
-  auto shaders = granit_examples::library();
+  auto shaders = granit_tests::library();
   auto active = instance.current(device).value();
   for (unsigned i = 0; i < warmup + count; ++i) {
     auto t = clock_type::now();

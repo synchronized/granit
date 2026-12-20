@@ -27,6 +27,9 @@ on:
       unit:
         type: boolean
         default: false
+      source_sha256:
+        type: string
+        default: ''
       candidate:
         type: boolean
         default: false
@@ -41,6 +44,7 @@ permissions:
   contents: read
 
 env:
+  GRANIT_SOURCE_SHA256: ${{ inputs.source_sha256 }}
   PRESET: ${{ inputs.preset }}
   GRANIT_CANDIDATE: ${{ inputs.candidate && 'ON' || 'OFF' }}
 
@@ -59,6 +63,11 @@ jobs:
         password: ${{ secrets.GITHUB_TOKEN }}
     steps:
       - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v7
+        if: inputs.candidate
+        with:
+          name: source-${{ github.run_attempt }}
+          path: build/candidate
       - name: 核对实际检出提交
         shell: bash
         # 容器与宿主 UID 不同，信任范围仅限这条命令和当前挂载目录。
@@ -72,7 +81,12 @@ jobs:
       - name: 在 Weston 和 Lavapipe 上验证独立桌面消费者
         if: inputs.preset == 'linux-clang-release' && inputs.desktop
         shell: bash
-        run: bash scripts/check_wayland.sh
+        run: |
+          if ! command -v spirv-val >/dev/null; then
+            apt-get update
+            apt-get install --no-install-recommends -y spirv-tools
+          fi
+          bash scripts/check_wayland.sh
       - uses: actions/upload-artifact@v6
         if: inputs.candidate
         with:
@@ -86,10 +100,18 @@ jobs:
     runs-on: windows-2022
     steps:
       - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v7
+        if: inputs.candidate
+        with:
+          name: source-${{ github.run_attempt }}
+          path: build/candidate
       - name: 核对实际检出提交
         shell: bash
         run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-      - uses: ./.github/actions/setup-msvc
+      - uses: synchronized/caors-ci/actions/setup-msvc@dbec1077960e0b88f635217a708ad9dd69022ab8 # v0.1.0
+        with:
+          version: '14.41'
+          install-if-missing: 'true'
       - run: cmake "-Dpreset=$env:PRESET" -P scripts/check_core.cmake
       - uses: actions/upload-artifact@v6
         if: inputs.candidate
@@ -104,31 +126,21 @@ jobs:
     runs-on: ubuntu-24.04
     env:
       EMSCRIPTEN_VERSION: "5.0.6"
-      EMSDK_DIR: ${{ github.workspace }}/build/emsdk-5.0.6
     steps:
       - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v7
+        if: inputs.candidate
+        with:
+          name: source-${{ github.run_attempt }}
+          path: build/candidate
       - name: 核对实际检出提交
         shell: bash
         run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-      - name: 恢复 Emscripten 工具链与 Port 缓存
-        uses: actions/cache@v5
+      - uses: synchronized/caors-ci/actions/setup-emscripten@dbec1077960e0b88f635217a708ad9dd69022ab8 # v0.1.0
         with:
-          path: ${{ env.EMSDK_DIR }}
-          key: emsdk-${{ runner.os }}-${{ env.EMSCRIPTEN_VERSION }}-v2
-      - name: 安装锁定 Emscripten 工具链
-        shell: bash
-        run: |
-          set -euo pipefail
-          if [[ ! -x "$EMSDK_DIR/upstream/emscripten/emcc" ]]; then
-            rm -rf "$EMSDK_DIR"
-            git clone --depth 1 https://github.com/emscripten-core/emsdk.git "$EMSDK_DIR"
-            "$EMSDK_DIR/emsdk" install "$EMSCRIPTEN_VERSION"
-          fi
-          "$EMSDK_DIR/emsdk" activate "$EMSCRIPTEN_VERSION"
+          version: ${{ env.EMSCRIPTEN_VERSION }}
       - shell: bash
-        run: |
-          source "$EMSDK_DIR/emsdk_env.sh"
-          cmake "-Dpreset=$PRESET" -P scripts/check_core.cmake
+        run: cmake "-Dpreset=$PRESET" -P scripts/check_core.cmake
       - uses: actions/upload-artifact@v6
         if: inputs.candidate
         with:

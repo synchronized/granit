@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Granit contributors
 
 #include "../../rendering/draw_access.h"
+#include "../../rendering/vector_checks.h"
 #include <algorithm>
 #include <cmath>
 #include <granit/standard/debug/debug_draw.h>
@@ -12,27 +13,25 @@ namespace rg = render_graph;
 namespace {
 using matrix = caors::math::mat4_t<float>;
 struct vertex {
-  float4 clip, color;
+  caors::vec4 clip, color;
 };
 bool valid(const world_point& p) {
   auto v = p.position;
   return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z) && p.color[3] <= 1 &&
-         std::ranges::all_of(p.color, [](float x) { return x >= 0 && std::isfinite(x); });
+         detail::finite_components(p.color, 0.f);
 }
 bool valid(const world_line& l) {
   return valid(l.from) && valid(l.to) && std::isfinite(l.width) && l.width > 0;
 }
 bool valid(const world_triangle& t) { return valid(t.a) && valid(t.b) && valid(t.c); }
-bool finite(const vertex& v) {
-  return std::ranges::all_of(v.clip, [](float x) { return std::isfinite(x); });
-}
+bool finite(const vertex& v) { return detail::finite_components(v.clip); }
 vertex project(const matrix& m, const world_point& point) {
-  auto v = m * caors::math::vec4_t<float>{point.position, 1.f};
-  return {{v.x, v.y, v.z, v.w}, point.color};
+  auto v = m * caors::vec4{point.position, 1.f};
+  return {v, point.color};
 }
 // 在透视除法前求出线段在六个半空间中的公共参数区间，同时裁剪端点颜色。
 bool clip_line(vertex& a, vertex& b) {
-  auto planes = [](const float4& p) {
+  auto planes = [](const caors::vec4& p) {
     double w = p[3];
     return std::array<double, 6>{w + p[0], w - p[0], w + p[1], w - p[1], p[2], w - p[2]};
   };

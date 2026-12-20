@@ -248,7 +248,7 @@ bool compatible_group(const retained& pipeline, const retained& group) noexcept 
   return true;
 }
 bool render_group(const resource_record& target, const retained& group) {
-  if (group->kind != request_stage::bind_group)
+  if (!group || group->kind != request_stage::bind_group)
     return false;
   auto& fields = group->parent->bindings->fields;
   auto& deps = group->bindings->dependencies;
@@ -321,12 +321,10 @@ bool capture_geometry(recording& op, command_use& use, const geometry_input* geo
   return true;
 }
 bool capture(recording& op, command_use& use, pass_action action, resource_id first,
-             resource_id second) noexcept {
+             resource_id second, bool depth_only) noexcept {
   auto a = std::bit_cast<resources::ref>(first);
-  bool inputs = (action == clear || action == load) && second != resource_id{};
-  auto b = (action == dispatch && second != resource_id{}) || inputs
-               ? std::bit_cast<resources::ref>(second)
-               : a;
+  auto b =
+      action == dispatch && second != resource_id{} ? std::bit_cast<resources::ref>(second) : a;
   return op.table->retain_pair(a, b, [&](const retained& object, const retained& group) {
     if (op.stopped.load())
       return false;
@@ -336,11 +334,13 @@ bool capture(recording& op, command_use& use, pass_action action, resource_id fi
           (object->bindings->pipeline->depth.compare != compare_mode::disabled) !=
               op.commands().has_depth)
         return false;
-      auto* declared = op.commands().render_inputs;
+      auto declared = op.commands().render_inputs();
       auto& layouts = object->bindings->dependencies.front()->bindings->dependencies;
-      if (declared ? (layouts.size() != 1 || layouts.front() != declared->parent)
-                   : !layouts.empty())
+      if (layouts.size() != declared.size())
         return false;
+      for (std::size_t i = 0; i < declared.size(); ++i)
+        if (layouts[i] != declared[i]->parent)
+          return false;
       use.kind = access_kind::draw;
     } else if (action == dispatch) {
       if (object->kind != request_stage::compute_pipeline)
@@ -356,18 +356,13 @@ bool capture(recording& op, command_use& use, pass_action action, resource_id fi
       use.kind = access_kind::dispatch;
     } else {
       if (object->kind != request_stage::texture_view ||
-          object->image.format == texture_format::depth32_float || object->view.mip_count != 1 ||
-          object->view.layer_count != 1 ||
+          (object->image.format == texture_format::depth32_float) != depth_only ||
+          object->view.mip_count != 1 || object->view.layer_count != 1 ||
           (object->image.usage | texture_usage::render_attachment) != object->image.usage)
         return false;
       if (object->chain && (action != clear || op.commands().acquired || object->expired.load() ||
                             !object->chain->current()))
         return false;
-      if (inputs) {
-        if (!render_group(*object, group))
-          return false;
-        use.source = group;
-      }
       use.kind = action == load ? access_kind::load_attachment : access_kind::clear_attachment;
     }
     use.target = object;
@@ -424,7 +419,8 @@ caors::errc record_pass(recording* op, pass_action action, resource_id first, re
                         std::uint32_t x, std::uint32_t y, std::uint32_t z,
                         std::span<const std::uint32_t> offsets, resource_id depth,
                         attachment_load depth_load, float depth_clear,
-                        const geometry_input* geometry, std::string_view name) noexcept {
+                        const geometry_input* geometry, std::string_view name,
+                        std::span<const bind_group_ref> inputs) noexcept {
   if (!op)
     return errc::invalid_argument;
   if (op->stopped.load())
@@ -437,7 +433,7 @@ caors::errc record_pass(recording* op, pass_action action, resource_id first, re
   case load:
     if (current != pass_kind::outside)
       return errc::invalid_argument;
-    if (!work.rendering)
+    if (!work.rendering || inputs.size() > work.max_bind_groups)
       return errc::unsupported;
     next = pass_kind::render;
     break;
@@ -469,7 +465,19 @@ caors::errc record_pass(recording* op, pass_action action, resource_id first, re
   command_use* use = nullptr;
   if (action != compute && action != end) {
     command_use pending;
-    if (!capture(*op, pending, action, first, second))
+    // 纯深度通道以深度视图作为主附件，复用范围、保活和初始化跟踪。
+    bool depth_only = (action == clear || action == load) && first == resource_id{};
+    if (depth_only) {
+      if (depth == resource_id{} || depth_load > attachment_load::load ||
+          !(depth_clear >= 0 && depth_clear <= 1))
+        return errc::invalid_argument;
+      first = depth;
+      depth = {};
+      action = depth_load == attachment_load::clear ? clear : load;
+      pending.depth_load = depth_load;
+      pending.depth_clear = depth_clear;
+    }
+    if (!capture(*op, pending, action, first, second, depth_only))
       return errc::invalid_argument;
     if (depth != resource_id{}) {
       if ((action != clear && action != load) || depth_load > attachment_load::load ||
@@ -491,18 +499,32 @@ caors::errc record_pass(recording* op, pass_action action, resource_id first, re
       pending.depth_clear = depth_clear;
     }
     if (action == draw || action == dispatch) {
-      auto* group = action == draw ? work.render_inputs : pending.source.get();
-      if (offsets.size() != (group ? group->bindings->dynamic.size() : 0))
-        return errc::invalid_argument;
-      for (std::size_t i = 0; i < offsets.size(); ++i) {
-        auto& slot = group->bindings->dynamic[i];
-        if (offsets[i] % slot.alignment || offsets[i] > slot.maximum)
-          return errc::invalid_argument;
+      auto remaining = offsets;
+      for (auto& group : action == draw ? work.render_inputs() : pending.inputs()) {
+        for (auto& slot : group->bindings->dynamic) {
+          if (remaining.empty() || remaining.front() % slot.alignment ||
+              remaining.front() > slot.maximum)
+            return errc::invalid_argument;
+          remaining = remaining.subspan(1);
+        }
       }
+      if (!remaining.empty())
+        return errc::invalid_argument;
     }
 #if defined(__cpp_exceptions)
     try {
 #endif
+      if (action == clear || action == load) {
+        for (auto ref : inputs) {
+          auto group = retain_group(*op->table, ref);
+          if (!render_group(*pending.target, group))
+            return errc::invalid_argument;
+          if (inputs.size() == 1)
+            pending.source = std::move(group);
+          else
+            pending.groups.push_back(std::move(group));
+        }
+      }
       if (action == draw && !capture_geometry(*op, pending, geometry))
         return errc::invalid_argument;
       if (!offsets.empty())
@@ -517,12 +539,13 @@ caors::errc record_pass(recording* op, pass_action action, resource_id first, re
   if (action == clear || action == load) {
     if (use->target->chain)
       work.acquired = use->target.get();
-    work.has_depth = bool(use->depth);
-    work.attachment_format = use->target->image.format;
+    bool depth_only = use->target->image.format == texture_format::depth32_float;
+    work.has_depth = depth_only || bool(use->depth);
+    work.attachment_format = depth_only ? texture_format::none : use->target->image.format;
     auto mip = use->target->view.base_mip;
     work.bounds = {0, 0, std::max(1u, use->target->image.width >> mip),
                    std::max(1u, use->target->image.height >> mip)};
-    work.render_inputs = use->source.get();
+    work.render_start = work.uses.size() - 1;
   }
 #ifdef CAORS_PROFILE_TRACY
   CAORS_PROFILE_SCOPE("render.pass.record");
@@ -543,7 +566,6 @@ caors::errc record_pass(recording* op, pass_action action, resource_id first, re
     return errc::backend_failure;
   }
   if (action == end) {
-    work.render_inputs = nullptr;
     work.group({}, false);
     if (work.samples.pass) {
       work.stamp(work.samples.pass, false);
@@ -609,7 +631,7 @@ class access_candidate {
 
 public:
   bool prepare(const recorded_work& work) {
-    const resource_record* inputs = nullptr;
+    std::span<const retained> inputs;
     for (auto& use : work.uses) {
       switch (use.kind) {
       case access_kind::read_buffer:
@@ -641,9 +663,10 @@ public:
           else if (!readable(z.parent, sub, 1))
             return false;
         }
-        inputs = use.source.get();
-        if (inputs && !static_ready(*inputs))
-          return false;
+        inputs = use.inputs();
+        for (auto& group : inputs)
+          if (!static_ready(*group))
+            return false;
         auto& view = *use.target;
         auto index =
             std::uint64_t(view.view.base_layer) * view.image.mip_levels + view.view.base_mip;
@@ -666,8 +689,15 @@ public:
         if (use.indices.buffer &&
             !readable(use.indices.buffer, use.indices.begin, use.indices.size))
           return false;
-        if (inputs && !dynamic_ready(*inputs, use.offsets))
-          return false;
+        {
+          std::span<const std::uint32_t> offsets = use.offsets;
+          for (auto& group : inputs) {
+            auto count = group->bindings->dynamic.size();
+            if (!dynamic_ready(*group, offsets.first(count)))
+              return false;
+            offsets = offsets.subspan(count);
+          }
+        }
         break;
       }
     }

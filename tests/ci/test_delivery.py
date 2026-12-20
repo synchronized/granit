@@ -1,8 +1,12 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Granit contributors
 
+import hashlib
+import io
 import json
+import tarfile
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -26,6 +30,10 @@ class Scope(unittest.TestCase):
         self.assertEqual(jobs("src/gpu/backends/webgpu/x.cpp", "src/rendering/a.cpp"),
                          {"webgpu", "native", "unit"})
         self.assertEqual(jobs("examples/model_viewer/main.cpp"), {"native", "desktop"})
+        self.assertEqual(jobs("tests/examples/model_viewer/main.cpp"), {"native", "desktop"})
+        self.assertEqual(jobs("tools/shader_compiler/main.cpp"), {"native", "desktop", "webgpu"})
+        self.assertEqual(jobs("src/shader_codec.h"), ci_scope.FULL | {"desktop"})
+        self.assertEqual(jobs("tests/support/shaders/portable.h"), ci_scope.FULL)
         self.assertEqual(jobs("cmake/granit_version.cmake"), ci_scope.FULL)
         self.assertEqual(jobs("include/api.h", "docs/api.md"), ci_scope.FULL)
         self.assertEqual(jobs("unknown"), {"native", "webgpu"})
@@ -50,12 +58,147 @@ class Candidate(unittest.TestCase):
         self.info = assets.identity("1.2.3", "a" * 40, "42", "1")
         self.inputs = self.root / "inputs"
         self.dist = self.root / "dist"
+        self.source = self.inputs / "source-1/granit-source.tar.gz"
+        self.source.parent.mkdir(parents=True)
+        self.make_source()
         for preset in assets.PRESETS:
             folder = self.inputs / f"sdk-{preset}-1"
             folder.mkdir(parents=True)
             archive = folder / f"granit-{preset}.tar.gz"
-            archive.write_bytes(preset.encode())
-            (folder / (archive.name + ".sha256")).write_text(assets.digest(archive))
+            self.make_sdk(preset, archive)
+
+    def make_source(self, commit=None, extra=None):
+        paths = ["CMakeLists.txt", "LICENSE", "cmake/granit_version.cmake",
+                 "include/granit/gpu/device.h", "src/gpu/CMakeLists.txt"]
+        if extra:
+            paths.append(extra)
+        with tarfile.open(self.source, "w:gz", format=tarfile.PAX_FORMAT,
+                          pax_headers={"comment": commit or self.info["commit"]}) as archive:
+            for path in paths:
+                entry = tarfile.TarInfo("granit/" + path)
+                entry.size = 1
+                archive.addfile(entry, io.BytesIO(b"x"))
+
+    def test_source_only(self):
+        assets.collect(self.inputs, self.dist, self.info)
+        self.assertEqual({p.name for p in self.dist.iterdir()},
+                         {"granit-1.2.3.tar.gz", assets.MANIFEST, "SHA256SUMS"})
+        manifest = json.loads((self.dist / assets.MANIFEST).read_bytes())
+        self.assertEqual(set(manifest["validation"]), set(assets.PRESETS))
+        self.assertEqual(set(manifest["artifacts"]), {"granit-1.2.3.tar.gz"})
+        self.assertEqual(len((self.dist / "SHA256SUMS").read_text().splitlines()), 2)
+        path = self.dist / "granit-1.2.3.tar.gz"
+        self.assertEqual(path.read_bytes(), self.source.read_bytes())
+        trusted = assets.digest(self.dist / assets.MANIFEST)
+        with self.assertRaisesRegex(ValueError, "运行尝试"):
+            assets.collect(self.inputs, self.root / "mixed", dict(self.info, attempt="2"))
+        path.write_bytes(b"!" * path.stat().st_size)
+        with self.assertRaisesRegex(ValueError, "源码归档"):
+            assets.verify(self.dist, self.info, trusted)
+        self.make_source(commit="b" * 40)
+        with self.assertRaisesRegex(ValueError, "提交"):
+            assets.collect(self.inputs, self.root / "wrong", self.info)
+        self.make_source(extra="../escape")
+        with self.assertRaisesRegex(ValueError, "路径"):
+            assets.collect(self.inputs, self.root / "escape", self.info)
+        self.make_source(extra="src/changed.cpp")
+        with self.assertRaisesRegex(ValueError, "同一源码包"):
+            assets.collect(self.inputs, self.root / "changed", self.info)
+
+    def make_sdk(self, preset, archive, change=None):
+        web = preset == "emscripten-release"
+        windows = preset.startswith("windows")
+        deps = ["caors", "caors-build", "glm"]
+        if not web:
+            deps.extend(["volk", "Vulkan-Headers", "SPIRV-Headers", "SPIRV-Reflect"])
+        pins = {name: dict(version="1.0.0", sha256="c" * 64) for name in deps}
+        build = dict(version="1.2.3", generator="Ninja", compiler_version="17.0",
+                     arch="wasm32" if web else "AMD64" if windows else "x86_64",
+                     abi="emscripten" if web else "msvc" if windows else "itanium-elf",
+                     compiler="MSVC" if windows else "GNU" if "-gcc-" in preset else "Clang",
+                     system="Emscripten" if web else "Windows" if windows else "Linux",
+                     linkage="STATIC" if web or "-static-" in preset else "SHARED",
+                     pointer_bytes=4 if web else 8, backend="WEBGPU" if web else "VULKAN",
+                     dependencies=pins)
+        if web:
+            build["emscripten"] = "5.0.6"
+            pins["emdawnwebgpu"] = dict(version="v20251002.162335", sha512="b" * 128)
+        payload = {name: b"example" for name in assets.components(preset)}
+        files = {name: dict(size=len(data), sha256=hashlib.sha256(data).hexdigest())
+                 for name, data in payload.items()}
+        record = dict(schema=1, preset=preset, config="Release", commit="a" * 40,
+                      run="42", attempt="1", source_sha256=assets.digest(self.source),
+                      build=build, files=files)
+        if preset.startswith("linux-") and build["linkage"] == "SHARED":
+            path = "caors/lib/libcaors.so"
+            version = pins["caors"]["version"]
+            soname = version.rsplit(".", 1)[0]
+            payload[f"{path}.{version}"] = payload.pop(path)
+            files[f"{path}.{version}"] = files.pop(path)
+            files[path] = {"link": f"libcaors.so.{soname}"}
+            files[f"{path}.{soname}"] = {"link": f"libcaors.so.{version}"}
+        if change:
+            change(payload, record)
+        payload["sdk.json"] = json.dumps(record).encode()
+        with tarfile.open(archive, "w:gz") as tar:
+            for name, item in files.items():
+                if "link" in item:
+                    entry = tarfile.TarInfo(name)
+                    entry.type = tarfile.SYMTYPE
+                    entry.linkname = item["link"]
+                    tar.addfile(entry)
+            for name, data in payload.items():
+                entry = tarfile.TarInfo(name)
+                entry.size = len(data)
+                tar.addfile(entry, io.BytesIO(data))
+        archive.with_name(archive.name + ".sha256").write_text(assets.digest(archive))
+
+    def test_offline(self):
+        assets.collect(self.inputs, self.dist, self.info)
+        manifest = self.dist / assets.MANIFEST
+        trusted = assets.digest(manifest)
+        preset = "windows-msvc-release"
+        path = self.inputs / f"sdk-{preset}-1/granit-{preset}.tar.gz"
+        # 只带一个平台包、外部清单和脚本，在禁用 site 的独立解释器中运行。
+        offline = self.root / "offline"
+        offline.mkdir()
+        for source in (path, manifest, ROOT / "scripts/release_assets.py"):
+            shutil.copyfile(source, offline / source.name)
+        subprocess.run([sys.executable, "-I", "-S", "release_assets.py", "verify-sdk",
+                        path.name, manifest.name, preset, trusted], cwd=offline,
+                       stdout=subprocess.PIPE, check=True)
+        with self.assertRaises(ValueError):
+            assets.verify_sdk(path, manifest, preset, "0" * 64)
+        path.write_bytes(path.read_bytes() + b"!")
+        with self.assertRaises(ValueError):
+            assets.verify_sdk(path, manifest, preset, trusted)
+
+    def test_broken_link(self):
+        preset = "linux-gcc-release"
+        archive = self.inputs / f"sdk-{preset}-1/granit-{preset}.tar.gz"
+        self.make_sdk(preset, archive,
+                      lambda p, r: r["files"]["caors/lib/libcaors.so"].update(link="libcaors.so.9"))
+        with self.assertRaisesRegex(ValueError, "断开的链接"):
+            assets.collect(self.inputs, self.dist, self.info)
+
+    def test_invalid_payload(self):
+        preset = "windows-msvc-release"
+        archive = self.inputs / f"sdk-{preset}-1/granit-{preset}.tar.gz"
+        dll = "granit/bin/granit_gpu.dll"
+        license_path = "caors/share/licenses/caors-build/LICENSE"
+        for i, change in enumerate((
+            lambda p, r: p.update({dll: b"altered"}),
+            lambda p, r: p.update({"granit/extra": b"extra"}),
+            lambda p, r: (p.pop(dll), r["files"].pop(dll)),
+            lambda p, r: (p.pop(license_path), r["files"].pop(license_path)),
+            lambda p, r: r.update(attempt="2"),
+            lambda p, r: r["build"].update(linkage="STATIC"),
+            lambda p, r: r["build"].update(path="/private"),
+            lambda p, r: r["build"]["dependencies"]["glm"].update(sha256="b" * 64),
+        )):
+            with self.subTest(i=i), self.assertRaises(ValueError):
+                self.make_sdk(preset, archive, change)
+                assets.collect(self.inputs, self.root / f"bad-{i}", self.info)
 
     def test_files(self):
         assets.collect(self.inputs, self.dist, self.info)
@@ -77,7 +220,7 @@ class Candidate(unittest.TestCase):
             assets.verify(self.dist, dict(self.info, commit="b"*40), trusted)
         with self.assertRaises(ValueError):
             assets.collect(self.inputs, self.root / "mixed", dict(self.info, attempt="2"))
-        next(self.inputs.glob("*/*.tar.gz")).write_bytes(b"changed")
+        next(self.inputs.glob("sdk-*/*.tar.gz")).write_bytes(b"changed")
         with self.assertRaises(ValueError):
             assets.collect(self.inputs, self.root / "changed", self.info)
 

@@ -8,7 +8,7 @@
 namespace granit::rendering {
 /** 距离以米计。指定正交全高时忽略透视垂直视场角（弧度）。 */
 struct shadow_camera {
-  caors::math::vec3_t<float> eye{}, forward{0, 0, -1}, up{0, 1, 0};
+  caors::vec3 eye{}, forward{0, 0, -1}, up{0, 1, 0};
   float aspect{1}, near_distance{0.1f}, far_distance{1000}, vertical_fov{1};
   std::optional<float> orthographic_height;
 };
@@ -26,21 +26,20 @@ struct shadow_layer {
 /** 独立生成光源视图并持有快照。失败不发布部分级联。 */
 class shadow_plan {
   friend class shadow_cache;
-  float4 axis_{}, source_{}, direction_{}, cone_{};
+  caors::vec4 axis_{}, source_{}, direction_{}, cone_{};
   std::vector<shadow_layer> layers_;
   std::uint32_t resolution_;
   float depth_bias_;
   explicit shadow_plan(shadow_settings s) : resolution_(s.resolution), depth_bias_(s.depth_bias) {}
-  scene_result<void> append(const snapshot&, caors::math::vec3_t<float>, caors::math::mat4_t<float>,
-                            float, float);
+  scene_result<void> append(const snapshot&, caors::vec3, caors::math::mat4_t<float>, float, float);
 
 public:
   /** 按相机前向深度由近到远划分，拒绝无效投影、光源和质量设置。 */
   [[nodiscard]] static scene_result<shadow_plan>
   directional(const snapshot&, const shadow_camera&, directional_light, shadow_settings = {});
   /** 按光源前向深度裁剪。观察位置仅用于选择驻留 LOD。 */
-  [[nodiscard]] static scene_result<shadow_plan>
-  spot(const snapshot&, caors::math::vec3_t<float> eye, spot_light, shadow_settings = {});
+  [[nodiscard]] static scene_result<shadow_plan> spot(const snapshot&, caors::vec3 eye, spot_light,
+                                                      shadow_settings = {});
   /** 借用至计划赋值或析构。 */
   [[nodiscard]] std::span<const shadow_layer> layers() const noexcept { return layers_; }
   [[nodiscard]] std::uint32_t resolution() const noexcept { return resolution_; }
@@ -54,8 +53,8 @@ class shadow_maps {
   struct data {
     key<std::vector<render_graph::version>> output;
     std::shared_ptr<prepared> passes;
-    std::array<float4, 20> rows{};
-    float4 source{}, direction{}, cone{};
+    std::array<caors::vec4, 20> rows{};
+    caors::vec4 source{}, direction{}, cone{};
     std::vector<gpu::texture_view> views;
   };
   std::shared_ptr<const data> data_;

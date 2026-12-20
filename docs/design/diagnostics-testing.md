@@ -20,6 +20,27 @@
 - GDT11：不强制模拟 Vulkan Timestamp Stage
 - GDT12：Timestamp 不可用不阻止普通渲染
 
+## 203 从关闭快照生成故障报告
+
+宿主按设备或实例保存 `close_status()` 快照，依据 `first_fault()`、`device_lost()`
+和 `drained()` 决定是否继续推进。实例的首错和后续丢失可能来自不同设备。
+报告只用于展示。应用需要关联设备时应同时记录自己的设备标识。
+
+```cpp
+const auto status = device.close_status();
+if (status.first_fault() != gpu::close_fault::none) {
+  char storage[128];
+  auto text = status.format_fault(storage);
+  if (!text.empty())
+    display(text);  // 宿主同步读取，异步保存需复制。
+}
+// 照常推进实例直到排空，报告生成或展示失败不改变关闭责任。
+```
+
+无首错或容量不足时返回空视图，缓冲区保持原样。文本不带终止符，
+包含首错、Caors 错误码、丢失事实、阻塞原因和排空状态。无需日志、设备句柄或堆分配。
+快照不会随推进变化，读取新事实须重新取值。文本格式不作为机器解析协议。
+
 ## 追踪与故障
 
 - GDT13：不使用 CPU 耗时伪装 GPU 耗时

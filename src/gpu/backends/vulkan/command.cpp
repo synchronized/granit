@@ -130,6 +130,7 @@ struct command_execution final : recorded_work {
     rendering = task.rendering;
     VkPhysicalDeviceProperties props{};
     task.selected->functions.vkGetPhysicalDeviceProperties(task.selected->physical, &props);
+    max_bind_groups = props.limits.maxBoundDescriptorSets;
     std::copy_n(props.limits.maxComputeWorkGroupCount, 3, max_groups);
     auto& api = task.functions;
     VkFenceCreateInfo sync{};
@@ -355,7 +356,7 @@ void command_execution::render_barrier(bool entering) noexcept {
         commands, VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
         VK_PIPELINE_STAGE_VERTEX_INPUT_BIT, 0, 1, &b, 0, nullptr, 0, nullptr);
   }
-  if (!render_inputs)
+  if (render_inputs().empty())
     return;
   auto& api = owner->functions;
   constexpr VkPipelineStageFlags shaders =
@@ -370,46 +371,53 @@ void command_execution::render_barrier(bool entering) noexcept {
                              shaders, 0, 1, &barrier, 0, nullptr, 0, nullptr);
   }
   // 在动态渲染外完成采样转换，结束后恢复队列约定的颜色附件布局。
-  auto& deps = render_inputs->bindings->dependencies;
-  for (auto it = deps.begin(); it != deps.end(); ++it) {
-    auto& resource = *it;
-    if (resource->kind != request_stage::texture_view)
-      continue;
-    auto& view = resource->view;
-    VkImageMemoryBarrier image{};
-    image.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
-    image.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
-    image.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
-    image.oldLayout = resting_layout(resource->image);
-    image.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-    image.srcQueueFamilyIndex = image.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-    image.image = static_cast<image_allocation&>(*resource->parent->native).handle;
-    VkPipelineStageFlags src = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, dst = shaders;
-    if (!entering) {
-      std::swap(image.oldLayout, image.newLayout);
-      std::swap(src, dst);
-      image.srcAccessMask = VK_ACCESS_SHADER_READ_BIT;
-      image.dstAccessMask =
-          VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_COLOR_ATTACHMENT_READ_BIT;
-    }
-    // 只读视图可能部分重叠。按层和级别去重，避免重复转换同一子资源。
-    auto begin = view.base_mip;
-    const auto end = begin + view.mip_count;
-    for (auto mip = begin; mip <= end; ++mip) {
-      // 遇到先前绑定或范围末尾才提交，连续多级共用一次转换。
-      if (mip != end && !std::any_of(deps.begin(), it, [&](const auto& other) {
-            auto& prior = other->view;
-            return other->kind == request_stage::texture_view &&
-                   other->parent == resource->parent && prior.base_layer == view.base_layer &&
-                   mip >= prior.base_mip && mip - prior.base_mip < prior.mip_count;
-          }))
+  auto inputs = render_inputs();
+  for (std::size_t g = 0; g < inputs.size(); ++g) {
+    auto& deps = inputs[g]->bindings->dependencies;
+    for (auto it = deps.begin(); it != deps.end(); ++it) {
+      auto& resource = *it;
+      if (resource->kind != request_stage::texture_view)
         continue;
-      if (begin < mip) {
-        image.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, begin, mip - begin, view.base_layer,
-                                  1};
-        api.vkCmdPipelineBarrier(commands, src, dst, 0, 0, nullptr, 0, nullptr, 1, &image);
+      auto& view = resource->view;
+      VkImageMemoryBarrier image{};
+      image.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+      image.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+      image.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+      image.oldLayout = resting_layout(resource->image);
+      image.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+      image.srcQueueFamilyIndex = image.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+      image.image = static_cast<image_allocation&>(*resource->parent->native).handle;
+      VkPipelineStageFlags src = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, dst = shaders;
+      if (!entering) {
+        std::swap(image.oldLayout, image.newLayout);
+        std::swap(src, dst);
+        image.srcAccessMask = VK_ACCESS_SHADER_READ_BIT;
+        image.dstAccessMask =
+            VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_COLOR_ATTACHMENT_READ_BIT;
       }
-      begin = mip + 1;
+      // 只读视图可能部分重叠。按层和级别去重，避免重复转换同一子资源。
+      auto begin = view.base_mip;
+      const auto end = begin + view.mip_count;
+      for (auto mip = begin; mip <= end; ++mip) {
+        // 遇到先前绑定或范围末尾才提交，连续多级共用一次转换。
+        auto overlaps = [&](const auto& other) {
+          auto& prior = other->view;
+          return other->kind == request_stage::texture_view && other->parent == resource->parent &&
+                 prior.base_layer == view.base_layer && mip >= prior.base_mip &&
+                 mip - prior.base_mip < prior.mip_count;
+        };
+        if (mip != end && !(std::any_of(deps.begin(), it, overlaps) ||
+                            std::ranges::any_of(inputs.first(g), [&](const auto& prior) {
+                              return std::ranges::any_of(prior->bindings->dependencies, overlaps);
+                            })))
+          continue;
+        if (begin < mip) {
+          image.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, begin, mip - begin, view.base_layer,
+                                    1};
+          api.vkCmdPipelineBarrier(commands, src, dst, 0, 0, nullptr, 0, nullptr, 1, &image);
+        }
+        begin = mip + 1;
+      }
     }
   }
 }
@@ -446,13 +454,18 @@ bool command_execution::pass(pass_action action, const command_use* use, std::ui
                     {clip.width, clip.height}};
       api.vkCmdSetScissor(commands, 0, 1, &rect);
       api.vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
-      if (render_inputs) {
+      if (!render_inputs().empty()) {
         auto& layout = *use->target->bindings->dependencies.front();
         auto handle = static_cast<binding_allocation&>(*layout.native).pipeline;
-        auto set = static_cast<binding_allocation&>(*render_inputs->native).set;
-        api.vkCmdBindDescriptorSets(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, handle, 0, 1, &set,
-                                    static_cast<std::uint32_t>(use->offsets.size()),
-                                    use->offsets.data());
+        std::uint32_t index = 0;
+        std::span<const std::uint32_t> offsets = use->offsets;
+        for (auto& input : render_inputs()) {
+          auto set = static_cast<binding_allocation&>(*input->native).set;
+          auto count = static_cast<std::uint32_t>(input->bindings->dynamic.size());
+          api.vkCmdBindDescriptorSets(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, handle, index++, 1,
+                                      &set, count, count ? offsets.data() : nullptr);
+          offsets = offsets.subspan(count);
+        }
       }
       for (std::uint32_t i = 0; i < use->streams.size(); ++i) {
         auto& s = use->streams[i];
@@ -498,34 +511,41 @@ bool command_execution::pass(pass_action action, const command_use* use, std::ui
   bool load = action == pass_action::load;
   VkImageMemoryBarrier image{};
   image.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
-  image.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
-  image.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
-  image.oldLayout = load ? VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL : VK_IMAGE_LAYOUT_UNDEFINED;
-  image.newLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
   image.srcQueueFamilyIndex = image.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-  image.image = static_cast<image_allocation&>(*target.parent->native).handle;
-  if (target.chain)
-    presenting = image.image;
-  image.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, view.base_mip, 1, view.base_layer, 1};
-  api.vkCmdPipelineBarrier(commands, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
-                           VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, 0, 0, nullptr, 0, nullptr,
-                           1, &image);
+  bool depth_only = target.image.format == texture_format::depth32_float;
   VkRenderingAttachmentInfo color{};
-  color.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
-  color.imageView = static_cast<view_allocation&>(*target.native).handle;
-  color.imageLayout = image.newLayout;
-  color.loadOp = load ? VK_ATTACHMENT_LOAD_OP_LOAD : VK_ATTACHMENT_LOAD_OP_CLEAR;
-  color.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+  if (!depth_only) {
+    image.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+    image.dstAccessMask =
+        VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+    image.oldLayout = load ? VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL : VK_IMAGE_LAYOUT_UNDEFINED;
+    image.newLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    image.image = static_cast<image_allocation&>(*target.parent->native).handle;
+    if (target.chain)
+      presenting = image.image;
+    image.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, view.base_mip, 1, view.base_layer, 1};
+    api.vkCmdPipelineBarrier(commands, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+                             VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, 0, 0, nullptr, 0,
+                             nullptr, 1, &image);
+    color.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
+    color.imageView = static_cast<view_allocation&>(*target.native).handle;
+    color.imageLayout = image.newLayout;
+    color.loadOp = load ? VK_ATTACHMENT_LOAD_OP_LOAD : VK_ATTACHMENT_LOAD_OP_CLEAR;
+    color.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+  }
   VkRenderingInfo info{};
   info.sType = VK_STRUCTURE_TYPE_RENDERING_INFO;
   auto& extent = info.renderArea.extent;
   extent = {std::max(1u, target.image.width >> view.base_mip),
             std::max(1u, target.image.height >> view.base_mip)};
-  info.layerCount = info.colorAttachmentCount = 1;
-  info.pColorAttachments = &color;
+  info.layerCount = 1;
+  if (!depth_only) {
+    info.colorAttachmentCount = 1;
+    info.pColorAttachments = &color;
+  }
   VkRenderingAttachmentInfo depth{};
-  if (use->depth) {
-    auto& depth_view = *use->depth;
+  if (depth_only || use->depth) {
+    auto& depth_view = depth_only ? target : *use->depth;
     bool preserve = use->depth_load == attachment_load::load;
     // 深度读写可发生在早测或晚测阶段，清除也要等前一次使用结束。
     constexpr auto stages =

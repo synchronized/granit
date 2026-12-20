@@ -147,7 +147,7 @@ struct driver {
 
 struct device_probe {
   std::vector<const char*> names;
-  bool feature{}, queried{}, enabled{};
+  bool feature{}, queried{}, enabled{}, draw_parameters{};
   std::vector<std::string_view> requested;
 
   static device_probe& from(VkPhysicalDevice physical) {
@@ -165,7 +165,11 @@ struct device_probe {
   static VKAPI_ATTR void VKAPI_CALL features(VkPhysicalDevice physical,
                                              VkPhysicalDeviceFeatures2* f) {
     auto& p = from(physical);
-    auto* dynamic = static_cast<VkPhysicalDeviceDynamicRenderingFeatures*>(f->pNext);
+    auto* draw = static_cast<VkPhysicalDeviceShaderDrawParametersFeatures*>(f->pNext);
+    REQUIRE(draw->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_DRAW_PARAMETERS_FEATURES);
+    draw->shaderDrawParameters = p.draw_parameters;
+    auto* dynamic = static_cast<VkPhysicalDeviceDynamicRenderingFeatures*>(draw->pNext);
+    REQUIRE(dynamic->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DYNAMIC_RENDERING_FEATURES);
     dynamic->dynamicRendering = VK_TRUE;
     if (auto* extra =
             static_cast<VkPhysicalDeviceSwapchainMaintenance1FeaturesKHR*>(dynamic->pNext)) {
@@ -178,7 +182,11 @@ struct device_probe {
                                                const VkDeviceCreateInfo* info,
                                                const VkAllocationCallbacks*, VkDevice* device) {
     auto& p = from(physical);
-    auto* dynamic = static_cast<const VkPhysicalDeviceDynamicRenderingFeatures*>(info->pNext);
+    auto* draw = static_cast<const VkPhysicalDeviceShaderDrawParametersFeatures*>(info->pNext);
+    if (draw->sType != VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_DRAW_PARAMETERS_FEATURES ||
+        draw->shaderDrawParameters != (p.draw_parameters ? VK_TRUE : VK_FALSE))
+      return VK_ERROR_FEATURE_NOT_PRESENT;
+    auto* dynamic = static_cast<const VkPhysicalDeviceDynamicRenderingFeatures*>(draw->pNext);
     auto* extra =
         static_cast<const VkPhysicalDeviceSwapchainMaintenance1FeaturesKHR*>(dynamic->pNext);
     if (extra && !extra->swapchainMaintenance1)
@@ -203,6 +211,7 @@ TEST_CASE("交换链增强路径只启用配对且特性可用的扩展") {
   CAPTURE(khr_surface, ext_surface, khr_device, ext_device, feature);
   device_probe p;
   p.feature = feature;
+  p.draw_parameters = GENERATE(false, true);
   if (khr_device)
     p.names.push_back(khr);
   if (ext_device)
@@ -228,6 +237,7 @@ TEST_CASE("交换链增强路径只启用配对且特性可用的扩展") {
   CHECK(p.enabled == enhanced);
   CHECK(s.task.maintenance == enhanced);
   CHECK(s.task.rendering);
+  CHECK(s.task.draw_parameters == p.draw_parameters);
   REQUIRE(p.requested.size() == (enhanced ? 2u : 1u));
   CHECK(p.requested.front() == base);
   if (enhanced)

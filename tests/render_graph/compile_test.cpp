@@ -39,6 +39,29 @@ TEST_CASE("临时内容按版本和字节区间检查，丢弃写不承诺全覆
   CHECK(plan.lifetimes()[0].first == 0);
   CHECK(plan.lifetimes()[0].last == 2);
 }
+TEST_CASE("裁剪解释区分孤立节点与只供被裁剪节点读取的生产者", "[graph]") {
+  builder b;
+  auto make = b.add_pass("make").value();
+  auto dead = b.add_pass("dead").value();
+  auto keep = b.add_pass("keep").value();
+  auto x = b.create_buffer("x", 16, both).value();
+  auto y = b.create_buffer("y", 16, both).value();
+  auto unused = b.write(make, x, discard, {}, full).value();
+  REQUIRE(b.read(dead, unused).ok());
+  REQUIRE(b.output(b.write(keep, y, discard, {}, full).value()).ok());
+  REQUIRE(b.side_effect(keep).ok());
+  auto plan = std::move(b).finish().value().compile().value();
+  auto decisions = plan.pass_decisions();
+  REQUIRE(decisions.size() == 3);
+  CHECK(decisions[0].reason == pass_reason::consumers_culled);
+  CHECK(decisions[1].reason == pass_reason::unused);
+  CHECK(decisions[2].reason == pass_reason::output_and_side_effect);
+  CHECK(plan.culled().size() == 2);
+  CHECK(plan.order().size() == 1);
+  CHECK(plan.lifetimes().size() == 1);
+  CHECK(execution(plan).allocations().empty());
+}
+
 TEST_CASE("纹理按层和级别保持独立有效性", "[graph]") {
   builder b;
   auto image =
@@ -84,6 +107,12 @@ TEST_CASE("旧版本先读后写，顺序边不保留无副作用节点，循环
     CHECK(p.order()[1] == "write");
     REQUIRE(p.culled().size() == 1);
     CHECK(p.culled()[0] == "dead");
+    auto reasons = p.pass_decisions();
+    REQUIRE(reasons.size() == 3);
+    CHECK(reasons[0].reason == pass_reason::output);
+    CHECK(reasons[1].reason == pass_reason::side_effect);
+    CHECK(reasons[2].name == "dead");
+    CHECK(reasons[2].reason == pass_reason::ordering_only);
     REQUIRE(p.dependencies().size() == 1);
     CHECK_FALSE(p.dependencies()[0].data);
     CHECK(p.validate_recording().error() == issue::invalid_pass);

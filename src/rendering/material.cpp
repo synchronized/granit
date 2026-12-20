@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Granit contributors
 
+#include "../gpu/sample_access.h"
 #include "draw_access.h"
+#include "vector_checks.h"
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -12,6 +14,10 @@
 namespace granit::rendering {
 namespace {
 using enum material_issue;
+static_assert(sizeof(caors::vec2) == 8 && sizeof(caors::vec3) == 12 && sizeof(caors::vec4) == 16);
+static_assert(std::is_trivially_copyable_v<caors::vec2> &&
+              std::is_trivially_copyable_v<caors::vec3> &&
+              std::is_trivially_copyable_v<caors::vec4>);
 bool valid_name(std::string_view s) { return !s.empty() && s.find(char{}) == s.npos; }
 bool finite(const parameter_value& v) {
   return std::visit(
@@ -19,7 +25,7 @@ bool finite(const parameter_value& v) {
         if constexpr (std::is_arithmetic_v<std::decay_t<decltype(x)>>)
           return std::isfinite(x);
         else
-          return std::ranges::all_of(x, [](float n) { return std::isfinite(n); });
+          return detail::finite_components(x);
       },
       v);
 }
@@ -33,18 +39,57 @@ struct material_template::data {
   gpu::shader_library library;
   const gpu::shader_artifact* artifact{};
   const gpu::reflected_entry* entry{};
-  std::uint32_t binding{};
+  std::uint32_t binding{}, group{};
   std::size_t bytes{};
   std::deque<std::string> names;
   std::vector<parameter_desc> parameters;
+  std::vector<resource_parameter_desc> resources;
+  const resource_parameter_desc* resource(parameter_id id) const noexcept {
+    auto it = std::ranges::find(resources, id, &resource_parameter_desc::id);
+    return it == resources.end() ? nullptr : &*it;
+  }
   std::vector<std::size_t> offsets;
   std::optional<alpha_parameters> alpha;
 };
+struct material_template::programs {
+  std::vector<std::pair<std::string, material_template>> entries;
+  const material_template* find(std::string_view usage) const {
+    for (auto& [name, layout] : entries)
+      if (name == usage)
+        return &layout;
+    return nullptr;
+  }
+};
+material_result<material_template>
+material_template::with_program(std::string_view usage, const material_template& layout) const {
+  if (!valid_name(usage) || (programs_ && programs_->find(usage)) || layout.programs_)
+    return caors::unexpected{invalid_definition};
+  if (family() != layout.family())
+    return caors::unexpected{incompatible};
+  for (auto& field : layout.parameters()) {
+    auto i = locate(parameters(), field.id);
+    if (i == parameters().size() || parameters()[i].initial.index() != field.initial.index())
+      return caors::unexpected{incompatible};
+  }
+  for (auto& field : layout.resource_parameters()) {
+    auto* source = data_->resource(field.id);
+    if (!source || source->kind != field.kind)
+      return caors::unexpected{incompatible};
+  }
+  auto list = std::make_shared<programs>();
+  if (programs_)
+    list->entries = programs_->entries;
+  list->entries.emplace_back(usage, layout);
+  auto result = *this;
+  result.programs_ = std::move(list);
+  return result;
+}
 material_result<material_template>
 material_template::create(std::string_view family, gpu::shader_library library,
                           std::string_view shader, std::string_view entry, std::uint32_t binding,
                           std::span<const parameter_desc> parameters,
-                          std::optional<alpha_parameters> alpha) {
+                          std::span<const resource_parameter_desc> resources,
+                          std::optional<alpha_parameters> alpha, std::uint32_t group) {
   if (!valid_name(family) || parameters.empty())
     return caors::unexpected{invalid_definition};
   auto d = std::make_shared<data>();
@@ -54,12 +99,14 @@ material_template::create(std::string_view family, gpu::shader_library library,
   if (!d->artifact)
     return caors::unexpected{invalid_definition};
   d->entry = d->artifact->reflection.find(entry, gpu::shader_stage::fragment);
-  if (!d->entry || d->entry->members.size() != parameters.size())
+  if (!d->entry || std::ranges::count(d->entry->members, group, &gpu::shader_member::group) !=
+                       static_cast<std::ptrdiff_t>(parameters.size()))
     return caors::unexpected{incompatible};
+  d->group = group;
   d->binding = binding;
   for (auto& b : d->entry->bindings) {
-    if (b.group)
-      return caors::unexpected{incompatible};
+    if (b.group != group)
+      continue;
     if (b.binding == binding) {
       if (b.kind != gpu::binding_kind::uniform_buffer || !b.min_size || b.min_size % 4 ||
           b.min_size > SIZE_MAX)
@@ -77,7 +124,8 @@ material_template::create(std::string_view family, gpu::shader_library library,
         }))
       return caors::unexpected{invalid_parameter};
     auto fields = d->entry->members;
-    auto f = std::ranges::find(fields, p.member, &gpu::shader_member::name);
+    auto f = std::ranges::find_if(
+        fields, [&](const auto& field) { return field.group == group && field.name == p.member; });
     auto bytes = std::visit([](auto& x) { return sizeof(x); }, p.initial);
     auto align = bytes == 12 ? 16u : bytes;
     if (f == fields.end() || f->binding != binding || f->count != 1 || f->size != bytes ||
@@ -88,10 +136,38 @@ material_template::create(std::string_view family, gpu::shader_library library,
     d->parameters.push_back(p);
     d->offsets.push_back(static_cast<std::size_t>(f->offset));
   }
+  // 每个实际采样槽恰好一个来源，一个逻辑参数可展开到多个槽。
+  const auto bindings = d->entry->bindings;
+  std::vector<bool> mapped(bindings.size());
+  std::size_t targets = 0;
+  for (const auto& r : resources) {
+    if (!r.id || !valid_name(r.name) || r.bindings.empty() ||
+        (r.kind != gpu::binding_kind::texture_2d && r.kind != gpu::binding_kind::sampler) ||
+        std::ranges::any_of(parameters,
+                            [&](auto& f) { return f.id == r.id || f.name == r.name; }) ||
+        std::ranges::any_of(d->resources,
+                            [&](auto& f) { return f.id == r.id || f.name == r.name; }))
+      return caors::unexpected{invalid_parameter};
+    for (auto slot : r.bindings) {
+      auto b = std::ranges::find_if(bindings, [&](const auto& field) {
+        return field.group == group && field.binding == slot;
+      });
+      auto index = static_cast<std::size_t>(b - bindings.begin());
+      if (b == bindings.end() || b->kind != r.kind || mapped[index])
+        return caors::unexpected{incompatible};
+      mapped[index] = true;
+      ++targets;
+    }
+    d->resources.push_back({r.id, d->names.emplace_back(r.name), r.kind, r.bindings});
+  }
+  if (static_cast<std::ptrdiff_t>(targets + 1) !=
+      std::ranges::count(bindings, group, &gpu::shader_binding::group))
+    return caors::unexpected{incompatible};
   if (alpha) {
     for (auto id : {alpha->opacity, alpha->cutoff}) {
       auto index = locate(parameters, id);
-      if (index == parameters.size() || !std::holds_alternative<float4>(parameters[index].initial))
+      if (index == parameters.size() ||
+          !std::holds_alternative<caors::vec4>(parameters[index].initial))
         return caors::unexpected{invalid_parameter};
     }
     d->alpha = alpha;
@@ -101,10 +177,30 @@ material_template::create(std::string_view family, gpu::shader_library library,
 const gpu::reflected_entry* detail::draw_access::reflection(const material_template& t) noexcept {
   return t.data_ ? t.data_->entry : nullptr;
 }
+std::uint32_t material_template::group_index() const noexcept { return data_->group; }
 std::string_view material_template::family() const noexcept { return data_->family; }
 std::span<const parameter_desc> material_template::parameters() const noexcept {
   return data_->parameters;
 }
+std::span<const resource_parameter_desc> material_template::resource_parameters() const noexcept {
+  return data_->resources;
+}
+struct material_instance::selection {
+  struct entry {
+    material_resources input;
+    gpu::detail::sample_access dependency;
+  };
+  std::vector<entry> entries;
+
+  bool valid_for(const gpu::device& d) const {
+    return std::ranges::all_of(entries, [&](const entry& e) {
+      return std::visit([&](auto ref) { return d.contains(ref); }, e.input.resource);
+    });
+  }
+};
+material_instance::material_instance(material_instance&&) noexcept = default;
+material_instance& material_instance::operator=(material_instance&&) noexcept = default;
+material_instance::~material_instance() = default;
 material_instance::material_instance(material_template d)
     : definition_(std::move(d)), overrides_(definition_.parameters().size()) {}
 material_result<void> material_instance::set_alpha_mode(alpha_mode mode) {
@@ -119,15 +215,21 @@ material_result<void> material_instance::set_alpha_mode(alpha_mode mode) {
   return {};
 }
 material_result<void> material_instance::set(parameter_id id, parameter_value value) {
-  auto params = definition_.parameters();
-  auto i = locate(params, id);
-  if (i == params.size() || params[i].initial.index() != value.index() || !finite(value) ||
-      revision_ == UINT64_MAX)
+  const parameter_edit item{id, std::move(value)};
+  return edit({&item, 1});
+}
+material_result<bool> material_instance::has_override(parameter_id id) const {
+  if (definition_.data_->resource(id))
+    return selected_ &&
+           std::ranges::any_of(selected_->entries, [&](const auto& e) { return e.input.id == id; });
+  auto i = locate(definition_.parameters(), id);
+  if (i == overrides_.size())
     return caors::unexpected{invalid_parameter};
-  overrides_[i] = value;
-  ++revision_;
-  pending_.reset();
-  return {};
+  return overrides_[i].has_value();
+}
+material_result<void> material_instance::clear_override(parameter_id id) {
+  const parameter_edit item{id, std::nullopt};
+  return edit({&item, 1});
 }
 material_result<parameter_value> material_instance::get(parameter_id id) const {
   auto params = definition_.parameters();
@@ -136,14 +238,121 @@ material_result<parameter_value> material_instance::get(parameter_id id) const {
     return caors::unexpected{invalid_parameter};
   return overrides_[i].value_or(params[i].initial);
 }
+material_result<bool>
+material_instance::validate_edits(std::span<const parameter_edit> parameters) const {
+  const auto fields = definition_.parameters();
+  if (parameters.size() > fields.size())
+    return caors::unexpected{invalid_parameter};
+  bool changed = false;
+  for (std::size_t i = 0; i < parameters.size(); ++i) {
+    const auto& item = parameters[i];
+    auto index = locate(fields, item.id);
+    auto before = parameters.first(i);
+    if (index == fields.size() ||
+        std::ranges::find(before, item.id, &parameter_edit::id) != before.end() ||
+        (item.value &&
+         (item.value->index() != fields[index].initial.index() || !finite(*item.value))))
+      return caors::unexpected{invalid_parameter};
+    // 比较覆盖本身，不能把首次显式写入默认值误判为无变化。
+    changed |= overrides_[index] != item.value;
+  }
+  if (changed && revision_ == UINT64_MAX)
+    return caors::unexpected{invalid_parameter};
+  return changed;
+}
+void material_instance::commit_edits(std::span<const parameter_edit> parameters) {
+  auto fields = definition_.parameters();
+  for (const auto& item : parameters)
+    overrides_[locate(fields, item.id)] = item.value;
+  ++revision_;
+  pending_.reset();
+}
+material_result<void> material_instance::edit(std::span<const parameter_edit> parameters) {
+  auto changed = validate_edits(parameters);
+  if (changed.failed())
+    return caors::unexpected{changed.error()};
+  if (changed.value())
+    commit_edits(parameters);
+  return {};
+}
+material_result<void> material_instance::edit(const gpu::device& d,
+                                              std::span<const material_resources> resources,
+                                              std::span<const parameter_edit> parameters) {
+  if (selected_ && !selected_->valid_for(d))
+    return caors::unexpected{device_mismatch};
+  if (resources.empty())
+    return edit(parameters);
+  if (revision_ == UINT64_MAX)
+    return caors::unexpected{invalid_parameter};
+  if (resources.size() > definition_.resource_parameters().size())
+    return caors::unexpected{invalid_resource};
+  auto changed = validate_edits(parameters);
+  if (changed.failed())
+    return caors::unexpected{changed.error()};
+  // 在副本中取得所有新依赖。失败时只释放临时身份，旧选择及候选仍有效。
+  auto next = selected_ ? std::make_unique<selection>(*selected_) : std::make_unique<selection>();
+  for (std::size_t i = 0; i < resources.size(); ++i) {
+    const auto& input = resources[i];
+    auto before = resources.first(i);
+    auto* field = definition_.data_->resource(input.id);
+    if (!field || std::ranges::find(before, input.id, &material_resources::id) != before.end() ||
+        std::holds_alternative<gpu::texture_view_ref>(input.resource) !=
+            (field->kind == gpu::binding_kind::texture_2d))
+      return caors::unexpected{invalid_resource};
+    selection::entry item{input, {}};
+    auto code =
+        std::visit([&](auto& ref) { return item.dependency.capture(d, ref); }, item.input.resource);
+    if (code != caors::errc::success)
+      return caors::unexpected{code == caors::errc::out_of_memory ? allocation_failed
+                                                                  : invalid_resource};
+    auto slot = std::ranges::find_if(next->entries,
+                                     [&](const auto& old) { return old.input.id == input.id; });
+    if (slot == next->entries.end())
+      next->entries.push_back(std::move(item));
+    else
+      *slot = std::move(item);
+  }
+  selected_ = std::move(next);
+  commit_edits(parameters);
+  return {};
+}
+material_result<void> material_instance::clear_resource(parameter_id id) {
+  if (!definition_.data_->resource(id))
+    return caors::unexpected{invalid_resource};
+  if (!selected_)
+    return {};
+  auto& entries = selected_->entries;
+  auto it = std::ranges::find_if(entries, [&](const auto& e) { return e.input.id == id; });
+  if (it == entries.end())
+    return {};
+  if (revision_ == UINT64_MAX)
+    return caors::unexpected{invalid_parameter};
+  entries.erase(it);
+  if (entries.empty())
+    selected_.reset();
+  ++revision_;
+  pending_.reset();
+  return {};
+}
 material_result<caors::shared_byte_buffer> material_instance::pack() const {
-  auto& d = *definition_.data_;
+  return pack_layout(definition_);
+}
+material_result<caors::shared_byte_buffer> material_instance::pack(std::string_view usage) const {
+  auto* layout = definition_.programs_ ? definition_.programs_->find(usage) : nullptr;
+  if (!layout)
+    return caors::unexpected{invalid_definition};
+  return pack_layout(*layout);
+}
+material_result<caors::shared_byte_buffer>
+material_instance::pack_layout(const material_template& layout) const {
+  auto& d = *layout.data_;
   caors::byte_buffer bytes;
   if (!bytes.try_reserve(d.bytes))
     return caors::unexpected{allocation_failed};
   bytes.resize(d.bytes);
-  for (std::size_t i = 0; i < overrides_.size(); ++i) {
-    auto& value = overrides_[i] ? *overrides_[i] : d.parameters[i].initial;
+  for (std::size_t i = 0; i < d.parameters.size(); ++i) {
+    auto index = &layout == &definition_ ? i : locate(definition_.parameters(), d.parameters[i].id);
+    auto& value = overrides_[index] ? *overrides_[index] : definition_.parameters()[index].initial;
     std::visit([&](auto& x) { std::memcpy(bytes.data() + d.offsets[i], &x, sizeof x); }, value);
   }
   auto frozen = std::move(bytes).freeze();
@@ -164,7 +373,9 @@ material_result<migration_report> material_instance::migrate(material_template n
       continue;
     auto id = definition_.parameters()[i].id;
     auto j = locate(fields, id);
-    if (j == fields.size())
+    if (next.data_->resource(id))
+      report.incompatible.push_back(id);
+    else if (j == fields.size())
       report.removed.push_back(id);
     else if (fields[j].initial.index() != overrides_[i]->index())
       report.incompatible.push_back(id);
@@ -173,11 +384,30 @@ material_result<migration_report> material_instance::migrate(material_template n
       report.retained.push_back(id);
     }
   }
+  if (selected_) {
+    for (const auto& entry : selected_->entries) {
+      auto id = entry.input.id;
+      auto* dst = next.data_->resource(id);
+      if (!dst && locate(fields, id) == fields.size())
+        report.removed.push_back(id);
+      else if (!dst || dst->kind != definition_.data_->resource(id)->kind)
+        report.incompatible.push_back(id);
+      else
+        report.retained.push_back(id);
+    }
+  }
   if (policy == migration_policy::preserve_all &&
       (!report.incompatible.empty() || !report.removed.empty()))
     return report;
   if (alpha_ != alpha_mode::opaque && !next.data_->alpha)
     return caors::unexpected{incompatible};
+  if (selected_) {
+    std::erase_if(selected_->entries, [&](const auto& entry) {
+      return std::ranges::find(report.retained, entry.input.id) == report.retained.end();
+    });
+    if (selected_->entries.empty())
+      selected_.reset();
+  }
   overrides_ = std::move(updated);
   definition_ = std::move(next);
   ++revision_;
@@ -194,7 +424,17 @@ struct material::data {
   gpu::buffer parameters;
   alpha_mode alpha;
   bool discarded;
+  std::vector<material> projections;
 };
+material_result<material> material::program(std::string_view usage) const {
+  auto& list = data_->definition.programs_;
+  if (list) {
+    for (std::size_t i = 0; i < list->entries.size(); ++i)
+      if (list->entries[i].first == usage)
+        return data_->projections[i];
+  }
+  return caors::unexpected{invalid_definition};
+}
 alpha_mode material::alpha() const noexcept { return data_->alpha; }
 bool material::discarded() const noexcept { return data_->discarded; }
 gpu::buffer_ref material::parameters() const noexcept { return data_->parameters.ref(); }
@@ -226,7 +466,11 @@ struct prepared_material::state {
   std::weak_ptr<const int> ticket;
   std::uint64_t revision{};
   gpu::queue queue;
-  std::vector<material_resources> resources;
+  struct resolved_resource {
+    std::uint32_t binding;
+    decltype(material_resources::resource) resource;
+  };
+  std::vector<resolved_resource> resources;
   caors::shared_byte_buffer bytes;
   std::uint32_t binding{};
   gpu::bind_group_layout_request layout_request;
@@ -236,6 +480,7 @@ struct prepared_material::state {
   gpu::buffer buffer;
   gpu::bind_group group;
   std::optional<gpu::submission> submission;
+  std::vector<std::unique_ptr<state>> projections;
   bool ready{};
   material_result<bool> advance(const gpu::device& d) {
     if (ticket.expired())
@@ -295,45 +540,87 @@ material_result<bool> prepared_material::poll(const gpu::device& device) {
   if (!state_)
     return caors::unexpected{stale};
   auto result = state_->advance(device);
+  for (auto& projection : state_->projections) {
+    if (result.failed() || !result.value())
+      break;
+    result = projection->advance(device);
+  }
   if (result.failed())
     state_.reset();
   return result;
 }
 material_result<prepared_material>
 material_instance::prepare(const gpu::device& d, std::span<const material_resources> inputs) {
-  // 新资源选择撤销旧候选的发布资格，既有组合继续由快照持有。
-  pending_.reset();
+  if (selected_ && !selected_->valid_for(d))
+    return caors::unexpected{device_mismatch};
   auto& schema = *definition_.data_;
-  if (schema.bytes > d.binding_limits().max_uniform_binding_size)
-    return caors::unexpected{incompatible};
-  if (inputs.size() + 1 != schema.entry->bindings.size())
+  auto count = selected_ ? selected_->entries.size() : 0;
+  if (inputs.size() != schema.resources.size() - count)
     return caors::unexpected{invalid_resource};
-  std::vector<gpu::binding_layout> layout;
-  for (auto& b : schema.entry->bindings) {
-    layout.push_back({b.binding, b.kind, b.visibility, b.min_size});
-    if (b.binding == schema.binding)
-      continue;
-    auto it = std::ranges::find(inputs, b.binding, &material_resources::binding);
-    if (it == inputs.end() ||
-        std::holds_alternative<gpu::texture_view_ref>(it->resource) !=
-            (b.kind == gpu::binding_kind::texture_2d) ||
-        !std::visit([&](auto ref) { return d.contains(ref); }, it->resource))
-      return caors::unexpected{invalid_resource};
+  std::vector<const material_resources*> sources;
+  for (const auto& field : schema.resources) {
+    const material_resources* source = nullptr;
+    if (selected_) {
+      auto it = std::ranges::find_if(selected_->entries,
+                                     [&](const auto& e) { return e.input.id == field.id; });
+      if (it != selected_->entries.end())
+        source = &it->input;
+    }
+    if (!source) {
+      auto it = std::ranges::find(inputs, field.id, &material_resources::id);
+      if (it == inputs.end() ||
+          std::holds_alternative<gpu::texture_view_ref>(it->resource) !=
+              (field.kind == gpu::binding_kind::texture_2d) ||
+          !std::visit([&](auto ref) { return d.contains(ref); }, it->resource))
+        return caors::unexpected{invalid_resource};
+      source = &*it;
+    }
+    sources.push_back(source);
   }
-  auto bytes = pack();
-  if (bytes.failed())
-    return caors::unexpected{bytes.error()};
-  auto state = std::make_unique<prepared_material::state>();
-  pending_ = std::make_shared<const int>(0);
-  state->ticket = pending_;
-  state->revision = revision_;
-  state->queue = d.default_queue();
-  state->binding = schema.binding;
-  state->bytes = std::move(bytes).value();
-  state->resources.assign(inputs.begin(), inputs.end());
-  state->layout_request = d.request_bind_group_layout(layout);
-  state->buffer_request =
-      d.request_buffer({schema.bytes, gpu::buffer_usage::uniform | gpu::buffer_usage::copy_dst});
+  // 先校验所有逻辑输入。各用途复用同一票据，整批成功接纳后才替换旧候选。
+  auto ticket = std::make_shared<const int>(0);
+  using pending = prepared_material::state;
+  auto build = [&](const material_template& target) -> material_result<std::unique_ptr<pending>> {
+    auto& program = *target.data_;
+    if (program.bytes > d.binding_limits().max_uniform_binding_size)
+      return caors::unexpected{incompatible};
+    auto bytes = pack_layout(target);
+    if (bytes.failed())
+      return caors::unexpected{bytes.error()};
+    auto part = std::make_unique<pending>();
+    part->ticket = ticket;
+    part->revision = revision_;
+    part->queue = d.default_queue();
+    part->binding = program.binding;
+    part->bytes = std::move(bytes).value();
+    for (const auto& field : program.resources) {
+      auto src = schema.resource(field.id);
+      auto& resource = sources[static_cast<std::size_t>(src - schema.resources.data())]->resource;
+      for (auto slot : field.bindings)
+        part->resources.push_back({slot, resource});
+    }
+    std::vector<gpu::binding_layout> layout;
+    for (const auto& b : program.entry->bindings)
+      if (b.group == program.group)
+        layout.push_back({b.binding, b.kind, b.visibility, b.min_size});
+    part->layout_request = d.request_bind_group_layout(layout);
+    part->buffer_request =
+        d.request_buffer({program.bytes, gpu::buffer_usage::uniform | gpu::buffer_usage::copy_dst});
+    return part;
+  };
+  auto main = build(definition_);
+  if (main.failed())
+    return caors::unexpected{main.error()};
+  auto state = std::move(main).value();
+  if (definition_.programs_) {
+    for (auto& entry : definition_.programs_->entries) {
+      auto part = build(entry.second);
+      if (part.failed())
+        return caors::unexpected{part.error()};
+      state->projections.push_back(std::move(part).value());
+    }
+  }
+  pending_ = std::move(ticket);
   return prepared_material(std::move(state));
 }
 material_result<void> material_instance::publish(const gpu::device& d,
@@ -341,7 +628,7 @@ material_result<void> material_instance::publish(const gpu::device& d,
   auto& s = candidate.state_;
   if (!s || !pending_ || s->ticket.lock() != pending_ || s->revision != revision_)
     return caors::unexpected{stale};
-  if (!s->ready)
+  if (!s->ready || std::ranges::any_of(s->projections, [](auto& p) { return !p->ready; }))
     return caors::unexpected{not_ready};
   auto valid = candidate.poll(d);
   if (valid.failed())
@@ -349,13 +636,24 @@ material_result<void> material_instance::publish(const gpu::device& d,
   // 绑定组已保活实际参数区间和纹理，发布后不再暴露可写缓冲区。
   bool discarded = false;
   if (alpha_ == alpha_mode::mask) {
-    auto color = std::get<float4>(get(definition_.data_->alpha->opacity).value());
-    auto factors = std::get<float4>(get(definition_.data_->alpha->cutoff).value());
+    auto color = std::get<caors::vec4>(get(definition_.data_->alpha->opacity).value());
+    auto factors = std::get<caors::vec4>(get(definition_.data_->alpha->cutoff).value());
     discarded = std::clamp(color[3], 0.f, 1.f) < std::clamp(factors[3], 0.f, 1.f);
   }
-  auto next = std::make_shared<material::data>(
-      material::data{definition_, revision_, std::move(s->layout), std::move(s->group),
-                     std::move(s->buffer), alpha_, discarded});
+  auto snapshot = [&](const material_template& target, prepared_material::state& part) {
+    return std::make_shared<material::data>(material::data{target,
+                                                           revision_,
+                                                           std::move(part.layout),
+                                                           std::move(part.group),
+                                                           std::move(part.buffer),
+                                                           alpha_,
+                                                           discarded,
+                                                           {}});
+  };
+  auto next = snapshot(definition_, *s);
+  for (std::size_t i = 0; i < s->projections.size(); ++i)
+    next->projections.push_back(
+        material(snapshot(definition_.programs_->entries[i].second, *s->projections[i])));
   current_ = material(std::move(next));
   pending_.reset();
   s.reset();
@@ -364,6 +662,7 @@ material_result<void> material_instance::publish(const gpu::device& d,
 struct draw_pipeline_request::state {
   std::optional<material> snapshot;
   std::string vertex_entry, fragment_entry;
+  std::vector<gpu::pipeline_constant> vertex_constants, fragment_constants;
   std::vector<gpu::vertex_stream_layout> streams;
   std::vector<gpu::vertex_attribute> attributes;
   gpu::texture_format format;
@@ -381,26 +680,39 @@ draw_pipeline_request::draw_pipeline_request(std::unique_ptr<state> s) : state_(
 draw_pipeline_request::draw_pipeline_request(draw_pipeline_request&&) noexcept = default;
 draw_pipeline_request& draw_pipeline_request::operator=(draw_pipeline_request&&) noexcept = default;
 draw_pipeline_request::~draw_pipeline_request() = default;
-material_result<draw_pipeline_request>
-draw_pipeline_request::begin(const gpu::device& d, material m, gpu::shader_library library,
-                             std::string_view vertex, std::string_view entry,
-                             gpu::texture_format format, gpu::depth_state depth) {
+material_result<draw_pipeline_request> draw_pipeline_request::begin(
+    const gpu::device& d, material m, gpu::shader_library library, std::string_view vertex,
+    std::string_view entry, gpu::texture_format format, gpu::depth_state depth,
+    std::span<const gpu::bind_group_layout_ref> groups, gpu::vertex_layout vertices,
+    gpu::graphics_specialization specialization) {
   auto& fragment = *m.definition().data_;
+  if (groups.empty() ? fragment.group != 0
+                     : (fragment.group >= groups.size() || groups[fragment.group] != m.layout()))
+    return caors::unexpected{incompatible};
   return detail::draw_access::prepare(d, m, library, vertex, entry, format, depth, m.layout(),
-                                      *fragment.artifact, *fragment.entry);
+                                      *fragment.artifact, *fragment.entry, vertices, {}, groups,
+                                      specialization);
 }
 material_result<draw_pipeline_request> detail::draw_access::prepare(
     const gpu::device& d, std::optional<material> m, const gpu::shader_library& library,
     std::string_view vertex, std::string_view entry, gpu::texture_format format,
     gpu::depth_state depth, gpu::bind_group_layout_ref layout, const gpu::shader_artifact& fragment,
-    const gpu::reflected_entry& fs, gpu::vertex_layout vertices, gpu::blend_mode blend) {
+    const gpu::reflected_entry& fs, gpu::vertex_layout vertices, gpu::blend_mode blend,
+    std::span<const gpu::bind_group_layout_ref> groups,
+    gpu::graphics_specialization specialization) {
   if (m && !d.contains(m->group()))
     return caors::unexpected{device_mismatch};
   auto* shader = library.find(vertex, gpu::target_shader_format());
-  if (!shader || !gpu::is_color_format(format))
+  if (!shader ||
+      (format == gpu::texture_format::none
+           ? depth.compare == gpu::compare_mode::disabled || blend != gpu::blend_mode::replace
+           : !gpu::is_color_format(format)))
     return caors::unexpected{incompatible};
   auto* info = shader->reflection.find(entry, gpu::shader_stage::vertex);
-  if (!info || !info->bindings.empty())
+  if (!info || (groups.empty() && !info->bindings.empty()))
+    return caors::unexpected{incompatible};
+  const gpu::reflected_entry stages[] = {*info, fs};
+  if (d.check_shader_bindings(stages).failed())
     return caors::unexpected{incompatible};
   auto s = std::make_unique<draw_pipeline_request::state>(m, entry, format);
   s->streams.assign(vertices.streams.begin(), vertices.streams.end());
@@ -408,9 +720,27 @@ material_result<draw_pipeline_request> detail::draw_access::prepare(
   s->depth = depth;
   s->blend = blend;
   s->fragment_entry = fs.name;
-  gpu::bind_group_layout_ref groups[] = {layout};
-  s->layout = d.request_pipeline_layout(std::span(groups).first(fs.bindings.empty() ? 0u : 1u),
-                                        fs.bindings);
+  s->vertex_constants.assign(specialization.vertex.begin(), specialization.vertex.end());
+  s->fragment_constants.assign(specialization.fragment.begin(), specialization.fragment.end());
+  if (groups.empty()) {
+    s->layout = d.request_pipeline_layout({&layout, fs.bindings.empty() ? 0u : 1u}, fs.bindings);
+  } else {
+    // 同一槽可能被两个阶段读取，分别核对阶段可见性和最小范围。
+    std::vector<gpu::shader_binding> required(info->bindings.begin(), info->bindings.end());
+    required.insert(required.end(), fs.bindings.begin(), fs.bindings.end());
+    s->layout = d.request_pipeline_layout(groups, required);
+  }
+  // 具体布局可能缺槽或可见性不足。立即失败时无需再请求模块，等待中则并行推进。
+  if (auto ready = s->layout.try_take()) {
+    if (ready->failed()) {
+      const auto reason = ready->error().reason.code();
+      if (reason == caors::make_error_code(caors::errc::invalid_argument) ||
+          reason == caors::make_error_code(caors::errc::unsupported))
+        return caors::unexpected{incompatible};
+      return caors::unexpected{allocation_failed};
+    }
+    s->owner = std::move(*ready).value();
+  }
   s->vs = d.request_shader_module(shader->code);
   s->fs = d.request_shader_module(fragment.code);
   return draw_pipeline_request(std::move(s));
@@ -443,7 +773,8 @@ draw_pipeline_request::try_take(const gpu::device& d) {
                                               1,
                                               s.depth,
                                               {s.streams, s.attributes},
-                                              s.blend});
+                                              s.blend,
+                                              {s.vertex_constants, s.fragment_constants}});
   }
   auto result = s.pipeline->try_take();
   if (!result)

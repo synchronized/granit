@@ -8,7 +8,11 @@
 ## 123–126 从参数到 Uniform
 
 包含 `<granit/rendering/material.h>`，链接 `granit::rendering`。
-模板可用 `alpha_parameters` 指定两个 float4 参数的 ID，分别从第四分量读取透明度与
+传入浮点向量时直接使用 `caors::vec2`、`caors::vec3` 和 `caors::vec4`。
+CPU 上三分量向量占 12 字节，Uniform 成员仍要求 16 字节对齐。打包依据反射偏移，
+不把 CPU 结构体的对齐方式当成着色器布局。
+
+模板可用 `alpha_parameters` 指定两个 `caors::vec4` 参数的 ID，分别从第四分量读取透明度与
 裁剪阈值。未声明时不支持设置覆盖模式。迁移非不透明实例时新模板也须提供该声明。
 定义取已加载的
 Shader Library 快照、目标名称和片元入口。逻辑类型由参数声明提供，成员名用于找到
@@ -16,27 +20,53 @@ Shader Library 快照、目标名称和片元入口。逻辑类型由参数声�
 
 ```cpp
 namespace rd = granit::rendering;
-rd::parameter_desc params[] = {{7, "颜色", "tint", rd::float4{1, 1, 1, 1}}};
+rd::parameter_desc params[] = {{7, "颜色", "tint", caors::vec4{1, 1, 1, 1}}};
+rd::resource_parameter_desc textures[] = {
+    {101, "图像", granit::gpu::binding_kind::texture_2d, {1}},
+    {202, "采样器", granit::gpu::binding_kind::sampler, {2}}};
 auto definition = rd::material_template::create("surface", library, "sample", "main",
-                                                 0, params).value();
+                                                 0, params, textures).value();
 rd::material_instance instance(definition);
-if (instance.set(7, rd::float4{1, 0, 0, 1}).failed()) return;
+if (instance.set(7, caors::vec4{1, 0, 0, 1}).failed()) return;
 auto packed = instance.pack().value();
 ```
 
+无设备时，在同一实例上同时设置和清除多个数值覆盖。例如另一个模板定义了
+颜色（ID 3）和系数（ID 4），一次编辑可以修改颜色并让系数恢复继承。
+
+```cpp
+rd::parameter_edit changes[] = {
+    {3, caors::vec4{1, 0, 0, 1}},
+    {4, std::nullopt}};
+if (instance.edit(changes).failed()) return;
+```
+
+- `edit(changes)` 只在调用期间借用列表。重复 ID、类型不匹配、未知 ID 或非有限值
+  使整批失败。失败、空列表和覆盖不变时保留修订及未发布候选。实际改变时整批只升一次。
+  首次写入等于默认值的数值会建立显式覆盖，模板迁移时仍保留该选择。
+- `instance.has_override(7)` 查询是否显式写入，包括写入与默认值相等的值。
+  `instance.clear_override(7)` 恢复当前模板的默认值。两个接口都拒绝未知 ID。
+  实际清除只递增一次修订并撤销未发布候选。重复清除成功且不撤销候选。
+  已发布快照继续有效，直至下一次发布。清除数值用 `clear_override`，
+  清除资源用 `clear_resource`。`has_override` 也可查询持续资源选择，临时输入不计入覆盖。
 - 逻辑 ID 非零，在同一个定义族内稳定。参数名和 Shader 成员名可分别修改。
+  数值和资源共用 ID 与公开名称空间，两者各自唯一。
   模板保存不可变制品和布局，实例单线程编辑，无需创建设备。未知 ID、类型不符、
   非有限浮点或修订耗尽时拒绝更新，原值与修订保持不变。
-- 首批处理第零组一个 Uniform 块中的 32 位浮点标量与向量、有符号和无符号整数标量。
+- 材质处理指定组一个 Uniform 块中的 32 位浮点标量与向量、有符号和无符号整数标量。
   每个参数对应一个成员，允许单元素数组。拒绝重复、缺失及布局不兼容。
   打包按反射偏移写入，填充清零。返回的字节快照不受后续编辑影响。
 - 逻辑类型由制品生产者和参数声明约定。当前物理反射只验证宽度、对齐和范围，
   不从相同大小推断 Shader 的数值类型。纹理和采样器单独绑定。
 
+`resource_parameters()` 返回模板持有的资源声明。每个纹理或采样器参数至少映射到
+一个同类型槽位。反射中的每个采样槽必须恰好有一个来源。调用方只传参数 ID，
+准备时才按当前模板展开绑定。
+
 ## 127–129 准备、发布与迁移
 
 ```cpp
-rd::material_resources resources[] = {{1, image.ref()}, {2, sampler.ref()}};
+rd::material_resources resources[] = {{101, image.ref()}, {202, sampler.ref()}};
 auto candidate = instance.prepare(device, resources).value();
 // 宿主推进实例，下一轮再查询。等待期间保留 candidate。
 auto ready = candidate.poll(device);
@@ -55,6 +85,68 @@ auto snapshot = instance.current(device).value();
 报告列出保留、删除和类型冲突的 ID。默认遇到不兼容覆盖整批拒绝，调用方可显式
 指定 `migration_policy::drop_incompatible` 后重新迁移。迁移不隐式发布新绑定。
 
+### 持续资源选择
+
+同一设备上的多个材质可在设备线程分别选择同一个纹理视图和采样器。以下示例省略
+错误恢复，沿用上面的参数 7、纹理参数 101 和采样器参数 202。
+
+```cpp
+rd::material_resources selected[] = {{101, image.ref()}, {202, sampler.ref()}};
+rd::parameter_edit values[] = {{7, caors::vec4{0, 0, 1, 1}}};
+if (instance.edit(device, selected, values).failed()) return;
+if (other.edit(device, selected).failed()) return;
+image.reset();
+sampler.reset();
+auto candidate = instance.prepare(device).value();
+// 继续轮询并发布。下次只修改参数时无需再传纹理或采样器。
+```
+
+- `edit` 同步捕获输入。每个参数 ID 只能出现一次。
+  资源必须匹配当前模板、设备和采样用途。数值可写入新值或用 `std::nullopt`
+  清除显式覆盖。整批有改动时只递增一次修订，撤销旧候选。校验失败保留原状态。
+- 未指定的资源参数沿用已有选择。只改数值也可直接用 `set`。
+  连续调用 `set` 分别生效。重复写入相同的数值覆盖不会撤销候选，
+  `edit(device, {}, values)` 校验设备关联后沿用纯数值规则。
+  非空资源列表仍按重新捕获处理，成功后会更新修订。
+  `prepare(device, resources)` 仅补齐缺少的资源参数，临时输入仍须保活至发布。
+  重复提供已选择的参数、缺项或设备不匹配均会失败。放弃候选不会清除持续选择。
+- `clear_resource(id)` 清除单项。重复清除尚未选择的资源参数成功且不改变修订。
+  最后一项清除后可关联新设备。原设备关闭后仍可清除。已发布快照及已录制命令各自保活。
+- 同族迁移保留 ID 和类型均相同的持续选择。例如参数 101 从槽 1 改到槽 3 和 4，
+  无需重新提供视图。仅槽号相同不能继承选择。默认拒绝迁移时旧候选仍然有效，
+  成功后须重新准备和发布。显式丢弃最后一项选择也会解除设备关联。
+  资源寿命见[采样资源持有](../gpu/resource-ownership.md#采样资源持有)。
+
+### 多个 Program 共用一份材质参数
+
+主模板声明完整的可编辑参数。附加用途由同族的单入口模板提供物理布局。
+例如主入口使用颜色和裁剪阈值，深度和阴影入口仅使用阈值。三个入口的阈值 ID
+均为 4，成员名、偏移和绑定号可以不同。以下省略错误处理和宿主推进循环。
+
+```cpp
+auto leaf = color_layout.with_program("depth", depth_layout).value()
+                .with_program("shadow", shadow_layout).value();
+rd::material_instance leaves(leaf);
+if (leaves.set(4, 0.4f).failed()) return;
+auto depth_bytes = leaves.pack("depth").value();
+auto pending = leaves.prepare(device).value();
+// 继续推进，直到 pending.poll(device) 成功且返回 true。
+if (leaves.publish(device, std::move(pending)).failed()) return;
+auto color = leaves.current(device).value();
+auto depth = color.program("depth").value();
+auto shadow = color.program("shadow").value();
+```
+
+- `with_program` 返回新模板，原模板不变。用途非空、区分大小写且不可重复。
+  附加入口不能再包含附加用途。按 ID 验证参数子集和类型，不按名称或槽位猜测来源。
+  调用方负责确认跨入口的语义对应。数值默认值、透明模式和常量裁剪判定沿用主模板。
+- `pack()` 打包主入口，`pack(usage)` 只写目标布局需要的数值。资源仍按主模板
+  提供一次，准备时展开到各入口。每个入口有独立的参数缓冲区和绑定组。
+- 所有入口共用一次修订和发布。任一入口未就绪或失败都不能部分替换已发布快照。
+  附加快照可独立持有，使用其自身布局解析绘制管线。未知用途返回 `invalid_definition`。
+- 每个片元入口只选一个材质组，组内须有一个 Uniform 块。用途由调用方选择，
+  此接口不自动调度 Pass，不推导 Feature，也不改变标准阴影路径。
+
 ## 130 绘制管线解析
 
 ```cpp
@@ -64,10 +156,56 @@ auto request = rd::draw_pipeline_request::begin(device, snapshot, library,
 auto result = request.try_take(device);
 ```
 
-解析使用材质快照的片元代码、入口和绑定布局，调用方提供顶点制品与附件格式。
-首批处理按顶点编号绘制的单采样三角列表，顶点入口无绑定。调用 GPU Core 的模块、
-布局与图形管线请求，共用设备内创建和兼容性检查。释放请求仅撤回本次观察。
-材质不缓存唯一管线。几何输入布局将在接入索引绘制时加入解析条件。
+默认使用第零组材质和无绑定的顶点入口。多组时，`material_template::create` 的末个参数
+指定材质组号，`group_index()` 返回该值。同名字段和同号纹理、采样器只在该组内匹配。
+其他组由调用方提供，不进入材质的参数映射或发布快照。附加用途可以采用不同组号。
+
+以视图、光照、材质、对象表依次占用四组为例，组号由目标入口的反射确定。
+
+```cpp
+const gpu::bind_group_layout_ref groups[] = {
+    view_layout.ref(), light_layout.ref(), snapshot.layout(), objects_layout.ref()};
+auto request = rd::draw_pipeline_request::begin(
+    device, snapshot, library, "mesh", "meshVS", gpu::texture_format::rgba8_unorm,
+    {}, groups, {streams, attributes});
+```
+
+完整布局必须在材质组位置放入当前快照的布局。`begin` 在请求模块前执行
+[设备绑定预检](../gpu/binding-pipeline.md#设备绑定预检)。顶点与片元入口声明冲突、
+绑定需求超限或具体布局立即报告不兼容时，返回 `material_issue::incompatible`。
+布局仍在等待时，模块请求可并行推进，调用方还须检查 `try_take` 的最终结果。
+
+请求复制顶点流和属性声明。释放请求只撤回本次观察。开始图形通道时按相同顺序提供
+[实际绑定组](../gpu/binding-pipeline.md#从入口创建管线)，材质槽传入 `snapshot.group()`。
+材质组由片元入口定义，顶点阶段的对象数据使用外部组。
+
+### Alpha Mask 与纯深度绘制
+
+颜色、深度、阴影入口可以共用纹理、透明度和阈值参数。三个入口应调用相同的
+逐片元裁剪函数，保留透明度等于阈值的片元。`material::discarded()` 只判断常量，
+不能代替纹理裁剪。下面的深度入口没有颜色输出。
+
+```cpp
+auto depth = snapshot.program("depth").value();
+auto request = rd::draw_pipeline_request::begin(
+    device, depth, library, "fullscreen", "main", gpu::texture_format::none,
+    {gpu::compare_mode::less, true}).value();
+// 宿主推进并取得 pipeline 后录制。
+if (encoder.begin_depth_pass({depth_view.ref()}, depth.group()).failed()) return;
+if (encoder.draw(pipeline.ref(), 3).failed()) return;
+if (encoder.end_pass().failed()) return;
+```
+
+`none` 要求启用深度比较。附件和加载约束见[纯深度通道](../gpu/binding-pipeline.md#152-深度附件)。
+使用颜色编码深度的阴影入口仍需指定颜色格式，同时绑定深度附件。
+同一个参数 ID 可在不同入口映射到不同成员或资源槽。例如，颜色入口的透明度在
+`opacity`（偏移 0），深度入口在 `density`（偏移 16）。材质只需设置一次透明度。
+同一张图也可分别绑定到槽 1 和槽 3，各模板应按本入口反射填写物理布局。
+
+修改阈值后重新准备并发布，入口、布局与固定状态不变且原管线仍存活时可复用管线。
+再次请求得到独立所有者。诊断时可通过 `device.inspect` 比较根记录的 `id`，
+不能用两个公开句柄是否相等来判断复用。
+完整调用见[安装消费者](../../../tests/packaging/gpu/mask_case.h)。
 
 ## 材质与模板
 
@@ -153,9 +291,9 @@ Definition → CPU Instance → Prepared Material → immutable Binding。参数
 [独立消费者](../../../tests/packaging/gpu/material_case.h)用两份绑定先后录制红色与蓝色，
 在新版本发布后统一检查两个回读结果，覆盖过期候选、交叉设备和撤回管线请求。
 
-## 150 标准材质与自定义 HLSL
+## 150 标准材质与自定义 Slang
 
-标准渲染向用户开放 HLSL 接入。满足相应技术约定的入口可以替换默认着色器，
+标准渲染向用户开放 Slang 接入。满足相应技术约定的入口可以替换默认着色器，
 复用材质、视图及该技术提供的场景和光照数据。每种技术明确可用输入，离线检查
 逻辑接口及双目标布局，运行时按目标反射复核。约定只在标准渲染层生效。
 通用 GPU 与自定义 Feature 保留显式布局。首个配置为无光照、无纹理的颜色输出。
@@ -163,12 +301,12 @@ Definition → CPU Instance → Prepared Material → immutable Binding。参数
 包含 `<granit/standard/material/surface.h>`，链接 `granit::standard`。
 `standard_surface::create` 在创建模板时声明透明度和阈值来源。
 `standard_surface` 约定片元第 0 组第 0 项为 48 字节 Uniform。使用安装包的
-[共享声明](../../../include/granit/standard/hlsl/surface.hlsli)，将宿主编译器的 include
-解析器指向安装的 include 目录。直接编译[默认入口](../../../include/granit/standard/hlsl/unlit.hlsl)
-或按[自定义样例](../../../tests/shader_tools/custom.hlsl)编写片元函数。
+[共享声明](../../../include/granit/standard/slang/surface.slangh)，将宿主编译器的 include
+解析器指向安装的 include 目录。直接编译[默认入口](../../../include/granit/standard/slang/unlit.slang)
+或按[自定义样例](../../../tests/shader_tools/custom.slang)编写片元函数。
 
-```hlsl
-#include "granit/standard/hlsl/surface.hlsli"
+```slang
+#include "granit/standard/slang/surface.slangh"
 
 float4 main() : SV_Target0 {
   return granit_surface.base_color;
