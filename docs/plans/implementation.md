@@ -5,6 +5,10 @@
 
 [路线图](../roadmap.md) · [验收记录](../records/acceptance.md) · [目标契约](../design/README.md)
 
+## 下一版
+
+[v0.78.0 测试体系整理计划](v0.78.0.md)维护阶段、前置和验收出口。
+
 ## 公共 API 评审
 
 [全模块使用侧评审](public-api-review.md)已完成 P0–P7 走读。
