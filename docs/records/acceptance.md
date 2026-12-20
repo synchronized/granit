@@ -18,11 +18,30 @@ Windows 共享与静态配置的源码、安装消费者各通过 4 项测试。
 
 [宿主测试](../../tests/shader_tools/host.cpp)修改 include 的颜色通道顺序。移除 Tint
 路径使候选校验失败，旧制品仍可命中。恢复工具后重编译，离线编码两个版本。
-[安装消费者](../../tests/packaging/gpu/lifecycle.cpp)拒绝缺少入口的候选后仍画出红色，
-迁移并发布后画出蓝色。排空旧设备，复用 CPU 侧定义和实例，在新设备重新准备后仍为蓝色。
-Windows Vulkan 共享、静态和 Chrome WebGPU 均通过 4×4 回读，输出
-`shader-update-ok`、`device-rebuild-ok` 和 `gpu-live-ok`。覆盖请求校验失败与主动关闭，
-未模拟驱动创建失败、设备意外丢失或运行时文件监听。
+[安装消费者](../../tests/packaging/gpu/lifecycle.cpp)用两个材质族和两个对象建立场景，
+每个视图只看到一个对象。按对象身份检查绘制包，按包内绑定和顶点数绘制。
+Windows Vulkan 共享、静态和 Chrome WebGPU 各完成以下 8 次 4×4 RGBA 全像素回读。
+
+| 提交顺序 | 左视图 | 右视图 |
+|---|---|---|
+| 拒绝缺少入口的管线请求后 | 红 | 黄 |
+| 两个材质迁移，左侧保留覆盖，右侧重新赋值，按原对象身份更新场景 | 蓝 | 品红 |
+| 提交新版后，从仍持有旧快照的视图重新收集并用旧管线绘制 | 红 | 黄 |
+| 排空旧设备，以同一组 CPU 资产和实例重建场景与设备资源 | 蓝 | 品红 |
+
+旧视图释放前后存活快照数从 2 降至 1。提交后立即释放旧视图和旧管线，再核对读回。
+三种配置均输出 `scene-reload-ok`、`shader-update-ok`、`device-rebuild-ok` 和 `gpu-live-ok`。
+本例使用顶点编号生成三角形，未模拟驱动创建失败、设备意外丢失或运行时文件监听。
+
+## 管线特化产物探测
+
+Windows Slang 2026.24.1 独立命令行实验。为片元入口声明
+`[SpecializationConstant] const int shadow_sample_count = 4;`，红色通道输出
+`float(shadow_sample_count) / 8.0`。SPIR-V 1.3 含 `SpecId 0` 和 `OpSpecConstant`，
+原始 WGSL 含 `@id(0) override` 和默认值 4。按[宿主校验路径](../../src/shader_tools/artifact.cpp)
+用工具包 v20260720.160313 的 Tint 回译后只剩常量 0.5，特化标识丢失。
+两份 SPIR-V 均通过 `spirv-val --target-env vulkan1.1`。此结果只证明该样例的代码生成
+和校验行为，未验证管线传参或设备输出。
 
 ## Slang 源码泛型特化
 

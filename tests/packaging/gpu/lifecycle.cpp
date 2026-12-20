@@ -41,6 +41,7 @@ namespace sdl = granit::integration::sdl3;
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 #ifdef __EMSCRIPTEN__
 #include <emscripten.h>
@@ -96,30 +97,115 @@ struct reload_case {
   gpu::shader_library original = gpu::shader_library::load_encoded(reload_stages::original).value();
   gpu::shader_library updated = gpu::shader_library::load_encoded(reload_stages::updated).value();
 
-  static rd::material_template definition(const gpu::shader_library& lib) {
+  static rd::material_template definition(const gpu::shader_library& lib, unsigned slot) {
     rd::parameter_desc fields[] = {{7, "color", "tint", caors::vec4{0, 1, 0, 1}}};
-    return rd::material_template::create("reload", lib, "fs", "fs", 0, fields).value();
+    return rd::material_template::create(slot ? "accent" : "base", lib, "fs", "fs", 0, fields)
+        .value();
   }
-  rd::material_instance instance{definition(original)};
-  std::optional<rd::prepared_material> pending;
+  rd::material_instance instances[2]{rd::material_instance{definition(original, 0)},
+                                     rd::material_instance{definition(original, 1)}};
+  std::optional<rd::prepared_material> pending[2];
   std::optional<rd::draw_pipeline_request> resolving;
-  gpu::graphics_pipeline pipeline;
+  gpu::graphics_pipeline pipeline, previous;
   gpu::texture_request allocating;
   std::optional<gpu::texture_view_request> viewing;
   gpu::texture_view target;
-  std::optional<gpu::readback> pixels;
+  gpu::buffer_request vertices;
+  rd::mesh model;
+  rd::scene world{2};
+  rd::object_id ids[2];
+  std::array<rd::view, 2> retained;
+  struct sample {
+    gpu::readback pixels;
+    unsigned mask;
+  };
+  std::vector<sample> samples;
   unsigned round{};
 
   void start(gpu::device& d) {
-    if (!round)
-      CHECK_STEP(instance.set(7, caors::vec4{1, 0, 0, 1}).ok());
-    else
-      CHECK_STEP(instance.current(d).failed());
+    if (!round) {
+      CHECK_STEP(instances[0].set(7, caors::vec4{1, 0, 0, 1}).ok());
+      CHECK_STEP(instances[1].set(7, caors::vec4{1, 1, 0, 1}).ok());
+    }
+    for (unsigned i = 0; i < 2; ++i) {
+      if (round)
+        CHECK_STEP(instances[i].current(d).failed());
+      pending[i] = instances[i].prepare(d).value();
+    }
+    vertices = d.request_buffer({36, gpu::buffer_usage::vertex});
     allocating = d.request_texture(
         {4, 4, 1, 1, {}, gpu::texture_usage::render_attachment | gpu::texture_usage::copy_src});
-    pending = instance.prepare(d).value();
   }
+
+  std::array<rd::view, 2> publish(gpu::device& d) {
+    std::array<rd::object, 2> objects;
+    for (unsigned i = 0; i < 2; ++i) {
+      auto& item = objects[i];
+      float x = i ? 2.0f : -2.0f;
+      item.world[3][0] = x;
+      item.bounds = caors::math::sphere{{x, 0, 0}, 0.25f};
+      item.levels = {{0, model}};
+      item.materials = {instances[i].current(d).value()};
+    }
+    if (round == 1) {
+      rd::change changes[] = {{rd::operation::update, ids[0], objects[0]},
+                              {rd::operation::update, ids[1], objects[1]}};
+      CHECK_STEP(world.apply({1, 1}, changes).ok());
+    } else {
+      auto created = world.replace({1, 0}, objects).value();
+      CHECK_STEP(created.size() == 2);
+      std::copy(created.begin(), created.end(), ids);
+    }
+    auto snapshot = world.publish().value();
+    std::array<rd::view, 2> views;
+    for (unsigned i = 0; i < 2; ++i) {
+      float x = objects[i].world[3][0];
+      caors::math::frustum clip = {{{1, 0, 0}, 1 - x}, {{-1, 0, 0}, 1 + x}, {{0, 1, 0}, 1},
+                                   {{0, -1, 0}, 1},    {{0, 0, 1}, 1},      {{0, 0, -1}, 1}};
+      CHECK_STEP(views[i].consume(snapshot, clip, {x, 0, 0}).ok());
+    }
+    return views;
+  }
+
+  void draw(gpu::device& d, const std::array<rd::view, 2>& views,
+            const gpu::graphics_pipeline& selected, bool updated_color) {
+    for (unsigned i = 0; i < 2; ++i) {
+      auto list = rd::draw_list::collect(d, views[i]).value();
+      CHECK_STEP(list.packets().size() == 1);
+      auto& packet = list.packets().front();
+      CHECK_STEP(packet.id == ids[i]);
+      auto current = instances[i].current(d).value();
+      CHECK_STEP((packet.binding.group() == current.group()) == (round == 0 || updated_color));
+      // 顶点由 VertexID 生成，视图决定对象，绘制范围和绑定取自同一个快照。
+      auto encoder = d.create_command_encoder().value();
+      CHECK_STEP(
+          encoder
+              .begin_render_pass(target.ref(), gpu::attachment_load::clear, packet.binding.group())
+              .ok());
+      CHECK_STEP(encoder.draw(selected.ref(), packet.part.count).ok());
+      CHECK_STEP(encoder.end_pass().ok());
+      CHECK_STEP(encoder.read_texture(target.ref()).ok());
+      auto commands = std::move(encoder).finish().value();
+      auto sent = d.default_queue().submit(commands);
+      CHECK_STEP(sent.status == gpu::submit_status::accepted && sent.download);
+      // 从低位到高位为 RGBA。原版红、黄，更新后蓝、品红。
+      samples.push_back({*sent.download, updated_color ? (i ? 13u : 12u) : (i ? 11u : 9u)});
+    }
+  }
+
   bool advance(gpu::device& d) {
+    if (model.primitives().empty()) {
+      auto result = vertices.try_take();
+      if (!result)
+        return false;
+      CHECK_STEP(result->ok());
+      auto buffer = rd::geometry_buffer::adopt(d, std::move(*result).value()).value();
+      rd::vertex_stream streams[] = {{buffer, 0, 12}};
+      rd::vertex_attribute attrs[] = {{0, 0, 0, rd::vertex_format::float3}};
+      auto geometry = rd::geometry::create(d, 3, streams, attrs).value();
+      rd::primitive parts[] = {{geometry, 0, 3, 0}};
+      model = rd::mesh::create(d, parts, 1).value();
+    }
     if (target.empty()) {
       if (!viewing) {
         auto image = allocating.try_take();
@@ -132,16 +218,22 @@ struct reload_case {
         return false;
       viewing.reset();
     }
-    if (pending) {
-      auto ready = pending->poll(d);
-      CHECK_STEP(ready.ok());
-      if (!ready.value())
+    if (pending[0]) {
+      bool complete = true;
+      for (auto& candidate : pending) {
+        auto ready = candidate->poll(d);
+        CHECK_STEP(ready.ok());
+        complete &= ready.value();
+      }
+      if (!complete)
         return false;
-      CHECK_STEP(instance.publish(d, std::move(*pending)).ok());
-      pending.reset();
+      for (unsigned i = 0; i < 2; ++i) {
+        CHECK_STEP(instances[i].publish(d, std::move(*pending[i])).ok());
+        pending[i].reset();
+      }
       auto& library = round ? updated : original;
-      resolving = rd::draw_pipeline_request::begin(d, instance.current(d).value(), library, "vs",
-                                                   "vs", gpu::texture_format::rgba8_unorm)
+      resolving = rd::draw_pipeline_request::begin(d, instances[0].current(d).value(), library,
+                                                   "vs", "vs", gpu::texture_format::rgba8_unorm)
                       .value();
     }
     if (resolving) {
@@ -153,43 +245,54 @@ struct reload_case {
       resolving.reset();
       if (!round) {
         auto invalid =
-            rd::draw_pipeline_request::begin(d, instance.current(d).value(), updated, "vs",
+            rd::draw_pipeline_request::begin(d, instances[0].current(d).value(), updated, "vs",
                                              "missing", gpu::texture_format::rgba8_unorm);
         CHECK_STEP(invalid.failed());
       }
-      auto encoder = d.create_command_encoder().value();
-      CHECK_STEP(encoder
-                     .begin_render_pass(target.ref(), gpu::attachment_load::clear,
-                                        instance.current(d).value().group())
-                     .ok());
-      CHECK_STEP(encoder.draw(pipeline.ref(), 3).ok());
-      CHECK_STEP(encoder.end_pass().ok());
-      CHECK_STEP(encoder.read_texture(target.ref()).ok());
-      auto commands = std::move(encoder).finish().value();
-      auto sent = d.default_queue().submit(commands);
-      CHECK_STEP(sent.status == gpu::submit_status::accepted && sent.download);
-      pixels = sent.download;
+      auto views = publish(d);
+      draw(d, views, pipeline, round != 0);
+      if (!round)
+        retained = std::move(views);
+      if (round == 1) {
+        CHECK_STEP(retained[0].source()->revision() < views[0].source()->revision());
+        CHECK_STEP(world.stats().live == 2);
+        // 新版已经提交，再从旧视图收集，防止原地覆盖参数或读到最新绑定。
+        draw(d, retained, previous, false);
+        retained = {};
+        previous.reset();
+        CHECK_STEP(world.stats().live == 1);
+      }
     }
-    auto result = pixels->status();
-    if (!result)
-      return false;
-    CHECK_STEP(result->ok());
-    auto bytes = result->value().bytes.view();
-    CHECK_STEP(bytes.size() == 64);
-    for (std::size_t i = 0; i < bytes.size(); ++i)
-      CHECK_STEP(bytes[i] ==
-                 ((i % 4 == 3 || i % 4 == (round ? 2u : 0u)) ? std::byte{255} : std::byte{}));
-    pixels.reset();
+    for (auto& sample : samples) {
+      auto result = sample.pixels.status();
+      if (!result)
+        return false;
+      CHECK_STEP(result->ok());
+      auto bytes = result->value().bytes.view();
+      CHECK_STEP(bytes.size() == 64);
+      for (std::size_t i = 0; i < bytes.size(); ++i)
+        CHECK_STEP(bytes[i] == ((sample.mask & (1u << (i % 4))) ? std::byte{255} : std::byte{}));
+    }
+    samples.clear();
     if (++round == 1) {
-      auto active = instance.current(d).value();
-      auto migration = instance.migrate(definition(updated)).value();
-      CHECK_STEP(migration.applied && migration.retained.size() == 1);
-      pending = instance.prepare(d).value();
-      CHECK_STEP(instance.current(d).value().group() == active.group());
+      previous = std::move(pipeline);
+      for (unsigned i = 0; i < 2; ++i) {
+        auto active = instances[i].current(d).value();
+        auto migration = instances[i].migrate(definition(updated, i)).value();
+        CHECK_STEP(migration.applied && migration.retained.size() == 1);
+        if (i)
+          CHECK_STEP(instances[i].set(7, caors::vec4{1, 0, 1, 1}).ok());
+        pending[i] = instances[i].prepare(d).value();
+        CHECK_STEP(instances[i].current(d).value().group() == active.group());
+      }
       return false;
     }
+    world = rd::scene{2};
+    model = {};
     pipeline.reset();
     target.reset();
+    if (round == 2)
+      std::puts("scene-reload-ok");
     std::puts(round == 2 ? "shader-update-ok" : "device-rebuild-ok");
     return true;
   }

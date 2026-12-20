@@ -31,10 +31,21 @@
 | 088、089 | compile_slang、include_resolver、definition | [离线宏投影](../design/rendering/shader.md#按-program-投影离线-feature)和[宿主增量编译](../design/rendering/shader.md#宿主增量编译)已验证。已验工具锁、受控 import 和[源码显式泛型特化](../records/acceptance.md#slang-源码泛型特化)。已验[宿主按形参传值](../records/acceptance.md#宿主入口泛型特化) |
 | 090、094 | 安装包 GPU 消费者、离屏回读 | 已验证原始 Mesh、纯深度绘制及双视图四组输入的容量分批。标准制品已通过双端像素回读 |
 | 123–126 | material_template、material、material_instance | 已验证指定材质组与外部组协作。标准与测试材质已按[双目标反射](../design/rendering/shader.md#语言与编译)打包。四组对象表共用宿主反射，[双端已验跨 Program 参数换名、偏移互换和资源换槽](../records/acceptance.md#跨-program-材质映射与管线复用) |
-| 127–129 | prepared_material、migration_policy | 同族模板支持资源换槽、多入口一起发布。已验双端材质更新和设备重建的单次绘制，完整场景待验 |
+| 127–129 | prepared_material、migration_policy | 同族模板支持资源换槽、多入口一起发布。已验[双材质、双视图场景重载、旧快照隔离和设备重建](../records/acceptance.md#着色器更新和设备重建) |
 | 130 | draw_pipeline_request | 模拟设备已核对材质重发布、代码、附件格式和深度状态。[双端已验参数重发布后的管线复用](../records/acceptance.md#跨-program-材质映射与管线复用) |
 
 资源持有沿用设备域内的独立身份。生产编译使用 Slang。[四组绘制](../records/acceptance.md#四组材质与实例分批)使用 Slang CLI 生成输入，宿主工具核对两个目标并生成绑定。标准制品使用[Program 联合编译](../design/rendering/shader.md#program-联合编译)。
+
+### 对照联合设计 v0.280 的剩余验收
+
+- 先补 086、090、130 的管线特化。按阶段、目标核对标识、类型和默认值。
+  [产物探测](../records/acceptance.md#管线特化产物探测)显示 WGSL 回译会丢失特化标识，
+  需要保留原始目标证据。用同一份代码分别验证默认 4、显式 4 和 8 的回读，
+  拒绝非法值，检查资源布局稳定、不同有效值不共用管线、离线组合数量不变。
+- 随后验证 127–130 的绘制状态切换。新管线未就绪时，旧绑定、管线与排序须保持一致。
+  双视图重载使用相同绘制状态，不能证明不透明和混合状态之间的切换。
+- 自定义注解和链接常量按实际采用情况单列。编辑器资产关联、Cooker 交付闭包、
+  脚本代理和私有实例策略由上层负责，不计入 Granit 验收。
 
 ## Tracy 专题 v0.1.2
 
