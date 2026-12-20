@@ -180,7 +180,9 @@ invalid_parameter。按 ID 查询 parameters 或 resource_parameters 区分类�
 
 保留 edit → prepare → prepared_material::poll → publish → current。持续资源由实例保活，
 临时绑定由宿主保活至发布。准备期间沿用旧快照，编辑使旧候选过期，发布失败不覆盖旧值。
-测试重复 ID、跨设备、候选交错和多用途同时发布。03b 暂缓。
+03b 复用同一候选的身份和修订检查。普通路径调用 `try_publish(device, candidate)`
+推进并发布，避免重复管理轮询、发布和读取快照。无需新增请求类型或保存实例裸指针。
+测试重复 ID、跨设备、候选交错和多用途同时发布。
 
 ## 今天能调用什么
 

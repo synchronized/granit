@@ -150,6 +150,7 @@ class material_instance {
   struct selection;
   std::unique_ptr<selection> selected_;
   material_result<bool> validate_edits(std::span<const parameter_edit>) const;
+  material_result<void> publish_impl(const gpu::device&, prepared_material&, bool advance);
   void commit_edits(std::span<const parameter_edit>);
   material_result<caors::shared_byte_buffer> pack_layout(const material_template&) const;
 
@@ -189,6 +190,11 @@ public:
   /** 沿用持续选择，临时输入仅补足未选资源参数。全部用途一起准备和发布。 */
   [[nodiscard]] material_result<prepared_material>
   prepare(const gpu::device&, std::span<const material_resources> resources = {});
+  /** 设备线程非阻塞推进最新候选，可能提交上传。空表示等待，成功即发布并返回快照。
+   * 错实例返回 stale，不消费原实例的候选。推进失败（含错设备）终止候选，保留旧快照。
+   * 临时资源仍须保活至发布。成功后重复调用返回 stale。 */
+  [[nodiscard]] std::optional<material_result<material>> try_publish(const gpu::device&,
+                                                                     prepared_material&);
   /** 只允许发布最新就绪候选。失败保留原快照。 */
   [[nodiscard]] material_result<void> publish(const gpu::device&, prepared_material&&);
   /** 返回适用于该设备的最后成功快照，可能早于当前 CPU 修订。 */

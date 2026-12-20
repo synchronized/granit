@@ -299,11 +299,12 @@ public:
         MATERIAL_CHECK(result->ok());
         pipeline = std::move(*result).value();
       } else {
-        auto ready = candidate->poll(d);
-        MATERIAL_CHECK(ready.ok());
-        if (!ready.value())
+        auto published = instance->try_publish(d, *candidate);
+        if (!published)
           return false;
-        MATERIAL_CHECK(instance->publish(d, std::move(*candidate)).ok());
+        MATERIAL_CHECK(published->ok());
+        MATERIAL_CHECK(published->value().group() == instance->current(d).value().group());
+        MATERIAL_CHECK(instance->try_publish(d, *candidate)->error() == rd::material_issue::stale);
       }
       auto active = instance->current(d).value();
       MATERIAL_CHECK(instance->current(peer).failed());

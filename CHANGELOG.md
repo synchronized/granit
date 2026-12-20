@@ -8,6 +8,8 @@
 
 ## Unreleased
 
+- 新增 [material_instance::try_publish](docs/reference/modules.md#材质与前向渲染)，可在
+  推进候选时发布并取得材质快照。需要控制发布时机的调用方可以继续使用分步接口。
 - [通用视图](docs/reference/modules.md#相机与视图)统一相机、全幅视口和可见性。
   原 `view::consume(snapshot, frustum, eye)` 迁至 `visibility`，调试绘制的同名枚举改为
   `debug_visibility`。`forward_input` 使用 `scene_view` 取代 `visible`、`camera` 和

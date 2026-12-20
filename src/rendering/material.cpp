@@ -631,14 +631,31 @@ material_instance::prepare(const gpu::device& d, std::span<const material_resour
 }
 material_result<void> material_instance::publish(const gpu::device& d,
                                                  prepared_material&& candidate) {
+  return publish_impl(d, candidate, false);
+}
+std::optional<material_result<material>>
+material_instance::try_publish(const gpu::device& d, prepared_material& candidate) {
+  auto result = publish_impl(d, candidate, true);
+  if (result.failed()) {
+    if (result.error() == not_ready)
+      return std::nullopt;
+    return material_result<material>{caors::unexpected{result.error()}};
+  }
+  return *current_;
+}
+material_result<void> material_instance::publish_impl(const gpu::device& d,
+                                                      prepared_material& candidate, bool advance) {
   auto& s = candidate.state_;
   if (!s || !pending_ || s->ticket.lock() != pending_ || s->revision != revision_)
     return caors::unexpected{stale};
-  if (!s->ready || std::ranges::any_of(s->projections, [](auto& p) { return !p->ready; }))
+  if (!advance &&
+      (!s->ready || std::ranges::any_of(s->projections, [](auto& p) { return !p->ready; })))
     return caors::unexpected{not_ready};
   auto valid = candidate.poll(d);
   if (valid.failed())
     return caors::unexpected{valid.error()};
+  if (!valid.value())
+    return caors::unexpected{not_ready};
   // 绑定组已保活实际参数区间和纹理，发布后不再暴露可写缓冲区。
   bool discarded = false;
   if (alpha_ == alpha_mode::mask) {

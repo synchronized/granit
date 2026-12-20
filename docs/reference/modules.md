@@ -73,6 +73,11 @@ GPU 关闭时读取 `close_status()`。可选的 [format_fault](../design/diagno
   `material_template_desc`。迁移长参数调用时按字段填写，`group` 和 `binding` 默认是 0。
   `find_parameter(name)` 按主模板的逻辑名称查找数值或资源 ID，区分大小写。
   未找到返回 `invalid_parameter`。高频编辑复用 ID，保留 prepare/publish 的快照边界。
+- [material_instance::try_publish](../../include/granit/rendering/material.h) 对 `prepare`
+  返回的候选做一次非阻塞推进。返回空时保留候选，成功时发布并返回快照。
+  错实例返回 `stale`，原实例仍可继续。错设备终止该候选。重复发布、实际编辑或
+  新准备替换后的旧候选返回 `stale`。失败保留上一份已发布快照。
+  [异步推进指南](../guides/headless.md#在事件循环中推进异步操作)说明等待与关闭。
 - [forward_renderer](../../include/granit/standard/forward/forward.h) 与
   `forward_view_state` 属于 `granit::rendering`，链接 `granit::standard`。
   `forward_input.scene_view` 借用到 `begin` 返回。前向路径从同一次观察取得视点、

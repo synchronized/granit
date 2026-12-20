@@ -52,9 +52,7 @@ rd::object triangle(host& h, gpu::device& d, const gpu::shader_library& lib) {
                                 {surface::surface_factors, caors::vec4{.5f, 1, 1, .5f}}};
   check(mat.edit(edits).ok());
   auto pending = get(mat.prepare(d));
-  h.finish([&] { return pending.poll(d); });
-  check(mat.publish(d, std::move(pending)).ok());
-  obj.materials.push_back(get(mat.current(d)));
+  obj.materials.push_back(h.wait([&] { return mat.try_publish(d, pending); }));
   return obj;
 }
 

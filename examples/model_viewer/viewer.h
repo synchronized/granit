@@ -217,9 +217,7 @@ rd::object upload(host& h, gpu::device& d, const gpu::shader_library& lib,
   check(mat.set(schema::emission_metallic, caors::vec4{0, 0, 0, part.metallic}).ok());
   check(mat.set(schema::surface_factors, caors::vec4{part.roughness, 1, 1, .5f}).ok());
   auto pending = get(mat.prepare(d));
-  h.finish([&] { return pending.poll(d); });
-  check(mat.publish(d, std::move(pending)).ok());
-  obj.materials.push_back(get(mat.current(d)));
+  obj.materials.push_back(h.wait([&] { return mat.try_publish(d, pending); }));
   return obj;
 }
 struct overlay {

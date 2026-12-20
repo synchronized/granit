@@ -259,11 +259,13 @@ struct material_template_desc {
 - 可考虑对 `draw_pipeline_request::begin` 的多参数使用描述符，内容仍表达现有 vertex、entry、目标 format、depth、groups、vertices 和 graphics specialization。本项独立小补丁，不能顺手改所有 pipeline API。
 - 优先为 `standard_surface` 等真实已有标准材质添加语义化编辑示例（颜色、金属度、粗糙度等对应既有 packed 参数）。若需申请 `pbr_surface_desc`，只作为语义便捷输入，不新增第二种材质模型、不改变 Shader 布局，贴图和颜色空间遵守正式后续计划。
 
-#### API-03b：一次提交的便捷请求（可选，需 API-03a 验收后确认）
+#### API-03b：材质候选的非阻塞发布
 
 核心目标：调用方不必为每个普通更新重复保存 prepare/poll/publish 状态，但 CPU 编辑、GPU 准备、可见快照发布仍有清晰边界。
 
-推荐设计：`material_instance::request_commit(device)` 返回独立 move-only 候选请求；请求拥有现有 `prepared_material` 和当前操作所需的状态，不偷偷捕获裸 `material_instance*` 或 `device*`；由**显式传入当前实例与设备的完成操作**进行最终发布（例：`commit_request::poll(device, instance)`，通过 ready/pending/failed 的已有类型表达结果）。名称、具体类型和终止值以审计为准。若不能安全共享现有实例候选身份，应保留 prepare/publish 并只提供调用示例，不能以隐式所有权换取便捷。
+查看器和无窗口前向示例都要在准备就绪后立即发布、读取当前快照。
+复用 `prepare` 返回的只移动候选，由实例显式调用
+[try_publish](../reference/modules.md#材质与前向渲染)。候选无需保存实例或设备裸指针。
 
 现有高级链路继续有效：
 
@@ -371,7 +373,11 @@ indeterminate: 不盲重试、保留故障并进入正确关闭处理
 
 ### API-07：异步适配与独立交付（P1 文档/包装，P3 可选运行时适配）
 
-先在指南中列明各层的 request / try_take / poll / prepare / publish / execution / close 契约；复用 Caors 已有功能。不新增自用 scheduler 或要求 coroutine runtime。
+[推进指南](../guides/headless.md#在事件循环中推进异步操作)区分请求取值、材质发布、
+图提交、回读、取消和关闭。已锁定的 Caors 0.18.0 在 `caors/async/completion.h` 中提供
+`make_unique_completion`，可将单消费者的外部结果交给 `task` 支持的观察等待点。
+结果须为 void 或可无异常移动。宿主仍需推进 GPU，保证恢复线程正确，并让生产者报告终态。
+目前示例和安装消费者都能直接推进，尚无要求绑定执行器的调用方，暂缓运行时适配。
 
 如确有调用方必须把请求接入自己的协程/任务系统，另行批准可选适配器：
 
@@ -458,10 +464,10 @@ CMake 指南基于 API-00 核实的真实 imported targets、find_package 方式
 | API-03a | P1 | 00 | Material 描述符与必要名称查询、标准参数示例 |
 | API-04 | P1 | 01、03a | mesh 上传（如需）及 scene/view 最小消费者 |
 | API-05a | P1 | 00 | 复用现有 graph 诊断契约和独立样例；不重复 115/118 |
-| API-03b | P2 | 03a | 可选 commit request；需安全的候选身份和生命周期证明 |
+| API-03b | P2 | 03a | 复用准备候选，非阻塞发布并返回材质快照 |
 | API-06a | P2 | 03a、04、05a | 可组合 Standard 协调器，保留 recipe |
 | API-06b | P2 | 06a | offscreen 独立渲染及表面呈现样例；持续复用 graph execution |
-| API-05b | P2 | 05a + 真实场景 | 经授权增量录制接口；无未声明访问 |
+| API-05b | P2 | 05a + 真实场景 | 清零、下载和前向追加通道已有录制路径，暂缓新增接口 |
 | API-07 | P1/P3 | 逐项更新 / 真实异步需求 | 独立消费和打包文档每阶段更新；异步适配延后 |
 
 版本内安排见[单版本开发顺序](#单版本开发顺序)。06a 的前置约束适用于实现，目标用法随 00 评审。

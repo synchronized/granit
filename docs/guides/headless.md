@@ -13,6 +13,45 @@
 | [graph_minimal](../../examples/headless/graph_minimal.cpp) · `granit::render_graph` | 读回 4 字节零值 | 显式声明清零与下载依赖，下载是副作用 |
 | [forward_rendering](../../examples/headless/forward_rendering.cpp) · `granit::standard` | 读回 128×128 RGBA8，共 65536 字节 | 创建三角形、批量编辑材质、发布场景并追加回读 Pass |
 
+## 在事件循环中推进异步操作
+
+在设备线程每轮调用一次 `instance.poll()`，随后检查各个在途操作。等待时保留请求，
+返回宿主循环。不要在回调里重入推进，也不要每帧重新发起同一个请求。桌面示例中的
+`host.wait` 和 `host.finish` 仅供命令行使用。浏览器要让出事件循环才能收到后端通知。
+
+| 操作 | 每轮检查 | 完成、取消与资源寿命 |
+|---|---|---|
+| [设备和资源请求](../../include/granit/gpu/device.h) | `request.try_take()` 外层空表示等待 | 成功时移动取得对象。结果只能取一次。取消或销毁请求放弃未取结果 |
+| [材质](../../include/granit/rendering/material.h) | `instance.try_publish(device, candidate)` 外层空表示等待 | 可能提交上传。成功即发布全部用途，返回新快照。释放候选放弃发布 |
+| [标准前向](../../include/granit/standard/forward/forward.h) | `state.try_take(device)` 外层空表示等待 | 准备可提交上传，成功取得一次配方。失效只清除此视图的等待和缓存 |
+| [阴影](../../include/granit/standard/shadow/shadow.h) | `cache.poll(device)` 外层空表示等待 | `begin` 的布尔值表示缓存命中。准备完成后由主图写入阴影，放弃时调用 `invalidate()` |
+| [渲染图](../../include/granit/render_graph/graph.h) | `execution.poll(device)` 成功值为 false 时等待 | true 后显式提交。外部资源由宿主保活至接纳，`reset()` 放弃准备和缓存 |
+| [拾取](../../include/granit/standard/picking/picking.h) | `request.try_take(device, scene)` 外层空表示等待 | 成功值为空表示背景。宿主保留几何内容，取值时须可安全读取场景 |
+| 提交与回读 | 分别检查 `observer->status()` 和 `download->status()` | 提交完成仍可能回读失败。放弃观察不会撤销已接纳工作 |
+| [关闭](../tutorials/device.md) | 发出 `request_close()` 后继续推进到 `close_status().drained()` | 停止新工作，排空后另查 `error()`。排空和无故障是两个条件 |
+
+先检查提交回执。仅 `accepted` 提供完成观察者，按需读取可选的下载结果。
+仅在 `rejected_reusable` 且命令仍有效时考虑重试，先解决拒绝原因。
+`rejected_consumed` 已消耗命令，`indeterminate` 接纳不明，均不得原样重放。
+
+例如，首次调用 `auto candidate = mat.prepare(device);`，准备失败时保留旧快照。
+成功后将候选保存在宿主状态中。每轮推进后只做以下检查，终态后停止轮询该候选。
+
+```cpp
+auto published = mat.try_publish(device, candidate.value());
+if (!published)
+  return; // 下一轮继续
+if (published->failed()) {
+  report(published->error()); // 由宿主记录错误
+  return;
+}
+auto snapshot = std::move(*published).value();
+```
+
+临时资源仍由宿主保活至发布。需要自行选择发布帧时，沿用
+[分步准备与发布](../design/rendering/material.md#127129-准备发布与迁移)。
+实际调用见[无窗口前向示例](../../examples/headless/forward_rendering.cpp)。
+
 ## 从根工程运行
 
 按[桌面构建条件](model-viewer.md#新架构桌面示例)准备着色器工具。Windows 示例命令如下。

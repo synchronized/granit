@@ -477,18 +477,27 @@ TEST_CASE("拾取拒绝损坏编号，区分背景、失败和提交后换代", 
                                                                   .binding = 0,
                                                                   .parameters = fields})
                                        .value());
+    auto wrong_device = material.prepare(d).value();
+    REQUIRE(material.try_publish(peer, wrong_device)->error() ==
+            rd::material_issue::device_mismatch);
+    CHECK(material.try_publish(d, wrong_device)->error() == rd::material_issue::stale);
     auto candidate = material.prepare(d).value();
     auto pending = d.request_buffer({36, buffer_usage::vertex | buffer_usage::copy_dst});
     auto submitted = latest->submits;
     for (int i = 0; i < 12 && latest->submits == submitted; ++i) {
       root.poll();
-      REQUIRE_FALSE(candidate.poll(d).value());
+      REQUIRE_FALSE(material.try_publish(d, candidate));
+      CHECK(material.current(d).error() == rd::material_issue::not_ready);
     }
     REQUIRE(latest->submits == submitted + 1);
     impl::latest_commands->safe = true;
     root.poll();
-    REQUIRE(candidate.poll(d).value());
-    REQUIRE(material.publish(d, std::move(candidate)).ok());
+    auto published = material.try_publish(d, candidate);
+    REQUIRE(published);
+    REQUIRE(published->ok());
+    CHECK(published->value().revision() == material.revision());
+    published.reset();
+    CHECK(material.try_publish(d, candidate)->error() == rd::material_issue::stale);
     auto owner = rd::geometry_buffer::adopt(d, std::move(*pending.try_take()).value()).value();
     auto encoder = d.create_command_encoder().value();
     REQUIRE(encoder.clear_buffer(owner.ref(), 0, 36).ok());
@@ -1101,10 +1110,12 @@ TEST_CASE("材质独立持有采样资源，混合修改失败回滚，最后一
     }
     REQUIRE(task->submits == before + 2);
     CHECK(b.publish(d, std::move(partial)).error() == rd::material_issue::not_ready);
+    CHECK_FALSE(b.try_publish(d, partial));
     CHECK(b.current(d).value().group() == snapshot.group());
     REQUIRE(b.set(1, caors::vec4{0, 0, 1, 1}).ok());
     impl::latest_commands->safe = true;
     root.poll();
+    CHECK(b.try_publish(d, partial)->error() == rd::material_issue::stale);
     CHECK(partial.poll(d).error() == rd::material_issue::stale);
     CHECK(b.current(d).value().program("extra").value().group() == extra.group());
     REQUIRE(b.migrate(incompatible, rd::migration_policy::drop_incompatible).value().applied);
@@ -1176,6 +1187,7 @@ TEST_CASE("材质失败和迟到候选不撤回有效快照，设备预算按实
     root.poll();
     auto first = prepare();
     REQUIRE(instance.clear_override(1).ok());
+    CHECK(other.try_publish(d, first)->error() == rd::material_issue::stale);
     CHECK(other.publish(d, std::move(first)).error() == rd::material_issue::stale);
     REQUIRE(instance.publish(d, std::move(first)).ok());
     auto original = instance.current(d).value().group();
@@ -1183,13 +1195,18 @@ TEST_CASE("材质失败和迟到候选不撤回有效快照，设备预算按实
     CHECK(instance.set(1, caors::vec4{0, 0, 1, 1}).ok());
     auto blocked = instance.prepare(d).value();
     root.poll();
-    CHECK(blocked.poll(d).error() == rd::material_issue::allocation_failed);
+    CHECK(instance.try_publish(d, blocked)->error() == rd::material_issue::allocation_failed);
+    CHECK(instance.try_publish(d, blocked)->error() == rd::material_issue::stale);
+    CHECK(instance.try_publish(d, late)->error() == rd::material_issue::stale);
     CHECK(instance.current(d).value().group() == original);
     CHECK(instance.publish(d, std::move(late)).error() == rd::material_issue::stale);
     CHECK(late.poll(d).error() == rd::material_issue::stale);
     root.poll();
     auto next = prepare();
-    REQUIRE(instance.publish(d, std::move(next)).ok());
+    auto moved = std::move(instance);
+    CHECK(instance.try_publish(d, next)->error() == rd::material_issue::stale);
+    REQUIRE(moved.try_publish(d, next)->ok());
+    instance = std::move(moved);
     CHECK_FALSE(d.contains(original));
     CHECK(instance.current(d).value().revision() == instance.revision());
     auto published = instance.revision();

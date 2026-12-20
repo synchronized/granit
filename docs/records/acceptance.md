@@ -52,6 +52,19 @@ Windows Vulkan 共享 Release、静态 Debug 和 Chrome WebGPU 分别通过
 取回结果与同后端独立构造非对称投影的手工路径逐字节相同。此次未复验 Linux、MSVC
 或任意子矩形视口。
 
+### 材质发布与异步推进复验
+
+在 `fbfde68d` 之后的本地实现上，[无窗口前向示例](../../examples/headless/forward_rendering.cpp)
+与查看器采用 `prepare` 和 `try_publish`。Windows Clang 共享 Debug 的 CTest 通过 12/12，
+前向回读 65536 字节，查看器离屏、双窗口和取消检查通过。补充附加 Program 在途和过期
+断言后单独复跑生命周期测试，90 个用例通过。覆盖等待、错实例、错设备、移动、候选过期、
+准备失败保留旧快照及重复发布。
+
+Windows Clang 共享 Release、静态 Debug 的 Vulkan 安装消费者及 Chrome WebGPU
+使用[自定义材质](../../tests/packaging/gpu/material_case.h)验证发布结果与当前快照的绑定一致，
+均通过 `material-publication-ok`、`forward-view-state-ok` 和 `gpu-live-ok`。
+此次未复验 Linux、MSVC 或完整发布矩阵，未引入协程适配器。
+
 ## API-00 使用侧基线
 
 [目标程序与候选签名](../design/public-api.md#api-00-使用侧评审稿)。
