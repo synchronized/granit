@@ -791,7 +791,7 @@ class scenario {
       shaders_ = library();
       rd::shadow_camera cam;
       cam.eye = {0, 0, 3};
-      cam.orthographic_height = 2;
+      cam.orthographic_height = 2.f;
       cam.far_distance = 5;
       rd::shadow_settings settings{128, 2};
       if (round_ == 36) {
@@ -799,7 +799,7 @@ class scenario {
         auto renderer = rd::forward_renderer::create(device, *shaders_, *mapper_, *env_).value();
         // 近裁剪面排除遮挡物，但完整快照仍须让它投射阴影。
         cam.near_distance = 1.6f;
-        cam.orthographic_height = 1;
+        cam.orthographic_height = 1.f;
         cam.aspect = 2.125f;
         rd::view observed;
         rd::forward_input input{
@@ -810,7 +810,7 @@ class scenario {
         rd::camera lens{.eye = cam.eye,
                         .near_distance = 1.6f,
                         .far_distance = 5,
-                        .orthographic_height = 1,
+                        .orthographic_height = 1.f,
                         .horizontal_shift = .0625f};
         UNLIT_CHECK(observed.consume(*camera.source(), lens, {32, 16}).ok());
         UNLIT_CHECK(observed.objects().visible().size() == 2);

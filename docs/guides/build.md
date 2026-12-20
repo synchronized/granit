@@ -11,6 +11,25 @@
 - 根工程通过 CaorsBuild 缓存 Vulkan-Headers 1.4.350 和 Volk 1.4.350，编译 Granit 不要求安装完整 Vulkan SDK。
 - 运行 Vulkan 后端仍需要操作系统中可用的 Vulkan loader 和显卡驱动。
 
+## 从 v0.76.0 迁移到当前开发版
+
+按以下顺序升级，避免将旧头文件、旧静态库或旧着色器制品混入新构建。
+
+1. 开发期使用同一提交的源码。正式发布后按下节接入源码包，内部验收 SDK 不作为下载入口。
+   父工程统一选择 Caors 0.18.x，重编宿主和插件，动态部署时共用一份运行库。
+2. 将渲染层的 `float2/3/4` 数组别名改为 `caors::vec2/3/4`，检查数组专属操作。
+   顶点格式和着色器字节布局保持原契约。
+3. 用配套的[宿主着色器工具](#宿主着色器工具)从 Slang 重建 v2 阶段制品，
+   同步更新嵌入的头文件、缓存和独立资源。不要直接修改旧制品的版本号。
+4. 材质模板创建改用 [material_template_desc](../reference/modules.md#材质与前向渲染)。
+   保留显式发布时机，或使用 `try_publish` 在候选就绪时发布。
+5. 自定义裁剪将原 `view` 改成 `visibility`，调试绘制的同名枚举改成 `debug_visibility`。
+   需要[通用视图](../reference/modules.md#相机与视图)时引入 `<granit/rendering/view.h>`，
+   传入快照、相机和输出尺寸。检查 `frame.scene_view` 的类型和尺寸。
+6. 在新构建目录验证[独立消费](headless.md#从安装包构建)。MSVC 配合 Ninja 时，
+   配置和构建应使用相同语言与代码页。若链接器仍查找旧签名，用 `ninja -C <目录> -t deps`
+   检查相关对象是否记录了公共头依赖。依赖缺失时另选空目录重新配置、构建和安装。
+
 ## 使用发布源码包
 
 从采用[源码发布流程](release.md)的版本下载 `granit-X.Y.Z.tar.gz`，按该版本清单

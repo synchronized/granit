@@ -194,6 +194,8 @@ std::span<const resource_parameter_desc> material_template::resource_parameters(
 struct material_instance::selection {
   struct entry {
     material_resources input;
+    // capture 会改写 input 的身份，另存原始引用，仅用于比较重复选择。
+    decltype(material_resources::resource) original;
     gpu::detail::sample_access dependency;
   };
   std::vector<entry> entries;
@@ -288,15 +290,13 @@ material_result<void> material_instance::edit(const gpu::device& d,
     return caors::unexpected{device_mismatch};
   if (resources.empty())
     return edit(parameters);
-  if (revision_ == UINT64_MAX)
-    return caors::unexpected{invalid_parameter};
   if (resources.size() > definition_.resource_parameters().size())
     return caors::unexpected{invalid_resource};
   auto changed = validate_edits(parameters);
   if (changed.failed())
     return caors::unexpected{changed.error()};
   // 在副本中取得所有新依赖。失败时只释放临时身份，旧选择及候选仍有效。
-  auto next = selected_ ? std::make_unique<selection>(*selected_) : std::make_unique<selection>();
+  std::unique_ptr<selection> next;
   for (std::size_t i = 0; i < resources.size(); ++i) {
     const auto& input = resources[i];
     auto before = resources.first(i);
@@ -305,20 +305,36 @@ material_result<void> material_instance::edit(const gpu::device& d,
         std::holds_alternative<gpu::texture_view_ref>(input.resource) !=
             (field->kind == gpu::binding_kind::texture_2d))
       return caors::unexpected{invalid_resource};
-    selection::entry item{input, {}};
+    auto matches = [&](const auto& old) { return old.input.id == input.id; };
+    if (selected_) {
+      auto old = std::ranges::find_if(selected_->entries, matches);
+      if (old != selected_->entries.end() && old->original == input.resource) {
+        // 内部仍保活的资源，其公开引用可能已失效。
+        if (!std::visit([&](auto ref) { return d.contains(ref); }, input.resource))
+          return caors::unexpected{invalid_resource};
+        continue;
+      }
+    }
+    if (revision_ == UINT64_MAX)
+      return caors::unexpected{invalid_parameter};
+    if (!next)
+      next = selected_ ? std::make_unique<selection>(*selected_) : std::make_unique<selection>();
+    selection::entry item{input, input.resource, {}};
     auto code =
         std::visit([&](auto& ref) { return item.dependency.capture(d, ref); }, item.input.resource);
     if (code != caors::errc::success)
       return caors::unexpected{code == caors::errc::out_of_memory ? allocation_failed
                                                                   : invalid_resource};
-    auto slot = std::ranges::find_if(next->entries,
-                                     [&](const auto& old) { return old.input.id == input.id; });
+    auto slot = std::ranges::find_if(next->entries, matches);
     if (slot == next->entries.end())
       next->entries.push_back(std::move(item));
     else
       *slot = std::move(item);
   }
-  selected_ = std::move(next);
+  if (!next && !changed.value())
+    return {};
+  if (next)
+    selected_ = std::move(next);
   commit_edits(parameters);
   return {};
 }

@@ -1009,6 +1009,9 @@ TEST_CASE("材质独立持有采样资源，混合修改失败回滚，最后一
     REQUIRE(a.has_override(1).value());
     REQUIRE(a.prepare(d).ok());
     auto pending = a.prepare(d).value();
+    REQUIRE(a.edit(d, inputs, values).ok());
+    REQUIRE(a.edit(d, {inputs + 1, 1}).ok());
+    REQUIRE(a.revision() == revision + 1);
     REQUIRE(a.edit(values).ok());
     REQUIRE(a.edit(d, {}, values).ok());
     REQUIRE(a.set(1, caors::vec4{0, 0, 1, 1}).ok());
@@ -1027,6 +1030,8 @@ TEST_CASE("材质独立持有采样资源，混合修改失败回滚，最后一
     CHECK_FALSE(d.contains(std::get<sampler_ref>(inputs[1].resource)));
     CHECK(a.edit(d, inputs).failed());
     CHECK(b.edit(d, inputs).failed());
+    CHECK(a.revision() == revision + 1);
+    CHECK(pending.poll(d).ok());
     CHECK(a.clear_resource(0).failed());
     REQUIRE(a.clear_resource(101).ok());
     CHECK(pending.poll(d).error() == rd::material_issue::stale);

@@ -65,6 +65,24 @@ Windows Clang 共享 Release、静态 Debug 的 Vulkan 安装消费者及 Chrome
 均通过 `material-publication-ok`、`forward-view-state-ok` 和 `gpu-live-ok`。
 此次未复验 Linux、MSVC 或完整发布矩阵，未引入协程适配器。
 
+### 公共 API 一致性复验
+
+2026-12-20，基于 `5de3eb1d` 的本地修复。逐项核对默认 Program 编译、材质候选、
+视图与前向状态、图执行及安装消费。对照 v0.76.0 标签整理[迁移步骤](../guides/build.md#从-v0760-迁移到当前开发版)。
+
+- 复现重复选择原纹理、采样器和数值时修订从 2 变为 3，导致旧候选过期。
+  修复后重复整批或仅重传采样器均保持修订和候选。原所有者释放后仍拒绝失效引用。
+- MSVC 19.41 严格检查拒绝用整数初始化正交高度的可选浮点值。测试改用浮点字面量。
+  旧构建目录的阴影缓存对象记录了零个头文件依赖，仍引用旧的绘制列表签名。
+  新目录记录了 337 个依赖。共享、静态 Release 分别通过 10/10，包括安装与父工程消费，
+  均未开启实机测试。
+- Windows Clang Debug 除打包外通过 11/11，生命周期 90 例，前向回读、查看器离屏和
+  双窗口通过。Emscripten Release 修复前通过 9/9，修复后复跑单元 7/7。
+  Windows Clang 共享 Release Vulkan 和 Chrome WebGPU 重新安装、编译并运行消费者，
+  均输出 `material-publication-ok`、`forward-view-state-ok` 和 `gpu-live-ok`。
+- 交付脚本 10/10，规范锁文件及文档检查通过。本机未启用 WSL。本轮不覆盖 Linux、
+  同一冻结提交的七组 SDK 验收或发布下载复核。
+
 ## API-00 使用侧基线
 
 [目标程序与候选签名](../design/public-api.md#api-00-使用侧评审稿)。

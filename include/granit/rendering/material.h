@@ -174,6 +174,7 @@ public:
    * 首次显式写入默认值也建立覆盖。有变化时整批只升一次修订。 */
   [[nodiscard]] material_result<void> edit(std::span<const parameter_edit> parameters);
   /** 在设备线程一次提交资源和数值修改。每个参数 ID 只能出现一次，失败无副作用。
+   * 重传相同的有效引用且数值覆盖不变时保留修订及候选。失效引用仍会被拒绝。
    * 资源按参数 ID 增量选择，成功后可释放原所有者。清空前只允许在同一设备继续准备。 */
   [[nodiscard]] material_result<void> edit(const gpu::device&,
                                            std::span<const material_resources> resources,

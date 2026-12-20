@@ -199,7 +199,7 @@ TEST_CASE("通用视图按输出独立剔除，移轴与逆矩阵使用同一投
   REQUIRE(world.replace({1, 0}, items).ok());
   auto source = world.publish().value();
   view left, right;
-  camera c{.eye = {0, 0, 3}, .orthographic_height = 2};
+  camera c{.eye = {0, 0, 3}, .orthographic_height = 2.f};
   REQUIRE(left.consume(source, c, {200, 100}).ok());
   REQUIRE(left.objects().visible().size() == 1);
   CHECK(left.objects().visible()[0].desired == 0);
@@ -238,7 +238,7 @@ TEST_CASE("视图更新拒绝退化输入，保留整份上次观察", "[lifecyc
   auto original = observed.view_projection();
   for (auto bad :
        {camera{.forward = {}}, camera{.up = {0, 0, 1}}, camera{.near_distance = 0},
-        camera{.far_distance = .01f}, camera{.vertical_fov = 4}, camera{.orthographic_height = 0},
+        camera{.far_distance = .01f}, camera{.vertical_fov = 4}, camera{.orthographic_height = 0.f},
         camera{.horizontal_shift = std::numeric_limits<float>::infinity()}}) {
     CHECK(observed.consume(next, bad, {8, 8}).error() == scene_issue::invalid_view);
   }

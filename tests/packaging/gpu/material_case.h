@@ -503,6 +503,8 @@ public:
       auto before = instance->revision();
       MATERIAL_CHECK(instance->edit(d, resources, tint).ok());
       MATERIAL_CHECK(instance->revision() == before + 1);
+      MATERIAL_CHECK(instance->edit(d, resources, tint).ok());
+      MATERIAL_CHECK(instance->revision() == before + 1);
       source.reset();
       sampler.reset();
       MATERIAL_CHECK(!d.contains(std::get<gpu::texture_view_ref>(resources[0].resource)));
