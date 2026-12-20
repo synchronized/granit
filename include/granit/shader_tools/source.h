@@ -112,6 +112,7 @@ public:
 class shader_definition;
 struct import_request;
 struct program_request;
+struct target_profile;
 class program_plan;
 struct program_artifact;
 /** 可信宿主工具的绝对路径。所有目标需要 spirv-val，WGSL 另需 Tint。 */
@@ -146,6 +147,10 @@ public:
   build_result<shader_definition> resolve(const source_catalog& catalog, import_request request);
   /** 投影逻辑变体并复核入口。请求与结果见 variant.h。 */
   build_result<program_plan> plan(const shader_definition& shader, program_request request);
+  /** 在创建线程同步构建无条件的 default Program。输入只借用至返回。
+   * 自动初次配对，任一阶段失败返回原始诊断。显式配对和缓存使用完整流程。 */
+  build_result<program_artifact> compile_program(std::span<const std::string_view> roots,
+                                                 std::span<const target_profile> targets);
   /** 同步联合链接并验证全部目标。仅接受本会话计划，失败不返回部分制品。 */
   build_result<program_artifact> compile(const program_plan& plan);
   /** 仅在创建线程且计划属于当前有效会话时为真。移动会话会转移身份。 */

@@ -138,6 +138,21 @@ definition shader_definition::rules() const& { return data_->rules; }
 caors::sha256_digest shader_definition::revision() const { return data_->revision; }
 pairing_source shader_definition::authority() const { return data_->authority; }
 
+build_result<program_artifact>
+build_session::compile_program(std::span<const std::string_view> roots,
+                               std::span<const target_profile> targets) {
+  auto catalog = analyze(roots);
+  if (catalog.failed())
+    return caors::unexpected{catalog.error()};
+  auto shader = resolve(catalog.value(), {});
+  if (shader.failed())
+    return caors::unexpected{shader.error()};
+  auto planned = plan(shader.value(), {"default", {}, targets});
+  if (planned.failed())
+    return caors::unexpected{planned.error()};
+  return compile(planned.value());
+}
+
 build_result<shader_definition> build_session::resolve(const source_catalog& catalog,
                                                        import_request request) {
   if (!snapshot_ || thread_ != std::this_thread::get_id() || active_)

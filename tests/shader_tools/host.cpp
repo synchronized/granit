@@ -307,7 +307,24 @@ struct Out {float4 position:SV_Position; float2 uv:TEXCOORD0;};
       throw std::runtime_error(plan.error().detail.message);
     auto foreign = build_session::open(snapshot, validators);
     check(foreign.value().compile(plan.value()).failed(), "跨会话编译");
-    return session.compile(plan.value());
+    auto sources = std::span(roots).first(b.empty() ? 1 : 2);
+    auto full = session.compile(plan.value());
+    auto simple = session.compile_program(sources, targets);
+    check(full.ok() == simple.ok(), "默认 Program 编译结果不一致");
+    if (full.ok()) {
+      check(full.value().targets.size() == simple.value().targets.size(), "目标数不一致");
+      for (std::size_t i = 0; i < full.value().targets.size(); ++i) {
+        const auto& a1 = full.value().targets[i].entries;
+        const auto& a2 = simple.value().targets[i].entries;
+        check(a1.size() == a2.size(), "入口数不一致");
+        for (std::size_t j = 0; j < a1.size(); ++j)
+          check(encode_stage(a1[j]).value() == encode_stage(a2[j]).value(), "阶段制品不一致");
+      }
+    } else {
+      check(full.error().where == simple.error().where, "诊断阶段不一致");
+    }
+    check(session.compile_program(sources, {}).failed(), "空目标列表");
+    return simple;
   };
   auto require = [](const auto& result) {
     if (result.failed())
