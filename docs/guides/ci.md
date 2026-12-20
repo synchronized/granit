@@ -100,7 +100,8 @@ Linux 桌面作业在构建测试库时启用 `GRANIT_GPU_TEST_RETIREMENT_TRACE`
 ## 整幅图像回归
 
 按[实机步骤](build.md#验证无窗口设备)运行安装消费者的 `lifecycle --live` 或浏览器
-`lifecycle.html`。常规场景须先看到 `image-regression-ok`，最后看到 `gpu-live-ok`。
+`lifecycle.html`。常规场景应依次输出 `alpha-transition-ok`、`image-regression-ok`
+和 `gpu-live-ok`。
 单独运行 CTest 的 CPU 用例只验证比较规则。
 
 [参考图](../../tests/packaging/gpu/image_regression.h)用固定轮廓和调色板描述 32×16

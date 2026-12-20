@@ -401,7 +401,111 @@ public:
 private:
   bool second_{};
 };
+// 在同一组重叠物体上切换材质。保留已经完成的整个 Forward 通道，
+// 直到新排序、绑定、深度写入和混合管线全部就绪。
+struct alpha_transition {
+  enum class frame { original, waiting_opaque, opaque, waiting_blend, blend };
+  frame step = frame::original;
+  std::optional<rd::material_instance> instance;
+  std::vector<rd::object> objects;
+  std::optional<rd::forward_opaque> active;
+  std::optional<rd::prepared_material> preparing;
+  std::optional<rd::opaque_request> candidate;
+
+  void change(gpu::device& device, bool blend) {
+    auto mode = blend ? rd::alpha_mode::blend : rd::alpha_mode::opaque;
+    auto color = blend ? caors::vec4{1, 0, 0, 0} : caors::vec4{0, 0, 1, 0};
+    UNLIT_CHECK(instance->set_alpha_mode(mode).ok());
+    UNLIT_CHECK(instance->set(rd::standard_surface::emission_metallic, color).ok());
+    preparing = instance->prepare(device).value();
+    step = blend ? frame::waiting_blend : frame::waiting_opaque;
+  }
+
+  bool prepare(gpu::device& device) {
+    if (preparing) {
+      auto ready = preparing->poll(device);
+      UNLIT_CHECK(ready.ok());
+      if (!ready.value())
+        return false;
+      auto old = instance->current(device).value();
+      UNLIT_CHECK(instance->publish(device, std::move(*preparing)).ok());
+      preparing.reset();
+      auto next = instance->current(device).value();
+      UNLIT_CHECK(old.alpha() != next.alpha() && old.group() != next.group());
+      // 同一个实例同时出现在左侧近层和右侧遮挡物之后。
+      unsigned replaced = 0;
+      for (auto& object : objects) {
+        auto& binding = object.materials.front();
+        if (binding.group() == old.group()) {
+          binding = next;
+          ++replaced;
+        }
+      }
+      UNLIT_CHECK(replaced == 2);
+      rd::scene scene(1);
+      UNLIT_CHECK(scene.replace({1, 0}, objects).ok());
+      rd::view view;
+      caors::math::frustum clip = {{{1, 0, 0}, 1},  {{-1, 0, 0}, 1}, {{0, 1, 0}, 1},
+                                   {{0, -1, 0}, 1}, {{0, 0, 1}, 1},  {{0, 0, -1}, 1}};
+      UNLIT_CHECK(view.consume(scene.publish().value(), clip, {0, 0, 100}).ok());
+      auto list = rd::draw_list::collect(device, view).value();
+      UNLIT_CHECK(list.packets().size() == 4);
+      auto lights = rd::forward_lighting::pack({0, 0, 3}, {}).value();
+      auto begin = [&](const gpu::shader_library& shaders) {
+        return rd::opaque_request::begin_scene(device, list, gpu::texture_format::rgba8_unorm,
+                                               lights, caors::math::mat4_t<float>{1.f}, shaders);
+      };
+      auto shaders = library();
+      if (step == frame::waiting_blend) {
+        // 缺少混合入口时拒绝整批请求，保留当前不透明场景。
+        auto format = gpu::target_shader_format();
+        auto* mesh = shaders.find("mesh", format);
+        auto* forward = shaders.find("forward", format);
+        UNLIT_CHECK(mesh && forward);
+        gpu::shader_artifact subset[] = {*mesh, *forward};
+        auto incomplete = gpu::shader_library::load(subset).value();
+        auto failed = begin(incomplete);
+        UNLIT_CHECK(failed.failed() && failed.error() == rd::material_issue::incompatible);
+      }
+      candidate = begin(shaders).value();
+      // 材质已发布，完整场景尚未交付。此时继续录制旧版本。
+      UNLIT_CHECK(!candidate->try_take(device));
+      return true;
+    }
+    auto done = candidate->try_take(device);
+    if (!done)
+      return false;
+    UNLIT_CHECK(done->ok());
+    active = std::move(*done).value();
+    candidate.reset();
+    step = step == frame::waiting_opaque ? frame::opaque : frame::blend;
+    return true;
+  }
+
+  bool verify(gpu::device& device, std::span<const std::byte, regression::bytes> data) {
+    bool solid = step == frame::opaque || step == frame::waiting_blend;
+    // 不透明蓝色遮住后面的绿色。恢复混合后，近红远绿需重新从远到近合成。
+    regression::baseline expected{26,
+                                  "alpha transition",
+                                  1,
+                                  {},
+                                  {0, 0, 64, 255},
+                                  regression::solid(solid ? regression::rgba{0, 0, 255, 255}
+                                                          : regression::rgba{128, 64, 0, 191})};
+    auto error = regression::compare(expected, data);
+    if (error)
+      std::fprintf(stderr, "alpha transition %u (%u,%u) %c expected %d, got %d\n",
+                   static_cast<unsigned>(step), error->x, error->y, "RGBA"[error->channel],
+                   error->expected, error->actual);
+    UNLIT_CHECK(!error);
+    if (step == frame::opaque)
+      change(device, true);
+    return step == frame::blend;
+  }
+};
+
 class scenario {
+  alpha_transition transition_;
   std::optional<pick_case> picking_;
   canvas_case canvas_;
   std::optional<rd::debug_request> pending_debug_;
@@ -651,8 +755,10 @@ class scenario {
     rd::view camera;
     caors::math::frustum clip = {{{1, 0, 0}, 1},  {{-1, 0, 0}, 1}, {{0, 1, 0}, 1},
                                  {{0, -1, 0}, 1}, {{0, 0, 1}, 1},  {{0, 0, -1}, 1}};
-    if (scene_case == 26)
+    if (scene_case == 26) {
+      transition_.objects = objects;
       picking_.emplace().start(device, objects, clip);
+    }
     UNLIT_CHECK(camera.consume(scene.publish().value(), clip, {0, 0, 100}).ok());
     auto list = rd::draw_list::collect(device, camera).value();
     if (scene_case >= 26) {
@@ -757,6 +863,16 @@ public:
         return false;
       }
       UNLIT_CHECK(data.size() == regression::bytes);
+      if (round_ == 26 && transition_.step != alpha_transition::frame::original) {
+        bool finished = transition_.verify(device, data.first<regression::bytes>());
+        result_.reset();
+        if (finished) {
+          transition_ = {};
+          std::puts("alpha-transition-ok");
+          ++round_;
+        }
+        return false;
+      }
       for (std::size_t i = 0; i < std::size(regression::baselines); ++i) {
         const auto& reference = regression::baselines[i];
         if (round_ != reference.round)
@@ -901,6 +1017,10 @@ public:
       if (round_ < 22)
         UNLIT_CHECK(data[3] == std::byte{0});
       result_.reset();
+      if (round_ == 26) {
+        transition_.change(device, false);
+        return false;
+      }
       if (round_ == 19) {
         UNLIT_CHECK(shadows_.begin(device, *plan_, *shaders_).value());
         if (!reuse_) {
@@ -1051,6 +1171,11 @@ public:
                     rg::issue::budget_exceeded);
       UNLIT_CHECK(execution_->begin(device).ok());
     };
+    if (round_ == 26 && transition_.active) {
+      if (transition_.prepare(device))
+        execute(*transition_.active, transition_.active->color());
+      return false;
+    }
     if (round_ >= 5 && (round_ != 15 || surfaces_.size() == 3) &&
         (round_ < 26 || surfaces_.size() == 6)) {
       if (!opaque_) {
@@ -1073,6 +1198,8 @@ public:
       if (!done)
         return false;
       UNLIT_CHECK(done->ok());
+      if (round_ == 26)
+        transition_.active = done->value();
       if (sky_) {
         auto combined = done->value().with_sky(device, *sky_).value();
         execute(combined, combined.color());
@@ -1138,6 +1265,8 @@ public:
       return false;
     UNLIT_CHECK(edited_->publish(device, std::move(*pending_)).ok());
     surfaces_.push_back(edited_->current(device).value());
+    if (round_ == 26 && surfaces_.size() == 4)
+      transition_.instance = std::move(*edited_);
     if (round_ < 2)
       preparing_ = rd::unlit_request::begin(device, edited_->current(device).value(), library(),
                                             "triangle", "main", format)

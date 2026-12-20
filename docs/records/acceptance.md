@@ -5,6 +5,24 @@
 
 [实施计划](../plans/implementation.md) · [交付缺口](../plans/implementation.md#gneiss-交付缺口核对)
 
+## 标准场景透明模式切换
+
+[安装消费者](../../tests/packaging/gpu/unlit_case.h)在同一个材质实例上改变透明模式和
+自发光颜色。它同时用于左侧近层和右侧遮挡物之后的物体。按[整图规则](../guides/ci.md#整幅图像回归)
+核对五帧 32×16 RGBA8，右侧始终为 (0, 0, 64, 255)，背景保持全透明。
+
+| 帧 | 左侧预期 |
+|---|---|
+| 初始混合 | 近红远绿，(128, 64, 0, 191 或 192) |
+| 已发布蓝色不透明材质，新场景仍在准备 | 继续显示近红远绿 |
+| 不透明场景就绪 | 近层遮住绿色，(0, 0, 255, 255) |
+| 恢复红色混合材质，缺少混合入口而被拒绝，补齐后等待新场景 | 继续显示不透明蓝色 |
+| 混合场景就绪 | 恢复近红远绿 |
+
+Windows Vulkan 共享、静态和 Chrome WebGPU 均输出 `alpha-transition-ok`、
+`image-regression-ok` 与 `gpu-live-ok`。两次切换都观察到 `opaque_request::try_take`
+未就绪。由测试调用方保留上一版完整通道，未单独注入驱动管线编译延迟。
+
 ## 宿主入口泛型特化
 
 [宿主契约](../../tests/shader_tools/host.cpp)按 `int`、受 `IFloat` 约束的类型、`bool`、
