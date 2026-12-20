@@ -9,7 +9,8 @@ int main() {
   rd::scene scene(1);
   if (scene.replace({1, 0}, {}).failed())
     return 1;
-  auto material = rd::material_template::create("", {}, "", "", 0, {});
+  auto material = rd::material_template::create(
+      {.family = "", .library = {}, .shader = "", .entry = "", .binding = 0, .parameters = {}});
   return scene.publish().ok() && material.failed() &&
                  material.error() == rd::material_issue::invalid_definition
              ? 0

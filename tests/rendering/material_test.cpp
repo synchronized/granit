@@ -24,8 +24,13 @@ gpu::shader_library fixture(std::uint64_t offset = 16) {
 }
 TEST_CASE("无设备数值批量编辑按覆盖意图提交，失败不改变任何字段", "[lifecycle]") {
   parameter_desc fields[] = {{3, "color", "color", caors::vec4{}}, {4, "factor", "factor", 0.5f}};
-  material_instance instance(
-      material_template::create("surface", fixture(), "f", "main", 0, fields).value());
+  material_instance instance(material_template::create({.family = "surface",
+                                                        .library = fixture(),
+                                                        .shader = "f",
+                                                        .entry = "main",
+                                                        .binding = 0,
+                                                        .parameters = fields})
+                                 .value());
   auto revision = instance.revision();
   CHECK(instance.edit({}).ok());
   CHECK(instance.revision() == revision);
@@ -72,12 +77,24 @@ TEST_CASE("材质仅映射指定组，同名成员和同号资源不能跨组补
   parameter_desc values[] = {{1, "color", "color", caors::vec4{1, 0, 0, 1}}};
   resource_parameter_desc resources[] = {{2, "filter", kind::sampler, {1}}};
   auto create = [&](std::uint32_t group) {
-    return material_template::create("leaf", library, "f", "main", 0, values, resources, {}, group);
+    return material_template::create({.family = "leaf",
+                                      .library = library,
+                                      .shader = "f",
+                                      .entry = "main",
+                                      .binding = 0,
+                                      .parameters = values,
+                                      .resources = resources,
+                                      .alpha = {},
+                                      .group = group});
   };
   CHECK(create(0).failed());
   CHECK(create(1).failed());
   auto t = create(2).value();
   CHECK(t.group_index() == 2);
+  CHECK(t.find_parameter("color").value() == 1);
+  CHECK(t.find_parameter("filter").value() == 2);
+  CHECK(t.find_parameter("Filter").error() == material_issue::invalid_parameter);
+  CHECK(t.find_parameter("").failed());
   auto bytes = material_instance(t).pack().value();
   REQUIRE(bytes.view().size() == 32);
   float red{};
@@ -102,8 +119,12 @@ TEST_CASE("Caors 向量按反射偏移写入，紧凑 vec3 不改变 Uniform 对
     gpu::shader_artifact artifacts[] = {
         {"f", gpu::shader_code::wgsl(portable::sample_text), info},
         {"f", gpu::shader_code::validated_spirv(portable::sample_words), info}};
-    return material_template::create("surface", gpu::shader_library::load(artifacts).value(), "f",
-                                     "main", 0, fields);
+    return material_template::create({.family = "surface",
+                                      .library = gpu::shader_library::load(artifacts).value(),
+                                      .shader = "f",
+                                      .entry = "main",
+                                      .binding = 0,
+                                      .parameters = fields});
   };
   material_instance instance(make().value());
   REQUIRE(instance.set(1, caors::vec2{1, 2} * 2.f).ok());
@@ -142,7 +163,13 @@ TEST_CASE("资源参数映射验证命名、类型和完整覆盖，允许一源
   resource_parameter_desc resources[] = {{101, name, kind::texture_2d, {1, 3}},
                                          {202, "filter", kind::sampler, {2}}};
   auto create = [&] {
-    return material_template::create("surface", library, "f", "main", 0, fields, resources);
+    return material_template::create({.family = "surface",
+                                      .library = library,
+                                      .shader = "f",
+                                      .entry = "main",
+                                      .binding = 0,
+                                      .parameters = fields,
+                                      .resources = resources});
   };
   auto valid = create().value();
   name.front() = 'D';
@@ -166,13 +193,25 @@ TEST_CASE("资源参数映射验证命名、类型和完整覆盖，允许一源
     resources[0].name = alias;
     CHECK(create().failed());
   }
-  CHECK(material_template::create("surface", library, "f", "main", 0, fields).failed());
+  CHECK(material_template::create({.family = "surface",
+                                   .library = library,
+                                   .shader = "f",
+                                   .entry = "main",
+                                   .binding = 0,
+                                   .parameters = fields})
+            .failed());
 }
 
 TEST_CASE("多用途布局读取主模板的参数子集、默认值和覆盖", "[lifecycle]") {
   parameter_desc fields[] = {{3, "color", "color", caors::vec4{1, 0, 0, 1}},
                              {4, "cutoff", "factor", 0.5f}};
-  auto main = material_template::create("leaf", fixture(), "f", "main", 0, fields).value();
+  auto main = material_template::create({.family = "leaf",
+                                         .library = fixture(),
+                                         .shader = "f",
+                                         .entry = "main",
+                                         .binding = 0,
+                                         .parameters = fields})
+                  .value();
   gpu::shader_binding slots[] = {
       {0, 2, gpu::binding_kind::uniform_buffer, gpu::shader_stage::fragment, 16}};
   gpu::shader_member members[] = {{"limit", 0, 2, 8, 4, 4}};
@@ -184,7 +223,13 @@ TEST_CASE("多用途布局读取主模板的参数子集、默认值和覆盖", 
   auto library = gpu::shader_library::load(code).value();
   parameter_desc subset[] = {{4, "threshold", "limit", 0.1f}};
   auto make = [&](std::string_view family) {
-    return material_template::create(family, library, "depth", "main", 2, subset).value();
+    return material_template::create({.family = family,
+                                      .library = library,
+                                      .shader = "depth",
+                                      .entry = "main",
+                                      .binding = 2,
+                                      .parameters = subset})
+        .value();
   };
   auto depth = make("leaf");
   CHECK(main.with_program("", depth).failed());
@@ -223,13 +268,30 @@ TEST_CASE("材质模板复制参数并校验逻辑类型、目标入口与布局
   parameter_desc fields[] = {{3, name, "color", caors::vec4{0, 0, 0, 1}},
                              {4, "factor", "factor", 0.5f}};
   auto create = [&] {
-    return material_template::create("surface", library, "f", "main", 0, fields);
+    return material_template::create({.family = "surface",
+                                      .library = library,
+                                      .shader = "f",
+                                      .entry = "main",
+                                      .binding = 0,
+                                      .parameters = fields});
   };
   auto schema = create().value();
   name[0] = 'C';
   CHECK(schema.parameters()[0].name == "color");
-  CHECK(material_template::create("surface", library, "f", "other", 0, fields).failed());
-  CHECK(material_template::create("surface", library, "f", "main", 1, fields).failed());
+  CHECK(material_template::create({.family = "surface",
+                                   .library = library,
+                                   .shader = "f",
+                                   .entry = "other",
+                                   .binding = 0,
+                                   .parameters = fields})
+            .failed());
+  CHECK(material_template::create({.family = "surface",
+                                   .library = library,
+                                   .shader = "f",
+                                   .entry = "main",
+                                   .binding = 1,
+                                   .parameters = fields})
+            .failed());
   fields[1].id = 3;
   CHECK(create().failed());
   fields[1].id = 4;
@@ -258,7 +320,13 @@ TEST_CASE("材质模板复制参数并校验逻辑类型、目标入口与布局
 TEST_CASE("显式等值覆盖可跨模板迁移，清除后恢复新默认值", "[lifecycle]") {
   parameter_desc fields[] = {{3, "color", "color", caors::vec4{}}, {4, "factor", "factor", 0.5f}};
   auto create = [&] {
-    return material_template::create("surface", fixture(), "f", "main", 0, fields).value();
+    return material_template::create({.family = "surface",
+                                      .library = fixture(),
+                                      .shader = "f",
+                                      .entry = "main",
+                                      .binding = 0,
+                                      .parameters = fields})
+        .value();
   };
   material_instance instance(create());
   CHECK_FALSE(instance.has_override(4).value());
@@ -287,7 +355,13 @@ TEST_CASE("显式等值覆盖可跨模板迁移，清除后恢复新默认值", 
 TEST_CASE("迁移按稳定编号覆盖，重命名和布局变化不丢失参数", "[lifecycle]") {
   parameter_desc fields[] = {{3, "color", "color", caors::vec4{}}, {4, "factor", "factor", 1.f}};
   auto create = [&](const char* family, unsigned offset) {
-    return material_template::create(family, fixture(offset), "f", "main", 0, fields).value();
+    return material_template::create({.family = family,
+                                      .library = fixture(offset),
+                                      .shader = "f",
+                                      .entry = "main",
+                                      .binding = 0,
+                                      .parameters = fields})
+        .value();
   };
   material_instance instance(create("a", 16));
   caors::vec4 tint{0, 1, 0, 1};
@@ -318,7 +392,14 @@ TEST_CASE("通用材质仅接受已声明的四分量透明度参数", "[lifecyc
   parameter_desc fields[] = {{3, "color", "color", caors::vec4{0, 0, 0, 1}},
                              {4, "factor", "factor", 0.5f}};
   auto create = [&](std::optional<alpha_parameters> alpha) {
-    return material_template::create("surface", fixture(), "f", "main", 0, fields, {}, alpha);
+    return material_template::create({.family = "surface",
+                                      .library = fixture(),
+                                      .shader = "f",
+                                      .entry = "main",
+                                      .binding = 0,
+                                      .parameters = fields,
+                                      .resources = {},
+                                      .alpha = alpha});
   };
   CHECK(create(alpha_parameters{3, 4}).failed());
   CHECK(create(alpha_parameters{7, 3}).failed());

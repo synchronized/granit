@@ -84,12 +84,18 @@ material_template::with_program(std::string_view usage, const material_template&
   result.programs_ = std::move(list);
   return result;
 }
-material_result<material_template>
-material_template::create(std::string_view family, gpu::shader_library library,
-                          std::string_view shader, std::string_view entry, std::uint32_t binding,
-                          std::span<const parameter_desc> parameters,
-                          std::span<const resource_parameter_desc> resources,
-                          std::optional<alpha_parameters> alpha, std::uint32_t group) {
+material_result<parameter_id> material_template::find_parameter(std::string_view name) const {
+  for (const auto& field : parameters())
+    if (field.name == name)
+      return field.id;
+  for (const auto& resource : resource_parameters())
+    if (resource.name == name)
+      return resource.id;
+  return caors::unexpected{material_issue::invalid_parameter};
+}
+
+material_result<material_template> material_template::create(material_template_desc desc) {
+  auto& [family, library, shader, entry, binding, parameters, resources, alpha, group] = desc;
   if (!valid_name(family) || parameters.empty())
     return caors::unexpected{invalid_definition};
   auto d = std::make_shared<data>();

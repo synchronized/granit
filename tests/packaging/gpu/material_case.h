@@ -36,8 +36,13 @@ inline rd::material_template surface(bool moved = false) {
     resources[0].bindings = {3, 4};
     resources[1].bindings = {5};
   }
-  return rd::material_template::create("surface", library(moved), "sample", "main", 0, fields,
-                                       resources)
+  return rd::material_template::create({.family = "surface",
+                                        .library = library(moved),
+                                        .shader = "sample",
+                                        .entry = "main",
+                                        .binding = 0,
+                                        .parameters = fields,
+                                        .resources = resources})
       .value();
 }
 // 使用第二台设备的 1 MiB 硬上限。按库实际计费增量检查，不把它解释为驱动显存。

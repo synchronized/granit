@@ -24,8 +24,9 @@ rd::parameter_desc params[] = {{7, "颜色", "tint", caors::vec4{1, 1, 1, 1}}};
 rd::resource_parameter_desc textures[] = {
     {101, "图像", granit::gpu::binding_kind::texture_2d, {1}},
     {202, "采样器", granit::gpu::binding_kind::sampler, {2}}};
-auto definition = rd::material_template::create("surface", library, "sample", "main",
-                                                 0, params, textures).value();
+auto definition = rd::material_template::create({
+    .family = "surface", .library = library, .shader = "sample", .entry = "main",
+    .parameters = params, .resources = textures}).value();
 rd::material_instance instance(definition);
 if (instance.set(7, caors::vec4{1, 0, 0, 1}).failed()) return;
 auto packed = instance.pack().value();

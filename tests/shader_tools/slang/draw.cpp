@@ -625,8 +625,15 @@ struct scenario {
         break;
       }
       const rd::parameter_desc values[] = {{1, "tint", "color", caors::vec4{1, 1, 0, 1}}};
-      surface.emplace(rd::material_template::create("mesh", mesh_library(), "shade", "shadeFS", 0,
-                                                    values, {}, {}, 2)
+      surface.emplace(rd::material_template::create({.family = "mesh",
+                                                     .library = mesh_library(),
+                                                     .shader = "shade",
+                                                     .entry = "shadeFS",
+                                                     .binding = 0,
+                                                     .parameters = values,
+                                                     .resources = {},
+                                                     .alpha = {},
+                                                     .group = 2})
                           .value());
       preparing.emplace(surface->prepare(*device).value());
       state = phase::prepare_surface;

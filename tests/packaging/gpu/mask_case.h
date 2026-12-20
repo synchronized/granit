@@ -32,18 +32,36 @@ inline rd::material_template definition(const gpu::shader_library& lib) {
                                  {2, "cutoff", "cutoff", caors::vec4{0, 0, 0, 0.5f}}};
   rd::resource_parameter_desc image[] = {{3, "coverage", gpu::binding_kind::texture_2d, {1}}};
   auto make = [&](std::string_view name) {
-    return rd::material_template::create("leaf", lib, name, "main", 0, fields, image,
-                                         rd::alpha_parameters{1, 2})
+    return rd::material_template::create({.family = "leaf",
+                                          .library = lib,
+                                          .shader = name,
+                                          .entry = "main",
+                                          .binding = 0,
+                                          .parameters = fields,
+                                          .resources = image,
+                                          .alpha = rd::alpha_parameters{1, 2}})
         .value();
   };
   // 逻辑 ID 不变，故意更换字段名、默认值、物理偏移和资源槽。
   rd::parameter_desc depth_fields[] = {{2, "limit", "threshold", caors::vec4{0}},
                                        {1, "strength", "density", caors::vec4{0}}};
   rd::resource_parameter_desc depth_image[] = {{3, "mask", gpu::binding_kind::texture_2d, {3}}};
-  auto depth = rd::material_template::create("leaf", lib, "depth", "main", 2, depth_fields,
-                                             depth_image, rd::alpha_parameters{1, 2})
+  auto depth = rd::material_template::create({.family = "leaf",
+                                              .library = lib,
+                                              .shader = "depth",
+                                              .entry = "main",
+                                              .binding = 2,
+                                              .parameters = depth_fields,
+                                              .resources = depth_image,
+                                              .alpha = rd::alpha_parameters{1, 2}})
                    .value();
-  auto probe = rd::material_template::create("leaf", lib, "probe", "main", 0, {fields, 1}).value();
+  auto probe = rd::material_template::create({.family = "leaf",
+                                              .library = lib,
+                                              .shader = "probe",
+                                              .entry = "main",
+                                              .binding = 0,
+                                              .parameters = {fields, 1}})
+                   .value();
   return make("color")
       .with_program("depth", depth)
       .value()

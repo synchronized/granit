@@ -99,7 +99,12 @@ struct reload_case {
 
   static rd::material_template definition(const gpu::shader_library& lib, unsigned slot) {
     rd::parameter_desc fields[] = {{7, "color", "tint", caors::vec4{0, 1, 0, 1}}};
-    return rd::material_template::create(slot ? "accent" : "base", lib, "fs", "fs", 0, fields)
+    return rd::material_template::create({.family = slot ? "accent" : "base",
+                                          .library = lib,
+                                          .shader = "fs",
+                                          .entry = "fs",
+                                          .binding = 0,
+                                          .parameters = fields})
         .value();
   }
   rd::material_instance instances[2]{rd::material_instance{definition(original, 0)},

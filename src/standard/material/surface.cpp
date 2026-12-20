@@ -50,8 +50,13 @@ material_result<material_template> standard_surface::create(gpu::shader_library 
   auto* info = artifact->reflection.find(entry, gpu::shader_stage::fragment);
   if (!surface_layout(info))
     return caors::unexpected{material_issue::incompatible};
-  return material_template::create("granit.standard_surface", std::move(library), shader, entry, 0,
-                                   surface_fields, {},
-                                   alpha_parameters{base_color, surface_factors});
+  return material_template::create({.family = "granit.standard_surface",
+                                    .library = std::move(library),
+                                    .shader = shader,
+                                    .entry = entry,
+                                    .binding = 0,
+                                    .parameters = surface_fields,
+                                    .resources = {},
+                                    .alpha = alpha_parameters{base_color, surface_factors}});
 }
 } // namespace granit::rendering

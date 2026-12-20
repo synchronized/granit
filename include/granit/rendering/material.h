@@ -45,6 +45,18 @@ struct alpha_parameters {
   parameter_id opacity, cutoff;
 };
 
+/** 创建期间借用名称和声明，返回后可释放输入。binding 和 group 默认使用零号槽和组。 */
+struct material_template_desc {
+  std::string_view family;
+  gpu::shader_library library;
+  std::string_view shader, entry;
+  std::uint32_t binding{};
+  std::span<const parameter_desc> parameters;
+  std::span<const resource_parameter_desc> resources{};
+  std::optional<alpha_parameters> alpha{};
+  std::uint32_t group{};
+};
+
 /** 主片元接口和可选附加 Program 的不可变参数模板，副本共享着色器库和布局。 */
 class material_template {
   friend class draw_pipeline_request;
@@ -61,11 +73,9 @@ class material_template {
 
 public:
   /** 深复制声明，仅映射指定组的一个 Uniform 块和采样资源。其余组由绘制方提供。 */
-  [[nodiscard]] static material_result<material_template>
-  create(std::string_view family, gpu::shader_library library, std::string_view shader,
-         std::string_view entry, std::uint32_t binding, std::span<const parameter_desc> parameters,
-         std::span<const resource_parameter_desc> resources = {},
-         std::optional<alpha_parameters> alpha = {}, std::uint32_t group = 0);
+  [[nodiscard]] static material_result<material_template> create(material_template_desc desc);
+  /** 按主模板的逻辑名称精确查询数值或资源 ID。未找到返回 invalid_parameter。 */
+  [[nodiscard]] material_result<parameter_id> find_parameter(std::string_view name) const;
   /** 返回追加指定用途的新模板。布局须为同族单入口，按 ID 读取主模板的参数子集。
    * 默认值和覆盖模式由主模板决定。用途非空、区分大小写且唯一。 */
   [[nodiscard]] material_result<material_template>

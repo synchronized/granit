@@ -470,8 +470,13 @@ TEST_CASE("拾取拒绝损坏编号，区分背景、失败和提交后换代", 
          shader_reflection::create(fs).value()}};
     auto lib = shader_library::load(code).value();
     rd::parameter_desc fields[] = {{1, "color", "tint", caors::vec4{1, 0, 0, 1}}};
-    rd::material_instance material(
-        rd::material_template::create("m", lib, "sample", "main", 0, fields).value());
+    rd::material_instance material(rd::material_template::create({.family = "m",
+                                                                  .library = lib,
+                                                                  .shader = "sample",
+                                                                  .entry = "main",
+                                                                  .binding = 0,
+                                                                  .parameters = fields})
+                                       .value());
     auto candidate = material.prepare(d).value();
     auto pending = d.request_buffer({36, buffer_usage::vertex | buffer_usage::copy_dst});
     auto submitted = latest->submits;
@@ -812,8 +817,14 @@ TEST_CASE("材质重发布按实际程序、附件和深度状态复用管线", 
         values[1].member = "threshold";
         resources[0].bindings = {3};
       }
-      return rd::material_template::create("leaf", lib, name, "main", name == "depth" ? 2 : 0,
-                                           values, resources, rd::alpha_parameters{1, 2})
+      return rd::material_template::create({.family = "leaf",
+                                            .library = lib,
+                                            .shader = name,
+                                            .entry = "main",
+                                            .binding = name == "depth" ? 2u : 0u,
+                                            .parameters = values,
+                                            .resources = resources,
+                                            .alpha = rd::alpha_parameters{1, 2}})
           .value();
     };
     auto definition = [&](std::string_view name) {
@@ -941,8 +952,13 @@ TEST_CASE("材质独立持有采样资源，混合修改失败回滚，最后一
     rd::parameter_desc fields[] = {{1, "color", "tint", caors::vec4{1, 0, 0, 1}}};
     rd::resource_parameter_desc resources[] = {{101, "image", binding_kind::texture_2d, {1}},
                                                {202, "filter", binding_kind::sampler, {2}}};
-    auto definition = rd::material_template::create("a", shader_library::load(code).value(),
-                                                    "sample", "main", 0, fields, resources)
+    auto definition = rd::material_template::create({.family = "a",
+                                                     .library = shader_library::load(code).value(),
+                                                     .shader = "sample",
+                                                     .entry = "main",
+                                                     .binding = 0,
+                                                     .parameters = fields,
+                                                     .resources = resources})
                           .value();
     rd::material_instance a(definition), b(definition);
     auto view = [&](device& device, texture_usage usage) {
@@ -1013,7 +1029,13 @@ TEST_CASE("材质独立持有采样资源，混合修改失败回滚，最后一
     rd::resource_parameter_desc mapped[] = {{202, "new_filter", binding_kind::sampler, {3}},
                                             {101, "new_image", binding_kind::texture_2d, {4, 5}}};
     auto build = [&] {
-      return rd::material_template::create("a", library, "sample", "main", 0, fields, mapped);
+      return rd::material_template::create({.family = "a",
+                                            .library = library,
+                                            .shader = "sample",
+                                            .entry = "main",
+                                            .binding = 0,
+                                            .parameters = fields,
+                                            .resources = mapped});
     };
     auto compatible = build().value().with_program("extra", definition).value();
     mapped[0].id = 101;
@@ -1114,8 +1136,12 @@ TEST_CASE("材质失败和迟到候选不撤回有效快照，设备预算按实
     shader_artifact code[] = {{"sample", shader_code::validated_spirv(portable::sample_words),
                                shader_reflection::create(entries).value()}};
     rd::parameter_desc fields[] = {{1, "color", "tint", caors::vec4{1, 0, 0, 1}}};
-    auto definition = rd::material_template::create("a", shader_library::load(code).value(),
-                                                    "sample", "main", 0, fields)
+    auto definition = rd::material_template::create({.family = "a",
+                                                     .library = shader_library::load(code).value(),
+                                                     .shader = "sample",
+                                                     .entry = "main",
+                                                     .binding = 0,
+                                                     .parameters = fields})
                           .value();
     rd::material_instance instance(definition), other(definition);
     auto prepare = [&] {
