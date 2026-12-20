@@ -8,10 +8,10 @@
 [CaorsBuild v0.1.0](https://github.com/synchronized/caors-build/tree/v0.1.0)
 为 MIT 许可的 CMake 工具，独立于 Caors 运行库版本，不增加链接依赖。
 使用方式见[构建指南](build.md#选择源码入口)。
-[Caors 0.18.0](https://github.com/synchronized/caors-core/releases/tag/v0.18.0)
-使用 MIT 许可的 `caors-0.18.0.tar.gz` 发布附件，摘要来自同一发布的 `SHA256SUMS`。
+[Caors 0.19.0](https://github.com/synchronized/caors-core/releases/tag/v0.19.0)
+使用 MIT 许可的 `caors-0.19.0.tar.gz` 发布附件，摘要来自同一发布的 `SHA256SUMS`。
 该版本在上游标记为预发布。默认关闭分析。原生构建显式开启时由
-[Caors 的依赖清单](https://github.com/synchronized/caors-core/blob/v0.18.0/cmake/caors_dependency_catalog.cmake)
+[Caors 的依赖清单](https://github.com/synchronized/caors-core/blob/v0.19.0/cmake/caors_dependency_catalog.cmake)
 锁定 Tracy 0.15.0（BSD-3-Clause），复用同一源码缓存或匹配的宿主包。
 使用方式见[查看器 CPU 分析](model-viewer.md#cpu-分析)。
 最外层通过 `caors_configure_dependencies` 统一设置缓存、离线策略和锁超时，

@@ -33,8 +33,10 @@
   `float2/3/4` 数组别名。调用方需同步更新材质参数、颜色和坐标类型并重新编译。
   顶点格式枚举与着色器数据布局保持不变。
 
-- Caors 升级至 [0.18.0](https://github.com/synchronized/caors-core/releases/tag/v0.18.0)。
-  父工程请统一使用 0.18.x，宿主与插件使用相同版本重新构建，动态部署时共享一份运行库。
+- GPU 请求、提交观察和回读支持[直接协程等待](docs/guides/headless.md#在-caors-协程中等待-gpu)。
+  移除开发期的 `gpu_async` 对象和额外轮询。具名请求使用 `co_await std::move(request)`。
+- Caors 升级至 [0.19.0](https://github.com/synchronized/caors-core/releases/tag/v0.19.0)。
+  父工程请统一使用 0.19.x，宿主与插件使用相同版本重新构建，动态部署时共享一份运行库。
 
 - GPU 关闭快照新增 `format_fault()`，可在无日志时查看首错、设备丢失和排空进度。
 

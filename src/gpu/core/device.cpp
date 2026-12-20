@@ -79,6 +79,11 @@ struct mapping_state {
   }
 };
 struct state {
+  notification* waiter{};
+  void notify() noexcept {
+    if (waiter && (ready || failure.reason.failed()))
+      notification::send(waiter);
+  }
   std::unique_ptr<profile_state> profiling;
   std::unique_ptr<mapping_state> mapping;
   std::unique_ptr<memory_pool> memory;
@@ -311,6 +316,7 @@ void pump_resources(state& device) noexcept {
         } else
           op->ready = true;
       }
+      op->notify();
       if (op->closing && (!op->taken || !m.data || op->failure.reason.failed())) {
         op->mapping.reset();
         op->parent_device = nullptr;
@@ -342,7 +348,9 @@ void pump_resources(state& device) noexcept {
       continue;
     }
     if (op->window) {
-      if (pump_chain(device, *op))
+      const bool done = pump_chain(device, *op);
+      op->notify();
+      if (done)
         drop(op);
       else
         device.append(op);
@@ -390,6 +398,7 @@ void pump_resources(state& device) noexcept {
       }
       op->creating.reset();
     }
+    op->notify();
     if (!op->creating && (op->taken || op->closing)) {
       if (!op->taken)
         op->owned.reset();
@@ -1125,7 +1134,9 @@ void link::poll() noexcept {
     if (!root.head)
       root.tail = nullptr;
     item->next = nullptr;
-    if (step(*item))
+    const bool done = step(*item);
+    item->notify();
+    if (done)
       drop(item);
     else
       root.append(item);
@@ -1141,6 +1152,11 @@ void link::stop() noexcept {
 void link::cancel() noexcept {
   if (ptr_ && !ptr_->taken)
     ptr_->stop();
+}
+
+void link::subscribe(notification* waiter) noexcept {
+  // 设备线程在 try_take 返回等待后立即登记，独占请求只有一位消费者。
+  ptr_->waiter = waiter;
 }
 
 bool link::take(link& output, request_error& error) noexcept {

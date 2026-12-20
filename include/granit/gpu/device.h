@@ -664,6 +664,19 @@ GRANIT_GPU_API caors::errc record_pass(recording*, pass_action, resource_id = {}
 GRANIT_GPU_API caors::errc end_recording(recording*) noexcept;
 struct timeline;
 struct observation;
+struct async_access;
+// 仅传递一次性通知。分配和释放均在消费方，GPU 库无需依赖协程运行时。
+struct notification {
+  notification* next{};
+  void (*publish)(notification*) noexcept;
+  static void send(notification*& head) noexcept {
+    while (head) {
+      auto* current = head;
+      head = current->next;
+      current->publish(current);
+    }
+  }
+};
 // 导出边界只传递不透明状态和固定宽度值。结果容器在调用方构造。
 struct resource_params {
   buffer_desc buffer{};
@@ -740,6 +753,7 @@ public:
   void poll() noexcept;
   void stop() noexcept;
   void cancel() noexcept;
+  void subscribe(notification*) noexcept;
   bool take(link& output, request_error& error) noexcept;
   device_limits limits() const noexcept;
   binding_limits binding_caps() const noexcept;
@@ -913,6 +927,7 @@ private:
   friend class instance;
   friend class adapter;
   friend class device;
+  friend struct detail::async_access;
   explicit request(detail::link value) noexcept : link_(std::move(value)) {}
   detail::link link_;
 };
@@ -936,6 +951,8 @@ public:
 
 private:
   friend struct detail::timeline;
+  friend struct detail::async_access;
+  void subscribe(detail::notification*, bool download) const noexcept;
   friend class readback;
   explicit submission(detail::observation* record) noexcept : record_(record) {}
   bool read(caors::errc&) const noexcept;
@@ -1238,6 +1255,7 @@ public:
 
 private:
   friend class queue;
+  friend struct detail::async_access;
   explicit readback(const submission& s) noexcept;
   submission work_;
 };

@@ -56,26 +56,29 @@ auto snapshot = std::move(*published).value();
 
 链接 `granit::gpu` 和 `caors::async`，包含
 [granit/integrations/caors/gpu_async.h](../../include/granit/integrations/caors/gpu_async.h)。
-在设备线程创建一次适配器并保留至关闭。下例允许同时登记 64 项，每轮最多检查 8 项。
+在设备线程的渲染执行器上启动 Caors 任务。以下片段省略宿主错误报告。
 
 ```cpp
-granit::integration::gpu_async async{runtime.root_scope(), 64};
-// 以下三行在宿主每轮循环中执行，浏览器每轮结束后让出事件循环。
-instance.poll();
-async.poll(8);
-render.poll_n(8);
+auto opened = co_await instance.request_device();
+if (!opened)
+  co_return;
+auto device = std::move(opened).value();
+auto request = device.request_buffer(desc);
+auto buffer = co_await std::move(request);
+if (!buffer)
+  co_return;
 ```
 
-在宿主渲染执行器的任务中用 `async.watch(std::move(request))` 登记已有请求。
-登记失败仍持有请求，可直接推进或稍后重试。成功后对返回的唯一操作调用
-`co_await std::move(*pending).observe()`。先检查等待错误，再检查 GPU 结果。
-提交和回读分别登记 `async.watch(*receipt.observer)` 与
-`async.watch(*receipt.download)`，先确认对应观察者存在。
+独占请求交给协程后不可再用。先检查回执为 `accepted` 及相应观察者存在，
+然后分别用 `co_await std::move(*receipt.observer)` 和
+`co_await std::move(*receipt.download)` 等待提交与回读。两者均可复制，
+可将副本交给不同任务。按[接口契约](../design/public-api.md#api-07-可选协程适配)
+区分 GPU 失败、登记拒绝和等待取消。
 
-取消等待后继续轮询。停止业务时调用 `async.close()` 拒绝新登记，按宿主策略取消等待
-并请求实例关闭。继续上述循环，分别检查 `async.empty()`、相关作用域和实例排空，
-再释放适配器、作用域和执行器。完整示例见[安装消费者](../../tests/packaging/caors_async/main.cpp)，
-错误处理见[接口契约](../design/public-api.md#api-07-可选协程适配)。
+宿主每轮调用 `instance.poll()` 和执行器的 `render.poll_n(8)`，浏览器每轮返回
+事件循环。取消等待不撤销已接纳的工作。关闭时停止发起新工作，请求实例关闭，
+继续推进到相关作用域与实例均已排空，检查关闭错误，再释放执行器及插件。
+完整流程见[安装消费者](../../tests/packaging/caors_async/main.cpp)。
 
 ## 从根工程运行
 

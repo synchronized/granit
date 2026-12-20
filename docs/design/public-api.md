@@ -193,45 +193,23 @@ Gneiss 是已明确的目标宿主。按 v0.280 的 GAF11、GAF12 和 EX01、03�
 
 ### 调用方式
 
-[安装消费者](../../tests/packaging/caors_async/main.cpp)演示完整调用。下方省略宿主错误处理函数。
-宿主在设备线程持有 `granit::integration::gpu_async`，借用宿主的 Caors scope。
-任务在宿主的渲染执行器上启动。第一批只接收可独立保活的操作。
+[直接等待指南](../guides/headless.md#在-caors-协程中等待-gpu)和
+[安装消费者](../../tests/packaging/caors_async/main.cpp)展示调用端。可选头通过
+Caors 0.19.0 的 `caors_as_task` 接入当前任务的作用域。操作按值进入子协程，
+已就绪时直接返回，待定时登记一次独占 completion。独占请求在调用时即移交，
+登记失败也不会归还。需要重试控制的调用方可继续自行轮询。
 
-```cpp
-auto request = device.request_buffer(desc);
-auto pending = async.watch(std::move(request));
-if (!pending)
-  co_return handle_registration_error(pending.error());
-auto observed = co_await std::move(*pending).observe();
-if (!observed)
-  co_return handle_wait_error(observed.error());
-if (!*observed)
-  co_return handle_request_error(observed->error());
-use_buffer(std::move(*observed).value());
-```
-
-- `watch(gpu::request<T>&&)` 成功登记后移入请求，失败时调用方仍可直接取值。
-  登记返回 `caors::result<caors::unique_operation<R>, caors::submit_error>`，
-  其中 R 为 `caors::result<T, gpu::request_error>`。保留阶段、预算和后端诊断。
-  用一个入口覆盖设备、资源等请求，避免逐个复制创建函数。
-- `watch(const gpu::submission&)` 和 `watch(const gpu::readback&)` 各保存一个副本，
-  R 分别为 `caors::result<void>` 和 `caors::result<gpu::readback_data>`。
-  调用方先检查接纳结果，只为实际返回的观察者登记。接纳不明时禁止重放。
-  提交成功与回读成功独立判断。
-- 等待失败保留 Caors 的取消或许可不足等原因。登记成功后，即使等待者退出，
-  生产端仍负责取到终态并释放无人领取的结果。取消等待不会撤销已接纳工作。
-  需要直接控制请求取消的调用方可保留原请求并自行推进。
+`gpu::await_result<T, E>` 是单层 `caors::result`。错误用 `std::variant` 区分
+领域错误 E、登记失败 `caors::submit_error` 和等待失败 `caors::operation_failure`。
+设备与资源请求保留 `request_error`，提交和回读保留 `caors::error`。
+成功值分别为请求对象、void 和 `readback_data`。提交与回读可以独立等待。
 
 ### 推进与退出
 
-宿主每轮在设备线程调用一次 `instance.poll()`，再调用 `async.poll(limit)`，
-轮转检查最多 limit 个登记项。取到终态才设置 completion，随后由宿主有界推进
-渲染执行器。适配器不重入设备推进，不阻塞线程，不创建工作线程。Web 每轮让出
-事件循环。执行器决定任务恢复位置，宿主保证设备操作留在设备线程。
-
-停止业务帧后先停止登记并请求取消等待，再请求设备域关闭。继续推进设备、生产端和
-执行器，直到登记项清空、相关作用域排空且设备域 drained，另查关闭错误。最后释放
-适配器和执行设施。作用域关闭只限制新登记，不能替代 GPU 排空。
+设备队列在请求就绪或失败时通知生产端，时间线分别通知提交与回读。每份观察独立，
+等待者退出不销毁已登记的生产端。生产端持有请求或观察副本，在终态交付后释放。
+只在设备线程执行登记和推进，恢复由宿主的渲染执行器负责。宿主控制同时发起的请求数。
+通知节点由消费模块创建和销毁，模块代码及执行器须活过所有在途通知和续体。
 
 [现有操作表](../guides/headless.md#在事件循环中推进异步操作)中的其余路径保留显式推进。
 材质发布和前向准备可能触发上传，还依赖实例修订或视图失效。阴影缓存和图执行需要

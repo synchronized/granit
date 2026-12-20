@@ -13,6 +13,8 @@ struct observation {
   std::shared_ptr<download_state> output{};
   std::optional<bool> published{};
   std::size_t readers{};
+  notification* submissions{};
+  notification* downloads{};
 };
 
 }
@@ -30,6 +32,11 @@ submission::~submission() {
     delete record_;
 }
 completion_point submission::point() const noexcept { return {record_->domain, record_->serial}; }
+void submission::subscribe(detail::notification* waiter, bool download) const noexcept {
+  auto& head = download ? record_->downloads : record_->submissions;
+  waiter->next = head;
+  head = waiter;
+}
 bool submission::read(caors::errc& code) const noexcept {
   if (!record_->code)
     return false;
@@ -168,6 +175,11 @@ bool timeline::poll(bool failed) noexcept {
       if (record->code && *record->code != caors::errc::success && (!gap || record->serial < gap))
         gap = record->serial;
     }
+    if (record && record->code) {
+      notification::send(record->submissions);
+      if (*record->code != caors::errc::success || record->published)
+        notification::send(record->downloads);
+    }
     if (progress.safe && !entry.retired) {
       std::optional<completion_point> point;
       if (!failed && record && record->code == caors::errc::success)
@@ -202,6 +214,7 @@ bool timeline::poll(bool failed) noexcept {
       if (!entry.work && (record.serial <= prefix || (gap && record.serial >= gap))) {
         if (!record.published)
           record.published = record.serial <= prefix;
+        notification::send(record.downloads);
         entry.result.reset();
       }
     }

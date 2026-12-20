@@ -3,12 +3,12 @@
 
 # Caors Async 需求规格：在 task 中直接等待第三方请求
 
-**提交方** Granit · **接收方** caors-core · **规格版本** 1.0 · **状态** 待上游评审
+**提交方** Granit · **接收方** caors-core · **规格版本** 1.0 · **状态** 上游 v0.19.0 已提供受控协议
 
 ## 目标与范围
 
 让第三方库通过公开协议将自己的请求类型接入 `caors::task`。调用者可以直接等待一个
-临时请求或显式移交一个具名请求，无需接触桥接对象。以下是目标表达式，尚未交付。
+临时请求或显式移交一个具名请求，无需接触桥接对象。下方为需求提出时的目标表达式。
 
 ```cpp
 auto opened = co_await instance.request_device();
@@ -110,4 +110,4 @@ caors::task<wait_result<T>> caors_as_task(caors::scope& owner, request<T> input)
 
 Granit 负责将实际请求接入协议，在 `instance.poll()` 推进时交付终态，保留普通
 `try_take()` 路径，并验证取消观察不撤回已接纳的 GPU 工作。提交观察与回读仍需分别
-验证。现有 `gpu_async` 的替换及真实 Vulkan、WebGPU 验收均由 Granit 完成。
+验证。开发期 `gpu_async` 的替换及真实 Vulkan、WebGPU 验收均由 Granit 完成。

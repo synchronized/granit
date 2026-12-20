@@ -6,6 +6,7 @@
 #include "command/recording.h"
 #include "command/timeline.h"
 #include "pipeline/pipeline_cache.h"
+#include <caors/execution/manual_executor.h>
 #include <granit/gpu/shader_library.h>
 #include <granit/gpu/surface_source.h>
 #include <granit/integrations/caors/gpu_async.h>
@@ -266,73 +267,65 @@ static_assert(!std::is_copy_constructible_v<device>);
 static_assert(!std::is_copy_constructible_v<instance>);
 static_assert(!std::is_copy_constructible_v<device_request>);
 
-TEST_CASE("异步登记失败保留请求，限量轮转不饿死后项", "[lifecycle][async]") {
+namespace {
+caors::task<await_result<device, request_error>> await_open(device_request opening) {
+  co_return co_await std::move(opening);
+}
+} // namespace
+
+TEST_CASE("直接等待独占请求，立即失败保留领域错误", "[lifecycle][async]") {
   caors::async_runtime runtime;
-  auto root = create_instance().value();
-  auto opening = root.request_device();
-  granit::integration::gpu_async full{runtime.root_scope(), 0};
-  CHECK(full.watch(std::move(opening)).error() == caors::submit_error::full);
-  full.close();
-  CHECK(full.watch(std::move(opening)).error() == caors::submit_error::closed);
-  granit::integration::gpu_async async{runtime.root_scope(), 2};
-  auto first = async.watch(std::move(opening)).value();
-  auto second = async.watch(device_request{}).value();
-  CHECK(async.watch(device_request{}).error() == caors::submit_error::full);
-  CHECK(async.poll(0) == 0);
-  CHECK(async.poll(1) == 0);
-  CHECK(async.poll(1) == 1);
-  REQUIRE(second.ready());
-  CHECK(std::move(second).try_get().value().error().issue == request_issue::empty);
-  CHECK_FALSE(first.ready());
-  async.close();
-  runtime.close();
-  latest->ready = latest->quiet = true;
-  root.poll();
-  REQUIRE(async.poll(8) == 1);
-  CHECK(std::move(first).try_get().value().ok());
-  CHECK(async.empty());
+  caors::manual_executor render{1, 0};
+  auto task = runtime.root_scope().spawn(await_open({}), caors::executor_ref{render}).value();
+  REQUIRE(render.poll() == 1);
+  auto result = std::move(task).try_get().value();
+  REQUIRE(result.failed());
+  CHECK(std::get<request_error>(result.error()).issue == request_issue::empty);
   CHECK(runtime.drained());
-  root.request_close();
-  root.poll();
-  CHECK(root.close_status().drained());
+  render.close();
 }
 
-TEST_CASE("初始化途中关闭，观察排空后仍须等待后端回调", "[lifecycle][async]") {
+TEST_CASE("初始化中取消、席位不足和关闭均须排空生产者", "[lifecycle][async]") {
+  const auto mode = GENERATE(0, 1, 2, 3);
   caors::async_runtime runtime;
+  caors::manual_executor render{2, mode == 1 ? 0u : 2u};
   auto root = create_instance().value();
-  granit::integration::gpu_async async{runtime.root_scope(), 1};
-  auto opening = async.watch(root.request_device()).value();
-  CHECK(async.poll(1) == 0);
-  async.close();
+  auto task = runtime.root_scope()
+                  .spawn(await_open(root.request_device()), caors::executor_ref{render})
+                  .value();
+  if (mode == 3)
+    runtime.close();
+  REQUIRE(render.poll() == 1);
+  if (mode == 0) {
+    REQUIRE(task.request_cancel());
+    CHECK(render.poll() == 1);
+  }
+  if (mode != 3)
+    CHECK_FALSE(runtime.drained());
   runtime.close();
   root.request_close();
   latest->ready = true;
   root.poll();
-  REQUIRE(async.poll(1) == 1);
-  auto result = std::move(opening).try_get();
-  REQUIRE(result);
-  REQUIRE(result->failed());
-  CHECK(result->error().reason.code() == caors::make_error_code(caors::errc::cancelled));
-  CHECK(async.empty());
+  if (mode == 2) {
+    CHECK_FALSE(task.ready());
+    CHECK(render.poll() == 1);
+  }
+  auto result = std::move(task).try_get().value();
+  REQUIRE(result.failed());
+  if (mode == 3)
+    CHECK(std::get<caors::submit_error>(result.error()) == caors::submit_error::closed);
+  else if (mode == 2)
+    CHECK(std::get<request_error>(result.error()).reason.code() ==
+          caors::make_error_code(caors::errc::cancelled));
+  else
+    CHECK(std::get<caors::operation_failure>(result.error()).code ==
+          (mode == 0 ? caors::operation_errc::cancelled : caors::operation_errc::no_permit));
   CHECK(runtime.drained());
   CHECK_FALSE(root.close_status().drained());
   latest->quiet = true;
   root.poll();
   CHECK(root.close_status().drained());
-}
-
-TEST_CASE("提前析构取消交付，关闭作用域拒绝登记", "[lifecycle][async]") {
-  caors::async_runtime runtime;
-  auto operation = [&] {
-    granit::integration::gpu_async async{runtime.root_scope(), 1};
-    return async.watch(device_request{}).value();
-  }();
-  CHECK(std::move(operation).try_get().error().code == caors::operation_errc::cancelled);
-  CHECK(runtime.drained());
-  runtime.close();
-  granit::integration::gpu_async async{runtime.root_scope(), 1};
-  CHECK(async.watch(device_request{}).error() == caors::submit_error::closed);
-  CHECK(async.empty());
+  render.close();
 }
 
 TEST_CASE("取消、缓存成功和移交按取值点排序", "[lifecycle]") {
@@ -4130,8 +4123,18 @@ TEST_CASE("回读等待连续成功、映射及回调结束，失败时禁止发
     auto command = std::move(read).finish().value();
     auto receipt = q.submit(command);
     REQUIRE(receipt.download);
+    caors::async_runtime runtime;
+    caors::manual_executor render{2, 2};
+    auto wait_read = [](readback data) -> caors::task<await_result<readback_data>> {
+      co_return co_await std::move(data);
+    };
+    auto task = runtime.root_scope()
+                    .spawn(wait_read(*receipt.download), caors::executor_ref{render})
+                    .value();
+    REQUIRE(render.poll() == 1);
     root.poll();
     REQUIRE(receipt.observer->status()->ok());
+    CHECK(render.poll() == 0);
     CHECK_FALSE(receipt.download->status());
     if (scenario == 3) {
       copy->lost = true;
@@ -4155,6 +4158,13 @@ TEST_CASE("回读等待连续成功、映射及回调结束，失败时禁止发
     auto result = receipt.download->status();
     REQUIRE(result);
     CHECK(result->ok() == (scenario == 0));
+    REQUIRE(render.poll() == 1);
+    auto awaited = std::move(task).try_get().value();
+    REQUIRE(awaited.ok() == result->ok());
+    if (awaited.failed())
+      CHECK(std::get<caors::error>(awaited.error()).code() == result->error().code());
+    CHECK(runtime.drained());
+    render.close();
     if (result->ok())
       CHECK(result->value().bytes.view().size() == 16);
   }

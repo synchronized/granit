@@ -85,22 +85,26 @@ Windows Clang 共享 Release、静态 Debug 的 Vulkan 安装消费者及 Chrome
 
 ## API-07 协程观察
 
-07c 的隔离实验见提交 `256af457`。07d 将其改为直接使用
-[gpu_async](../design/public-api.md#api-07-可选协程适配) 的
-[安装消费者](../../tests/packaging/caors_async/main.cpp)，沿用 Caors 0.18.0。
+07c 的隔离实验见提交 `256af457`，07d 的独立适配器见 `7b45ffae`。
+07e 使用 Caors 0.19.0 和[直接等待接口](../design/public-api.md#api-07-可选协程适配)。
+本地发布归档通过 SHA256 校验，各配置分别安装 Caors 与 Granit 再构建
+[独立消费者](../../tests/packaging/caors_async/main.cpp)。
 
-- Windows Clang 共享 Release、静态 Debug 和 Emscripten Release 各通过七组 GPU 与渲染图契约测试。
-  模拟后端覆盖容量不足、登记失败保留请求、轮转、提前析构、关闭作用域拒绝登记，
-  以及初始化途中关闭时观察已结束、后端回调仍未排空的情况。
-- 两组 Windows Vulkan 安装消费者通过 CTest，Emscripten Release 在 Chrome 无头
-  WebGPU 下输出 `async-gpu-ok`。协程取得设备和缓冲区，上传 42，接纳后取消一个
-  等待者，另一份观察和回读继续完成，逐字节核对 42。另测续体许可不足。
+- Windows Clang 共享 Release 和静态 Debug 的 Vulkan 消费者通过 CTest，
+  Emscripten Release 在 Chrome 无头 WebGPU 下输出 `async-gpu-ok`。直接等待设备和
+  缓冲区，上传 42，取消一份提交观察，验证另一份观察成功且回读字节与 42 一致。
+  宿主只推进实例和渲染执行器。
+- 上述三种配置分别通过七组 GPU 与渲染图契约测试。Windows 两种配置还独立构建并运行
+  非协程的 `gpu_minimal` 与 `graph_minimal`，各回读四字节。
+- 模拟后端覆盖立即失败、初始化途中关闭、作用域拒绝登记、无续体许可和取消观察。
+  比较回读等待与直接查询在前序提交失败、数据缺失、映射期间设备丢失时的错误。
 - 复验时以 `tests/packaging/caors_async` 为独立 CMake 源目录，
   `CMAKE_PREFIX_PATH` 指向对应安装前缀。桌面构建后运行 CTest。Web 还需指定
   Emscripten 工具链并将前缀加入 `CMAKE_FIND_ROOT_PATH`，通过本地 HTTP 打开
   构建目录中的 `lifecycle.html`，检查上述输出。
 
 本轮未验证 Linux、跨线程恢复、真实设备丢失或 Gneiss 宿主集成。
+未运行发布矩阵或联网冷构建。
 
 ## API-00 使用侧基线
 
