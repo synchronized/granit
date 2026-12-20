@@ -92,6 +92,21 @@ caors::result<std::vector<std::byte>, diagnostic> encode_stage(const entry_artif
       out.number(f.count);
     }
   }
+  if (entry.constants.size() > 65536 ||
+      (layout.target == stage::compute && !entry.constants.empty()))
+    return fail();
+  out.number(static_cast<std::uint32_t>(entry.constants.size()));
+  for (std::size_t i = 0; i < entry.constants.size(); ++i) {
+    auto& c = entry.constants[i];
+    if (c.id > 65535 || !out.text(c.name))
+      return fail();
+    for (std::size_t j = 0; j < i; ++j)
+      if (entry.constants[j].id == c.id || entry.constants[j].name == c.name)
+        return fail();
+    out.number(c.id);
+    out.number(wire::int32);
+    out.number(static_cast<std::uint32_t>(c.default_value));
+  }
   if (words) {
     if (words->size() < 5 || words->front() != 0x07230203u || words->size() > UINT32_MAX / 4)
       return fail();

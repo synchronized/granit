@@ -3,6 +3,7 @@
 
 #include "../../shader_codec.h"
 #include <algorithm>
+#include <bit>
 #include <caors/base/sha256.h>
 #include <granit/gpu/shader_library.h>
 #include <vector>
@@ -104,6 +105,17 @@ caors::result<shader_artifact> decode(encoded_shader shader, std::vector<std::ui
         return fail();
     }
   }
+  auto count = in.number();
+  if (!in.ok || count > 65536 || count > in.bytes.size() / 17)
+    return fail();
+  std::vector<reflected_constant> constants;
+  for (std::uint32_t i = 0; i < count; ++i) {
+    auto parameter = in.text();
+    auto id = in.number();
+    if (in.number() != wire::int32)
+      return fail();
+    constants.push_back({parameter, id, std::bit_cast<std::int32_t>(in.number())});
+  }
   auto length = in.number();
   if (!in.ok || !length || length != in.bytes.size())
     return fail();
@@ -120,7 +132,7 @@ caors::result<shader_artifact> decode(encoded_shader shader, std::vector<std::ui
     code = shader_code::wgsl({reinterpret_cast<const char*>(in.bytes.data()), length});
   } else
     return fail();
-  reflected_entry entry{name, stage, bindings, members};
+  reflected_entry entry{name, stage, bindings, members, constants};
   auto reflection = shader_reflection::create(std::span(&entry, 1));
   if (reflection.failed())
     return caors::unexpected{reflection.error()};

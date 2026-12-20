@@ -236,11 +236,21 @@ struct reload_case {
       }
       auto& library = round ? updated : original;
       if (!round) {
-        // 本测试的两个目标均显式核对过片元 ID 0。请求返回后复用同一块栈内存。
+        auto* shader = library.find("fs", gpu::target_shader_format());
+        CHECK_STEP(shader);
+        auto* entry = shader->reflection.find("fs", gpu::shader_stage::fragment);
+        CHECK_STEP(entry && entry->constants.size() == 1);
+        CHECK_STEP(entry->constants.front().default_value == 4);
+        CHECK_STEP(!entry->specialize("vertex_shift", 8));
+        // 请求返回后复用同一块栈内存。编号从当前目标制品反射取得。
         gpu::pipeline_constant value{};
         for (unsigned i = 0; i < overrides.size(); ++i) {
           // 第三个请求使用合法范围内、模块未声明的编号。
-          value = {i == 2 ? 1u : 0u, i == 0 ? 4 : 8};
+          auto resolved = entry->specialize("sample_count", i == 0 ? 4 : 8);
+          CHECK_STEP(resolved);
+          value = *resolved;
+          if (i == 2)
+            value.id ^= 1u;
           overrides[i] =
               rd::draw_pipeline_request::begin(d, instances[0].current(d).value(), library, "vs",
                                                "vs", gpu::texture_format::rgba8_unorm, {}, {}, {},

@@ -291,5 +291,5 @@ ctest --test-dir build/asset-client --output-on-failure
 `pipeline-specialization-ok`、`scene-reload-ok`、
 `shader-update-ok`、`device-rebuild-ok` 和 `gpu-live-ok`。见[双视图验收](../records/acceptance.md#着色器更新和设备重建)。
 
-未指定制品时沿用仓库样例。指定文件不存在时配置失败。修改 Slang 后需要重新执行
-资源构建目标并重新构建消费者。
+未指定制品时沿用仓库样例。指定文件不存在时配置失败。修改 Slang 或从 v1 升级到 v2 阶段制品时，
+使用匹配版本的宿主工具重新执行资源构建目标并重新构建消费者。

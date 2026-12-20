@@ -35,8 +35,9 @@ void reload_assets(validation_tools tools, const fs::path& path) {
 #include "color.slangh"
 struct Params { float4 tint; };
 [[vk::binding(0,0)]] ConstantBuffer<Params> params;
+[SpecializationConstant] const int vertex_shift = -1;
 [shader("vertex")] float4 vs(uint i:SV_VertexID):SV_Position {
-  return float4(float2((i<<1)&2,i&2)*2.0-1.0,0,1);
+  return float4(float2((i<<1)&2,i&2)*2.0+float(vertex_shift),0,1);
 }
 [SpecializationConstant] const int sample_count = 4;
 [shader("fragment")] float4 fs<let Enabled:bool>():SV_Target {
@@ -79,6 +80,14 @@ struct Params { float4 tint; };
     std::string rows;
     for (auto& target : version->targets) {
       for (auto& entry : target.entries) {
+        const bool vertex = entry.source.execution == stage::vertex;
+        check(entry.constants.size() == 1 &&
+                  entry.constants.front().name == (vertex ? "vertex_shift" : "sample_count") &&
+                  entry.constants.front().default_value == (vertex ? -1 : 4),
+              "特化项跨阶段泄漏或默认值错误");
+        auto invalid_entry = entry;
+        invalid_entry.constants.push_back(entry.constants.front());
+        check(encode_stage(invalid_entry).failed(), "重复特化项被编码");
         auto id =
             name + entry.emitted_name + (target.profile.format == target::spirv ? "spv" : "wgsl");
         out << "inline constexpr unsigned char " << id << "[] = {";
@@ -410,6 +419,27 @@ T select_value<T, let Channel : int, let Flip : bool>(T a, T b) {
     args[1] = static_cast<generic_type>(-1);
     check(plan().failed(), "未知类型实参");
   }
+  const std::string with_constant = R"(
+[SpecializationConstant] const int sample_count = 4;
+[shader("fragment")] float4 fs(float2 uv:TEXCOORD0):SV_Target {
+  return float4(uv,float(sample_count),1);
+})";
+  for (const auto& profile : both) {
+    auto single = build(vertex, with_constant, std::span(&profile, 1), tools);
+    require(single);
+    auto& entries = single.value().targets.front().entries;
+    check(entries.front().constants.empty() && entries.back().constants.size() == 1 &&
+              entries.back().constants.front().name == "sample_count" &&
+              entries.back().constants.front().default_value == 4,
+          "单目标特化项丢失");
+  }
+  auto unsupported = build(vertex, R"(
+[SpecializationConstant] const float amount = 0.5;
+[shader("fragment")] float4 fs(float2 uv:TEXCOORD0):SV_Target {
+  return float4(uv,amount,1);
+})",
+                           both, tools);
+  check(unsupported.failed(), "未支持的特化类型被接受");
   auto separate = build(vertex, fragment, both, tools);
   require(separate);
   check(separate.value().dependencies.size() == 2, "跨模块依赖");

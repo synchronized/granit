@@ -614,6 +614,40 @@ build_result<program_artifact> build_session::compile_impl(const program_plan& p
               return error();
             auto& entry = target_result.entries.emplace_back();
             entry.source = e;
+            // 全局布局包含同一程序其他阶段的声明，必须按本入口的使用记录过滤。
+            ComPtr<slang::IMetadata> metadata;
+            for (unsigned j = 0; j < layout->getParameterCount(); ++j) {
+              auto* param = layout->getParameterByIndex(j);
+              constexpr auto category = slang::ParameterCategory::SpecializationConstant;
+              if (param->getCategory() != category)
+                continue;
+              if (!metadata &&
+                  (SLANG_FAILED(linked->getEntryPointMetadata(
+                       static_cast<SlangInt>(i), index, metadata.writeRef(), log.writeRef())) ||
+                   !metadata))
+                return error();
+              auto id = param->getOffset(category);
+              bool used = false;
+              if (id > 65535 || SLANG_FAILED(metadata->isParameterLocationUsed(
+                                    SLANG_PARAMETER_CATEGORY_SPECIALIZATION_CONSTANT, 0, id, used)))
+                return caors::unexpected{diagnostic{e.function, "特化项编号或入口使用记录无效"}};
+              if (!used)
+                continue;
+              auto* variable = param->getVariable();
+              auto* type = variable->getType();
+              ComPtr<slang::IBlob> initial;
+              if (!param->getName() || !*param->getName() || e.execution == stage::compute ||
+                  !type || type->getKind() != slang::TypeReflection::Kind::Scalar ||
+                  type->getScalarType() != slang::TypeReflection::Int32 ||
+                  SLANG_FAILED(variable->getDefaultValueBlob(initial.writeRef())) || !initial ||
+                  initial->getBufferSize() != sizeof(std::int32_t))
+                return caors::unexpected{
+                    diagnostic{e.function, "仅支持具名且有默认值的图形管线 int32 特化项"}};
+              std::int32_t value;
+              std::memcpy(&value, initial->getBufferPointer(), sizeof(value));
+              entry.constants.push_back({param->getName(), static_cast<std::uint32_t>(id), value});
+            }
+            std::ranges::sort(entry.constants, {}, &specialization_constant::name);
             if (profile.format == target::wgsl)
               entry.code = text(code);
             else {

@@ -35,9 +35,13 @@ Windows Vulkan 共享、静态和 Chrome WebGPU 各完成以下 8 次 4×4 RGBA 
 
 ## 图形管线整数特化
 
-[宿主样例](../../tests/shader_tools/host.cpp)在片元入口使用 `sample_count`。
-分别核对原始目标，SPIR-V 为 `SpecId 0` 的 32 位有符号整数，WGSL 为
-`id` 编号 0 的 `i32`，各自默认值均为 4。测试固定该样例的编号，不自动推导跨目标映射。
+[宿主样例](../../tests/shader_tools/host.cpp)增加顶点专用 `vertex_shift` 后，
+核对原始 SPIR-V、WGSL 和 v2 制品。顶点常量编号 0，默认值 −1。片元 `sample_count`
+从编号 0 移到 1，默认值 4。两者均为 32 位有符号整数。安装消费者按名称赋值，
+片元入口查询顶点专用名称失败。本例两端编号恰好相同，未人为改写目标代码。
+[反射契约测试](../../tests/gpu/core/shader_codec_test.cpp)另验跨阶段同名不同编号、
+输入名称深复制和重复项拒绝。独立 v2 样本重算摘要后，旧版本、未知类型和越界编号均被拒绝。
+Windows 共享和静态 SDK、Emscripten 的资源测试均通过。
 
 [安装消费者](../../tests/packaging/gpu/lifecycle.cpp)使用同一组顶点与片元制品、
 同一布局和两份材质，发出请求后复用栈上输入。Windows Vulkan 共享、静态与 Chrome
@@ -46,9 +50,9 @@ WebGPU 均输出 `pipeline-specialization-ok` 并正常排空。每种配置分�
 | 片元输入 | 左视图 | 右视图 |
 |---|---|---|
 | 省略 | 红 | 黄 |
-| ID 0 取 4 | 红 | 黄 |
-| ID 0 取 8 | 青 | 青 |
-| 未声明的 ID 1 | 请求失败 | 不提交绘制 |
+| `sample_count` 取 4 | 红 | 黄 |
+| `sample_count` 取 8 | 青 | 青 |
+| 片元未声明的 ID 0 | 请求失败 | 不提交绘制 |
 
 [模拟设备](../../tests/gpu/mock/lifecycle_test.cpp)核对编号乱序合并在途请求、
 更换阶段或值独立创建、重复和越界编号拒绝、恢复旧输入复用。

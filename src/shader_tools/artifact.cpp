@@ -5,9 +5,11 @@
 #include "input_hash.h"
 #include <algorithm>
 #include <caors/platform/config.h>
+#include <cstring>
 #include <fstream>
 #include <map>
 #include <random>
+#include <set>
 #include <spirv_reflect.h>
 #if CAORS_PLATFORM_WINDOWS
 #include <process.h>
@@ -159,7 +161,7 @@ build_result<void> check_shared_storage(std::span<const uint32_t> words, const s
   return {};
 }
 bool inspect(std::span<const uint32_t> words, stage execution, locations& vars,
-             std::string& reason) {
+             const std::vector<specialization_constant>* native_constants, std::string& reason) {
   if (execution == stage::compute)
     return true;
   reflected owner;
@@ -167,6 +169,25 @@ bool inspect(std::span<const uint32_t> words, stage execution, locations& vars,
   if (spvReflectCreateShaderModule(words.size_bytes(), words.data(), &module) !=
       SPV_REFLECT_RESULT_SUCCESS)
     return false;
+  if (native_constants) {
+    if (module.spec_constant_count != native_constants->size()) {
+      reason = "SPIR-V 特化项数量与入口元数据不一致";
+      return false;
+    }
+    for (unsigned j = 0; j < module.spec_constant_count; ++j) {
+      auto& c = module.spec_constants[j];
+      auto found =
+          std::ranges::find(*native_constants, c.constant_id, &specialization_constant::id);
+      auto* type = c.type_description;
+      if (found == native_constants->end() || !type || type->op != SpvOpTypeInt ||
+          type->traits.numeric.scalar.width != 32 || type->traits.numeric.scalar.signedness != 1 ||
+          c.default_value_size != 4 || !c.default_value ||
+          std::memcmp(c.default_value, &found->default_value, 4) != 0) {
+        reason = "SPIR-V 特化项与声明类型、编号或默认值不一致";
+        return false;
+      }
+    }
+  }
   auto& e = module.entry_points[0];
   bool vertex = execution == stage::vertex;
   if (vertex) {
@@ -256,7 +277,7 @@ build_result<void> validate_artifact(program_artifact& artifact, const validatio
   for (auto& output : artifact.targets) {
     bool native = output.profile.format == target::spirv;
     input_hash hash;
-    if (!hash.text("granit.target.v1") ||
+    if (!hash.text("granit.target.v2") ||
         !hash.number(static_cast<unsigned>(output.profile.format)) ||
         !hash.text(output.profile.profile) || !hash.number(output.entries.size()))
       return fail({}, "目标摘要失败");
@@ -271,6 +292,18 @@ build_result<void> validate_artifact(program_artifact& artifact, const validatio
       auto wgsl = dir / (std::to_string(i) + ".wgsl");
       std::vector<uint32_t> converted;
       std::span<const uint32_t> words;
+      if (!hash.number(entry.constants.size()))
+        return fail(where, "特化项摘要失败");
+      std::set<std::uint32_t> ids;
+      std::string_view prior_name;
+      for (auto& c : entry.constants) {
+        if (c.name <= prior_name || !ids.insert(c.id).second)
+          return fail(where, "特化项名称或编号重复");
+        prior_name = c.name;
+        if (!hash.text(c.name) || !hash.number(c.id) ||
+            !hash.number(static_cast<std::uint32_t>(c.default_value)))
+          return fail(where, "特化项摘要失败");
+      }
       if (!hash.number(static_cast<unsigned>(entry.source.execution)))
         return fail(where, "阶段摘要失败");
       if (native) {
@@ -313,9 +346,16 @@ build_result<void> validate_artifact(program_artifact& artifact, const validatio
       }
       std::string reason = "阶段、顶点位置或接口类型不支持";
       if (entry.layout.target != execution ||
-          !inspect(words, execution, execution == stage::vertex ? outputs : inputs, reason))
+          !inspect(words, execution, execution == stage::vertex ? outputs : inputs,
+                   native ? &entry.constants : nullptr, reason))
         return fail(where, std::move(reason));
       if (!native && artifact.targets.size() == 2) {
+        // 编号属于目标，跨目标只比较声明名和默认语义。
+        auto& source = artifact.targets.front().entries[i].constants;
+        if (!std::ranges::equal(source, entry.constants, [](auto& a, auto& b) {
+              return a.name == b.name && a.default_value == b.default_value;
+            }))
+          return fail(where, "双目标特化项声明或默认值不一致");
         auto pair =
             reflect_portable_pair(std::get<0>(artifact.targets.front().entries[i].code), words);
         if (pair.failed())

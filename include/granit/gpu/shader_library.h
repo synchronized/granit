@@ -17,12 +17,28 @@ struct shader_member {
   std::uint64_t offset{}, size{}, alignment{1}, stride{}, count{1};
 };
 
+/** 该入口使用的有符号 32 位特化项。编号仅对当前目标和阶段有效。 */
+struct reflected_constant {
+  std::string_view name;
+  std::uint32_t id{};
+  std::int32_t default_value{};
+};
+
 /** 单阶段入口。绑定与成员仅描述接口，不声明实际资源访问。 */
 struct reflected_entry {
   std::string_view name;
   shader_stage stage{};
   std::span<const shader_binding> bindings{};
   std::span<const shader_member> members{};
+  std::span<const reflected_constant> constants{};
+  /** 按声明名将值映射为目标管线输入。名称缺失返回空，业务取值范围由调用方检查。 */
+  [[nodiscard]] std::optional<pipeline_constant> specialize(std::string_view parameter,
+                                                            std::int32_t value) const noexcept {
+    for (auto& c : constants)
+      if (c.name == parameter)
+        return pipeline_constant{c.id, value};
+    return std::nullopt;
+  }
 };
 
 /** 不可变入口快照，可复制并并发只读。查询结果借用至最后一份快照释放。 */

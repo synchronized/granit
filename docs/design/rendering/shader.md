@@ -84,8 +84,12 @@ auto* fragment = library.value().find("surface", gpu::target_shader_format());
 if (!fragment) return report_missing_target();
 ```
 
-- v1 格式采用小端整数、长度前缀和末尾 SHA-256，记录目标格式、阶段、实际入口名、
-  绑定、成员字节布局及目标代码。保留物理反射 `layout`。WGSL 有同源 SPIR-V 校验结果时，
+- `entry_artifact::constants` 保存该目标入口实际使用的图形管线整数特化项。
+  宿主按目标查询 Slang 声明和入口使用记录，以声明名对齐逻辑项，编号按目标独立保存。
+  `gpu::reflected_entry::specialize(name, value)` 查询当前阶段，返回可直接传给管线的
+  `pipeline_constant`，缺少声明时返回空。默认值在 `constants` 中，省略时由模块提供。
+- v2 格式采用小端整数、长度前缀和末尾 SHA-256，记录目标格式、阶段、实际入口名、
+  绑定、成员字节布局、特化项名称、目标编号、类型和默认值及目标代码。保留物理反射 `layout`。WGSL 有同源 SPIR-V 校验结果时，
   编码优先使用 `paired_layout` 中的原始字段名和布局，避免回译把多个字段合并。
   仅传递 GPU 接口需要的数据，无法从字节还原整个 Program。
 - 解码校验摘要、版本、长度及结构，再复用 `shader_reflection::create` 和

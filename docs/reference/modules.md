@@ -23,12 +23,17 @@ target_link_libraries(app PRIVATE granit::standard)
 `granit::rendering`。查看[材质消费者](../../tests/packaging/gpu/material_case.h)
 和[标准绘制消费者](../../tests/packaging/gpu/unlit_case.h)可对照调用。
 
-若片元入口声明了编号 0 的 `i32` 特化常量，可在已有的 `graphics_pipeline_desc`
-上指定取值。同一阶段编号不能重复，数组只需保留到请求返回。
+对已加载的阶段制品，按当前目标和实际入口查询 `i32` 特化常量。以下用片元入口
+`fs` 的声明名 `sample_count` 指定取值。查找失败时拒绝该请求。数组只需保留到请求返回。
 
 ```cpp
-granit::gpu::pipeline_constant samples[] = {{0, 8}};
-desc.specialization.fragment = samples;
+auto* shader = library.find("fs", granit::gpu::target_shader_format());
+if (!shader) return report_missing_target();
+auto* entry = shader->reflection.find("fs", granit::gpu::shader_stage::fragment);
+if (!entry) return report_missing_entry();
+auto samples = entry->specialize("sample_count", 8);
+if (!samples) return report_missing_constant();
+desc.specialization.fragment = std::span(&*samples, 1);
 auto request = device.request_graphics_pipeline(desc);
 ```
 
