@@ -8,8 +8,12 @@
 
 ## Unreleased
 
-- 宿主着色器工具新增 [HLSL 增量编译](docs/design/rendering/shader.md#宿主增量编译)与
-  输入摘要，按实际 include 复核缓存，失败保留上次成功制品。
+- 宿主着色器工具统一使用 Slang 源码。`build_session` 支持按 Program 联合编译
+  SPIR-V 和 WGSL，`program_cache` 按实际读取的 include 和 import
+  [复核依赖](docs/design/rendering/shader.md#宿主增量编译)，失败保留上次成功制品。
+- [阶段制品](docs/design/rendering/shader.md#从-program-到运行库)升级至 v2。
+  运行库拒绝旧格式，请使用配套宿主工具重新生成制品。图形管线支持按名称设置
+  `i32` 特化常量。材质可跨 Program 映射参数和资源，场景更新失败时可继续使用旧快照。
 
 - 渲染与标准效果的浮点向量统一使用 `caors::vec2/3/4`。移除 `granit::rendering` 下的
   `float2/3/4` 数组别名。调用方需同步更新材质参数、颜色和坐标类型并重新编译。

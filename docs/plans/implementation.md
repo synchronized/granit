@@ -12,39 +12,19 @@
 
 ## Slang 专题 v0.59
 
-[专题契约](../design/rendering/shader.md#slang-专题-v059) · [实验记录](../records/acceptance.md#slang-专题-v059)。
-宿主已接入[源码分析](../design/rendering/shader.md#宿主编译与定义)，见[消费验证](../records/acceptance.md#shader-tools-源码分析)。
-[自动配对、显式设置与历史恢复](../records/acceptance.md#shader-tools-program-配对)已接入。
-[构建计划](../design/rendering/shader.md#构建计划)与[联合编译](../design/rendering/shader.md#program-联合编译)已接入。
-[宿主验收](../records/acceptance.md#shader-tools-联合编译)已覆盖双目标代码。标准着色器已通过
-[双端设备消费](../records/acceptance.md#标准-program-双端像素验收)。
-[Program 缓存](../records/acceptance.md#program-编译缓存)已验宿主复用，
-[阶段交接](../records/acceptance.md#阶段制品交接)已验两端独立消费者。
-[资源预算](../design/rendering/shader.md#portable-资源预算)已覆盖宿主阶段校验和设备静态绑定预检。
-[绘制管线](../design/rendering/material.md#130-绘制管线解析)在请求模块前执行预检。
-实际布局、附件和偏移仍按设备检查。
-下表按现有任务编号核对增量，不改变原任务的验收状态。
+对照[专题契约](../design/rendering/shader.md#slang-专题-v059)和联合设计 v0.280，
+Granit 范围已完成[本地验收](../records/acceptance.md#slang-专题本地收口)。
+下表只核对专题增量，不改变各任务整体状态。
 
-| GRANIT | 可复用入口 | 尚需验收 |
+| GRANIT | 使用路径 | 验收证据 |
 |---|---|---|
-| 086、087 | shader_tools 的 portable_interface、gpu 的 shader_library | 已分段验证依赖变更、两端双设备隔离与模拟失败重试。已验[重编译与设备更新回读](../records/acceptance.md#着色器更新和设备重建) |
-| 088、089 | compile_slang、include_resolver、definition | [离线宏投影](../design/rendering/shader.md#按-program-投影离线-feature)和[宿主增量编译](../design/rendering/shader.md#宿主增量编译)已验证。已验工具锁、受控 import 和[源码显式泛型特化](../records/acceptance.md#slang-源码泛型特化)。已验[宿主按形参传值](../records/acceptance.md#宿主入口泛型特化) |
-| 090、094 | 安装包 GPU 消费者、离屏回读 | 已验证原始 Mesh、纯深度绘制及双视图四组输入的容量分批。标准制品已通过双端像素回读 |
-| 123–126 | material_template、material、material_instance | 已验证指定材质组与外部组协作。标准与测试材质已按[双目标反射](../design/rendering/shader.md#语言与编译)打包。四组对象表共用宿主反射，[双端已验跨 Program 参数换名、偏移互换和资源换槽](../records/acceptance.md#跨-program-材质映射与管线复用) |
-| 127–129 | prepared_material、migration_policy | 同族模板支持资源换槽、多入口一起发布。已验[双材质、双视图场景重载、旧快照隔离和设备重建](../records/acceptance.md#着色器更新和设备重建) |
-| 130 | draw_pipeline_request | 模拟设备已核对材质重发布、代码、附件格式和深度状态。[双端已验参数重发布后的管线复用](../records/acceptance.md#跨-program-材质映射与管线复用) |
+| 086–089 | Slang 源码分析、入口配对、构建计划与依赖变更 | [联合编译](../records/acceptance.md#shader-tools-联合编译)、[缓存](../records/acceptance.md#program-编译缓存)、[入口泛型](../records/acceptance.md#宿主入口泛型特化) |
+| 086、090、094 | 阶段制品交接、设备隔离与绘制 | [制品解码](../records/acceptance.md#阶段制品交接)、[标准着色器双端回读](../records/acceptance.md#标准-program-双端像素验收)、[四组分批](../records/acceptance.md#四组材质与实例分批) |
+| 123–126、130 | 材质参数映射、绑定预检与管线解析 | [资源预算](../records/acceptance.md#shader-资源预算)、[管线复用](../records/acceptance.md#跨-program-材质映射与管线复用)、[整数特化](../records/acceptance.md#图形管线整数特化) |
+| 127–130、162 | 候选失败保留旧快照、成功后整体替换 | [场景重载和设备重建](../records/acceptance.md#着色器更新和设备重建)、[透明模式切换](../records/acceptance.md#标准场景透明模式切换) |
 
-资源持有沿用设备域内的独立身份。生产编译使用 Slang。[四组绘制](../records/acceptance.md#四组材质与实例分批)使用 Slang CLI 生成输入，宿主工具核对两个目标并生成绑定。标准制品使用[Program 联合编译](../design/rendering/shader.md#program-联合编译)。
-
-### 对照联合设计 v0.280 的剩余验收
-
-- 086、090、130 已验[图形管线整数特化](../records/acceptance.md#图形管线整数特化)。
-  宿主按目标和入口交付声明名、编号、类型与默认值，使用侧按名称传值。
-  [回译结果](../records/acceptance.md#管线特化产物探测)不参与映射。业务允许值由上层声明。
-- 127–130、162 的[透明模式切换](../records/acceptance.md#标准场景透明模式切换)
-  覆盖标准网格场景准备期间沿用旧版、拒绝缺少混合入口的候选及成功后整体替换。
-- 自定义注解和链接常量按实际采用情况单列。编辑器资产关联、Cooker 交付闭包、
-  脚本代理和私有实例策略由上层负责，不计入 Granit 验收。
+自定义注解和链接常量待有具体调用需求时单列。业务允许值、编辑器资产关联、
+Cooker 交付闭包、脚本代理和私有实例策略由上层负责，不计入 Granit 验收。
 
 ## Tracy 专题 v0.1.2
 

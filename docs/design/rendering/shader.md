@@ -492,18 +492,19 @@ if (digest.failed()) return report(digest.error());
 
 ### 使用侧评审
 
-| 调用场景 | 现有接口边界 | 候选调整 |
+| 调用场景 | 现有接口边界 | 使用约束与验证 |
 |---|---|---|
-| 同一 Program 同时交付两端 | `compile_input` 表达单入口，`compiled_shader` 同时返回 SPIR-V、WGSL 和实际读取的 include、import 清单 | 按[两条使用路径](shader-tools-api.md#两条使用路径)验证多入口联合构建与失败回退 |
-| 编辑材质后撤销局部覆盖 | [数值覆盖](material.md#123–126-从参数到-uniform)和[持续资源选择](material.md#持续资源选择)支持查询和清除 | 验证资产重载后覆盖状态 |
-| 同时切换阈值和贴图 | `edit` 批量提交数值和资源，同族迁移按参数 ID 和类型保留资源 | [多个 Program 共用参数](material.md#多个-program-共用一份材质参数)，待验 Feature 与资产重载 |
+| 同一 Program 同时交付两端 | `build_session::plan` 选择入口和目标，`compile` 联合构建，`program_cache` 复用结果 | [宿主](shader-tools-api.md#两条使用路径)用 `encode_stage` 交付各阶段，设备侧用 `shader_library::load_encoded` 加载匹配目标 |
+| 编辑材质后撤销局部覆盖 | [数值覆盖](material.md#123–126-从参数到-uniform)和[持续资源选择](material.md#持续资源选择)支持查询和清除 | 上层自行维护资产与局部覆盖的关联 |
+| 同时切换阈值和贴图 | `edit` 批量提交数值和资源，同族迁移按参数 ID 和类型保留资源 | [多个 Program 共用参数](material.md#多个-program-共用一份材质参数)，离线 Feature 按 Program 投影 |
 | 多视图分批 | `geometry_input::first` 指向顶点或索引，后端固定首实例为零 | 保持首实例为零。按每个视图的可见顺序打包对象表，绑定起点承担基址，着色器只用批内序号 |
-| 深度与阴影覆盖 | [纯深度通道](../gpu/binding-pipeline.md#152-深度附件)支持无颜色输出的片元入口 | 保持标准阴影的编码与接收路径，[共用裁剪规则](material.md#alpha-mask-与纯深度绘制)，待验标准场景调度 |
+| 深度与阴影覆盖 | [纯深度通道](../gpu/binding-pipeline.md#152-深度附件)支持无颜色输出的片元入口 | 保持标准阴影的编码与接收路径，[共用裁剪规则](material.md#alpha-mask-与纯深度绘制) |
 
 例如调用方为两个视图准备同一份叶片材质，先将阈值与纹理作为一次编辑提交。
 准备期间两个视图仍可取旧快照。若第二次编辑先完成，第一次结果不得覆盖它。
 只修改阈值时应保留纹理、复用 Program 键，并使颜色、深度和阴影同步采用新阈值。
-三个用途的联动仍需在材质与 Program 集成后做端到端验证。
+[双端绘制测试](../../records/acceptance.md#跨-program-材质映射与管线复用)已逐轮核对三个用途的像素和管线复用。
+[场景重载](../../records/acceptance.md#着色器更新和设备重建)单独验证，未覆盖编辑器资产工作流。
 
 ## GSH02–09、30–34 与 GSL01–08 的最小依赖
 

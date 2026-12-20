@@ -5,6 +5,30 @@
 
 [实施计划](../plans/implementation.md) · [交付缺口](../plans/implementation.md#gneiss-交付缺口核对)
 
+## Slang 专题本地收口
+
+[核对范围](../plans/implementation.md#slang-专题-v059) · [调用示例](../design/rendering/shader-tools-api.md#两条使用路径)
+
+以 `46a77e7e` 的源码为准。MSVC 严格警告暴露了阴影层向量下标的隐式收窄和
+Vulkan 测试中 `VkBool32` 与 `bool` 的混用。阴影计划最多四层，按整数分量写入。
+测试按 `VK_TRUE` 和 `VK_FALSE` 校验设备特性，保留警告即错误。
+
+| 本地配置 | 验证结果 |
+|---|---|
+| Windows MSVC Release | 10/10，未开启真实设备测试 |
+| Windows Clang 共享 Release | 10/10，其中 Vulkan 退休测试在修正比较后另行复跑通过 |
+| Windows Clang 静态 Debug | 11/11 |
+| Windows Clang Debug 查看器 | 模型和相机 2/2，测试程序 `--check` 和 `--smoke` 通过 |
+| Emscripten Release | 9/9，浏览器单独验证 |
+| Windows Clang Release 宿主工具 | Caors 共享和静态配置下，工具与安装消费者各 4/4 |
+
+使用带宿主生成制品的独立安装消费者，在 Windows Vulkan 共享 Release、静态 Debug 和
+Chrome WebGPU 上分别核对 `material-mask-ok`、`pipeline-specialization-ok`、
+`alpha-transition-ok`、`image-regression-ok`、`scene-reload-ok`、`shader-update-ok`、
+`device-rebuild-ok` 与 `gpu-live-ok`。双端回归由测试程序承担，示例只演示公开接口。
+
+本机未启用 WSL，未验证 Linux。以上仅覆盖本专题的本地构建与运行，未执行远端合并或发布验收。
+
 ## 标准场景透明模式切换
 
 [安装消费者](../../tests/packaging/gpu/unlit_case.h)在同一个材质实例上改变透明模式和

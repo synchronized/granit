@@ -9,7 +9,8 @@
 P0–P7 使用侧走读已完成。各节区分现状、评审建议和未验证路径。
 [原始走读](../records/acceptance.md#通用渲染到跨模块消费)与[材质编辑验收](../records/acceptance.md#材质数值批量编辑)分别记录。
 这里只评审 Granit 独立使用路径。宿主负责窗口、事件循环、资产来源和发布策略。
-Slang 泛型与设备重建的剩余验证保留在[原计划](implementation.md)，不计入本轮成果。
+[Slang 入口泛型](../records/acceptance.md#宿主入口泛型特化)和
+[设备重建](../records/acceptance.md#着色器更新和设备重建)已在后续专题单独验证。
 
 ## 如何判定差异
 
