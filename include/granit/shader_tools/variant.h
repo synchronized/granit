@@ -3,6 +3,7 @@
 
 #pragma once
 #include <granit/shader_tools/program.h>
+#include <variant>
 
 namespace granit::shader_tools {
 struct feature_input {
@@ -39,11 +40,21 @@ struct target_profile {
   std::string profile;
   bool operator==(const target_profile&) const = default;
 };
+/** 可作为入口类型实参的内置类型。 */
+enum class generic_type { float32, float2, float3, float4, int32, uint32 };
+/** 一个位置实参。值须与声明的标量类型一致，不做隐式数值转换。 */
+using generic_argument = std::variant<generic_type, std::int32_t, std::uint32_t, bool>;
+/** 按入口声明顺序提供全部泛型实参。每个阶段至多出现一次，编译时检查形参。 */
+struct entry_specialization {
+  stage execution;
+  std::span<const generic_argument> arguments;
+};
 /** 输入只借用至 plan 返回。同一格式只能请求一次，目前仅支持 portable。 */
 struct program_request {
   std::string_view program;
   std::span<const feature_input> inputs;
   std::span<const target_profile> targets;
+  std::span<const entry_specialization> specializations{};
 };
 /** 已验证的只读计划。数据独立于创建会话，引用与视图在对象移动、赋值或销毁后失效。 */
 class program_plan {
@@ -53,6 +64,7 @@ class program_plan {
   projected_variant variant_;
   std::vector<target_profile> targets_;
   std::vector<entry_ref> entries_;
+  std::vector<std::vector<generic_argument>> arguments_;
   caors::sha256_digest fingerprint_{};
 
 public:

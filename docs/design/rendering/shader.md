@@ -316,6 +316,21 @@ st::build_result<st::program_plan> plan_surface(
 `spirv-val`，WGSL 还需要 Tint 和可写的系统临时目录。会话同步启动外部工具，
 诊断输出继承宿主控制台。工具不可用、计划不属于本会话或任一阶段失败时，不交付部分结果。
 
+[入口特化](../../../include/granit/shader_tools/variant.h)在联合链接前执行。例如片元入口
+`fs<let N:int, T : IFloat, let Flip:bool, let Bias:uint>` 可按以下顺序传参。
+
+```cpp
+namespace st = granit::shader_tools;
+st::generic_argument args[] = {0, st::generic_type::float32, false, 1u};
+st::entry_specialization stages[] = {{st::stage::fragment, args}};
+auto plan = session.plan(shader, {"default", {}, targets, stages});
+```
+
+每个阶段最多提供一次。`plan` 复制实参，拒绝空列表、无关阶段和未知内置类型。
+`compile` 检查形参数量和槽位，类型约束由 Slang 检查。支持 `float`、`float2`、
+`float3`、`float4`、`int`、`uint` 类型实参，以及 32 位有符号和无符号整数、布尔值。
+不传实参时沿用普通入口路径，泛型入口缺参报错。
+
 - 入口在同一个 Slang 会话中联合链接。顶点与片元可来自不同根模块。每个目标分别核对
   顶点位置、片元输入所需的 location、32 位标量或向量类型及插值，拒绝同槽异型绑定
   和组号大于 3 的资源。矩阵、数组和复合的阶段间变量不在首版范围。
@@ -416,7 +431,7 @@ bool reused = built.value().reused;
   不回退到旧制品。修改输入后应更新快照修订、重新分析并制定计划。
 - 成功后按最近使用顺序淘汰。容量为零时每次编译。外部持有的只读制品可跨会话使用，
   失败不会覆盖旧快照。持久化、资产归属和批次发布由宿主管理。
-- 资源预算检查将计划指纹升级为 v3。之前冻结的计划需重新生成，逻辑变体键不变。
+- 入口泛型实参按规范化的入口顺序、实参个数、种类和值写入 v4 计划指纹。之前冻结的计划需重新生成，逻辑变体键不变。
 
 ## 宿主增量编译
 

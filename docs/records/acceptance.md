@@ -5,6 +5,15 @@
 
 [实施计划](../plans/implementation.md) · [交付缺口](../plans/implementation.md#gneiss-交付缺口核对)
 
+## 宿主入口泛型特化
+
+[宿主契约](../../tests/shader_tools/host.cpp)按 `int`、受 `IFloat` 约束的类型、`bool`、
+`uint` 混排传参。修改调用方数组后，原计划仍生成旧代码。整数从 0 改成 1，
+逻辑键相同，计划指纹、SPIR-V 和 WGSL 片元代码均不同。缺参、错位、类型约束不满足、
+重复阶段、无关阶段和非法类型均拒绝。把整数 0 换成 `false` 不能复用有效缓存。
+Windows 共享与静态配置的源码、安装消费者各通过 4 项测试。下述更新回读也使用
+宿主特化的片元入口，启用时使用材质颜色，关闭时固定输出绿色。本次只绘制启用分支。
+
 ## 着色器更新和设备重建
 
 [宿主测试](../../tests/shader_tools/host.cpp)修改 include 的颜色通道顺序。移除 Tint

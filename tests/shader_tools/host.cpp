@@ -38,7 +38,9 @@ struct Params { float4 tint; };
 [shader("vertex")] float4 vs(uint i:SV_VertexID):SV_Position {
   return float4(float2((i<<1)&2,i&2)*2.0-1.0,0,1);
 }
-[shader("fragment")] float4 fs():SV_Target {return shade(params.tint);}
+[shader("fragment")] float4 fs<let Enabled:bool>():SV_Target {
+  return Enabled ? shade(params.tint) : float4(0,1,0,1);
+}
 )"};
       if (file == "color.slangh")
         return std::optional{dependency};
@@ -47,7 +49,9 @@ struct Params { float4 tint; };
     auto session = build_session::open({{}, reader}, tools).value();
     auto catalog = session.analyze(roots).value();
     auto shader = session.resolve(catalog, {}).value();
-    auto plan = session.plan(shader, {"default", {}, targets}).value();
+    generic_argument args[] = {true};
+    entry_specialization stages[] = {{stage::fragment, args}};
+    auto plan = session.plan(shader, {"default", {}, targets, stages}).value();
     return cache.compile(session, plan);
   };
   dependency = "float4 shade(float4 c){return c;}";
@@ -343,6 +347,65 @@ T select_value<T, let Channel : int, let Flip : bool>(T a, T b) {
               entry.code != flip.code && entry.layout.resources == other.layout.resources &&
               entry.layout.resources == flip.layout.resources,
           "泛型特化未改变目标代码或意外改变了绑定");
+  }
+  {
+    auto reader = [&](std::string_view path) -> build_result<std::optional<std::string>> {
+      if (path == "generic.slang")
+        return std::optional{vertex + R"(
+[shader("fragment")] float4 fs<let N:int, T : IFloat, let Flip:bool, let Bias:uint>(
+    float2 uv:TEXCOORD0):SV_Target {
+  return float4(uv, Flip ? 1 : N, Bias);
+})"};
+      return std::optional<std::string>{};
+    };
+    auto validators = tools;
+    validators.revision = caors::sha256_digest{};
+    auto session = build_session::open({{}, reader}, validators).value();
+    std::string_view roots[] = {"generic.slang"};
+    auto catalog = session.analyze(roots);
+    require(catalog);
+    auto shader = session.resolve(catalog.value(), {});
+    require(shader);
+    generic_argument args[] = {0, generic_type::float32, false, 1u};
+    entry_specialization spec[] = {{stage::fragment, args}, {stage::fragment, args}};
+    auto plan = [&](std::size_t count = 1) {
+      return session.plan(shader.value(), {"default", {}, both, std::span(spec).first(count)});
+    };
+    check(plan(2).failed(), "重复特化");
+    spec[0].execution = stage::compute;
+    check(plan().failed(), "无关阶段");
+    spec[0].execution = stage::fragment;
+    auto base = plan();
+    require(base);
+    args[0] = 1;
+    auto changed = plan();
+    require(changed);
+    check(base.value().key() == changed.value().key() &&
+              base.value().fingerprint() != changed.value().fingerprint(),
+          "特化指纹");
+    program_cache cache(2);
+    auto a = cache.compile(session, base.value());
+    require(a);
+    auto b = cache.compile(session, changed.value());
+    require(b);
+    for (std::size_t i = 0; i < 2; ++i)
+      check(a.value().artifact->targets.at(i).entries.at(1).code !=
+                b.value().artifact->targets.at(i).entries.at(1).code,
+            "入口实参未生效");
+    auto missing = session.compile(plan(0).value());
+    check(missing.failed() && missing.error().detail.message.starts_with("fs "), "缺少泛型实参");
+    args[0] = false;
+    auto wrong = plan();
+    check(wrong.value().fingerprint() != base.value().fingerprint() &&
+              cache.compile(session, wrong.value()).failed(),
+          "错误类型命中缓存");
+    args[0] = 0;
+    args[1] = 0;
+    check(session.compile(plan().value()).failed(), "类型槽位接受整数");
+    args[1] = generic_type::int32;
+    check(session.compile(plan().value()).failed(), "类型约束失效");
+    args[1] = static_cast<generic_type>(-1);
+    check(plan().failed(), "未知类型实参");
   }
   auto separate = build(vertex, fragment, both, tools);
   require(separate);

@@ -237,6 +237,38 @@ caors::result<compiled_shader, diagnostic> compile_slang(compile_input input,
 }
 
 namespace {
+// 类型和值参数的分组反射会丢失混排顺序，沿声明树读取实际槽位。
+std::optional<std::string> argument_text(slang::DeclReflection* slot, const generic_argument& arg) {
+  auto* value = slot->asVariable();
+  if (!value) {
+    constexpr const char* names[] = {"float", "float2", "float3", "float4", "int", "uint"};
+    if (auto* type = std::get_if<generic_type>(&arg))
+      return names[static_cast<unsigned>(*type)];
+    return {};
+  }
+  using scalar = slang::TypeReflection;
+  auto* type = value->getType();
+  if (!type || type->getKind() != scalar::Kind::Scalar)
+    return {};
+  switch (type->getScalarType()) {
+  case scalar::Int32:
+    if (auto* v = std::get_if<std::int32_t>(&arg))
+      return std::to_string(*v);
+    break;
+  case scalar::UInt32:
+    if (auto* v = std::get_if<std::uint32_t>(&arg))
+      return std::to_string(*v) + "u";
+    break;
+  case scalar::Bool:
+    if (auto* v = std::get_if<bool>(&arg))
+      return *v ? "true" : "false";
+    break;
+  default:
+    break;
+  }
+  return {};
+}
+
 std::string signature(slang::FunctionReflection* fn) {
   std::string result;
   auto append = [&](slang::TypeReflection* type) {
@@ -512,8 +544,49 @@ build_result<program_artifact> build_session::compile_impl(const program_plan& p
           if (!fn || signature(fn) != e.signature)
             return caors::unexpected{diagnostic{e.function, "计划入口签名失效"}};
         }
-        for (auto& p : points)
-          parts.push_back(p.get());
+        std::vector<ComPtr<slang::IComponentType>> specialized(points.size());
+        for (std::size_t i = 0; i < points.size(); ++i) {
+          auto& point = points[i];
+          auto& args = plan.arguments_[i];
+          auto& name = plan.entries_[i].function;
+          auto count = point->getSpecializationParamCount();
+          if (count != static_cast<SlangInt>(args.size()))
+            return caors::unexpected{
+                diagnostic{name, "入口泛型实参数量不符，期望 " + std::to_string(count)}};
+          if (args.empty()) {
+            parts.push_back(point.get());
+            continue;
+          }
+          auto* generic = point->getFunctionReflection()->getGenericContainer();
+          auto* decl = generic ? generic->asDecl() : nullptr;
+          if (!decl ||
+              generic->getTypeParameterCount() + generic->getValueParameterCount() != args.size())
+            return caors::unexpected{diagnostic{name, "不支持的入口泛型声明"}};
+          std::vector<std::string> expressions;
+          for (unsigned j = 0; j < decl->getChildrenCount(); ++j) {
+            auto* slot = decl->getChild(j);
+            // Slang 将匿名类型约束列在形参之间，约束由 specialize 检查。
+            if (!slot->getName())
+              continue;
+            if (expressions.size() >= args.size())
+              return caors::unexpected{diagnostic{name, "入口泛型槽位过多"}};
+            auto expr = argument_text(slot, args[expressions.size()]);
+            if (!expr)
+              return caors::unexpected{
+                  diagnostic{name, "泛型实参类型不符，形参 " + std::string(slot->getName())}};
+            expressions.push_back(std::move(*expr));
+          }
+          if (expressions.size() != args.size())
+            return caors::unexpected{diagnostic{name, "入口泛型槽位缺失"}};
+          std::vector<slang::SpecializationArg> inputs;
+          for (auto& expr : expressions)
+            inputs.push_back(slang::SpecializationArg::fromExpr(expr.c_str()));
+          if (SLANG_FAILED(point->specialize(inputs.data(), count, specialized[i].writeRef(),
+                                             log.writeRef())) ||
+              !specialized[i])
+            return error();
+          parts.push_back(specialized[i].get());
+        }
         ComPtr<slang::IComponentType> composite, linked;
         if (SLANG_FAILED(session->createCompositeComponentType(
                 parts.data(), static_cast<SlangInt>(parts.size()), composite.writeRef(),

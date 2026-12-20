@@ -239,6 +239,20 @@ build_result<program_plan> build_session::plan(const shader_definition& shader,
   if (selected == shader.programs().end())
     return reject("缺少已验证的入口组合");
   result.entries_ = selected->entries;
+  result.arguments_.resize(result.entries_.size());
+  for (auto& [execution, args] : request.specializations) {
+    auto entry = std::ranges::find(result.entries_, execution, &entry_ref::execution);
+    if (entry == result.entries_.end() || args.empty())
+      return reject("特化阶段不存在或实参为空");
+    auto& out = result.arguments_[static_cast<std::size_t>(entry - result.entries_.begin())];
+    if (!out.empty())
+      return reject("同一阶段重复特化");
+    for (auto& arg : args)
+      if (auto* type = std::get_if<generic_type>(&arg);
+          type && (*type < generic_type::float32 || *type > generic_type::uint32))
+        return reject("不支持的泛型类型实参");
+    out.assign(args.begin(), args.end());
+  }
   auto& key = result.entries_.front().condition;
   auto& conditions = shader.data_->conditions;
   auto found = std::ranges::find(conditions, key, &source_catalog::condition_input::key);
@@ -287,7 +301,7 @@ build_result<program_plan> build_session::plan(const shader_definition& shader,
   detail::input_hash hash;
   auto failed = [&] { return reject("无法计算计划指纹", key); };
   const char* version = spGetBuildTagString();
-  if (!version || !*version || !hash.text("granit.plan.v3/spirv_1_3/wgsl/entry/WX") ||
+  if (!version || !*version || !hash.text("granit.plan.v4/spirv_1_3/wgsl/entry/WX") ||
       !hash.text(version) || !hash.number(tools_.revision.has_value()) ||
       (tools_.revision && !hash.hash.update(*tools_.revision).ok()) ||
       !hash.hash.update(shader.revision()).ok() || !hash.hash.update(effective).ok() ||
@@ -301,6 +315,14 @@ build_result<program_plan> build_session::plan(const shader_definition& shader,
   for (auto& m : result.variant_.macros)
     if (!hash.text(m.name) || !hash.number(m.value))
       return failed();
+  for (auto& args : result.arguments_) {
+    if (!hash.number(args.size()))
+      return failed();
+    for (auto& arg : args)
+      if (!hash.number(arg.index()) ||
+          !std::visit([&](auto v) { return hash.number(static_cast<std::uint32_t>(v)); }, arg))
+        return failed();
+  }
   if (!hash.number(result.targets_.size()))
     return failed();
   for (auto& t : result.targets_)
