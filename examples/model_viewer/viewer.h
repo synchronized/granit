@@ -308,7 +308,8 @@ void run(host& h, window_owner& window, const std::vector<viewer::part>& parts, 
   std::fill_n(pixels.begin() + 32, 16, caors::vec3{1, .94f, .8f});
   rd::environment_request env(d, get(rd::environment_asset::bake(4, pixels, 64)));
   rd::environment_light lighting{h.wait([&] { return env.try_take(d); }), .7f};
-  rd::shadow_cache caches[2];
+  auto forward = get(rd::forward_renderer::create(d, lib, tone, lighting));
+  rd::forward_view_state views[2];
   overlay panel(lib);
   auto& io = ImGui::GetIO();
   io.IniFilename = nullptr;
@@ -317,7 +318,7 @@ void run(host& h, window_owner& window, const std::vector<viewer::part>& parts, 
   for (unsigned frame = 1;; frame++) {
     h.pump();
     const unsigned index = second && frame % 2 == 0 ? 1u : 0u;
-    auto& shadows = caches[index];
+    auto& state = views[index];
     gpu::pixel_extent pixels{width, height};
     if (direct) {
       auto& out = displays[index];
@@ -380,25 +381,19 @@ void run(host& h, window_owner& window, const std::vector<viewer::part>& parts, 
     projection[2][0] = -.23f;
     camera.aspect *= 1.23f;
     auto vp = projection * m::look_at_rh(camera.eye, orbit.target, camera.up);
-    m::mat4_t<float> inv{};
-    check(m::try_inverse(vp, inv));
     rd::view view;
     auto bounds = m::extract_frustum<m::clip_depth::zero_to_one>(vp);
     check(view.consume(source, bounds, camera.eye).ok());
-    auto list = get(rd::draw_list::collect(d, view));
-    rd::directional_light sun{{.5f, -.8f, -1}, h.light};
-    rd::light lights[] = {sun};
-    auto sun_light = get(rd::forward_lighting::pack(camera.eye, lights));
-    auto plan = get(rd::shadow_plan::directional(
-        source, camera, sun, {.resolution = 1024, .cascade_count = 1, .depth_bias = .004f}));
-    get(shadows.begin(d, plan, lib));
-    auto maps = h.wait([&] { return shadows.poll(d); });
-    auto opaque = get(rd::opaque_request::begin_environment_scene(d, list, hdr, sun_light, vp, lib,
-                                                                  lighting, &maps));
-    auto sky = get(rd::opaque_request::begin_sky(d, hdr, inv, lib, lighting));
-    auto background = h.wait([&] { return sky.try_take(d); });
-    auto scene_pass = get(h.wait([&] { return opaque.try_take(d); }).with_sky(d, background));
-    auto recipe = get(rd::forward_recipe::compose(scene_pass, tone, {0, h.exposure}));
+    check(forward
+              .begin(d, state,
+                     {.visible = view,
+                      .camera = camera,
+                      .view_projection = vp,
+                      .sun = {{.5f, -.8f, -1}, h.light},
+                      .shadows = {.resolution = 1024, .cascade_count = 1, .depth_bias = .004f},
+                      .exposure = {0, h.exposure}})
+              .ok());
+    auto recipe = h.wait([&] { return state.try_take(d); });
     h.finish([&] { return renderer.advance(d); });
     check(renderer.publish(ImGui::GetDrawData()->Textures).ok());
     auto layer = get(renderer.take()).over(recipe.color);

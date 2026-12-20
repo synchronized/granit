@@ -25,6 +25,9 @@ struct post_filter::data {
   gpu::graphics_pipeline pipeline;
   gpu::texture_format format{};
 };
+bool post_filter::tone_for(const gpu::device& d) const noexcept {
+  return data_ && data_->effect == post_effect::tone_map && d.contains(data_->pipeline.ref());
+}
 bool post_filter::encodes_srgb() const noexcept {
   return data_ && data_->effect == post_effect::encode_srgb;
 }

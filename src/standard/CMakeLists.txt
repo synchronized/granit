@@ -7,6 +7,7 @@ add_library(granit_standard STATIC
   debug/debug_world.cpp
   environment/environment.cpp
   forward/opaque.cpp
+  forward/renderer.cpp
   forward/unlit.cpp
   lighting/lighting.cpp
   material/surface.cpp

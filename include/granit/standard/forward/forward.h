@@ -19,4 +19,48 @@ struct forward_recipe {
   compose(const forward_opaque& scene, const post_filter& tone, manual_exposure exposure,
           std::span<const post_filter> filters = {});
 };
+
+/** 单方向光、环境与天空。visible 仅借用到 begin 返回，矩阵使用零到一深度。 */
+struct forward_input {
+  const view& visible;
+  shadow_camera camera;
+  caors::math::mat4_t<float> view_projection;
+  directional_light sun{};
+  shadow_settings shadows{};
+  manual_exposure exposure{};
+};
+
+class forward_renderer;
+/** 每视图独占的准备状态与阴影缓存。仅设备线程使用，移动转移等待及缓存。 */
+class forward_view_state {
+  friend class forward_renderer;
+  struct state;
+  std::unique_ptr<state> data_;
+
+public:
+  forward_view_state();
+  ~forward_view_state();
+  forward_view_state(forward_view_state&&) noexcept;
+  forward_view_state& operator=(forward_view_state&&) noexcept;
+  /** 空值表示仍需宿主推进。终态仅交付一次，空闲时返回 stale。错设备不消费请求。 */
+  [[nodiscard]] std::optional<material_result<forward_recipe>> try_take(const gpu::device&);
+  /** 放弃准备并释放视图缓存。换设备、换渲染器或原地修改几何内容前调用。 */
+  void invalidate() noexcept;
+};
+
+/** 可复制的共享配置。无视图注册表，释放后未完成的视图仍持有配置。 */
+class forward_renderer {
+  friend class forward_view_state;
+  struct config;
+  std::shared_ptr<const config> data_;
+  explicit forward_renderer(std::shared_ptr<const config> data) : data_(std::move(data)) {}
+
+public:
+  /** 在设备线程共享已就绪的色调映射与环境资源。跨设备或错误滤镜失败。 */
+  [[nodiscard]] static material_result<forward_renderer>
+  create(const gpu::device&, gpu::shader_library, post_filter tone, environment_light);
+  /** 启动视图准备。重复开始返回 not_ready。准备可上传数据，场景提交及呈现由宿主负责。 */
+  [[nodiscard]] material_result<void> begin(const gpu::device&, forward_view_state&,
+                                            const forward_input&) const;
+};
 } // namespace granit::rendering

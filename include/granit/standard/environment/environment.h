@@ -36,6 +36,7 @@ public:
 /** 共享已完成上传的设备贴图，不能跨设备使用。 */
 class environment_map {
   friend class environment_request;
+  friend class forward_renderer;
   friend class opaque_request;
   friend class forward_opaque;
   std::shared_ptr<const gpu::texture_view> view_;

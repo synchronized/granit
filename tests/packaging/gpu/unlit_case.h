@@ -593,6 +593,9 @@ class scenario {
   static constexpr auto format = gpu::texture_format::rgba8_unorm;
   std::optional<gpu::buffer_request> mesh_request_;
   rd::shadow_cache shadows_;
+  rd::forward_view_state comparison_;
+  std::vector<std::byte> reference_;
+
   std::optional<rd::shadow_maps> feature_;
   bool reuse_{};
   std::optional<rd::shadow_plan> plan_;
@@ -779,6 +782,24 @@ class scenario {
       cam.orthographic_height = 2;
       cam.far_distance = 5;
       rd::shadow_settings settings{128, 2};
+      if (round_ == 35) {
+        // 与手工组合路径共用场景。让输入和协调器先析构，独立推进迁移后的视图。
+        auto renderer = rd::forward_renderer::create(device, *shaders_, *mapper_, *env_).value();
+        rd::forward_input input{camera,
+                                cam,
+                                caors::math::mat4_t<float>{1.f},
+                                std::get<rd::directional_light>(sources[0]),
+                                settings,
+                                {2, 2}};
+        rd::forward_view_state first, second;
+        UNLIT_CHECK(renderer.begin(device, first, input).ok());
+        UNLIT_CHECK(renderer.begin(device, first, input).error() == rd::material_issue::not_ready);
+        UNLIT_CHECK(renderer.begin(device, second, input).ok());
+        first.invalidate();
+        UNLIT_CHECK(first.try_take(device)->error() == rd::material_issue::stale);
+        comparison_ = std::move(second);
+        UNLIT_CHECK(second.try_take(device)->error() == rd::material_issue::stale);
+      }
       auto& source = *camera.source();
       if (scene_case == 20)
         plan_ = rd::shadow_plan::spot(source, cam.eye, lamp, settings).value();
@@ -905,6 +926,14 @@ public:
             UNLIT_CHECK(std::abs(channel(24, 0) - filmic(238)) < 3);
             UNLIT_CHECK(channel(8, 3) == 255 && channel(24, 3) == 255);
             result_.reset();
+            if (reference_.empty()) {
+              reference_.assign(data.begin(), data.end());
+              return false;
+            }
+            UNLIT_CHECK(std::ranges::equal(reference_, data));
+            reference_.clear();
+            comparison_.invalidate();
+            std::puts("forward-view-state-ok");
             surfaces_.clear();
             debug_.reset();
             mapper_.reset();
@@ -1045,6 +1074,21 @@ public:
       UNLIT_CHECK(receipt.status == gpu::submit_status::accepted && receipt.download);
       result_ = receipt.download;
       execution_.reset();
+      return false;
+    }
+    if (!reference_.empty()) {
+      auto prepared = comparison_.try_take(device);
+      if (!prepared)
+        return false;
+      UNLIT_CHECK(prepared->ok());
+      UNLIT_CHECK(comparison_.try_take(device)->error() == rd::material_issue::stale);
+      auto recipe = std::move(*prepared).value();
+      recipe.definition.add(rd::requirement::required,
+                            [key = recipe.color](const auto&) { return download{key}; });
+      auto runtime = recipe.definition.instantiate(device).value();
+      auto built = runtime.build(device, {1, 1, 1, 32, 16, target_format}).value();
+      execution_.emplace(std::move(built.plan));
+      UNLIT_CHECK(execution_->begin(device).ok());
       return false;
     }
     auto execute = [&](auto pass, auto key) {

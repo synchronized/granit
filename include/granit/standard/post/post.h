@@ -18,6 +18,8 @@ class surface_pass;
 /** 同设备各视图共享已就绪的管线，不保存可变曝光状态。 */
 class post_filter {
   friend struct forward_recipe;
+  friend class forward_renderer;
+  bool tone_for(const gpu::device&) const noexcept;
   [[nodiscard]] bool encodes_srgb() const noexcept;
   friend class post_pass;
   friend class surface_pass;

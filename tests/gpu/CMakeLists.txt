@@ -23,6 +23,7 @@ add_executable(granit_gpu_contract
   "${root}/src/standard/canvas/canvas.cpp" ../standard/canvas/canvas_test.cpp
   "${root}/src/standard/lighting/lighting.cpp" ../standard/lighting/lighting_test.cpp
   "${root}/src/standard/forward/opaque.cpp"
+  "${root}/src/standard/forward/renderer.cpp"
   "${root}/src/standard/forward/unlit.cpp" "${root}/src/rendering/pipeline.cpp" ../rendering/material_test.cpp
   core/shader_codec_test.cpp core/submission_test.cpp core/resource_test.cpp ../standard/image_regression_test.cpp
   mock/mock_backend_test.cpp mock/fault_test.cpp mock/diagnostics_test.cpp mock/lifecycle_test.cpp
