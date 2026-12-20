@@ -96,6 +96,7 @@ generate_export_header(granit_gpu
 target_sources(granit_gpu PUBLIC FILE_SET HEADERS
   BASE_DIRS "${root}/include" "${generated}"
   FILES "${generated}/granit/gpu/options.h"
+    "${root}/include/granit/integrations/caors/gpu_async.h"
     "${root}/include/granit/integrations/sdl3/gpu_surface.h"
     "${root}/include/granit/gpu/surface_source.h"
     "${root}/include/granit/gpu/shader_library.h"

@@ -19,6 +19,9 @@ find_package(GranitGPU CONFIG REQUIRED COMPONENTS standard)
 target_link_libraries(app PRIVATE granit::standard)
 ```
 
+需要[协程等待](../guides/headless.md#在-caors-协程中等待-gpu)时，额外链接
+`caors::async` 并包含 `granit/integrations/caors/gpu_async.h`。适配器仅由调用方编译。
+
 标准层传递通用渲染层。公共 C++ 命名空间与安装目录并非一一对应，例如标准绘制沿用
 `granit::rendering`。查看[材质消费者](../../tests/packaging/gpu/material_case.h)
 和[标准绘制消费者](../../tests/packaging/gpu/unlit_case.h)可对照调用。

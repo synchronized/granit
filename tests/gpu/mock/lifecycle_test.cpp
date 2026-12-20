@@ -8,6 +8,7 @@
 #include "pipeline/pipeline_cache.h"
 #include <granit/gpu/shader_library.h>
 #include <granit/gpu/surface_source.h>
+#include <granit/integrations/caors/gpu_async.h>
 #include <granit/render_graph/graph.h>
 #include <granit/rendering/geometry.h>
 #include <granit/rendering/material.h>
@@ -264,6 +265,75 @@ TEST_CASE("来源声明、跨实例引用与异步选取期间的窗口排空", 
 static_assert(!std::is_copy_constructible_v<device>);
 static_assert(!std::is_copy_constructible_v<instance>);
 static_assert(!std::is_copy_constructible_v<device_request>);
+
+TEST_CASE("异步登记失败保留请求，限量轮转不饿死后项", "[lifecycle][async]") {
+  caors::async_runtime runtime;
+  auto root = create_instance().value();
+  auto opening = root.request_device();
+  granit::integration::gpu_async full{runtime.root_scope(), 0};
+  CHECK(full.watch(std::move(opening)).error() == caors::submit_error::full);
+  full.close();
+  CHECK(full.watch(std::move(opening)).error() == caors::submit_error::closed);
+  granit::integration::gpu_async async{runtime.root_scope(), 2};
+  auto first = async.watch(std::move(opening)).value();
+  auto second = async.watch(device_request{}).value();
+  CHECK(async.watch(device_request{}).error() == caors::submit_error::full);
+  CHECK(async.poll(0) == 0);
+  CHECK(async.poll(1) == 0);
+  CHECK(async.poll(1) == 1);
+  REQUIRE(second.ready());
+  CHECK(std::move(second).try_get().value().error().issue == request_issue::empty);
+  CHECK_FALSE(first.ready());
+  async.close();
+  runtime.close();
+  latest->ready = latest->quiet = true;
+  root.poll();
+  REQUIRE(async.poll(8) == 1);
+  CHECK(std::move(first).try_get().value().ok());
+  CHECK(async.empty());
+  CHECK(runtime.drained());
+  root.request_close();
+  root.poll();
+  CHECK(root.close_status().drained());
+}
+
+TEST_CASE("初始化途中关闭，观察排空后仍须等待后端回调", "[lifecycle][async]") {
+  caors::async_runtime runtime;
+  auto root = create_instance().value();
+  granit::integration::gpu_async async{runtime.root_scope(), 1};
+  auto opening = async.watch(root.request_device()).value();
+  CHECK(async.poll(1) == 0);
+  async.close();
+  runtime.close();
+  root.request_close();
+  latest->ready = true;
+  root.poll();
+  REQUIRE(async.poll(1) == 1);
+  auto result = std::move(opening).try_get();
+  REQUIRE(result);
+  REQUIRE(result->failed());
+  CHECK(result->error().reason.code() == caors::make_error_code(caors::errc::cancelled));
+  CHECK(async.empty());
+  CHECK(runtime.drained());
+  CHECK_FALSE(root.close_status().drained());
+  latest->quiet = true;
+  root.poll();
+  CHECK(root.close_status().drained());
+}
+
+TEST_CASE("提前析构取消交付，关闭作用域拒绝登记", "[lifecycle][async]") {
+  caors::async_runtime runtime;
+  auto operation = [&] {
+    granit::integration::gpu_async async{runtime.root_scope(), 1};
+    return async.watch(device_request{}).value();
+  }();
+  CHECK(std::move(operation).try_get().error().code == caors::operation_errc::cancelled);
+  CHECK(runtime.drained());
+  runtime.close();
+  granit::integration::gpu_async async{runtime.root_scope(), 1};
+  CHECK(async.watch(device_request{}).error() == caors::submit_error::closed);
+  CHECK(async.empty());
+}
 
 TEST_CASE("取消、缓存成功和移交按取值点排序", "[lifecycle]") {
   for (bool ready : {false, true}) {

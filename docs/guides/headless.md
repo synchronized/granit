@@ -52,6 +52,31 @@ auto snapshot = std::move(*published).value();
 [分步准备与发布](../design/rendering/material.md#127129-准备发布与迁移)。
 实际调用见[无窗口前向示例](../../examples/headless/forward_rendering.cpp)。
 
+## 在 Caors 协程中等待 GPU
+
+链接 `granit::gpu` 和 `caors::async`，包含
+[granit/integrations/caors/gpu_async.h](../../include/granit/integrations/caors/gpu_async.h)。
+在设备线程创建一次适配器并保留至关闭。下例允许同时登记 64 项，每轮最多检查 8 项。
+
+```cpp
+granit::integration::gpu_async async{runtime.root_scope(), 64};
+// 以下三行在宿主每轮循环中执行，浏览器每轮结束后让出事件循环。
+instance.poll();
+async.poll(8);
+render.poll_n(8);
+```
+
+在宿主渲染执行器的任务中用 `async.watch(std::move(request))` 登记已有请求。
+登记失败仍持有请求，可直接推进或稍后重试。成功后对返回的唯一操作调用
+`co_await std::move(*pending).observe()`。先检查等待错误，再检查 GPU 结果。
+提交和回读分别登记 `async.watch(*receipt.observer)` 与
+`async.watch(*receipt.download)`，先确认对应观察者存在。
+
+取消等待后继续轮询。停止业务时调用 `async.close()` 拒绝新登记，按宿主策略取消等待
+并请求实例关闭。继续上述循环，分别检查 `async.empty()`、相关作用域和实例排空，
+再释放适配器、作用域和执行器。完整示例见[安装消费者](../../tests/packaging/caors_async/main.cpp)，
+错误处理见[接口契约](../design/public-api.md#api-07-可选协程适配)。
+
 ## 从根工程运行
 
 按[桌面构建条件](model-viewer.md#新架构桌面示例)准备着色器工具。Windows 示例命令如下。

@@ -2,7 +2,7 @@
 # Copyright (c) 2026 Granit contributors
 
 cmake_minimum_required(VERSION 3.23)
-project(granit_async_probe LANGUAGES CXX)
+project(granit_async_consumer LANGUAGES CXX)
 
 find_package(GranitGPU CONFIG REQUIRED)
 find_package(CaorsBuild CONFIG REQUIRED)
@@ -11,7 +11,7 @@ target_link_libraries(lifecycle PRIVATE granit::gpu caors::async)
 caors_target_warnings(lifecycle LEVEL STRICT WARNINGS_AS_ERRORS ON)
 
 if(EMSCRIPTEN)
-  configure_file(../../packaging/gpu/lifecycle.html lifecycle.html COPYONLY)
+  configure_file(../gpu/lifecycle.html lifecycle.html COPYONLY)
 else()
   enable_testing()
   add_test(NAME async_gpu COMMAND lifecycle)

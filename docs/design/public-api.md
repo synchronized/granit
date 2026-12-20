@@ -184,16 +184,17 @@ invalid_parameter。按 ID 查询 parameters 或 resource_parameters 区分类�
 推进并发布，避免重复管理轮询、发布和读取快照。无需新增请求类型或保存实例裸指针。
 测试重复 ID、跨设备、候选交错和多用途同时发布。
 
-## API-07 可选协程适配草案
+## API-07 可选协程适配
 
 Gneiss 是已明确的目标宿主。按 v0.280 的 GAF11、GAF12 和 EX01、03、07、10、12、
 15、17，宿主拥有执行器、作用域和事件循环。Granit 只负责把已有操作的终态交给
 等待者。独立应用继续使用[直接推进](../guides/headless.md#在事件循环中推进异步操作)。
 遵循 [Caors 集成约束](caors-integration.md)，不要求 GPU Core 链接 Async 或 Jobs。
 
-### 候选调用方式
+### 调用方式
 
-以下为设计伪代码，尚未安装。宿主在设备线程持有适配器，借用宿主的 Caors scope。
+[安装消费者](../../tests/packaging/caors_async/main.cpp)演示完整调用。下方省略宿主错误处理函数。
+宿主在设备线程持有 `granit::integration::gpu_async`，借用宿主的 Caors scope。
 任务在宿主的渲染执行器上启动。第一批只接收可独立保活的操作。
 
 ```cpp
@@ -223,7 +224,7 @@ use_buffer(std::move(*observed).value());
 
 ### 推进与退出
 
-宿主每轮在设备线程调用一次 `instance.poll()`，再调用候选的 `async.poll(limit)`，
+宿主每轮在设备线程调用一次 `instance.poll()`，再调用 `async.poll(limit)`，
 轮转检查最多 limit 个登记项。取到终态才设置 completion，随后由宿主有界推进
 渲染执行器。适配器不重入设备推进，不阻塞线程，不创建工作线程。Web 每轮让出
 事件循环。执行器决定任务恢复位置，宿主保证设备操作留在设备线程。
