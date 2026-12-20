@@ -16,9 +16,8 @@
 [单版本计划](../plans/public_api_implementation.md#单版本开发顺序) ·
 [实测基线](../records/acceptance.md#api-00-使用侧基线) · [组件与链接](../reference/modules.md)
 
-以下为 v0.77.0 的候选调整。三个程序的片段只展示关键调用，省略宿主状态机和错误分支。
-前两例只用现有接口，第三例含候选声明。实际示例放 examples，失败注入、像素断言和
-安装消费放 tests。实现后由指南链接编译过的示例，参考文档只描述已交付行为。
+三个程序见[无窗口示例](../guides/headless.md)。以下片段只展示关键调用。
+独立示例只使用公共入口，故障注入和像素断言留在 tests。
 
 ### 程序一 · 无窗口上传与读回
 
@@ -38,7 +37,7 @@ auto commands = std::move(encoder.value()).finish();
 auto receipt = d.default_queue().submit(commands.value());
 ```
 
-建议 01 先交付此示例。只有取得所有者后才记录上传，不能将创建成功当作初始化完成。
+只有取得所有者后才记录上传，不能将创建成功当作初始化完成。
 仅本地可复用且原因可恢复时有限重试。已消耗或接纳不明时不重放，已接纳后检查
 `download->status()` 的终态。浏览器每次让出事件循环，关闭后持续推进到排空并核对故障。
 暂缓新增初值请求。现有 `request_buffer(desc, debug_name)` 的第二参数可写成 `{}`，
@@ -67,58 +66,27 @@ auto sent = run.submit(d);
 
 ### 程序三 · 标准前向渲染
 
-链接 `granit::standard`，命名空间沿用 `granit::rendering`。当前查看器由每个窗口选择
-阴影缓存，消费快照并收集绘制列表，打包光照、生成投影、准备阴影、场景和天空，
-再组合色调映射、ImGui 和输出。建议 06a 接管从收集绘制列表到生成
-[forward_recipe](../../include/granit/standard/forward/forward.h) 的准备工作。
-不改变图中的阴影 Pass，不在准备时提交最终场景或呈现。
+链接 `granit::standard`，命名空间沿用 `granit::rendering`。采用方案 C。应用持有共享的
+[forward_renderer](../../include/granit/standard/forward/forward.h)，每个视图独占一个
+只移动的 `forward_view_state`。共享配置保存设备队列、着色器库、色调映射和环境光。
+状态独立保存准备工作和阴影缓存。无需视图 ID 注册表。
 
-```cpp
-// 候选声明，放在 standard/forward/forward.h，省略移动和析构声明。
-struct forward_input {
-  const view& visible;
-  shadow_camera camera;
-  caors::math::mat4_t<float> view_projection, inverse_view_projection;
-  directional_light sun;
-  shadow_settings shadows;
-  manual_exposure exposure;
-};
-class forward_renderer {
-public:
-  static material_result<forward_renderer> create(gpu::shader_library library,
-                                                   post_filter tone, environment_light light);
-  material_result<void> begin(const gpu::device&, const forward_input&);
-  std::optional<material_result<forward_recipe>> try_take(const gpu::device&);
-  void invalidate() noexcept;
-};
-```
+设备线程从已经消费快照的 view 及相机生成绘制列表、阴影计划和天空方向。
+相机参数和矩阵取自同一视点，矩阵使用零到一深度，非对称投影需提供保守的阴影视锥。
+begin 返回后即可释放输入及原视图。未取走本轮结果时，重复开始返回 not_ready。
+宿主推进实例，分别对各状态调用 try_take，无需等待另一个视图。
+交付 forward_recipe 后按原有定义追加自定义通道、实例化和构建。图执行及窗口呈现仍由宿主控制。
 
-建议每个视图持有一个只移动的协调器，实例本身标识缓存归属，首版限定查看器已有的
-单方向光、环境和 RGBA16F 路径。设备线程在 begin 内从 view 取得快照和绘制数据，
-复制相机和光照，不跨调用借用 view、矩阵或设备指针。未消费上一轮时拒绝再次 begin。
-try_take 空值表示等待，终态只交付一次。invalidate 放弃准备并清除本视图缓存，
-保留已交付结果的所有权及在途退休。设备重建时重建依赖及协调器。
-如需统一管理多个视图，可改为共享协调器按稳定 ID 管理，须额外约定 ID 复用、
-显式释放和并行准备。两种方案只选一种。
-
-```cpp
-auto started = renderer.begin(d, input);
-// 宿主逐轮推进，成功取出 recipe 后仍能追加自定义 Pass。
-auto next = renderer.try_take(d);
-auto layer = ui.over(recipe.color);
-recipe.definition.add(rd::requirement::required, [layer](const auto&) { return layer; });
-// 追加离屏回读或窗口输出后，沿用 instantiate、build 和程序二的图执行。
-```
-
-06b 先离屏，再验证晚取得窗口图像、提交后呈现或取消。尺寸和格式由 frame 与输出
-绑定确定，失配时重建相关输出。用同一快照的两视图核对暂停、恢复、失效和关闭隔离。
-保留手工组合对照，记录缓存命中和等待点，不能假设跨帧自动复用。
+状态持有配置，移动不使等待失效，销毁协调器不影响已经开始的工作。原地修改几何、
+更换配置或设备前调用 invalidate。已提交的资源仍按设备规则退休。
+首版限定一个方向光、环境和天空、RGBA16F 场景和色调映射。其他光照和后处理组合
+保留手工 recipe 路径。不得假设任意跨帧计划或图执行都能复用。
 
 ### 两条准备链路
 
 **02 宿主 Program。** [标准编译器](../../tools/shader_compiler/main.cpp)显式指定入口和规则，
-继续使用 analyze、resolve、plan、compile。对一次性无条件初次导入，建议在
-[build_session](../../include/granit/shader_tools/source.h) 增加以下成员，前置声明 target_profile。
+继续使用 analyze、resolve、plan、compile。对一次性无条件初次导入，在
+[build_session](../../include/granit/shader_tools/source.h) 增加以下成员，目标使用 target_profile。
 
 ```cpp
 build_result<program_artifact> compile_program(std::span<const std::string_view> roots,
@@ -131,8 +99,7 @@ plan(shader, {"default", {}, targets}) 和 compile(plan)，逐步原样传递错
 泛型和缓存。双目标分别比较入口、反射、依赖及制品，运行库不得链接宿主工具。
 
 **03a 材质。** [模板入口](../../include/granit/rendering/material.h)的九个位置参数改为
-[描述符草案](../plans/public_api_implementation.md)中的同名字段。
-binding 必须明确，建议避免未初始化的标量。候选成员如下。
+material_template_desc。binding 和 group 默认均为零。成员如下。
 
 ```cpp
 static material_result<material_template> create(material_template_desc desc);
@@ -147,12 +114,6 @@ invalid_parameter。按 ID 查询 parameters 或 resource_parameters 区分类�
 保留 edit → prepare → prepared_material::poll → publish → current。持续资源由实例保活，
 临时绑定由宿主保活至发布。准备期间沿用旧快照，编辑使旧候选过期，发布失败不覆盖旧值。
 测试重复 ID、跨设备、候选交错和多用途同时发布。03b 暂缓。
-
-### 公共头与下一阶段
-
-按现有模块头独立编译和安装，暂不引入聚合头。保持宿主和运行库分离。优先验证
-01 的示例、02 的编译等价、03a 的迁移，再推进 04、05a 和 06。每项同步检查对应
-消费者、指南和参考。此稿尚未授权改变所有权或引入新的调度机制。
 
 ## 今天能调用什么
 

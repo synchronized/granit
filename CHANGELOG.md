@@ -8,6 +8,12 @@
 
 ## Unreleased
 
+- 材质模板的长参数创建接口改为 `material_template_desc`，调用方需迁移到
+  [具名字段](docs/design/rendering/material.md)。新增 `find_parameter` 查询逻辑 ID。
+- 宿主工具新增 `build_session::compile_program`，用于自动初次导入默认 Program。
+- 标准前向渲染支持共享 `forward_renderer` 并按视图持有 `forward_view_state`。
+  [无窗口示例](docs/guides/headless.md)展示上传、图执行和可组合前向渲染。
+
 - 宿主着色器工具统一使用 Slang 源码。`build_session` 支持按 Program 联合编译
   SPIR-V 和 WGSL，`program_cache` 按实际读取的 include 和 import
   [复核依赖](docs/design/rendering/shader.md#宿主增量编译)，失败保留上次成功制品。

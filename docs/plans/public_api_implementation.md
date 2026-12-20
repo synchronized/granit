@@ -5,7 +5,7 @@
 
 - 仓库：`synchronized/granit`
 - 基线：`main @ 7d6d30469f74af1e8463b655c45b335a709c0053`（2026-12-20 复核，已合入 Slang 验证特性）
-- 状态：按单版本交付规划，[API-00 评审稿](../design/public-api.md#api-00-使用侧评审稿)与[基线结果](../records/acceptance.md#api-00-使用侧基线)已整理，目标签名待确认，尚未实施。
+- 状态：按单版本交付规划，[API-00 使用侧设计](../design/public-api.md#api-00-使用侧评审稿)与[基线结果](../records/acceptance.md#api-00-使用侧基线)已整理，已选共享 Renderer 与独立视图状态，实施进度见[阶段记录](../records/acceptance.md#公共-api-版本内验证)。
 - 用途：作为 Codex 在 Granit 仓库内分阶段实现、测试、迁移及提交评审的任务输入。本文中的新增名称和签名是候选，现有源码与经批准的设计契约优先。
 - 背景：Granit 是 Caors、Granit、Gneiss 三个项目的一环，也必须能够作为独立 C++ 图形和渲染库使用。
 
@@ -321,25 +321,16 @@ edit (CPU/资源选择) → prepare(device) → candidate.poll(device)
 
 这是独立消费体验的重要组成，也是风险最高的新增层；前置为 API-03a、API-04、API-05a 的验收或明确复用已有能力。API-03b、API-05b 不必然是前置。
 
-**现状：** model_viewer 需要自己组合 view/draw_list、光照、shadow plan/cache、opaque/environment/sky 请求、`forward_recipe::compose`、recipe definition instantiate、runtime build 和 graph execution。这条链路有价值，保留。先记录真实样板与整体状态流；如果 existing recipe/runtime 已提供可复用协调器，扩展它而非同功能新类。
-
-**候选公共表面（不是已实现的 C++ 签名）：**
-
-| 名称 | 职责及边界 |
-|---|---|
-| `forward_renderer_desc` | 标准渲染策略配置与已有 feature/option，默认值来自当前 Standard；不包含 Window、ECS 或资产系统。 |
-| `forward_renderer::create(desc)` | 建议同步 CPU 侧建立配置（沿用既有错误类型）；如果实需初始化 GPU 对象，单独走明确的非阻塞准备阶段。 |
-| `render_input` | 某一帧的 scene/view 快照或现有 draw 输入、显式 stable view identity、相机/光照、目标尺寸/attachment 格式及必要选项；不强制所有权类型重写。 |
-| `forward_renderer::begin(input)` | 建立 move-only 的一轮准备操作，采用现有技术所需的设备、shader/资源上下文。input 中持有与借用的数据需在接口确定后写清。 |
-| 准备操作的 `poll(device)` / `try_take(...)` | 非阻塞准备各渲染技术、管线等，等待由宿主负责；成功交付已准备的 recipe/可用于图组合的结果。具体选择与旧请求语义一致的一种，避免两个等价入口。 |
-| 可组合 recipe | 连接现有 `forward_recipe`、graph definition、pipeline runtime；可按图资源版本与其他 pass 结合。成功准备 recipe 不保证图实际导入/分配已就绪，也不代表已提交。 |
-| 可选独立绘制助手 | 如果完整独立示例证明有重复样板，再提供薄的 graph execution 生命周期辅助；直接调用现有 begin/poll/submit，不重复图实现。 |
+**已确认方案 C。** [当前接口](../reference/modules.md#材质与前向渲染)采用一个
+共享配置和独立视图状态。每个视图使用 `forward_view_state::try_take` 观察结果。
+[查看器](../../examples/model_viewer/viewer.h)保留场景发布、相机、ImGui、输出及图执行。
+[安装消费者](../../tests/packaging/gpu/unlit_case.h)保留手工组合做对照。
 
 #### API-06a：协调器与可组合输出
 
 - 仅协调已有光照、shadow、sky、opaque/layer 等标准技术，尊重已有规则。默认采用正式 Standard 的既有行为。对新增技术、透明度覆盖、贴图/颜色空间等不得补造能力。
 - 保持高级用户能够以现有 renderer technique/recipe 接入局部流程。不强迫从单个 renderer 获取所有 GPU 对象。
-- 保持按设备、目标描述、stable view ID、相关 options 和有效版本管理必要 cache/history。选择合适已有 per-view 存储；若必须新增，以明确所有者和访问线程为准，提供单个 view 的失效/释放途径。不无条件每帧重建全部缓存或执行实例；先验证现有复用契约，准确区分测量与推测。
+- 保持按设备、目标描述、独立视图状态、相关 options 和有效版本管理必要 cache/history。选择合适已有 per-view 存储；若必须新增，以明确所有者和访问线程为准，提供单个 view 的失效/释放途径。不无条件每帧重建全部缓存或执行实例；先验证现有复用契约，准确区分测量与推测。
 - 输入变更、resize、format change、停帧/恢复、设备重建应有明确定义。旧的有效快照/资源由原有 GPU 退休规则保护，不能因准备失败或刷新而提前释放。两个视图不能互相清空历史。
 - 暂不引入 renderer 所有的 scene/world/window、自动 present、资产更新、job system、隐式 GPU 提交。
 

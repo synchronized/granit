@@ -5,6 +5,40 @@
 
 [实施计划](../plans/implementation.md) · [交付缺口](../plans/implementation.md#gneiss-交付缺口核对)
 
+## 公共 API 版本内验证
+
+[开发顺序](../plans/public_api_implementation.md#单版本开发顺序) ·
+[使用示例](../guides/headless.md) · [接口](../reference/modules.md#材质与前向渲染)
+
+- 01、04、05a 保留现有上传、几何、场景和图入口。独立桌面示例使用单次上传回读、
+  两个自定义通道及无外部模型的标准三角形。Windows Clang 共享 Release 和静态
+  Debug 安装包各自编译运行三个程序，分别读回 4、4 和 65536 字节。
+- 02 对比默认 Program 与完整路径的编码结果、空目标和失败阶段。03a 已迁移
+  模板创建调用，覆盖数值与资源按名查询、大小写不同及缺失名称。
+- 06a、06b 共用一个配置启动两个状态，拒绝重复开始，丢弃其一，移动另一个，
+  销毁原协调器和输入后仍可取出一次 recipe。追加回读通道，在同一后端逐字节比较
+  32×16 场景与手工组合的全部像素。Windows Vulkan 共享 Release、静态 Debug 和
+  Chrome WebGPU 均观察到 `forward-view-state-ok` 和 `gpu-live-ok`。
+- 原查看器逐帧收集绘制列表、准备阴影、天空和场景再组合，现改为 begin 和
+  try_take。保留图提交、ImGui 与窗口控制。Windows Clang Debug 两项查看器测试、
+  隐藏窗口回读、取消和双窗口呈现通过。未据此推断性能收益。
+
+本地构建使用本分支源码，覆盖 `01226ec6`、`f703d6f6` 和 `917016bd` 的实现。
+静态和共享按对应的 Caors 链接模式验证宿主工具，宿主工具本身是静态库。
+
+| 复验配置 | 结果 |
+|---|---|
+| Windows Clang 共享 Release、静态 Debug | 完整 CTest 分别 10/10、11/11 |
+| Windows MSVC Release | 完整 CTest 10/10，未开启实机测试 |
+| Emscripten Release | 完整 CTest 9/9，浏览器另验 |
+| Windows Clang 宿主工具及安装消费 | 两种配置的四组测试各 4/4，独立示例各输出两个目标、四份阶段制品 |
+| 交付脚本 | 10/10，CI 范围策略检查通过 |
+
+Web 消费者首次在 Standard 链接完成前安装，混用旧静态库导致未定义符号。
+完整构建后重新安装并链接，Chrome 通过整图对照。
+本轮未执行 Linux、七组候选 SDK、发布下载复核或真实 Gneiss 接入。
+03b、05b 和异步适配仍按需求评估。发布验收以[固定候选](../guides/release.md)为准。
+
 ## API-00 使用侧基线
 
 [目标程序与候选签名](../design/public-api.md#api-00-使用侧评审稿)。

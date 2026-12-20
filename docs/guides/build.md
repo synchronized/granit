@@ -58,7 +58,7 @@ Windows 静态库使用 `windows-clang-static-debug`。Linux 可使用 `linux-cl
 和父工程的目录设置优先。此约定不改变安装路径。
 
 桌面根工程可用 `-DGRANIT_BUILD_EXAMPLES=ON` 构建
-[Model Viewer](model-viewer.md#新架构桌面示例)。默认关闭，作为子工程时不自动构建示例。
+[无窗口示例](headless.md)和 [Model Viewer](model-viewer.md#新架构桌面示例)。默认关闭，作为子工程时不自动构建示例。
 
 ## 构建 GPU Core
 
