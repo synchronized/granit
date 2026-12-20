@@ -78,7 +78,7 @@ if (!buffer)
 宿主每轮调用 `instance.poll()` 和执行器的 `render.poll_n(8)`，浏览器每轮返回
 事件循环。取消等待不撤销已接纳的工作。关闭时停止发起新工作，请求实例关闭，
 继续推进到相关作用域与实例均已排空，检查关闭错误，再释放执行器及插件。
-完整流程见[安装消费者](../../tests/packaging/caors_async/main.cpp)。
+完整流程见[安装消费者](../../tests/packaging/gpu/async.cpp)。
 
 ## 从根工程运行
 

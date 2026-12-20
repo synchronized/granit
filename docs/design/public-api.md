@@ -194,7 +194,7 @@ Gneiss 是已明确的目标宿主。按 v0.280 的 GAF11、GAF12 和 EX01、03�
 ### 调用方式
 
 [直接等待指南](../guides/headless.md#在-caors-协程中等待-gpu)和
-[安装消费者](../../tests/packaging/caors_async/main.cpp)展示调用端。可选头通过
+[安装消费者](../../tests/packaging/gpu/async.cpp)展示调用端。可选头通过
 Caors 0.19.0 的 `caors_as_task` 接入当前任务的作用域。操作按值进入子协程，
 已就绪时直接返回，待定时登记一次独占 completion。独占请求在调用时即移交，
 登记失败也不会归还。需要重试控制的调用方可继续自行轮询。

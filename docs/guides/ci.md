@@ -56,6 +56,8 @@ cmake -Dpreset=windows-clang-release -P scripts/check_core.cmake
 ```
 
 运行远端检查前核对已有结果和授权。
+安装消费者与父工程的 lifecycle 同时编译直接等待路径。桌面普通实机用例和浏览器的
+普通、双窗口用例须先完成协程读回，输出 `async-gpu-ok` 后才报告 `gpu-live-ok`。
 安装消费成功不代表驱动可用。Node、模拟后端及桌面离屏回读不能代替浏览器或真实窗口测试。
 交付矩阵见[验收记录](../records/acceptance.md)。
 

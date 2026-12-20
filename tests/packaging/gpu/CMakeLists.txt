@@ -114,8 +114,9 @@ endif()
 # 独立链接，防止通用材质的实现反向引用标准库。
 add_executable(framework framework.cpp)
 target_link_libraries(framework PRIVATE granit::rendering)
-add_executable(lifecycle lifecycle.cpp)
-target_link_libraries(lifecycle PRIVATE granit::standard)
+add_executable(lifecycle lifecycle.cpp async.cpp)
+target_compile_definitions(lifecycle PRIVATE GRANIT_TEST_ASYNC)
+target_link_libraries(lifecycle PRIVATE granit::standard caors::async)
 # 独立宿主负责发布已完成样本，公共消费探针仍只链接 GPU。
 if(NOT EMSCRIPTEN AND TARGET caors::profiling)
   target_link_libraries(lifecycle PRIVATE caors::profiling)

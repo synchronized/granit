@@ -6,7 +6,8 @@ project(granit_async_consumer LANGUAGES CXX)
 
 find_package(GranitGPU CONFIG REQUIRED)
 find_package(CaorsBuild CONFIG REQUIRED)
-add_executable(lifecycle main.cpp)
+add_executable(lifecycle ../gpu/async.cpp)
+target_compile_definitions(lifecycle PRIVATE GRANIT_ASYNC_STANDALONE)
 target_link_libraries(lifecycle PRIVATE granit::gpu caors::async)
 caors_target_warnings(lifecycle LEVEL STRICT WARNINGS_AS_ERRORS ON)
 

@@ -101,6 +101,7 @@ struct probe {
 };
 } // namespace
 
+#ifdef GRANIT_ASYNC_STANDALONE
 int main() {
   static probe app;
 #ifdef __EMSCRIPTEN__
@@ -115,3 +116,15 @@ int main() {
     std::this_thread::yield();
 #endif
 }
+#else
+// 复用真实设备验收循环，每次只推进一轮，浏览器可继续交付通知。
+bool tick_async_gpu() {
+  static std::optional<probe> app;
+  if (!app)
+    app.emplace();
+  if (!app->tick())
+    return false;
+  app.reset();
+  return true;
+}
+#endif

@@ -2585,6 +2585,10 @@ struct session {
 };
 } // namespace
 
+#ifdef GRANIT_TEST_ASYNC
+bool tick_async_gpu();
+#endif
+
 int main(int argc, char** argv) {
   gpu::instance_desc config;
   bool surfaces = false;
@@ -2615,6 +2619,9 @@ int main(int argc, char** argv) {
 #ifdef __EMSCRIPTEN__
   if (live) {
     static std::optional<session> app;
+#ifdef GRANIT_TEST_ASYNC
+    static const bool check_async = mode.empty() || surfaces;
+#endif
     app.emplace(std::move(created).value(), true, batches);
     if (surfaces)
       app->open_windows();
@@ -2626,11 +2633,15 @@ int main(int argc, char** argv) {
       app->loss_order = std::string_view(argv[2]) == "close-first" ? 1 : 2;
     emscripten_set_main_loop(
         [] {
-          if (app->tick()) {
-            emscripten_cancel_main_loop();
-            app.reset();
-            std::puts("gpu-live-ok");
-          }
+          if (app && !app->tick())
+            return;
+          app.reset();
+#ifdef GRANIT_TEST_ASYNC
+          if (check_async && !tick_async_gpu())
+            return;
+#endif
+          emscripten_cancel_main_loop();
+          std::puts("gpu-live-ok");
         },
         100, 0);
     return 0;
@@ -2669,5 +2680,10 @@ int main(int argc, char** argv) {
     std::this_thread::sleep_for(std::chrono::milliseconds(1));
 #endif
   }
+#if defined(GRANIT_TEST_ASYNC) && !defined(__EMSCRIPTEN__)
+  if (live && mode.empty())
+    while (!tick_async_gpu())
+      std::this_thread::yield();
+#endif
   std::puts(live ? "gpu-live-ok" : "gpu-close-ok");
 }

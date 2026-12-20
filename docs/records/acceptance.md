@@ -88,7 +88,7 @@ Windows Clang 共享 Release、静态 Debug 的 Vulkan 安装消费者及 Chrome
 07c 的隔离实验见提交 `256af457`，07d 的独立适配器见 `7b45ffae`。
 07e 使用 Caors 0.19.0 和[直接等待接口](../design/public-api.md#api-07-可选协程适配)。
 本地发布归档通过 SHA256 校验，各配置分别安装 Caors 与 Granit 再构建
-[独立消费者](../../tests/packaging/caors_async/main.cpp)。
+[独立消费者](../../tests/packaging/gpu/async.cpp)。
 
 - Windows Clang 共享 Release 和静态 Debug 的 Vulkan 消费者通过 CTest，
   Emscripten Release 在 Chrome 无头 WebGPU 下输出 `async-gpu-ok`。直接等待设备和
