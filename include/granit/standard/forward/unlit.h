@@ -28,7 +28,10 @@ class unlit_request {
   unlit_request(material, draw_pipeline_request, gpu::texture_format);
 
 public:
-  /** 要求标准颜色材质与无资源的程序化顶点入口。 */
+  /** 使用材质持有的完整程序。顶点入口须按顶点编号生成三角形，无资源和顶点流。 */
+  [[nodiscard]] static material_result<unlit_request> begin(const gpu::device&, material,
+                                                            gpu::texture_format);
+  /** 独立阶段库要求标准颜色材质与无资源的程序化顶点入口。 */
   [[nodiscard]] static material_result<unlit_request>
   begin(const gpu::device&, material, gpu::shader_library, std::string_view vertex,
         std::string_view entry, gpu::texture_format);

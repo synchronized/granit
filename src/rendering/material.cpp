@@ -2,8 +2,8 @@
 // Copyright (c) 2026 Granit contributors
 
 #include "../gpu/sample_access.h"
+#include "../shared/vector_checks.h"
 #include "draw_access.h"
-#include "vector_checks.h"
 #include <algorithm>
 #include <cmath>
 #include <cstring>

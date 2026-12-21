@@ -9,20 +9,6 @@ namespace granit::rendering {
 namespace {
 auto invalid() { return caors::unexpected{caors::error{caors::errc::invalid_argument}}; }
 bool has(gpu::buffer_usage usage, gpu::buffer_usage flag) { return (usage | flag) == usage; }
-std::uint32_t width(vertex_format f) {
-  switch (f) {
-  case vertex_format::unorm8x4:
-  case vertex_format::float1:
-    return 4;
-  case vertex_format::float2:
-    return 8;
-  case vertex_format::float3:
-    return 12;
-  case vertex_format::float4:
-    return 16;
-  }
-  return 0;
-}
 }
 struct geometry::data {
   std::uint32_t vertices{};
@@ -53,7 +39,7 @@ caors::result<geometry> geometry::create(const gpu::device& device, std::uint32_
   std::vector<std::uint32_t> ends(streams.size());
   for (std::size_t i = 0; i < attrs.size(); ++i) {
     auto& a = attrs[i];
-    auto bytes = width(a.format);
+    auto bytes = gpu::vertex_format_size(a.format);
     if (!bytes || a.stream >= streams.size() || a.offset % 4 ||
         std::ranges::any_of(attrs.first(i),
                             [&](auto& prev) { return prev.location == a.location; }))
@@ -77,7 +63,7 @@ caors::result<geometry> geometry::create(const gpu::device& device, std::uint32_
   if (indices) {
     auto& s = *indices;
     auto desc = device.describe(s.buffer.ref());
-    auto bytes = s.format == index_format::uint16 ? 2u : s.format == index_format::uint32 ? 4u : 0u;
+    auto bytes = gpu::index_format_size(s.format);
     if (!bytes || !s.count || s.offset % bytes || desc.failed() ||
         !has(desc.value().usage, gpu::buffer_usage::index) || s.offset > desc.value().size ||
         s.count > (desc.value().size - s.offset) / bytes)

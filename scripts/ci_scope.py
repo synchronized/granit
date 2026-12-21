@@ -58,7 +58,7 @@ def classify(paths):
             checks.update(("static", "webgpu"))
         if path.startswith(("benchmarks/", "tests/profiling/")):
             checks.add("desktop")
-        if path == "src/gpu/core/resource_shape.h":
+        if path.startswith(("src/shared/", "src/rendering/draw_list_access.h")):
             checks.update(("native", "webgpu"))
         if path == "src/formats/shader/spirv_storage.h":
             checks.add("desktop")

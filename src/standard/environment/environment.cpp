@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Granit contributors
 
-#include "../../rendering/vector_checks.h"
+#include "../../shared/vector_checks.h"
 #include <algorithm>
 #include <bit>
 #include <caors/math/vector.h>

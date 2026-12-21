@@ -4,7 +4,7 @@
 #ifdef CAORS_PROFILE_TRACY
 #include <caors/profiling/profiling.h>
 #endif
-#include "../gpu/core/resource_shape.h"
+#include "../shared/resource_shape.h"
 #include "definition.h"
 
 namespace granit::render_graph {

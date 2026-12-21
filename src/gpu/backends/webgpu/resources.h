@@ -64,10 +64,16 @@ native_resource* checked_create(native_task& task, T* out, Create create) noexce
   return out;
 }
 inline WGPUTextureFormat color_format(texture_format format) noexcept {
-  if (format == texture_format::rgba16_float)
+  switch (format) {
+  case texture_format::rgba8_unorm:
+    return WGPUTextureFormat_RGBA8Unorm;
+  case texture_format::bgra8_unorm:
+    return WGPUTextureFormat_BGRA8Unorm;
+  case texture_format::rgba16_float:
     return WGPUTextureFormat_RGBA16Float;
-  return format == texture_format::bgra8_unorm ? WGPUTextureFormat_BGRA8Unorm
-                                               : WGPUTextureFormat_RGBA8Unorm;
+  default:
+    return WGPUTextureFormat_Undefined;
+  }
 }
 
 } // namespace granit::gpu::detail

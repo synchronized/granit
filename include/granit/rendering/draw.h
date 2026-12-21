@@ -5,6 +5,9 @@
 #include <granit/rendering/scene.h>
 
 namespace granit::rendering {
+namespace detail {
+struct draw_list_access;
+}
 /** 拥有绘制依赖。世界矩阵与对象身份来自同一快照。 */
 struct draw_packet {
   object_id id;
@@ -25,7 +28,7 @@ struct instance_layout {
 };
 /** 单次绘制的 CPU 中间数据，不依赖原场景或视图的寿命。 */
 class draw_list {
-  friend struct detail::draw_access;
+  friend struct detail::draw_list_access;
   std::vector<draw_packet> packets_;
 
 public:

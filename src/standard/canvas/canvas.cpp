@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Granit contributors
 
 #include "../../rendering/draw_access.h"
-#include "../../rendering/vector_checks.h"
+#include "../../shared/vector_checks.h"
 #include "../program.h"
 #include <algorithm>
 #include <cmath>

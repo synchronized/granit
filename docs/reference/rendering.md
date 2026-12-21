@@ -71,6 +71,22 @@ material_instance instance(std::move(layout).value());
 两种调用方式不能混用。带程序目录的库缺少组合时不会按别名拼装。标准效果按
 `standard` 下的 `顶点名_片元名` 查询对应程序。实际调用见[前向示例](../../examples/headless/forward_rendering.cpp)。
 
+### 使用完整程序绘制程序化三角形
+
+对由 `standard_surface::create(program)` 发布的材质，可直接使用程序里的顶点和片元。
+下面两种请求都要求顶点入口按顶点编号生成位置，不需要顶点流或额外绑定。
+
+```cpp
+using namespace granit::rendering;
+auto single = unlit_request::begin(device, published, format);
+opaque_item items[] = {{.surface = published}};
+auto opaque = opaque_request::begin(device, items, format);
+```
+
+基础不透明绘制允许同批包含两种材质。每项独立选取路径，完整程序项保留默认顶点字段，
+独立阶段项提供顶点库、名称和入口。不能再给程序材质指定另一份顶点代码。
+`begin_lit` 仍显式指定光照片元和顶点。需要几何顶点流的 `mesh_unlit` 不适用于上例。
+
 ## 材质发布
 
 单控制线程编辑 `material_instance`，涉及 GPU 的操作在设备线程串行执行。

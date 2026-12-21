@@ -81,6 +81,7 @@ target_sources(granit_gpu PUBLIC FILE_SET HEADERS
     "${root}/include/granit/integrations/caors/gpu_async.h"
     "${root}/include/granit/integrations/sdl3/gpu_surface.h"
     "${root}/include/granit/gpu/surface_source.h"
+    "${root}/include/granit/gpu/format.h"
     "${root}/include/granit/gpu/shader_library.h"
     "${root}/include/granit/gpu/device.h" "${root}/include/granit/gpu/backend.h" "${generated}/granit/gpu/export.h"
 )

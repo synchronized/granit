@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Granit contributors
 
+#include "../../src/formats/shader/standard_program.h"
 #include <algorithm>
 #include <filesystem>
 #include <fstream>
@@ -13,6 +14,7 @@
 
 namespace {
 using namespace granit::shader_tools;
+namespace standard = granit::detail::standard_program;
 namespace fs = std::filesystem;
 void check(bool ok, const char* message) {
   if (!ok)
@@ -162,7 +164,7 @@ void standard_programs(const fs::path& headers, const fs::path& output, validati
   std::map<std::string, std::size_t> dependencies;
   for (auto& p : programs) {
     auto vs = p.vertex + ".slang", fs_name = p.fragment + ".slang";
-    auto key = p.vertex + "_" + p.fragment;
+    auto key = standard::name(p.vertex, p.fragment);
     auto require = [&](auto& result) -> auto& {
       if (result.failed())
         throw std::runtime_error(key + " " + result.error().detail.location + " " +
@@ -182,7 +184,7 @@ void standard_programs(const fs::path& headers, const fs::path& output, validati
     auto plan = session.plan(require(shader), {key, {}, targets});
     auto artifact = session.compile(require(plan));
     auto& result = artifacts.emplace_back(std::move(require(artifact)));
-    records.push_back({"standard", result, p.vertex, p.fragment});
+    records.push_back({standard::shader, result, p.vertex, p.fragment});
     dependencies.emplace(key, result.dependencies.size());
     check(result.targets.size() == targets.size(), "标准 Program 目标数量错误");
     for (auto& target_result : result.targets) {

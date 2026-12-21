@@ -6,6 +6,16 @@
 链接 `granit::gpu`，使用 [device.h](../../include/granit/gpu/device.h) 中的 `granit::gpu`。
 由创建实例的宿主线程推进设备。首次运行见[设备教程](../tutorials/device.md)。
 
+## 查询格式
+
+单独包含 [format.h](../../include/granit/gpu/format.h) 即可在编译期查询格式，无需创建设备。
+`vertex_format_size`、`index_format_size`、`texture_format_size` 分别返回单个属性、
+索引和纹素的逻辑字节数。未知值和 `texture_format::none` 返回零。计算步长、行距或
+元素数量前先检查结果，纹素大小不包含传输行对齐。
+
+用 `is_color_format` 和 `is_depth_format` 区分附件类型。`is_present_format` 只判断
+是否允许请求该窗口格式，实际支持范围取决于表面能力。RGBA16F 可用于离屏颜色附件。
+
 ## 选择着色器
 
 完整程序库用 `shader_library::load_archive` 或 `load_parts` 加载。`has_programs()` 表示

@@ -7,8 +7,38 @@
 #include <algorithm>
 
 namespace granit::gpu::detail {
-
 namespace {
+constexpr VkFormat native_vertex_format(vertex_format f) noexcept {
+  switch (f) {
+  case vertex_format::float1:
+    return VK_FORMAT_R32_SFLOAT;
+  case vertex_format::float2:
+    return VK_FORMAT_R32G32_SFLOAT;
+  case vertex_format::float3:
+    return VK_FORMAT_R32G32B32_SFLOAT;
+  case vertex_format::float4:
+    return VK_FORMAT_R32G32B32A32_SFLOAT;
+  case vertex_format::unorm8x4:
+    return VK_FORMAT_R8G8B8A8_UNORM;
+  }
+  return VK_FORMAT_UNDEFINED;
+}
+constexpr SpvReflectFormat reflect_format(vertex_format f) noexcept {
+  switch (f) {
+  case vertex_format::float1:
+    return SPV_REFLECT_FORMAT_R32_SFLOAT;
+  case vertex_format::float2:
+    return SPV_REFLECT_FORMAT_R32G32_SFLOAT;
+  case vertex_format::float3:
+    return SPV_REFLECT_FORMAT_R32G32B32_SFLOAT;
+  case vertex_format::float4:
+    return SPV_REFLECT_FORMAT_R32G32B32A32_SFLOAT;
+  case vertex_format::unorm8x4:
+    return SPV_REFLECT_FORMAT_R32G32B32A32_SFLOAT;
+  }
+  return SPV_REFLECT_FORMAT_UNDEFINED;
+}
+
 bool check_binding(const SpvReflectDescriptorBinding& b, const binding_data& layout,
                    shader_stage stage) {
   if (b.count != 1 || b.array.dims_count)
@@ -99,11 +129,7 @@ bool check_entry(const SpvReflectEntryPoint& entry, const binding_data& layout, 
       return false;
     if (stage == shader_stage::vertex) {
       auto it = std::ranges::find(vertices.attributes, v.location, &vertex_attribute::location);
-      constexpr SpvReflectFormat formats[] = {
-          SPV_REFLECT_FORMAT_R32_SFLOAT, SPV_REFLECT_FORMAT_R32G32_SFLOAT,
-          SPV_REFLECT_FORMAT_R32G32B32_SFLOAT, SPV_REFLECT_FORMAT_R32G32B32A32_SFLOAT,
-          SPV_REFLECT_FORMAT_R32G32B32A32_SFLOAT};
-      if (it == vertices.attributes.end() || formats[static_cast<unsigned>(it->format)] != v.format)
+      if (it == vertices.attributes.end() || reflect_format(it->format) != v.format)
         return false;
     } else {
       if (!producer)
@@ -149,17 +175,14 @@ VkResult graphics(native_task& task, vertex_layout input, depth_state depth, ble
   vertex.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
   VkVertexInputBindingDescription streams[8]{};
   VkVertexInputAttributeDescription fields[16]{};
-  constexpr VkFormat formats[] = {VK_FORMAT_R32_SFLOAT, VK_FORMAT_R32G32_SFLOAT,
-                                  VK_FORMAT_R32G32B32_SFLOAT, VK_FORMAT_R32G32B32A32_SFLOAT,
-                                  VK_FORMAT_R8G8B8A8_UNORM};
   for (auto& s : input.streams) {
     auto slot = vertex.vertexBindingDescriptionCount++;
     streams[slot] = {slot, s.stride,
                      s.per_instance ? VK_VERTEX_INPUT_RATE_INSTANCE : VK_VERTEX_INPUT_RATE_VERTEX};
   }
   for (auto& a : input.attributes)
-    fields[vertex.vertexAttributeDescriptionCount++] = {
-        a.location, a.stream, formats[static_cast<unsigned>(a.format)], a.offset};
+    fields[vertex.vertexAttributeDescriptionCount++] = {a.location, a.stream,
+                                                        native_vertex_format(a.format), a.offset};
   vertex.pVertexBindingDescriptions = streams;
   vertex.pVertexAttributeDescriptions = fields;
   VkPipelineInputAssemblyStateCreateInfo assembly{};

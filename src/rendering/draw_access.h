@@ -5,9 +5,8 @@
 #include <granit/rendering/draw.h>
 
 namespace granit::rendering::detail {
-// 库内技术实现可重排自己的列表副本、读取绑定，并复用异步管线准备。
+// 库内技术实现可读取绑定，并复用异步管线准备。
 struct draw_access {
-  static std::vector<draw_packet>& packets(draw_list& list) { return list.packets_; }
   static gpu::buffer_ref parameters(const material& m) { return m.parameters(); }
   static const gpu::reflected_entry* reflection(const material_template&) noexcept;
   static material_result<draw_pipeline_request>

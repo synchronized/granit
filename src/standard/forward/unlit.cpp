@@ -8,6 +8,15 @@ namespace granit::rendering {
 unlit_request::unlit_request(material m, draw_pipeline_request r, gpu::texture_format format)
     : surface_(std::move(m)), request_(std::move(r)), format_(format) {}
 material_result<unlit_request> unlit_request::begin(const gpu::device& d, material m,
+                                                    gpu::texture_format format) {
+  if (!standard_surface::matches(m.definition()))
+    return caors::unexpected{material_issue::incompatible};
+  auto request = draw_pipeline_request::begin(d, m, format);
+  if (request.failed())
+    return caors::unexpected{request.error()};
+  return unlit_request(std::move(m), std::move(request).value(), format);
+}
+material_result<unlit_request> unlit_request::begin(const gpu::device& d, material m,
                                                     gpu::shader_library library,
                                                     std::string_view vertex, std::string_view entry,
                                                     gpu::texture_format format) {

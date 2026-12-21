@@ -307,7 +307,7 @@ bool command_execution::stage(command_use& use, const std::byte* input) noexcept
     if (input) {
       region.bufferOffset = use.slice->offset;
       region.bufferRowLength =
-          static_cast<std::uint32_t>(use.pitch / texel_bytes(target.image.format));
+          static_cast<std::uint32_t>(use.pitch / texture_format_size(target.image.format));
       region.imageOffset = {static_cast<std::int32_t>(use.region.x),
                             static_cast<std::int32_t>(use.region.y), 0};
       region.imageExtent = {use.region.width, use.region.height, 1};
@@ -315,7 +315,7 @@ bool command_execution::stage(command_use& use, const std::byte* input) noexcept
                                  &region);
     } else {
       region.bufferRowLength =
-          static_cast<std::uint32_t>(output->pitch / texel_bytes(target.image.format));
+          static_cast<std::uint32_t>(output->pitch / texture_format_size(target.image.format));
       region.imageExtent = {output->data.width, output->data.height, 1};
       api.vkCmdCopyImageToBuffer(commands, image.image, image.newLayout, buffer->handle, 1,
                                  &region);

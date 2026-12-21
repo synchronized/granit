@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Granit contributors
 
 #pragma once
-#include "../core/resource_shape.h"
+#include "../../shared/resource_shape.h"
 #include "command/profiling.h"
 #include "command/timeline.h"
 #include "memory/staging.h"
@@ -94,7 +94,7 @@ struct command_use {
       std::memcpy(dst, input, static_cast<std::size_t>(size));
       return;
     }
-    auto row = std::size_t(region.width) * texel_bytes(target->image.format);
+    auto row = std::size_t(region.width) * texture_format_size(target->image.format);
     for (std::size_t y = 0; y < region.height; ++y) {
       std::memcpy(dst + y * pitch, input + y * stride, row);
       if (pitch > row)

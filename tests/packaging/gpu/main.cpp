@@ -1,6 +1,12 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Granit contributors
 
+#include <granit/gpu/format.h>
+
+static_assert(granit::gpu::vertex_format_size(granit::gpu::vertex_format::float3) == 12);
+static_assert(granit::gpu::index_format_size(granit::gpu::index_format::uint16) == 2);
+static_assert(granit::gpu::texture_format_size(granit::gpu::texture_format::rgba16_float) == 8);
+
 #include <granit/gpu/backend.h>
 #include <granit/gpu/shader/artifact.h>
 

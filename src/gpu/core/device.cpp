@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Granit contributors
 
+#include "../../shared/resource_shape.h"
 #include "command/recording.h"
 #include "command/timeline.h"
 #include "core/resource_owner.h"
 #include "diagnostics/inspection.h"
 #include "memory/buffer_validation.h"
 #include "pipeline/pipeline_cache.h"
-#include "resource_shape.h"
 #include "shader/backend.h"
 #include <algorithm>
 #include <atomic>
@@ -217,8 +217,8 @@ void drop(state* value) noexcept {
 }
 
 bool valid_config(swapchain_desc desc) noexcept {
-  return desc.color.format <= texture_format::bgra8_unorm &&
-         desc.color.space == color_space::srgb_nonlinear && desc.mode <= present_mode::immediate;
+  return is_present_format(desc.color.format) && desc.color.space == color_space::srgb_nonlinear &&
+         desc.mode <= present_mode::immediate;
 }
 
 // 交换链由设备子队列推进，同时占用 Surface 到最后一个原生操作退出。

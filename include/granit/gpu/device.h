@@ -8,6 +8,7 @@
 #include <caors/core/byte_buffer.h>
 #include <chrono>
 #include <granit/gpu/export.h>
+#include <granit/gpu/format.h>
 #include <granit/gpu/options.h>
 #include <granit/gpu/shader/artifact.h>
 #include <granit/gpu/shader/binding.h>
@@ -86,18 +87,6 @@ struct buffer_desc {
   bool require_mapping{};
 };
 
-enum class texture_format : std::uint8_t {
-  rgba8_unorm,
-  bgra8_unorm,
-  depth32_float,
-  rgba16_float,
-  none
-};
-/** 离屏线性颜色格式。窗口格式仍以实际表面能力为准。 */
-[[nodiscard]] constexpr bool is_color_format(texture_format f) noexcept {
-  return f == texture_format::rgba8_unorm || f == texture_format::bgra8_unorm ||
-         f == texture_format::rgba16_float;
-}
 struct pixel_extent {
   std::uint32_t width{}, height{};
 };
@@ -304,8 +293,6 @@ struct depth_attachment {
   attachment_load load{};
   float clear = 1;
 };
-enum class vertex_format : std::uint8_t { float1, float2, float3, float4, unorm8x4 };
-enum class index_format : std::uint8_t { uint16, uint32 };
 struct vertex_stream_layout {
   std::uint32_t stride{};
   bool per_instance{};

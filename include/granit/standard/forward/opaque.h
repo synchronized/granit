@@ -7,11 +7,13 @@
 #include <granit/standard/environment/environment.h>
 #include <granit/standard/shadow/shadow.h>
 namespace granit::rendering {
-/** 使用标准片元布局和无资源的程序化顶点入口，名称只借用到 begin 返回。 */
+/** 使用标准片元布局和无资源的程序化顶点入口，名称只借用到 begin 返回。
+ * 基础 begin 使用程序材质时只填写 surface 和所需顶点数，其他字段保留默认值。
+ * 独立阶段和 begin_lit 仍须显式指定顶点库和名称。 */
 struct opaque_item {
   material surface;
-  gpu::shader_library library;
-  std::string_view vertex;
+  gpu::shader_library library{};
+  std::string_view vertex{};
   std::string_view entry = "main";
   std::uint32_t vertices = 3;
 };

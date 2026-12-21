@@ -115,6 +115,34 @@ TEST_CASE("暂存切片按实际使用归还，独立大块与空闲页分别释
   CHECK(texture_bytes({UINT32_MAX, UINT32_MAX, 2, 1}) == 0);
 }
 
+TEST_CASE("格式大小与用途显式区分未知值和无颜色附件", "[transfer]") {
+  static_assert(vertex_format_size(vertex_format::float1) == 4 &&
+                vertex_format_size(vertex_format::float2) == 8 &&
+                vertex_format_size(vertex_format::float3) == 12 &&
+                vertex_format_size(vertex_format::float4) == 16 &&
+                vertex_format_size(vertex_format::unorm8x4) == 4);
+  static_assert(index_format_size(index_format::uint16) == 2 &&
+                index_format_size(index_format::uint32) == 4);
+  static_assert(vertex_format_size(static_cast<vertex_format>(255)) == 0 &&
+                index_format_size(static_cast<index_format>(255)) == 0);
+  for (auto f : {texture_format::rgba8_unorm, texture_format::bgra8_unorm}) {
+    CHECK(is_present_format(f));
+    CHECK(is_color_format(f));
+    CHECK(texture_format_size(f) == 4);
+  }
+  CHECK(is_depth_format(texture_format::depth32_float));
+  CHECK(texture_format_size(texture_format::depth32_float) == 4);
+  CHECK_FALSE(is_present_format(texture_format::rgba16_float));
+  CHECK(is_color_format(texture_format::rgba16_float));
+  for (auto f : {texture_format::none, static_cast<texture_format>(255)}) {
+    CHECK_FALSE(is_present_format(f));
+    CHECK_FALSE(is_color_format(f));
+    CHECK_FALSE(is_depth_format(f));
+    CHECK(texture_format_size(f) == 0);
+    CHECK(impl::texture_bytes({4, 4, 1, 1, f}) == 0);
+  }
+}
+
 static_assert(!std::is_copy_constructible_v<upload_batch>);
 static_assert(!std::is_copy_constructible_v<mapping_lease>);
 

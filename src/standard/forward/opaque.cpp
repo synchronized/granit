@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Granit contributors
 
 #include "../../rendering/draw_access.h"
+#include "../../rendering/draw_list_access.h"
 #include "../program.h"
 #include <algorithm>
 #include <bit>
@@ -308,7 +309,7 @@ opaque_request::scene_impl(const gpu::device& d, const draw_list& list, gpu::tex
   auto transparent = [](const draw_packet& p) { return p.binding.alpha() == alpha_mode::blend; };
   if (lights && std::ranges::any_of(packets, transparent)) {
     ordered = list;
-    auto& all = detail::draw_access::packets(*ordered);
+    auto& all = detail::draw_list_access::packets(*ordered);
     auto first =
         std::stable_partition(all.begin(), all.end(), [&](auto& p) { return !transparent(p); });
     auto depth = [&](const draw_packet& p) {
@@ -538,9 +539,11 @@ material_result<opaque_request> opaque_request::begin(const gpu::device& device,
     if (!standard_surface::matches(item.surface.definition()) || !item.vertices ||
         item.vertices % 3)
       return caors::unexpected{material_issue::incompatible};
-    auto request =
-        draw_pipeline_request::begin(device, item.surface, item.library, item.vertex, item.entry,
-                                     format, {gpu::compare_mode::less, true});
+    const gpu::depth_state depth{gpu::compare_mode::less, true};
+    const bool paired = !item.library && item.vertex.empty() && item.entry == "main";
+    auto request = paired ? draw_pipeline_request::begin(device, item.surface, format, depth)
+                          : draw_pipeline_request::begin(device, item.surface, item.library,
+                                                         item.vertex, item.entry, format, depth);
     if (request.failed())
       return caors::unexpected{request.error()};
     result.requests_.push_back(std::move(request).value());

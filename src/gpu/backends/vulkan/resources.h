@@ -8,10 +8,16 @@
 namespace granit::gpu::detail {
 
 inline VkFormat color_format(texture_format format) noexcept {
-  if (format == texture_format::rgba16_float)
+  switch (format) {
+  case texture_format::rgba8_unorm:
+    return VK_FORMAT_R8G8B8A8_UNORM;
+  case texture_format::bgra8_unorm:
+    return VK_FORMAT_B8G8R8A8_UNORM;
+  case texture_format::rgba16_float:
     return VK_FORMAT_R16G16B16A16_SFLOAT;
-  return format == texture_format::bgra8_unorm ? VK_FORMAT_B8G8R8A8_UNORM
-                                               : VK_FORMAT_R8G8B8A8_UNORM;
+  default:
+    return VK_FORMAT_UNDEFINED;
+  }
 }
 struct image_allocation final : native_resource {
   VkFormat format{};

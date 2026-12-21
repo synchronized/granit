@@ -14,9 +14,6 @@ constexpr bool valid_buffer_shape(std::uint64_t bytes, buffer_usage usage) noexc
   auto bits = static_cast<std::uint32_t>(usage);
   return bytes && bits && !(bits & ~known);
 }
-constexpr std::uint32_t texel_bytes(texture_format f) noexcept {
-  return f == texture_format::rgba16_float ? 8u : 4u;
-}
 constexpr bool valid_texture_shape(texture_desc d) noexcept {
   constexpr auto known =
       static_cast<std::uint32_t>(texture_usage::copy_src | texture_usage::copy_dst |
@@ -24,17 +21,16 @@ constexpr bool valid_texture_shape(texture_desc d) noexcept {
   auto bits = static_cast<std::uint32_t>(d.usage);
   return d.width && d.height && d.layers && d.mip_levels &&
          d.mip_levels <= static_cast<unsigned>(std::bit_width(d.width | d.height)) &&
-         (d.format == texture_format::depth32_float
-              ? d.usage == texture_usage::render_attachment
-              : is_color_format(d.format) && bits && !(bits & ~known));
+         (is_depth_format(d.format) ? d.usage == texture_usage::render_attachment
+                                    : is_color_format(d.format) && bits && !(bits & ~known));
 }
 inline std::uint64_t texture_bytes(texture_desc d) noexcept {
   std::uint64_t total{};
-  if (!d.layers || d.mip_levels > 32)
+  auto bytes = texture_format_size(d.format);
+  if (!bytes || !d.layers || d.mip_levels > 32)
     return 0;
   for (std::uint32_t i = 0; i < d.mip_levels; ++i) {
     auto pixels = std::uint64_t(d.width) * d.height;
-    auto bytes = texel_bytes(d.format);
     if (pixels > (UINT64_MAX - total) / bytes / d.layers)
       return 0;
     total += pixels * bytes * d.layers;

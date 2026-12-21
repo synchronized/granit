@@ -149,6 +149,7 @@ if (shader) {
 
 ```text
 include/granit/gpu/
+  format.h            顶点、索引与纹理格式属性
   shader/
     stage.h           单阶段与可见性
     binding.h         绑定和特化值
@@ -166,7 +167,10 @@ src/
     codec.h           GRSH 文件协议与稳定编号
     archive.h         GRSL 目录与分块协议
     spirv_storage.h   仅 Vulkan 和宿主反射实现使用
-  gpu/core/resource_shape.h  GPU 与图共用的描述约束
+    standard_program.h  标准程序命名规则
+  shared/
+    resource_shape.h  GPU 与图共用的描述约束
+    vector_checks.h   Rendering 与 Standard 的分量检查
   gpu/shader/
     decode.cpp        GRSH 封装与反射解码
     library.cpp       制品库加载与查询
@@ -203,11 +207,12 @@ src/
   绘制端从库中查询代码与反射。
 - [采样保活](../../src/gpu/sample_access.h)通过友元为纹理视图与采样器保留独立身份。
   取消它可能使已绑定的材质提前失效。限定给 Rendering，验证原所有者释放和设备关闭。
-- [绘制访问](../../src/rendering/draw_access.h)被 Standard 的 7 个实现文件包含，
-  可重排列表副本和准备管线。限制可变访问到副本，不将友元扩成公共 API。
-  `vector_checks.h` 被 6 个 Standard 文件包含，属于纯检查，单独登记允许的使用方。
-- 共享头保留唯一实现。按实际包含关系检查新增跨目录访问，禁止上层引入原生后端私有头。
-  只改相对路径或建立宽泛的公共包含目录无法解决访问权限问题。
+- [绘制访问](../../src/rendering/draw_access.h)负责材质绑定、反射和异步管线准备。
+  [列表访问](../../src/rendering/draw_list_access.h)只供前向排序和阴影裁剪操作自有副本。
+- [资源约束](../../src/shared/resource_shape.h)和[向量检查](../../src/shared/vector_checks.h)
+  只依赖公共类型，不持有设备或场景状态。模块间无需为这两项检查包含对方的实现头。
+- [标准程序命名](../../src/formats/shader/standard_program.h)由宿主 CLI 和 Standard 共用，
+  只定义标准效果的查询约定，不限制其他程序库的命名。
 
 ## 建议实施顺序与验收
 

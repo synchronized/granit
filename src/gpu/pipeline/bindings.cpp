@@ -321,12 +321,11 @@ caors::errc prepare_bindings(native_task& task, resources& table,
       return errc::unsupported;
     unsigned used = 0;
     for (auto& a : attrs) {
+      auto bytes = vertex_format_size(a.format);
       if (a.stream >= streams.size() || a.location >= 16 || (used & (1u << a.location)) ||
-          a.offset % 4 || a.format > vertex_format::unorm8x4)
+          a.offset % 4 || !bytes)
         return invalid;
       auto stride = streams[a.stream].stride;
-      auto bytes =
-          a.format == vertex_format::unorm8x4 ? 4u : 4u * (1u + static_cast<unsigned>(a.format));
       if (stride > 2048 || stride % 4 || a.offset > stride || bytes > stride - a.offset)
         return invalid;
       state.ends[a.stream] = std::max(state.ends[a.stream], a.offset + bytes);

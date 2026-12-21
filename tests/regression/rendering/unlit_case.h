@@ -585,6 +585,7 @@ class scenario {
     return false;
   }
   std::vector<rd::material> surfaces_;
+  std::optional<rd::material> paired_;
   std::optional<rd::opaque_request> opaque_;
   std::optional<rd::material_instance> edited_;
   std::optional<rd::prepared_material> pending_;
@@ -1292,6 +1293,11 @@ public:
                                    {surfaces_[1 - near_id], library(), "distant"}};
         if (round_ == 3)
           std::swap(items[0], items[1]);
+        if (round_ == 4) {
+          UNLIT_CHECK(paired_);
+          items[0] = {.surface = *paired_};
+          paired_.reset();
+        }
         opaque_ = rd::opaque_request::begin(device, items, format).value();
       }
       auto done = opaque_->try_take(device);
@@ -1314,7 +1320,15 @@ public:
     }
     if (!pending_) {
       using schema = rd::standard_surface;
-      edited_.emplace(schema::create(library(), round_ ? "custom" : "unlit").value());
+      // 同一片元既与 distant 独立组合，也通过归档中的完整程序绘制近处三角形。
+      if (round_ == 1 && surfaces_.size() == 2) {
+        auto archive = portable::load_fixtures();
+        auto program = archive.find_program({"test", "custom", gpu::target_shader_format()});
+        UNLIT_CHECK(program);
+        edited_.emplace(schema::create(std::move(program)).value());
+      } else {
+        edited_.emplace(schema::create(library(), round_ ? "custom" : "unlit").value());
+      }
       UNLIT_CHECK(edited_->set(schema::base_color, caors::vec4{1, 0, 0, 1}).ok());
       UNLIT_CHECK(edited_
                       ->set(schema::emission_metallic,
@@ -1340,13 +1354,25 @@ public:
     if (!ready.value())
       return false;
     UNLIT_CHECK(edited_->publish(device, std::move(*pending_)).ok());
-    surfaces_.push_back(edited_->current(device).value());
-    if (round_ == 26 && surfaces_.size() == 4)
-      transition_.instance = std::move(*edited_);
-    if (round_ < 2)
-      preparing_ = rd::unlit_request::begin(device, edited_->current(device).value(), library(),
-                                            "triangle", "main", format)
-                       .value();
+    auto published = edited_->current(device).value();
+    if (round_ == 1 && surfaces_.size() == 2) {
+      paired_ = published;
+      UNLIT_CHECK(rd::unlit_request::begin(device, published, library(), "triangle", "main", format)
+                      .failed());
+      rd::opaque_item mixed[] = {{published, library(), "triangle"}};
+      UNLIT_CHECK(rd::opaque_request::begin(device, mixed, format).failed());
+      preparing_ = rd::unlit_request::begin(device, published, format).value();
+    } else {
+      surfaces_.push_back(published);
+      if (round_ == 26 && surfaces_.size() == 4)
+        transition_.instance = std::move(*edited_);
+      if (round_ == 0) {
+        UNLIT_CHECK(rd::unlit_request::begin(device, published, format).failed());
+        preparing_ =
+            rd::unlit_request::begin(device, published, library(), "triangle", "main", format)
+                .value();
+      }
+    }
     pending_.reset();
     edited_.reset();
     return false;

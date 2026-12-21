@@ -5,6 +5,23 @@
 #include "shader.h"
 
 namespace granit::gpu::detail {
+namespace {
+constexpr WGPUVertexFormat native_vertex_format(vertex_format f) noexcept {
+  switch (f) {
+  case vertex_format::float1:
+    return WGPUVertexFormat_Float32;
+  case vertex_format::float2:
+    return WGPUVertexFormat_Float32x2;
+  case vertex_format::float3:
+    return WGPUVertexFormat_Float32x3;
+  case vertex_format::float4:
+    return WGPUVertexFormat_Float32x4;
+  case vertex_format::unorm8x4:
+    return WGPUVertexFormat_Unorm8x4;
+  }
+  return WGPUVertexFormat{};
+}
+}
 
 caors::errc import_driver_cache(native_task&, std::span<const std::byte>) noexcept {
   return caors::errc::unsupported;
@@ -174,9 +191,6 @@ native_resource* create_pipeline(native_task& task, const resource_record& recor
   specialize(1, fragment);
   WGPUVertexBufferLayout streams[8]{};
   WGPUVertexAttribute attrs[16]{};
-  constexpr WGPUVertexFormat formats[] = {WGPUVertexFormat_Float32, WGPUVertexFormat_Float32x2,
-                                          WGPUVertexFormat_Float32x3, WGPUVertexFormat_Float32x4,
-                                          WGPUVertexFormat_Unorm8x4};
   std::size_t used = 0;
   for (auto& s : params.vertices.streams) {
     auto slot = info.vertex.bufferCount++;
@@ -192,7 +206,7 @@ native_resource* create_pipeline(native_task& task, const resource_record& recor
       attr = WGPU_VERTEX_ATTRIBUTE_INIT;
       attr.offset = a.offset;
       attr.shaderLocation = a.location;
-      attr.format = formats[static_cast<unsigned>(a.format)];
+      attr.format = native_vertex_format(a.format);
       ++stream.attributeCount;
     }
   }

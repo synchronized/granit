@@ -80,7 +80,7 @@ caors::errc stage(recording* op, resource_id id, std::uint64_t offset, std::uint
         return false;
       output->data.width = std::max(1u, obj->image.width >> obj->view.base_mip);
       output->data.height = std::max(1u, obj->image.height >> obj->view.base_mip);
-      auto row = std::uint64_t(output->data.width) * texel_bytes(obj->image.format);
+      auto row = std::uint64_t(output->data.width) * texture_format_size(obj->image.format);
       const auto read_pitch = (row + 255) & ~std::uint64_t(255);
       if (read_pitch > UINT32_MAX || read_pitch > SIZE_MAX / output->data.height)
         return false;
@@ -144,7 +144,7 @@ transfer_error append_upload(recording* op, resource_id id, std::uint64_t offset
     if (!op->table->retain_pair(ref, ref, [&](const retained& obj, const retained&) {
           if (obj->kind != request_stage::texture)
             return false;
-          bytes = texel_bytes(obj->image.format);
+          bytes = texture_format_size(obj->image.format);
           return true;
         }))
       return {invalid, errc::invalid_argument};
@@ -299,9 +299,9 @@ bool capture_geometry(recording& op, command_use& use, const geometry_input* geo
   };
   if (in.indices) {
     auto& idx = *in.indices;
-    if (idx.format > index_format::uint32)
+    auto width = index_format_size(idx.format);
+    if (!width)
       return false;
-    auto width = idx.format == index_format::uint16 ? 2u : 4u;
     if (idx.offset % width || !range(use.indices, idx.buffer, buffer_usage::index, idx.offset,
                                      in.first, in.count, width, width))
       return false;

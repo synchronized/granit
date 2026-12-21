@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Granit contributors
 
-#include "../../rendering/draw_access.h"
+#include "../../rendering/draw_list_access.h"
 #include "../program.h"
 #include <algorithm>
 #include <granit/standard/forward/opaque.h>
@@ -119,7 +119,7 @@ material_result<bool> shadow_cache::begin(const gpu::device& d, const shadow_pla
     auto list = draw_list::collect(d, layer.casters);
     if (list.failed())
       return caors::unexpected{material_issue::device_mismatch};
-    std::erase_if(detail::draw_access::packets(list.value()),
+    std::erase_if(detail::draw_list_access::packets(list.value()),
                   [](auto& p) { return p.binding.alpha() == alpha_mode::blend; });
     auto i = next->lists.size();
     next->lists.push_back(std::move(list).value());

@@ -40,8 +40,10 @@ class Scope(unittest.TestCase):
                      "include/granit/gpu/shader/artifact.h"):
             self.assertEqual(jobs(path), ci_scope.FULL | {"desktop"})
         self.assertEqual(jobs("src/formats/shader/spirv_storage.h"), {"native", "desktop"})
-        self.assertEqual(jobs("src/gpu/core/resource_shape.h"), {"native", "webgpu"})
-        self.assertEqual(jobs("src/gpu/core/resource_shape.h", "src/formats/shader/spirv_storage.h"),
+        for path in ("src/shared/resource_shape.h", "src/shared/vector_checks.h",
+                     "src/rendering/draw_list_access.h"):
+            self.assertEqual(jobs(path), {"native", "webgpu"})
+        self.assertEqual(jobs("src/shared/resource_shape.h", "src/formats/shader/spirv_storage.h"),
                          {"native", "desktop", "webgpu"})
         self.assertEqual(jobs("tests/support/shaders/assets.cmake"), ci_scope.FULL)
         for name in ("standard.grshlib", "test.grshlib"):

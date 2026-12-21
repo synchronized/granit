@@ -3,7 +3,7 @@
 
 #pragma once
 
-#include "../core/resource_shape.h"
+#include "../../shared/resource_shape.h"
 
 namespace granit::gpu::detail {
 
