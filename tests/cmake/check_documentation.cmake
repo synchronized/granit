@@ -212,7 +212,7 @@ endfunction()
 
 
 set_property(GLOBAL PROPERTY GRANIT_DOCUMENTATION_INDEX_ERRORS "")
-foreach(category IN ITEMS guides reference concepts tutorials plans records templates)
+foreach(category IN ITEMS guides reference concepts tutorials plans plans/archive records templates)
   granit_check_document_index(
     "${granit_docs_root}/docs/${category}"
     "${granit_docs_root}/docs/README.md"

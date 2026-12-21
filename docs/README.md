@@ -59,14 +59,14 @@
 按版本查[版本页与验收](versions/README.md)。按任务查[分阶段记录](records/acceptance.md)
 或时间跨度较长的[性能分析专题](records/gpu-profiling.md)。
 
-| 版本 | 方案与核对记录 |
+| 版本 | 历史方案与核对记录 |
 |---|---|
-| v0.79.0 | [文档整理](plans/v0.79.0.md) · [设计与源码核对](records/design-audit.md) |
-| v0.78.0 | [测试体系计划](plans/v0.78.0.md) · [迁移基线](records/testing-baseline.md) |
-| v0.77.0 | [交付计划](plans/v0.77.0.md) · [使用侧评审](plans/public-api-review.md) · [实施提案](plans/public_api_implementation.md) |
+| v0.79.0 | [文档整理](versions/v0.79.0.md#实施计划) · [设计与源码核对](records/design-audit.md) |
+| v0.78.0 | [测试体系计划](plans/archive/v0.78.0.md) · [迁移基线](records/testing-baseline.md) |
+| v0.77.0 | [交付计划](plans/archive/v0.77.0.md) · [使用侧评审](plans/archive/public-api-review.md) · [实施提案](plans/archive/public_api_implementation.md) |
 | v0.76.0 | [交接审计](records/v0.76-audit.md) |
 
-[CI 与发布优化方案](plans/release-ci.md)保留流程调整前的触发情况。按专题查看历史验证结果。
+[CI 与发布优化方案](plans/archive/release-ci.md)保留流程调整前的触发情况。按专题查看历史验证结果。
 
 - [公共 API 与异步等待](records/public-api.md) · [Slang 与渲染接口联调](records/slang.md) · [着色器工具与制品交接](records/shader-tools.md)
 - [材质迁移与 Slang 早期实验](records/material.md) · [交接初查、设备与无窗口绘制](records/device.md) · [呈现、传输与渲染图](records/gpu-graph.md)

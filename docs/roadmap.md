@@ -5,17 +5,18 @@
 
 ## 当前阶段
 
-[v0.79.0 文档整理](plans/v0.79.0.md)已交付。专项验收与发布记录见[版本页](versions/v0.79.0.md)。
+当前重点是复核 Granit 交付证据，GRANIT-216 仍待签发。
+待办见[实施计划](plans/implementation.md)，按编号查询[任务与前置](plans/task-catalog.md)。
 
 ## 已交付基线
 
 [v0.76.0](versions/v0.76.0.md) 已预发布。M3 跨平台呈现和 M7 单采样标准效果均有
 [阶段验收记录](records/acceptance.md)。[交接审计](records/v0.76-audit.md)列出仍需复核的范围。
-[图诊断已复验](records/gpu-graph.md#115-与-118-图诊断复验)。[v0.77.0](versions/v0.77.0.md) 完成[公共 API 开发](plans/public_api_implementation.md#单版本开发顺序)，
+[图诊断已复验](records/gpu-graph.md#115-与-118-图诊断复验)。[v0.77.0](versions/v0.77.0.md) 完成[公共 API 开发](records/public-api.md#公共-api-版本内验证)，
 从调用侧审计到标准前向渲染分阶段验证，与 Slang、诊断和 SDK 一次交付。
 [v0.77.1](versions/v0.77.1.md) 补齐发布包中的宿主编译器并增加解包构建验收。
 [v0.78.0](versions/v0.78.0.md) 按模块组织测试，补齐桌面验证并分离压力场景。
-待办见[实施计划](plans/implementation.md)，按编号查询[任务与前置](plans/task-catalog.md)。
+[v0.79.0](versions/v0.79.0.md) 整理教程、公共接口参考、示例和历史证据导航。
 
 ## 阶段与出口
 
