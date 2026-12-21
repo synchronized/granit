@@ -183,12 +183,13 @@ TEST_CASE("材质重发布按实际程序、附件和深度状态复用管线", 
     reflected_entry vertex[] = {{"main", shader_stage::vertex}};
     auto layout = shader_reflection::create(fragment).value();
     shader_artifact code[] = {
-        {"vs", detail::shader_access::validated_spirv(portable::fullscreen_words),
+        {"vs", portable::artifact("fullscreen", granit::gpu::shader_format::spirv).code,
          shader_reflection::create(vertex).value()},
-        {"color", detail::shader_access::validated_spirv(portable::mask_color_words), layout},
-        {"shadow", detail::shader_access::validated_spirv(portable::mask_shadow_words), layout},
-        {"depth", detail::shader_access::validated_spirv(portable::mask_depth_words),
-         shader_reflection::create(portable::mask_depth_entries).value()}};
+        {"color", portable::artifact("mask_color", granit::gpu::shader_format::spirv).code, layout},
+        {"shadow", portable::artifact("mask_shadow", granit::gpu::shader_format::spirv).code,
+         layout},
+        {"depth", portable::artifact("mask_depth", granit::gpu::shader_format::spirv).code,
+         portable::artifact("mask_depth").reflection}};
     auto lib = shader_library::load(code).value();
     auto make = [&](std::string_view name) {
       rd::parameter_desc values[] = {{1, "color", "opacity", caors::vec4{1}},
@@ -309,7 +310,8 @@ TEST_CASE("材质重发布按实际程序、附件和深度状态复用管线", 
   CHECK(root.close_status().drained());
 }
 
-TEST_CASE("材质独立持有采样资源，混合修改失败回滚，最后一次清除解除设备关联", "[rendering_device]") {
+TEST_CASE("材质独立持有采样资源，混合修改失败回滚，最后一次清除解除设备关联",
+          "[rendering_device]") {
   namespace rd = granit::rendering;
   auto root = create_instance().value();
   std::optional<rd::material_instance> survivor;
@@ -330,7 +332,7 @@ TEST_CASE("材质独立持有采样资源，混合修改失败回滚，最后一
     shader_member members[] = {{"tint", 0, 0, 0, 16, 16}};
     reflected_entry entries[] = {{"main", shader_stage::fragment, bindings, members}};
     shader_artifact code[] = {{"sample",
-                               detail::shader_access::validated_spirv(portable::sample_words),
+                               portable::artifact("sample", granit::gpu::shader_format::spirv).code,
                                shader_reflection::create(entries).value()}};
     rd::parameter_desc fields[] = {{1, "color", "tint", caors::vec4{1, 0, 0, 1}}};
     rd::resource_parameter_desc resources[] = {{101, "image", binding_kind::texture_2d, {1}},
@@ -524,7 +526,7 @@ TEST_CASE("材质失败和迟到候选不撤回有效快照，设备预算按实
     shader_member members[] = {{"tint", 0, 0, 0, 16, 16}};
     reflected_entry entries[] = {{"main", shader_stage::fragment, bindings, members}};
     shader_artifact code[] = {{"sample",
-                               detail::shader_access::validated_spirv(portable::sample_words),
+                               portable::artifact("sample", granit::gpu::shader_format::spirv).code,
                                shader_reflection::create(entries).value()}};
     rd::parameter_desc fields[] = {{1, "color", "tint", caors::vec4{1, 0, 0, 1}}};
     auto definition = rd::material_template::create({.family = "a",

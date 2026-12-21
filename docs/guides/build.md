@@ -304,6 +304,8 @@ granit_shader_compiler embed out/standard.grshlib out/standard.h
 [查看器](../../examples/model_viewer/README.md)使用前一种模式。宿主静态库的安装导出不包含工具可执行文件。
 
 [双端检查](../../tests/shader_tools/portable.py)默认核对 `tests/support/shaders/portable.h`。
+基准内嵌标准程序库和测试程序库两份 GRSL 归档，各含 SPIR-V 和 WGSL。
+新增回归程序时维护 Slang 源码与[程序组合](../../tests/shader_tools/generation.inc)，统一重新生成。
 该基准让交叉编译和独立安装测试无需运行宿主编译器。需要更新时按
 `ctest --test-dir build/host -N -V` 列出的 portable 命令追加 `--write`，
 核对生成差异，再运行两个后端的独立消费者。

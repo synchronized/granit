@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Granit contributors
 
+#include "../../../support/shaders/library.h"
 #include "../../../support/shaders/native.h"
-#include "../../../support/shaders/pipeline_words.h"
-#include "../../../support/shaders/portable.h"
 #include "command/recording.h"
 #include "command/timeline.h"
 #include "pipeline/pipeline_cache.h"
@@ -20,6 +19,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
+#include <cstring>
 
 #include <algorithm>
 #include <new>
@@ -472,17 +472,17 @@ device open_ready(instance& root) {
   root.poll();
   return std::move(*opening.try_take()).value();
 }
-#include "reflection.inc"
-#include "picking_text.inc"
-#include "rendering.inc"
-#include "graph.inc"
-#include "transfer.inc"
-#include "presentation.inc"
 #include "completion.inc"
+#include "graph.inc"
+#include "picking_text.inc"
+#include "presentation.inc"
+#include "reflection.inc"
+#include "rendering.inc"
+#include "transfer.inc"
 }
 
-#include "resources.inc"
-#include "pipeline.inc"
 #include "commands.inc"
+#include "pipeline.inc"
 #include "profiling.inc"
 #include "readback.inc"
+#include "resources.inc"

@@ -195,11 +195,10 @@ auto draw = device.request_graphics_pipeline(desc, pipeline_use::warmup);
 范围限于支持的标量和向量。浏览器创建管线时仍由 WebGPU 校验实际接口。
 首批样例不保证两端接受的全部着色器特性一致。
 
-[后端消费者](../../../tests/backends/common/pipeline.inc)从[双端测试制品](../../../tests/support/shaders/portable.h)
-选取 WGSL 或 SPIR-V，计算入口通过 `shader_library` 按当前目标取得。
+[后端消费者](../../../tests/backends/common/pipeline.inc)和[模拟测试](../../../tests/unit/gpu/mock/pipeline.inc)
+从[双端测试制品](../../../tests/support/shaders/portable.h)加载程序库，按目标查询图形和计算程序。
 测试覆盖阶段错误、入口缺失与布局不兼容的拒绝。
-[模拟测试](../../../tests/unit/gpu/mock/lifecycle_test.cpp)另引入
-[固定字序列](../../../tests/support/shaders/pipeline_words.h)，两组证据分开核对。
+[固定工作组样本](../../../tests/shader_tools/fixed.slang)用于核对存储绑定和工作组大小。
 
 ## 布局与绑定
 

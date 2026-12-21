@@ -51,13 +51,9 @@ auto module = std::move(*result).value();
 目标不符返回 `wrong_shader_target`，代码错误返回 `invalid_shader`。
 失败请求不发布身份。模块按设备和完整代码复用，详见下文。
 
-[底层回归测试](../../../tests/backends/common/lifecycle.cpp)内嵌最小计算模块。
-下列命令只记录该测试数据的来源。应用着色器的源码入口见[Slang 联合编译](#program-联合编译)。
-[源文件](../../../tests/backends/common/shader.comp)用 Vulkan SDK 1.4.321.1 的 glslc
-执行 `glslc --target-env=vulkan1.3 -O shader.comp -o shader.spv`，
-再用 SPIRV-Tools 2025.3 执行 `spirv-val --target-env vulkan1.3 shader.spv`。
-小端二进制 SHA256 为 `53f78b6b1fce9e479fc7027b3a6fec54a470ac41058fce4b32111be0a4058acf`。
-WGSL 对照使用同一 `main` 入口和 1×1×1 工作组。此例只验证模块交付。
+[底层回归测试](../../../tests/backends/common/lifecycle.cpp)从双端程序库取得
+[空计算入口](../../../tests/shader_tools/empty.slang)，验证目标不符、异步交付和取消。
+损坏输入单独构造，确保触发设备的失败路径。更新方法见[构建指南](../../guides/build.md)。
 
 ## 从 Program 到运行库
 

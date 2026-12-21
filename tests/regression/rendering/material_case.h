@@ -22,12 +22,6 @@ namespace gpu = granit::gpu;
     }                                                                                              \
   } while (false)
 
-inline gpu::shader_library library(bool moved = false) {
-  gpu::shader_artifact artifacts[] = {portable::triangle_artifact(),
-                                      moved ? portable::sample_moved_artifact("sample")
-                                            : portable::sample_artifact()};
-  return gpu::shader_library::load(artifacts).value();
-}
 inline rd::material_template surface(bool moved = false) {
   rd::parameter_desc fields[] = {{7, "颜色", "tint", caors::vec4{1, 0, 0, 1}}};
   rd::resource_parameter_desc resources[] = {{101, "图像", gpu::binding_kind::texture_2d, {1}},
@@ -36,13 +30,9 @@ inline rd::material_template surface(bool moved = false) {
     resources[0].bindings = {3, 4};
     resources[1].bindings = {5};
   }
-  return rd::material_template::create({.family = "surface",
-                                        .library = library(moved),
-                                        .shader = "sample",
-                                        .entry = "main",
-                                        .binding = 0,
-                                        .parameters = fields,
-                                        .resources = resources})
+  return rd::material_template::create(
+             portable::program(moved ? "sample_moved" : "sample"),
+             {.family = "surface", .binding = 0, .parameters = fields, .resources = resources})
       .value();
 }
 // 使用第二台设备的 1 MiB 硬上限。按库实际计费增量检查，不把它解释为驱动显存。
@@ -310,8 +300,7 @@ public:
       MATERIAL_CHECK(instance->current(peer).failed());
       if (step == phase::first) {
         auto request = [&] {
-          return rd::draw_pipeline_request::begin(d, active, library(), "triangle", "main",
-                                                  gpu::texture_format::rgba8_unorm)
+          return rd::draw_pipeline_request::begin(d, active, gpu::texture_format::rgba8_unorm)
               .value();
         };
         auto cancelled = request();
@@ -324,9 +313,8 @@ public:
         MATERIAL_CHECK(extra.group() != active.group());
         auxiliary = draw(d, extra);
         // 换槽后重新解析管线。旧命令仍保活原管线和原绑定。
-        resolving = rd::draw_pipeline_request::begin(d, active, library(), "triangle", "main",
-                                                     gpu::texture_format::rgba8_unorm)
-                        .value();
+        resolving =
+            rd::draw_pipeline_request::begin(d, active, gpu::texture_format::rgba8_unorm).value();
         step = phase::moved_pipeline;
       } else {
         MATERIAL_CHECK(instance->publish(d, std::move(*late)).error() == rd::material_issue::stale);

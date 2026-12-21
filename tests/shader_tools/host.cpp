@@ -32,15 +32,24 @@ void check(bool ok, const char* message) {
   if (!ok)
     throw std::runtime_error(message);
 }
-// 同一份根源码，依赖更新改变输出通道。只有完整编译成功的版本才交付设备测试。
-#include "program_cache.inc"
+std::string read(const fs::path& path) {
+  std::ifstream input(path, std::ios::binary);
+  if (!input.good())
+    throw std::runtime_error("无法读取测试输入 " + path.string());
+  return {std::istreambuf_iterator<char>(input), {}};
+}
 #include "archive_inputs.inc"
 #include "artifacts.inc"
+#include "definitions.inc"
 #include "discovery.inc"
 #include "generation.inc"
-#include "definitions.inc"
+#include "program_cache.inc"
 }
 int main(int argc, char** argv) try {
+  if (argc == 7 && std::string_view(argv[1]) == "--fixtures") {
+    build_fixtures(argv[2], argv[3], {argv[4], argv[5]}, argv[6]);
+    return 0;
+  }
   if (argc == 5 && std::string_view(argv[1]) == "--reload") {
     reload_assets({argv[2], argv[3]}, argv[4]);
     return 0;
@@ -71,7 +80,7 @@ int main(int argc, char** argv) try {
                   objects.kind == binding_kind::read_only_storage && objects.fields.empty(),
               "只读对象表布局错误");
       }
-      emit(out, entry, info, true);
+      emit(out, entry, info);
     }
     out.close();
     return 0;

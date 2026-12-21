@@ -13,11 +13,11 @@ TEST_CASE("拾取拒绝损坏编号，区分背景、失败和提交后换代", 
     reflected_entry vs[] = {{"main", shader_stage::vertex}},
                     fs[] = {{"main", shader_stage::fragment}};
     shader_artifact code[] = {
-        {"sample", detail::shader_access::validated_spirv(portable::sample_words),
+        {"sample", portable::artifact("sample", granit::gpu::shader_format::spirv).code,
          shader_reflection::create(entries).value()},
-        {"pick_vertex", detail::shader_access::validated_spirv(portable::pick_vertex_words),
+        {"pick_vertex", portable::artifact("pick_vertex", granit::gpu::shader_format::spirv).code,
          shader_reflection::create(vs).value()},
-        {"canvas_solid", detail::shader_access::validated_spirv(portable::canvas_solid_words),
+        {"canvas_solid", portable::artifact("canvas_solid", granit::gpu::shader_format::spirv).code,
          shader_reflection::create(fs).value()}};
     auto lib = shader_library::load(code).value();
     rd::parameter_desc fields[] = {{1, "color", "tint", caors::vec4{1, 0, 0, 1}}};

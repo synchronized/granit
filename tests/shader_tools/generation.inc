@@ -1,12 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Granit contributors
 
-std::string read(const fs::path& path) {
-  std::ifstream input(path, std::ios::binary);
-  if (!input.good())
-    throw std::runtime_error("无法读取测试输入 " + path.string());
-  return {std::istreambuf_iterator<char>(input), {}};
-}
 auto read_words(const fs::path& path) {
   auto bytes = read(path);
   check(bytes.size() % 4 == 0, "未对齐的 SPIR-V");
@@ -16,8 +10,6 @@ auto read_words(const fs::path& path) {
 }
 using granit_codegen::emit;
 void compare(const fs::path& root) {
-  std::ofstream out(root / "interfaces.h");
-  out.exceptions(std::ios::badbit | std::ios::failbit);
   for (auto name : {"triangle",      "mesh",           "forward",      "pick_vertex",
                     "canvas_world",  "canvas_vertex",  "canvas_image", "canvas_solid",
                     "fullscreen",    "fxaa",           "encode_srgb",  "filmic",
@@ -63,8 +55,6 @@ void compare(const fs::path& root) {
             "元素对齐错误");
       continue;
     }
-    if (std::string_view(name) != "strides")
-      emit(out, name, info);
     check(info.entry == "main", "入口不匹配");
     // 下列固定用例独立核对绑定和字节范围，不依赖编译器生成的调试名称。
     for (auto& resource : info.resources) {
@@ -166,7 +156,6 @@ void compare(const fs::path& root) {
       check(info.resources == expected, "颜色、纹理或采样器不匹配");
     }
   }
-  out.close();
   auto mismatch = reflect_portable_pair(read_words(root / "sample.spv"),
                                         read_words(root / "sample_moved.rt.spv"));
   check(mismatch.failed(), "未拒绝不同目标的绑定差异");
@@ -196,4 +185,71 @@ float4 main() : SV_Position { return float4(objects[0].data); }
         "顶点对象表反射错误");
   auto invalid = table("uint4");
   check(invalid.failed() && invalid.error().location == "main [3][0]", "误接收非浮点对象表");
+}
+
+// 交付真实绘制组合。单入口回译比较与不支持的布局仍独立验证。
+void build_fixtures(const fs::path& root, const fs::path& headers, validation_tools tools,
+                    const fs::path& output) {
+  struct fixture {
+    std::string_view program, vertex, fragment, compute;
+  };
+  constexpr fixture cases[] = {{"sample", "triangle", "sample", {}},
+                               {"sample_moved", "triangle", "sample_moved", {}},
+                               {"distant", "distant", "sample", {}},
+                               {"lit", "triangle", "lit", {}},
+                               {"custom", "triangle", "custom", {}},
+                               {"mask_color", "fullscreen", "mask_color", {}},
+                               {"mask_depth", "fullscreen", "mask_depth", {}},
+                               {"mask_shadow", "fullscreen", "mask_shadow", {}},
+                               {"mask_probe", "fullscreen", "mask_probe", {}},
+                               {"empty", {}, {}, "empty"},
+                               {"dynamic", {}, {}, "dynamic"},
+                               {"fixed", {}, {}, "fixed"}};
+  auto source = [&](std::string_view key) -> build_result<std::optional<std::string>> {
+    auto path = key == "fullscreen.slang" ? headers / "granit/standard/slang/fullscreen.slang"
+                                          : (key.starts_with("granit/") ? headers : root) / key;
+    if (!fs::is_regular_file(path))
+      return std::optional<std::string>{};
+    return std::optional{read(path)};
+  };
+  auto require = [](auto result) {
+    if (result.failed())
+      throw std::runtime_error(result.error().detail.location + " " +
+                               result.error().detail.message);
+    return std::move(result.value());
+  };
+  auto session = require(build_session::open({{}, source}, tools));
+  target_profile profiles[] = {{shader_format::spirv, "portable"},
+                               {shader_format::wgsl, "portable"}};
+  std::vector<program_artifact> programs;
+  programs.reserve(std::size(cases));
+  std::vector<library_input> inputs;
+  for (const auto& c : cases) {
+    auto first = std::string(c.compute.empty() ? c.vertex : c.compute) + ".slang";
+    auto second = std::string(c.fragment) + ".slang";
+    std::string_view roots[] = {first, second};
+    entry_request entries[] = {{first, "main", c.compute.empty() ? stage::vertex : stage::compute},
+                               {second, "main", stage::fragment}};
+    auto n = c.compute.empty() ? 2u : 1u;
+    analysis_case analysis[] = {{"fixture", {}, {entries, n}}};
+    auto catalog = require(session.analyze({roots, n}, analysis));
+    auto points = catalog.entries();
+    program_selection selected[] = {{std::string(c.program), {points.begin(), points.end()}}};
+    program_definition rules[] = {{{c.program, c.program}, {}, feature_scope::exact}};
+    auto shader = require(session.resolve(
+        catalog,
+        {import_kind::initial, pairing_source::settings, selected, {}, {{}, {}, {}, {}, rules}}));
+    auto plan = require(session.plan(shader, {c.program, {}, profiles}));
+    programs.push_back(require(session.compile(plan)));
+    inputs.push_back({"test", programs.back(), c.vertex, c.fragment, c.compute});
+  }
+  shader_format formats[] = {shader_format::spirv, shader_format::wgsl};
+  auto archive = build_library(inputs, formats);
+  if (archive.failed())
+    throw std::runtime_error(archive.error().message);
+  auto file = encode_library(archive.value()).value();
+  std::ofstream out(output, std::ios::binary);
+  out.exceptions(std::ios::badbit | std::ios::failbit);
+  out.write(reinterpret_cast<const char*>(file.data()), static_cast<std::streamsize>(file.size()));
+  out.close();
 }

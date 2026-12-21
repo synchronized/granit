@@ -57,25 +57,12 @@ def locations(path):
     return sorted((storage[k], v) for k, v in slots.items() if storage.get(k) in (1, 3))
 
 
-def emit(name, spv, wgsl):
-    words = [f"0x{w:08x}u" for (w,) in struct.iter_unpack("<I", spv.read_bytes())]
-    lines = [f"inline constexpr std::uint32_t {name}_words[] = {{"]
-    for start in range(0, len(words), 7):
-        lines.append("  " + ", ".join(words[start:start + 7]) + ",")
+def embed(name, archive):
+    data = archive.read_bytes()
+    lines = [f"inline constexpr unsigned char {name}[] = {{"]
+    for i in range(0, len(data), 24):
+        lines.append("  " + ",".join(map(str, data[i:i+24])) + ",")
     lines.append("};")
-    # MSVC 限制单个字符串字面量的长度。按 UTF-8 字节分段，保留原始换行。
-    chunks = []
-    chunk = ""
-    for line in wgsl.read_text("utf8").splitlines(keepends=True):
-        if len(line.encode()) > 16000:
-            raise ValueError(f"{name} 的 WGSL 单行过长")
-        if len((chunk + line).encode()) > 16000:
-            chunks.append(chunk)
-            chunk = ""
-        chunk += line
-    chunks.append(chunk)
-    literals = '\n'.join(f'R"wgsl({part})wgsl"' for part in chunks)
-    lines.append(f'inline constexpr char {name}_text[] = {literals};')
     return "\n".join(lines)
 
 
@@ -106,9 +93,9 @@ def main():
     if args.encoded_output and args.encoded_output.resolve() == fixture.resolve():
         parser.error("编码制品不能覆盖源码基准")
     parts = ["// SPDX-License-Identifier: MIT\n// Copyright (c) 2026 Granit contributors",
-             "#pragma once\n#include <cstdint>\n#include <granit/gpu/shader_library.h>",
+             "#pragma once",
              "// 由 tests/shader_tools/portable.py 生成。只在宿主机更新。\n"
-             "// clang-format off\nnamespace portable {\nnamespace gpu = granit::gpu;"]
+             "// clang-format off\nnamespace portable::data {"]
     with tempfile.TemporaryDirectory() as temp:
         run(sys.argv[6], headers, temp, validator, tint)
         if not args.output and not args.write:
@@ -159,14 +146,15 @@ def main():
             back.write_bytes(validate(spv, wgsl, tint, validator))
             if locations(spv) != locations(back):
                 sys.exit(f"{name} 输入输出槽位不一致 {locations(spv)} / {locations(back)}")
-            if name not in ("mixed", "strides", "unsupported"):
-                parts.append(emit(name, spv, wgsl))
         # 变体只验证实际双端编译，不写入固定回归基准。
         for i in range(8):
             variant = Path(temp, f"leaf_{i}.spv")
             validate(variant, variant.with_suffix(".wgsl"), tint, validator)
         run(host, "--compare", temp)
-        parts.append(Path(temp, "interfaces.h").read_text("utf8").rstrip())
+        fixtures = Path(temp, "test.grshlib")
+        run(host, "--fixtures", source, headers, validator, tint, fixtures)
+        parts.append(embed("standard", Path(temp, "standard.grshlib")))
+        parts.append(embed("fixtures", fixtures))
         # 输入验证通过后让 Tint 启动失败，既有交付文件仍须可用。
         saved = wgsl.read_bytes()
         try:
@@ -177,7 +165,7 @@ def main():
             sys.exit("缺失 Tint 时未报告失败")
         if wgsl.read_bytes() != saved:
             sys.exit("校验失败时覆盖了既有 WGSL")
-    parts.append("} // namespace portable\n// clang-format on\n")
+    parts.append("} // namespace portable::data\n// clang-format on\n")
     data = "\n\n".join(parts).encode()
     if args.write or args.output:
         target = args.output or fixture

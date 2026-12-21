@@ -20,22 +20,13 @@ namespace rd = granit::rendering;
     }                                                                                              \
   } while (false)
 
-inline gpu::shader_library library() {
-  gpu::shader_artifact artifacts[] = {
-      portable::fullscreen_artifact(), portable::mask_color_artifact("color"),
-      portable::mask_depth_artifact("depth"), portable::mask_shadow_artifact("shadow"),
-      portable::mask_probe_artifact("probe")};
-  return gpu::shader_library::load(artifacts).value();
-}
-inline rd::material_template definition(const gpu::shader_library& lib) {
+inline rd::material_template definition() {
   rd::parameter_desc fields[] = {{1, "opacity", "opacity", caors::vec4{1, 1, 1, 1}},
                                  {2, "cutoff", "cutoff", caors::vec4{0, 0, 0, 0.5f}}};
   rd::resource_parameter_desc image[] = {{3, "coverage", gpu::binding_kind::texture_2d, {1}}};
   auto make = [&](std::string_view name) {
-    return rd::material_template::create({.family = "leaf",
-                                          .library = lib,
-                                          .shader = name,
-                                          .entry = "main",
+    return rd::material_template::create(portable::program(name),
+                                         {.family = "leaf",
                                           .binding = 0,
                                           .parameters = fields,
                                           .resources = image,
@@ -46,26 +37,21 @@ inline rd::material_template definition(const gpu::shader_library& lib) {
   rd::parameter_desc depth_fields[] = {{2, "limit", "threshold", caors::vec4{0}},
                                        {1, "strength", "density", caors::vec4{0}}};
   rd::resource_parameter_desc depth_image[] = {{3, "mask", gpu::binding_kind::texture_2d, {3}}};
-  auto depth = rd::material_template::create({.family = "leaf",
-                                              .library = lib,
-                                              .shader = "depth",
-                                              .entry = "main",
+  auto depth = rd::material_template::create(portable::program("mask_depth"),
+                                             {.family = "leaf",
                                               .binding = 2,
                                               .parameters = depth_fields,
                                               .resources = depth_image,
                                               .alpha = rd::alpha_parameters{1, 2}})
                    .value();
-  auto probe = rd::material_template::create({.family = "leaf",
-                                              .library = lib,
-                                              .shader = "probe",
-                                              .entry = "main",
-                                              .binding = 0,
-                                              .parameters = {fields, 1}})
-                   .value();
-  return make("color")
+  auto probe =
+      rd::material_template::create(portable::program("mask_probe"),
+                                    {.family = "leaf", .binding = 0, .parameters = {fields, 1}})
+          .value();
+  return make("mask_color")
       .with_program("depth", depth)
       .value()
-      .with_program("shadow", make("shadow"))
+      .with_program("shadow", make("mask_shadow"))
       .value()
       .with_program("probe", probe)
       .value();
@@ -74,8 +60,7 @@ inline rd::material_template definition(const gpu::shader_library& lib) {
 class scenario {
   static constexpr std::array<unsigned, 4> alpha{0, 64, 128, 255};
   static constexpr std::array<float, 3> thresholds{0.5f, 1.f, 0.f};
-  gpu::shader_library lib = library();
-  rd::material_instance instance{definition(lib)};
+  rd::material_instance instance{definition()};
   std::array<gpu::texture_request, 3> requests;
   std::array<std::optional<gpu::texture_view_request>, 3> views;
   std::array<gpu::texture_view, 3> images;
@@ -180,9 +165,9 @@ public:
         auto color = instance.current(d).value();
         auto depth = color.program("depth").value();
         using request = rd::draw_pipeline_request;
-        MASK_CHECK(request::begin(d, depth, lib, "fullscreen", "main", format::none).failed());
+        MASK_CHECK(request::begin(d, depth, format::none).failed());
         auto begin = [&](rd::material m, format f, gpu::depth_state state) {
-          return request::begin(d, m, lib, "fullscreen", "main", f, state).value();
+          return request::begin(d, m, f, state).value();
         };
         gpu::depth_state write{gpu::compare_mode::less, true};
         pending[0] = begin(color, format::rgba8_unorm, write);

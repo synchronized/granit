@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Granit contributors
 
 #include "../../support/drive.h"
+#include "../../support/shaders/native.h"
 #ifdef CAORS_PROFILE_TRACY
 #include <caors/profiling/profiling.h>
 #endif
@@ -71,16 +72,6 @@ bool observe(gpu::queue target, gpu::submission submitted) {
   return done && !done->failed() && !prefix.failed() && prefix.value();
 }
 
-// 对应 shader.comp。用 glslc --target-env=vulkan1.3 -O 编译并用 spirv-val 校验。
-// 固定样例避免向安装消费者引入宿主工具链。
-constexpr std::uint32_t compute_words[] = {
-    0x07230203u, 0x00010600u, 0x000d000bu, 0x00000006u, 0x00000000u, 0x00020011u, 0x00000001u,
-    0x0006000bu, 0x00000001u, 0x4c534c47u, 0x6474732eu, 0x3035342eu, 0x00000000u, 0x0003000eu,
-    0x00000000u, 0x00000001u, 0x0005000fu, 0x00000005u, 0x00000004u, 0x6e69616du, 0x00000000u,
-    0x00060010u, 0x00000004u, 0x00000011u, 0x00000001u, 0x00000001u, 0x00000001u, 0x00020013u,
-    0x00000002u, 0x00030021u, 0x00000003u, 0x00000002u, 0x00050036u, 0x00000002u, 0x00000004u,
-    0x00000000u, 0x00000003u, 0x000200f8u, 0x00000005u, 0x000100fdu, 0x00010038u};
-constexpr std::string_view compute_text = "@compute @workgroup_size(1) fn main() {}";
 // 分多轮取值，先到的结果保留到其余请求完成。
 template <class T> bool collect(gpu::request<T>& pending, T& owner) {
   if (!owner.empty())
@@ -92,11 +83,11 @@ template <class T> bool collect(gpu::request<T>& pending, T& owner) {
   owner = std::move(*value).value();
   return true;
 }
-#include "reload.inc"
 #include "bindings.inc"
 #include "pipeline.inc"
-#include "transfer.inc"
 #include "recording.inc"
+#include "reload.inc"
+#include "transfer.inc"
 #include "windows.inc"
 #ifdef GPU_TEST_IMGUI
 #include "../../packaging/imgui/live.h"
@@ -527,21 +518,25 @@ struct session {
       CHECK_STEP(first->contains(id) && !second->contains(id));
       moved.reset();
       CHECK_STEP(!first->contains(id));
-#ifdef __EMSCRIPTEN__
-      auto wrong = gpu::detail::shader_access::validated_spirv(compute_words);
-      invalid_module =
-          first->request_shader_module(gpu::detail::shader_access::wgsl("@compute fn broken( {"));
-      std::string temporary(compute_text);
-      valid_module = first->request_shader_module(gpu::detail::shader_access::wgsl(temporary));
-#else
-      auto wrong = gpu::detail::shader_access::wgsl(compute_text);
-      auto truncated = std::span(compute_words).first(6);
-      invalid_module =
-          first->request_shader_module(gpu::detail::shader_access::validated_spirv(truncated));
-      auto temporary = std::to_array(compute_words);
-      valid_module =
-          first->request_shader_module(gpu::detail::shader_access::validated_spirv(temporary));
-#endif
+      // 仅错误输入绕过加载器。正常请求返回后立即释放整个临时库，验证设备复制代码。
+      auto format = gpu::target_shader_format();
+      auto other =
+          format == gpu::shader_format::wgsl ? gpu::shader_format::spirv : gpu::shader_format::wgsl;
+      auto wrong = portable::program("empty", other)->compute->code;
+      if (format == gpu::shader_format::wgsl) {
+        invalid_module =
+            first->request_shader_module(gpu::detail::shader_access::wgsl("@compute fn broken( {"));
+      } else {
+        auto code = portable::program("empty")->compute->code;
+        CHECK_STEP(code.count() > 6);
+        invalid_module = first->request_shader_module(gpu::detail::shader_access::validated_spirv(
+            {static_cast<const std::uint32_t*>(code.data()), 6}));
+      }
+      {
+        auto temporary = portable::load_fixtures().find_program({"test", "empty", format});
+        CHECK_STEP(temporary && temporary->compute);
+        valid_module = first->request_shader_module(temporary->compute->code);
+      }
       auto mismatch = first->request_shader_module(wrong).try_take();
       CHECK_STEP(mismatch && mismatch->failed());
       CHECK_STEP(mismatch->error().issue == gpu::request_issue::wrong_shader_target);
@@ -569,12 +564,7 @@ struct session {
       CHECK_STEP(first->contains(id) && !second->contains(id));
       module.reset();
       CHECK_STEP(!first->contains(id));
-#ifdef __EMSCRIPTEN__
-      auto cancelled = first->request_shader_module(gpu::detail::shader_access::wgsl(compute_text));
-#else
-      auto cancelled =
-          first->request_shader_module(gpu::detail::shader_access::validated_spirv(compute_words));
-#endif
+      auto cancelled = first->request_shader_module(portable::program("empty")->compute->code);
       cancelled.cancel();
       CHECK_STEP(cancelled.try_take()->failed());
       bindings.start(*first);

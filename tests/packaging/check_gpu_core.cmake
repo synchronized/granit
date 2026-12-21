@@ -107,6 +107,7 @@ foreach(mode IN ITEMS installed parent)
     file(COPY_FILE "${fixture}/../../../src/formats/shader/shader_access.h"
       "${work}/fixture/tests/support/shaders/native.h")
     file(COPY "${fixture}/../../support/shaders/shaders.h"
+      "${fixture}/../../support/shaders/library.h"
       "${fixture}/../../support/shaders/portable.h" DESTINATION "${work}/fixture/tests/support/shaders")
     set(inputs "-DGranit_DIR=${prefix}/${libdir}/cmake/Granit"
       -DCMAKE_FIND_USE_PACKAGE_REGISTRY=OFF -DCMAKE_FIND_USE_SYSTEM_PACKAGE_REGISTRY=OFF)

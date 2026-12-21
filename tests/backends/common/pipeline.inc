@@ -116,21 +116,11 @@ struct pipeline_case {
   gpu::compute_pipeline_request unbound;
   unsigned checked{};
   void start(gpu::device& d, gpu::device& peer) {
-#ifdef __EMSCRIPTEN__
-    simple = d.request_shader_module(gpu::detail::shader_access::wgsl(portable::empty_text));
-    vs = d.request_shader_module(gpu::detail::shader_access::wgsl(portable::triangle_text));
-    fs = d.request_shader_module(gpu::detail::shader_access::wgsl(portable::sample_text));
-#else
-    simple =
-        d.request_shader_module(gpu::detail::shader_access::validated_spirv(portable::empty_words));
-    vs = d.request_shader_module(
-        gpu::detail::shader_access::validated_spirv(portable::triangle_words));
-    fs = d.request_shader_module(
-        gpu::detail::shader_access::validated_spirv(portable::sample_words));
-#endif
-    gpu::shader_artifact artifacts[] = {portable::dynamic_artifact("scale")};
-    auto library = gpu::shader_library::load(artifacts).value();
-    auto* selected = library.find("scale");
+    auto draw_program = portable::program("sample");
+    simple = d.request_shader_module(portable::program("empty")->compute->code);
+    vs = d.request_shader_module(draw_program->vertex->code);
+    fs = d.request_shader_module(draw_program->fragment->code);
+    auto* selected = portable::program("dynamic")->compute;
     CHECK_STEP(selected);
     reflected = selected->reflection;
     CHECK_STEP(d.check_shader_bindings(reflected.entries()).ok());

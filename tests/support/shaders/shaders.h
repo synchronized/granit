@@ -2,14 +2,7 @@
 // Copyright (c) 2026 Granit contributors
 
 #pragma once
-#include "native.h"
-#ifdef GRANIT_TEST_PORTABLE_HEADER
-#include GRANIT_TEST_PORTABLE_HEADER
-#else
-#include "portable.h"
-#endif
-#include <granit/gpu/shader_library.h>
-
+#include "library.h"
 #ifdef GRANIT_TEST_ENCODED_HEADER
 #include GRANIT_TEST_ENCODED_HEADER
 #include <cstdlib>
@@ -18,34 +11,34 @@
 
 namespace granit_tests {
 namespace gpu = granit::gpu;
-// 宿主工具已逐项比较两种目标的实际布局。制品携带原始逻辑名称。
+// 自定义前向用例混用标准片元与测试顶点，显式构建独立阶段库。
 inline gpu::shader_library library() {
-  gpu::shader_artifact artifacts[] = {portable::pick_vertex_artifact(),
-                                      portable::canvas_world_artifact(),
-                                      portable::canvas_vertex_artifact(),
-                                      portable::canvas_image_artifact(),
-                                      portable::canvas_solid_artifact(),
-                                      portable::fullscreen_artifact(),
-                                      portable::filmic_artifact(),
-                                      portable::fxaa_artifact(),
-                                      portable::encode_srgb_artifact(),
-                                      portable::triangle_artifact(),
-                                      portable::distant_artifact(),
-                                      portable::mesh_artifact(),
-                                      portable::sky_vertex_artifact(),
-                                      portable::sky_artifact(),
-                                      portable::ibl_artifact(),
-                                      portable::shadow_ibl_artifact(),
-                                      portable::forward_artifact(),
-                                      portable::forward_blend_artifact(),
-                                      portable::shadowed_blend_artifact(),
-                                      portable::ibl_blend_artifact(),
-                                      portable::shadow_ibl_blend_artifact(),
-                                      portable::cast_artifact(),
-                                      portable::shadowed_artifact(),
-                                      portable::lit_artifact(),
-                                      portable::unlit_artifact(),
-                                      portable::custom_artifact()};
+  gpu::shader_artifact artifacts[] = {portable::artifact("pick_vertex"),
+                                      portable::artifact("canvas_world"),
+                                      portable::artifact("canvas_vertex"),
+                                      portable::artifact("canvas_image"),
+                                      portable::artifact("canvas_solid"),
+                                      portable::artifact("fullscreen"),
+                                      portable::artifact("filmic"),
+                                      portable::artifact("fxaa"),
+                                      portable::artifact("encode_srgb"),
+                                      portable::artifact("triangle"),
+                                      portable::artifact("distant"),
+                                      portable::artifact("mesh"),
+                                      portable::artifact("sky_vertex"),
+                                      portable::artifact("sky"),
+                                      portable::artifact("ibl"),
+                                      portable::artifact("shadow_ibl"),
+                                      portable::artifact("forward"),
+                                      portable::artifact("forward_blend"),
+                                      portable::artifact("shadowed_blend"),
+                                      portable::artifact("ibl_blend"),
+                                      portable::artifact("shadow_ibl_blend"),
+                                      portable::artifact("cast"),
+                                      portable::artifact("shadowed"),
+                                      portable::artifact("lit"),
+                                      portable::artifact("unlit"),
+                                      portable::artifact("custom")};
 #ifdef GRANIT_TEST_ENCODED_HEADER
   // 整批解码两端制品。当前平台的代码必须与独立验证过的基准逐字节相同。
   static const auto decoded =

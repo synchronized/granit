@@ -9,7 +9,7 @@
 
 namespace granit_codegen {
 inline void emit(std::ostream& out, std::string_view name,
-                 const granit::shader_tools::portable_interface& info, bool entries_only = false) {
+                 const granit::shader_tools::portable_interface& info) {
   using granit::shader_tools::stage;
   auto kind_name = [](granit::gpu::binding_kind kind) {
     using enum granit::gpu::binding_kind;
@@ -57,15 +57,5 @@ inline void emit(std::ostream& out, std::string_view name,
   if (members)
     out << ", " << name << "_members";
   out << "}};\n";
-  if (entries_only)
-    return;
-  out << "inline gpu::shader_artifact " << name
-      << "_artifact(std::string_view label = " << std::quoted(name) << ") {\n"
-      << "#ifdef __EMSCRIPTEN__\n  auto code = gpu::detail::shader_access::wgsl(" << name
-      << "_text);\n"
-      << "#else\n  auto code = gpu::detail::shader_access::validated_spirv(" << name
-      << "_words);\n#endif\n"
-      << "  return {label, code, gpu::shader_reflection::create(" << name
-      << "_entries).value()};\n}\n";
 }
 } // namespace granit_codegen
