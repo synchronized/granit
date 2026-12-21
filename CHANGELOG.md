@@ -8,6 +8,9 @@
 
 ## Unreleased
 
+- Caors Core 升至 [0.19.1](https://github.com/synchronized/caors-core/releases/tag/v0.19.1)。
+  父工程最低版本同步上调至 0.19.1，离线构建需更新源码缓存。CaorsBuild 仍为 0.1.2。
+
 - GPU 增加 [`shader_code::from_native`](docs/reference/gpu.md#接入原生目标代码)，
   可直接借用已验证的 SPIR-V 字序列或 WGSL 文本。
 
