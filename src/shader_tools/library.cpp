@@ -30,23 +30,12 @@ struct writer {
 auto fail(std::string_view location, std::string message) {
   return caors::unexpected{diagnostic{std::string(location), std::move(message)}};
 }
-std::uint32_t stage_id(stage s) {
-  switch (s) {
-  case stage::vertex:
-    return wire::vertex;
-  case stage::fragment:
-    return wire::fragment;
-  case stage::compute:
-    return wire::compute;
-  }
-  return 0;
-}
 bool arguments(writer& out, const target_artifact& target) {
   bool used = false;
   for (const auto& entry : target.entries) {
     auto args = entry.arguments();
     used |= !args.empty();
-    out.u32(stage_id(entry.source.execution));
+    out.u32(wire::stages.encode(entry.source.execution));
     out.u32(static_cast<std::uint32_t>(args.size()));
     for (const auto& arg : args) {
       if (auto type = std::get_if<generic_type>(&arg)) {
@@ -107,9 +96,8 @@ caors::result<library_archive, diagnostic> build_library(std::span<const library
                                                          std::span<const shader_format> targets) {
   if (inputs.empty() || targets.empty() || targets.size() > 2 ||
       inputs.size() > ar::max_records / targets.size() ||
-      (targets.size() == 2 && targets[0] == targets[1]) || std::ranges::any_of(targets, [](auto f) {
-        return f != shader_format::spirv && f != shader_format::wgsl;
-      }))
+      (targets.size() == 2 && targets[0] == targets[1]) ||
+      std::ranges::any_of(targets, [](auto f) { return !wire::formats.encode(f); }))
     return fail({}, "需要非空程序列表和不重复的有效目标");
   std::vector<buffer> keys;
   keys.reserve(inputs.size());
@@ -149,7 +137,7 @@ caors::result<library_archive, diagnostic> build_library(std::span<const library
                        .try_emplace(std::pair{hash.value(), std::move(encoded.value())},
                                     static_cast<std::uint32_t>(unique.size()))
                        .first;
-        r.stages.push_back({stage_id(s), pos->second, alias, entry.emitted_name});
+        r.stages.push_back({s, pos->second, alias, entry.emitted_name});
       }
       records.push_back(std::move(r));
     }
@@ -174,11 +162,11 @@ caors::result<library_archive, diagnostic> build_library(std::span<const library
     auto& k = record.key;
     out.text(k.shader);
     out.text(k.program);
-    out.u32(k.format == shader_format::spirv ? wire::spirv : wire::wgsl);
+    out.u32(wire::formats.encode(k.format));
     out.blob(k.selection);
     out.u32(static_cast<std::uint32_t>(record.stages.size()));
     for (auto& s : record.stages) {
-      out.u32(s.stage);
+      out.u32(wire::stages.encode(s.stage));
       out.u32(ids[s.id]);
       out.text(s.alias);
       out.text(s.entry);
@@ -244,11 +232,8 @@ inspect_library(std::span<const std::byte> file) {
                               {k.selection.begin(), k.selection.end()},
                               {}};
     for (const auto& ref : r.stages) {
-      auto execution = ref.stage == wire::vertex     ? stage::vertex
-                       : ref.stage == wire::fragment ? stage::fragment
-                                                     : stage::compute;
       item.stages.push_back(
-          {execution, std::string(ref.alias), std::string(ref.entry), ref.id, digests[ref.id]});
+          {ref.stage, std::string(ref.alias), std::string(ref.entry), ref.id, digests[ref.id]});
     }
     result.push_back(std::move(item));
   }

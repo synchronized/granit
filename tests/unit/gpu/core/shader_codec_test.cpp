@@ -4,13 +4,14 @@
 #include <caors/base/sha256.h>
 #include <catch2/catch_test_macros.hpp>
 #include <granit/gpu/shader_library.h>
+#include <optional>
 #include <vector>
 
 namespace {
 using namespace granit::gpu;
 
 // 独立构造 v2 小端样本，覆盖长度字段和重新计算摘要后的非法内容。
-std::vector<std::byte> sample(bool specialized = false) {
+std::vector<std::byte> sample(bool specialized = false, std::optional<std::uint32_t> binding = {}) {
   std::vector<std::byte> bytes;
   auto number = [&](std::uint32_t value) {
     for (unsigned i = 0; i < 4; ++i)
@@ -26,7 +27,14 @@ std::vector<std::byte> sample(bool specialized = false) {
   number(2);
   number(specialized ? 2 : 3);
   text("main");
-  number(0);
+  number(binding ? 1 : 0);
+  if (binding) {
+    number(0); // 组
+    number(0); // 槽
+    number(*binding);
+    number(0); // 最小范围
+    number(0); // 成员数
+  }
   number(specialized ? 1 : 0);
   if (specialized) {
     text("samples");
@@ -150,6 +158,30 @@ TEST_CASE("编码着色器整批加载并持有输入", "[resource]") {
         "@compute @workgroup_size(1) fn main() {}");
 }
 
+TEST_CASE("GRSH v2 绑定编号独立于公共枚举并拒绝高位截断", "[resource]") {
+  auto load = [](std::uint32_t id) {
+    auto bytes = sample(false, id);
+    seal(bytes);
+    encoded_shader input{"task", bytes};
+    return shader_library::load_encoded({&input, 1});
+  };
+  constexpr binding_kind expected[] = {binding_kind::uniform_buffer, binding_kind::texture_2d,
+                                       binding_kind::sampler, binding_kind::storage_buffer,
+                                       binding_kind::read_only_storage};
+  for (std::uint32_t id = 1; id <= std::size(expected); ++id) {
+    auto lib = load(id);
+    REQUIRE(lib.ok());
+    auto* shader = lib.value().find("task", shader_format::wgsl);
+    REQUIRE(shader);
+    auto* entry = shader->reflection.find("main", shader_stage::compute);
+    REQUIRE(entry);
+    REQUIRE(entry->bindings.size() == 1);
+    CHECK(entry->bindings[0].kind == expected[id - 1]);
+  }
+  for (auto id : {0u, 6u, 257u})
+    CHECK(load(id).failed());
+}
+
 TEST_CASE("v2 特化项拒绝旧版本、错误类型和越界编号", "[resource]") {
   auto load = [](std::vector<std::byte> bytes) {
     seal(bytes);
@@ -210,6 +242,13 @@ TEST_CASE("编码着色器拒绝截断、未知版本和长度越界", "[resourc
   for (auto offset : {0u, 4u, 8u, 12u, 16u, 24u, 28u, 32u}) {
     auto bad = sample();
     bad[offset] = std::byte{255};
+    seal(bad);
+    CHECK(rejected(bad));
+  }
+  // 格式和阶段的低字节仍合法，完整编号无效。
+  for (auto offset : {9u, 13u}) {
+    auto bad = sample();
+    bad[offset] = std::byte{1};
     seal(bad);
     CHECK(rejected(bad));
   }

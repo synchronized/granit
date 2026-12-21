@@ -103,7 +103,7 @@ inline bool less(gpu::shader_program_key a, gpu::shader_program_key b) {
 }
 
 struct stage_ref {
-  std::uint32_t stage;
+  gpu::shader_stage stage;
   std::uint32_t id;
   std::string_view alias;
   std::string_view entry;
@@ -131,7 +131,7 @@ inline bool valid_selection(const record& r) {
     in.u32();
   }
   for (auto& ref : r.stages) {
-    if (in.u32() != ref.stage)
+    if (wire::stages.decode(in.u32()) != ref.stage)
       return false;
     auto args = in.u32();
     if (args > in.rest.size() / 8)
@@ -146,10 +146,11 @@ inline bool valid_selection(const record& r) {
   return used && in.done();
 }
 
-inline bool valid_payload(bytes b, std::uint32_t fmt, const stage_ref& ref) {
+inline bool valid_payload(bytes b, format fmt, const stage_ref& ref) {
   reader in{b};
-  return in.u32() == wire::magic && in.u32() == wire::version && in.u32() == fmt &&
-         in.u32() == ref.stage && in.text() == ref.entry && in.ok;
+  return in.u32() == wire::magic && in.u32() == wire::version &&
+         wire::formats.decode(in.u32()) == fmt && wire::stages.decode(in.u32()) == ref.stage &&
+         in.text() == ref.entry && in.ok;
 }
 
 inline bool parse(const gpu::shader_library_parts& parts, std::vector<record>& records,
@@ -188,10 +189,10 @@ inline bool parse(const gpu::shader_library_parts& parts, std::vector<record>& r
     record r{};
     r.key.shader = in.text();
     r.key.program = in.text();
-    auto fmt = in.u32();
-    if (fmt != wire::spirv && fmt != wire::wgsl)
+    auto fmt = wire::formats.decode(in.u32());
+    if (!fmt)
       return false;
-    r.key.format = fmt == wire::spirv ? format::spirv : format::wgsl;
+    r.key.format = *fmt;
     r.key.selection = in.take(in.u32());
     auto n = in.u32();
     if (!in.ok || r.key.shader.empty() || r.key.program.empty() ||
@@ -199,11 +200,15 @@ inline bool parse(const gpu::shader_library_parts& parts, std::vector<record>& r
         (!records.empty() && !less(records.back().key, r.key)))
       return false;
     for (std::uint32_t j = 0; j < n; ++j) {
-      stage_ref ref{in.u32(), in.u32(), in.text(), in.text()};
+      auto stage = wire::stages.decode(in.u32());
+      if (!stage)
+        return false;
+      stage_ref ref{*stage, in.u32(), in.text(), in.text()};
       if (!in.ok || ref.id >= size || ref.entry.empty() ||
-          (j == 1 ? ref.stage != wire::fragment
-                  : ref.stage != wire::vertex && !(n == 1 && ref.stage == wire::compute)) ||
-          !valid_payload(parts.payloads[ref.id], fmt, ref))
+          (j == 1 ? ref.stage != gpu::shader_stage::fragment
+                  : ref.stage != gpu::shader_stage::vertex &&
+                        !(n == 1 && ref.stage == gpu::shader_stage::compute)) ||
+          !valid_payload(parts.payloads[ref.id], *fmt, ref))
         return false;
       if (!ref.alias.empty() &&
           aliases.emplace(std::pair{ref.alias, r.key.format}, ref.id).first->second != ref.id)

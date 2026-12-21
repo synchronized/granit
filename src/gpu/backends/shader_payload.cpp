@@ -2,7 +2,6 @@
 // Copyright (c) 2026 Granit contributors
 
 #include "shader_payload.h"
-#include "../../formats/shader/codec.h"
 #include "../../formats/shader/shader_access.h"
 #include "pipeline/bindings.h"
 #include <algorithm>
@@ -10,12 +9,11 @@
 
 namespace granit::gpu::detail {
 // 离线制品库允许同名双目标，两个结构检查器均不调用原生 SDK。
-shader_code decode_payload(std::uint32_t format, std::span<const std::byte> bytes,
+shader_code decode_payload(shader_format format, std::span<const std::byte> bytes,
                            std::vector<std::uint32_t>& words) {
-  namespace wire = granit::detail::shader_codec;
-  if (format == wire::wgsl)
+  if (format == shader_format::wgsl)
     return shader_access::wgsl({reinterpret_cast<const char*>(bytes.data()), bytes.size()});
-  if (format != wire::spirv || bytes.size() % 4)
+  if (format != shader_format::spirv || bytes.size() % 4)
     return {};
   words.reserve(bytes.size() / 4);
   while (!bytes.empty()) {

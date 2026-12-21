@@ -39,20 +39,12 @@ caors::result<std::vector<std::byte>, diagnostic> encode_stage(const entry_artif
   writer out;
   out.number(wire::magic);
   out.number(wire::version);
-  out.number(words ? wire::spirv : wire::wgsl);
-  switch (layout.execution) {
-  case stage::vertex:
-    out.number(wire::vertex);
-    break;
-  case stage::fragment:
-    out.number(wire::fragment);
-    break;
-  case stage::compute:
-    out.number(wire::compute);
-    break;
-  default:
+  auto format = wire::formats.encode(entry.code_view().format());
+  auto execution = wire::stages.encode(layout.execution);
+  if (!format || !execution)
     return fail();
-  }
+  out.number(format);
+  out.number(execution);
   if (!out.text(layout.entry))
     return fail();
   out.number(static_cast<std::uint32_t>(layout.resources.size()));
@@ -61,25 +53,10 @@ caors::result<std::vector<std::byte>, diagnostic> encode_stage(const entry_artif
       return fail();
     out.number(r.group);
     out.number(r.binding);
-    switch (r.kind) {
-    case gpu::binding_kind::uniform_buffer:
-      out.number(wire::uniform);
-      break;
-    case gpu::binding_kind::texture_2d:
-      out.number(wire::texture);
-      break;
-    case gpu::binding_kind::sampler:
-      out.number(wire::sampler);
-      break;
-    case gpu::binding_kind::storage_buffer:
-      out.number(wire::storage);
-      break;
-    case gpu::binding_kind::read_only_storage:
-      out.number(wire::read_only);
-      break;
-    default:
+    auto kind = wire::bindings.encode(r.kind);
+    if (!kind)
       return fail();
-    }
+    out.number(kind);
     out.number(r.min_size);
     out.number(static_cast<std::uint32_t>(r.fields.size()));
     for (const auto& f : r.fields) {

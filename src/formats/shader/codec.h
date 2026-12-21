@@ -2,14 +2,41 @@
 // Copyright (c) 2026 Granit contributors
 
 #pragma once
-#include <cstdint>
+#include <array>
+#include <granit/gpu/shader/binding.h>
+#include <granit/gpu/shader/format.h>
+#include <optional>
 
 namespace granit::detail::shader_codec {
 // 单阶段小端格式。编号与宿主和 GPU 的枚举布局独立。末尾为前面所有字节的 SHA-256。
 inline constexpr std::uint32_t magic = 0x48535247; // GRSH
 inline constexpr std::uint32_t version = 2;
 enum constant_type : std::uint32_t { int32 = 1 };
-enum format : std::uint32_t { spirv = 1, wgsl };
-enum stage : std::uint32_t { vertex = 1, fragment, compute };
-enum resource : std::uint32_t { uniform = 1, texture, sampler, storage, read_only };
+
+// GRSH v2 和 GRSL v1 共用这些编号。下标加一即文件编号，不能按枚举顺序重排。
+// 零保留给无效输入。解码前按完整的 32 位编号检查范围，避免窄化后误接收。
+template <typename T, std::size_t N> struct code_table {
+  std::array<T, N> values;
+
+  constexpr std::uint32_t encode(T value) const noexcept {
+    for (std::uint32_t i = 0; i < N; ++i)
+      if (values[i] == value)
+        return i + 1;
+    return 0;
+  }
+
+  constexpr std::optional<T> decode(std::uint32_t id) const noexcept {
+    if (!id || id > N)
+      return std::nullopt;
+    return values[id - 1];
+  }
+};
+
+inline constexpr code_table formats{
+    std::array{gpu::shader_format::spirv, gpu::shader_format::wgsl}};
+inline constexpr code_table stages{
+    std::array{gpu::shader_stage::vertex, gpu::shader_stage::fragment, gpu::shader_stage::compute}};
+inline constexpr code_table bindings{std::array{
+    gpu::binding_kind::uniform_buffer, gpu::binding_kind::texture_2d, gpu::binding_kind::sampler,
+    gpu::binding_kind::storage_buffer, gpu::binding_kind::read_only_storage}};
 } // namespace granit::detail::shader_codec

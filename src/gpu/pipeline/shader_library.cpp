@@ -225,9 +225,9 @@ shader_library::load_parts(const shader_library_parts& parts) noexcept {
                       .try_emplace(key, shader_artifact{ref.alias, item->code, item->reflection})
                       .first->second;
         }
-        if (ref.stage == ar::wire::vertex)
+        if (ref.stage == shader_stage::vertex)
           program.vertex = item;
-        else if (ref.stage == ar::wire::fragment)
+        else if (ref.stage == shader_stage::fragment)
           program.fragment = item;
         else
           program.compute = item;

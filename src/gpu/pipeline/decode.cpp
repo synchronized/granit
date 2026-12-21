@@ -55,21 +55,10 @@ caors::result<shader_artifact> detail::decode_stage(encoded_shader shader,
   if (digest.failed() || !std::ranges::equal(digest.value(), shader.bytes.last(size)) ||
       in.number() != wire::magic || in.number() != wire::version)
     return fail();
-  auto format = in.number();
-  shader_stage stage;
-  switch (in.number()) {
-  case wire::vertex:
-    stage = shader_stage::vertex;
-    break;
-  case wire::fragment:
-    stage = shader_stage::fragment;
-    break;
-  case wire::compute:
-    stage = shader_stage::compute;
-    break;
-  default:
+  auto format = wire::formats.decode(in.number());
+  auto stage = wire::stages.decode(in.number());
+  if (!format || !stage)
     return fail();
-  }
   auto name = in.text();
   auto resources = in.number();
   if (!in.ok || resources > in.bytes.size() / 20)
@@ -79,27 +68,10 @@ caors::result<shader_artifact> detail::decode_stage(encoded_shader shader,
   for (std::uint32_t i = 0; i < resources; ++i) {
     auto group = in.number();
     auto binding = in.number();
-    binding_kind kind;
-    switch (in.number()) {
-    case wire::uniform:
-      kind = binding_kind::uniform_buffer;
-      break;
-    case wire::texture:
-      kind = binding_kind::texture_2d;
-      break;
-    case wire::sampler:
-      kind = binding_kind::sampler;
-      break;
-    case wire::storage:
-      kind = binding_kind::storage_buffer;
-      break;
-    case wire::read_only:
-      kind = binding_kind::read_only_storage;
-      break;
-    default:
+    auto kind = wire::bindings.decode(in.number());
+    if (!kind)
       return fail();
-    }
-    bindings.push_back({group, binding, kind, stage, in.number()});
+    bindings.push_back({group, binding, *kind, *stage, in.number()});
     auto fields = in.number();
     if (!in.ok || group >= 4 || fields > in.bytes.size() / 25)
       return fail();
@@ -124,10 +96,10 @@ caors::result<shader_artifact> detail::decode_stage(encoded_shader shader,
   auto length = in.number();
   if (!in.ok || !length || length != in.bytes.size())
     return fail();
-  auto code = detail::decode_payload(format, in.bytes, words);
+  auto code = detail::decode_payload(*format, in.bytes, words);
   if (!code.data())
     return fail();
-  reflected_entry entry{name, stage, bindings, members, constants};
+  reflected_entry entry{name, *stage, bindings, members, constants};
   auto reflection = shader_reflection::create(std::span(&entry, 1));
   if (reflection.failed())
     return caors::unexpected{reflection.error()};
