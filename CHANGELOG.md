@@ -8,7 +8,7 @@
 
 ## Unreleased
 
-- 源码构建升级到 CaorsBuild 0.1.1。父工程请同步升级工具，离线环境按[缓存说明](docs/guides/third-party-dependencies.md#宿主工具缓存)准备归档。Caors 运行库仍为 0.19.0。
+- 源码构建升级到 CaorsBuild 0.1.2。父工程请同步升级工具，离线环境按[缓存说明](docs/guides/third-party-dependencies.md#宿主工具缓存)准备归档。Caors 运行库仍为 0.19.0。
 - [安装包](docs/reference/modules.md)拒绝未知必需组件，支持显式请求默认的 `gpu` 和 `render_graph`。
   Tint 可从已校验的归档离线恢复。
 

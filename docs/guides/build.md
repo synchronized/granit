@@ -97,7 +97,7 @@ Windows 静态库使用 `windows-clang-static-debug`。Linux 可使用 `linux-cl
 ## 构建 GPU Core
 
 根目录、`src/gpu` 和 `src/shader_tools` 共用[依赖入口](../../cmake/dependencies/granit.cmake)。
-最外层加载 CaorsBuild 0.1.1，配置缓存并锁定源码。可用 `CaorsBuild_DIR` 指定已安装的工具；
+最外层加载 CaorsBuild 0.1.2，配置缓存并锁定源码。可用 `CaorsBuild_DIR` 指定已安装的工具；
 未提供时按 SHA256 校验并解包。下面用空缓存联网配置，再用同一缓存离线独立构建。
 
 ```sh

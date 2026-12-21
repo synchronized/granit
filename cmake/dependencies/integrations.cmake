@@ -23,9 +23,8 @@ function(granit_resolve_sdl3 output)
     if(CMAKE_C_COMPILER_LOADED)
       caors_detect_compiler(PREFIX sdl_c LANGUAGE C)
     endif()
-    # CaorsBuild 不提供模拟的 ABI，仍需检查 CMake 的 SIMULATE_ID。
     if(CMAKE_C_COMPILER_LOADED AND sdl_c_ID STREQUAL "Clang"
-        AND CMAKE_C_SIMULATE_ID STREQUAL "MSVC" AND sdl_c_FRONTEND_VARIANT STREQUAL "GNU")
+        AND sdl_c_SIMULATE_ID STREQUAL "MSVC" AND sdl_c_FRONTEND_VARIANT STREQUAL "GNU")
       set(sdl_clang_windows ON)
       # lld-link 忽略这些 ELF 选项仍返回成功，导致 SDL 误判为支持。
       set(HAVE_WL_VERSION_SCRIPT OFF)

@@ -5,7 +5,7 @@
 
 ## 依赖来源
 
-[CaorsBuild v0.1.1](https://github.com/synchronized/caors-build/tree/v0.1.1)
+[CaorsBuild v0.1.2](https://github.com/synchronized/caors-build/tree/v0.1.2)
 为 MIT 许可的 CMake 工具，独立于 Caors 运行库版本，不增加链接依赖。
 使用方式见[构建指南](build.md#选择源码入口)。
 [Caors 0.19.0](https://github.com/synchronized/caors-core/releases/tag/v0.19.0)
@@ -43,13 +43,14 @@ Caors 的 SHA256 完成凭证。只共享校验后的源码，各项目独立编
 源码配置加载 CaorsBuild 后，使用 `caors_detect_platform` 的 `SYSTEM` 和 `ARCH`
 选择 GPU 后端和 SDK 目标，使用 `HOST_SYSTEM` 和 `HOST_ARCH` 选择宿主工具。
 例如 Windows 构建 WebGPU 时，目标为 Emscripten，宿主工具仍使用 Windows 包。
-编译器标识和前端由 `caors_detect_compiler` 提供。SDL 的 Clang 兼容处理还需检查
-`CMAKE_C_SIMULATE_ID`。工具加载前、独立脚本和未加载 CaorsBuild 的安装包消费者
+SDL 通过 `caors_detect_compiler` 同时检查编译器标识、前端风格和模拟 ABI。
+只有使用 GNU 命令行且模拟 MSVC ABI 的 Clang 才启用对应的兼容处理。
+工具加载前、独立脚本和未加载 CaorsBuild 的安装包消费者
 可直接读取 CMake 平台变量，无需额外引入构建依赖。
 
 ### 宿主工具缓存
 
-父工程须在引入 Granit 前加载 CaorsBuild 0.1.1。已加载 0.1.0 时配置会失败，
+父工程须在引入 Granit 前加载 CaorsBuild 0.1.2。已加载其他版本时配置会失败，
 请更新宿主工具或 `CaorsBuild_DIR`，用新构建目录重配。离线自举需要缓存根下的
 `archives/caors-build-<摘要>.tar.gz`，摘要见[自举脚本](../../cmake/dependencies/caors_build.cmake)。
 
