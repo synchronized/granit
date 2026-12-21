@@ -2,17 +2,19 @@
 // Copyright (c) 2026 Granit contributors
 
 #include "../../support/drive.h"
-#include "../../support/shaders/native.h"
 #include <array>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <granit/gpu/shader_library.h>
 #include <granit/rendering/draw.h>
 #include <optional>
 #include <thread>
 #ifdef __EMSCRIPTEN__
 #include <emscripten.h>
 #endif
+
+granit::gpu::shader_library probe_library();
 
 namespace {
 namespace gpu = granit::gpu;
@@ -70,13 +72,6 @@ const sample samples[] = {
      true},
     {opacityVS, shadowFS_SHADOW_PASS_ALPHA_TEST, "opacityVS", "shadowFS", {}, 0.5f, true},
 };
-
-gpu::shader_library mesh_library() {
-  gpu::shader_artifact code[] = {
-      {"mesh", meshVS, gpu::shader_reflection::create(meshVS_entries).value()},
-      {"shade", shadeFS, gpu::shader_reflection::create(shadeFS_entries).value()}};
-  return gpu::shader_library::load(code).value();
-}
 
 std::array<rd::draw_list, 2> scene_packets(gpu::device& d, gpu::buffer&& vertices,
                                            const rd::material& active) {
@@ -628,8 +623,8 @@ struct scenario {
       }
       const rd::parameter_desc values[] = {{1, "tint", "color", caors::vec4{1, 1, 0, 1}}};
       surface.emplace(rd::material_template::create({.family = "mesh",
-                                                     .library = mesh_library(),
-                                                     .shader = "shade",
+                                                     .library = library,
+                                                     .shader = "shadeFS",
                                                      .entry = "shadeFS",
                                                      .binding = 0,
                                                      .parameters = values,
@@ -723,7 +718,7 @@ struct scenario {
       const gpu::vertex_attribute attrs[] = {{0, 0, 0, gpu::vertex_format::float3},
                                              {1, 0, 12, gpu::vertex_format::float2}};
       auto request = [&](std::span<const gpu::bind_group_layout_ref> groups) {
-        return rd::draw_pipeline_request::begin(*device, active, mesh_library(), "mesh", "meshVS",
+        return rd::draw_pipeline_request::begin(*device, active, library, "meshVS", "meshVS",
                                                 gpu::texture_format::rgba8_unorm, {}, groups,
                                                 {streams, attrs});
       };

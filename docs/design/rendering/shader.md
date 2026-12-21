@@ -53,7 +53,8 @@ auto module = std::move(*result).value();
 
 [底层回归测试](../../../tests/backends/common/lifecycle.cpp)从双端程序库取得
 [空计算入口](../../../tests/shader_tools/empty.slang)，验证目标不符、异步交付和取消。
-损坏输入单独构造，确保触发设备的失败路径。更新方法见[构建指南](../../guides/build.md)。
+[内部故障测试](../../../tests/backends/internal/shader_fault.cpp)单独构造截断的 SPIR-V 和错误 WGSL，
+检查错误分类和浏览器诊断位置。更新方法见[构建指南](../../guides/build.md)。
 
 ## 从 Program 到运行库
 

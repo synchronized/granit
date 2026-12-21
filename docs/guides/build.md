@@ -226,6 +226,11 @@ target_link_libraries(app PRIVATE granit::standard)
   `gpu.lifecycle.startup`，另用 `ctest --test-dir build/gpu -L stress -V` 运行[压力测试](ci.md#离屏压力测试)。静态配置另跑 `granit.gpu.progress`。可在当前终端为进程设置
   `VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation` 和 `VK_LOADER_DEBUG=layer,error`，
   从 Loader 输出确认验证层实际加载并检查错误。
+- [着色器故障注入](../../tests/backends/internal/shader_fault.cpp)在仓库内独立运行。
+  桌面启用 `GRANIT_GPU_TEST_LIVE` 后执行
+  `ctest --test-dir build/gpu -R granit.gpu.shader_fault --output-on-failure`。
+  Web 构建从 `tests/` 构建目录提供 HTTP 服务，打开 `shader_fault.html`，
+  应看到 `gpu-live-ok`。同时检查错误模块、相邻有效模块与关闭排空。
 - Windows 实机模式还运行 `gpu.lifecycle.surfaces`。额外指定
   `-DGRANIT_GPU_TEST_SDL3_DIR=<包含 SDL3Config.cmake 的目录>` 可同时验证
   [SDL3 宿主](../design/gpu/presentation-api.md#060-可选-sdl3-适配)（测试使用 SDL 3.4）。

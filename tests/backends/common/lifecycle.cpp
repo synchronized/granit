@@ -2,7 +2,6 @@
 // Copyright (c) 2026 Granit contributors
 
 #include "../../support/drive.h"
-#include "../../support/shaders/native.h"
 #ifdef CAORS_PROFILE_TRACY
 #include <caors/profiling/profiling.h>
 #endif
@@ -115,8 +114,6 @@ struct session {
   pipeline_case pipelines;
   binding_case bindings;
   gpu::shader_module_request valid_module;
-  gpu::shader_module_request invalid_module;
-  bool saw_invalid{};
   int loss_order{};
   gpu::instance root;
   gpu::device_request opening;
@@ -518,20 +515,11 @@ struct session {
       CHECK_STEP(first->contains(id) && !second->contains(id));
       moved.reset();
       CHECK_STEP(!first->contains(id));
-      // 仅错误输入绕过加载器。正常请求返回后立即释放整个临时库，验证设备复制代码。
+      // 请求返回后立即释放整个临时库，验证设备复制代码。
       auto format = gpu::target_shader_format();
       auto other =
           format == gpu::shader_format::wgsl ? gpu::shader_format::spirv : gpu::shader_format::wgsl;
       auto wrong = portable::program("empty", other)->compute->code;
-      if (format == gpu::shader_format::wgsl) {
-        invalid_module =
-            first->request_shader_module(gpu::detail::shader_access::wgsl("@compute fn broken( {"));
-      } else {
-        auto code = portable::program("empty")->compute->code;
-        CHECK_STEP(code.count() > 6);
-        invalid_module = first->request_shader_module(gpu::detail::shader_access::validated_spirv(
-            {static_cast<const std::uint32_t*>(code.data()), 6}));
-      }
       {
         auto temporary = portable::load_fixtures().find_program({"test", "empty", format});
         CHECK_STEP(temporary && temporary->compute);
@@ -544,17 +532,6 @@ struct session {
       break;
     }
     case phase::modules: {
-      if (!saw_invalid) {
-        auto bad = invalid_module.try_take();
-        if (!bad)
-          return false;
-        CHECK_STEP(bad->failed() && bad->error().stage == gpu::request_stage::shader_module);
-        CHECK_STEP(bad->error().issue == gpu::request_issue::invalid_shader);
-#ifdef __EMSCRIPTEN__
-        CHECK_STEP(bad->error().line == 1 && bad->error().column > 0);
-#endif
-        saw_invalid = true;
-      }
       auto ready = valid_module.try_take();
       if (!ready)
         return false;

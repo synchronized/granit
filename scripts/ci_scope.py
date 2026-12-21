@@ -65,7 +65,8 @@ def classify(paths):
         elif path.startswith(("src/formats/shader/", "include/granit/gpu/shader/")):
             checks.update(FULL)
             checks.add("desktop")
-        if path.startswith(("tests/backends/common/", "tests/regression/", "tests/stress/",
+        if path.startswith(("tests/backends/common/", "tests/backends/internal/",
+                            "tests/regression/", "tests/stress/",
                             "tests/support/drive.h", "tests/assets/shaders/", "benchmarks/rendering.cpp")):
             checks.update(FULL)
             checks.add("desktop")

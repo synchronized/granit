@@ -99,6 +99,8 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
     header = out / "cases.h"
     header.unlink(missing_ok=True)
+    inputs = out / "probe_inputs.inc"
+    inputs.unlink(missing_ok=True)
     tool = subprocess.run(["slangc", "-version"], check=True, capture_output=True, text=True)
     version = (tool.stdout + tool.stderr).strip()
     check(version == args.version, f"需要 slangc {args.version}，当前为 {version}")
@@ -152,22 +154,30 @@ def main():
     error = run("slangc", root / "leaf.slang", "-entry", "leafVS", "-target", "spirv",
                 "-o", out / "invalid.spv", fail=True)
     check("leaf.slang" in error and "Missing program selection" in error, error)
-    lines = ["#pragma once", "#ifdef __EMSCRIPTEN__"]
+    # 保留 slangc 的原始输出，单独交给底层适配器。绘制程序只查询已加载的库。
+    lines = ['#include "probe_entries.h"', "#ifdef __EMSCRIPTEN__"]
     for key, _, text in cases:
-        lines.append(f'constexpr auto {key} = gpu::detail::shader_access::wgsl(R"wg({text})wg");')
+        lines.append(f'constexpr std::string_view {key}_data = R"wg({text})wg";')
     lines.append("#else")
     for key, words, _ in cases:
         lines.append(f'constexpr std::uint32_t {key}_data[] = {{' +
                      ",".join(map(str, words)) + "};")
-        lines.append(f'constexpr auto {key} = gpu::detail::shader_access::validated_spirv({key}_data);')
-    lines.extend(["#endif", "const gpu::shader_code modules[] = {",
-                  ",".join(key for key, _, _ in cases), "};"])
-    for entry in ("meshVS", "shadeFS"):
+    lines.extend(["#endif", "auto artifacts() {", "  return std::array{"])
+    for key, _, _ in cases:
+        lines.append(f'    gpu::shader_artifact{{"{key}", code({key}_data), '
+                     f'gpu::shader_reflection::create({key}_entries).value()}},')
+    lines.extend(["  };", "}"])
+    for entry, _, _ in cases:
         back = out / f"{entry}.rt.spv"
         run(args.tint, "-f", "spirv", "-o", back, out / f"{entry}.wgsl")
         run("spirv-val", "--target-env", "vulkan1.1", back)
-    run(args.host, "--mesh", out)
-    lines.append((out / "mesh_entries.h").read_text("utf8"))
+    run(args.host, "--probe", out, *(key for key, _, _ in cases))
+    inputs.write_text("\n".join(lines) + "\n", encoding="utf8")
+    lines = ["#pragma once", "const auto library = probe_library();"]
+    for key, _, _ in cases:
+        lines.append(f'const auto {key} = library.find("{key}")->code;')
+    lines.extend(["const gpu::shader_code modules[] = {",
+                  ",".join(key for key, _, _ in cases), "};"])
     (out / "mesh.html").write_bytes(Path(__file__).with_name("mesh.html").read_bytes())
     header.write_text("\n".join(lines) + "\n", encoding="utf8")
     print(f"{len(cases)} stage pairs, leaf 4+2+2, negative diagnostic OK")

@@ -63,17 +63,19 @@ int main(int argc, char** argv) try {
     artifacts({argv[2], argv[3]});
     return 0;
   }
-  if (argc == 3 && std::string_view(argv[1]) == "--mesh") {
+  if (argc > 3 && std::string_view(argv[1]) == "--probe") {
     fs::path root = argv[2];
-    std::ofstream out(root / "mesh_entries.h");
+    std::ofstream out(root / "probe_entries.h");
     out.exceptions(std::ios::badbit | std::ios::failbit);
-    for (std::string entry : {"meshVS", "shadeFS"}) {
+    for (int i = 3; i < argc; ++i) {
+      std::string entry = argv[i];
       auto paired = reflect_portable_pair(read_words(root / (entry + ".spirv")),
                                           read_words(root / (entry + ".rt.spv")));
       if (paired.failed())
         throw std::runtime_error(paired.error().location + " " + paired.error().message);
       auto& info = paired.value();
-      check(info.entry == entry && info.resources.size() == 2, "四组接口缺失");
+      if (entry == "meshVS" || entry == "shadeFS")
+        check(info.entry == entry && info.resources.size() == 2, "四组接口缺失");
       if (entry == "meshVS") {
         auto& objects = info.resources[1];
         check(objects.group == 3 && objects.binding == 0 && objects.min_size == 80 &&

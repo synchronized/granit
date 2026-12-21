@@ -168,6 +168,9 @@ src/
 - `shader_code` 提供只读借用视图，私有构造函数统一初始化格式、地址和元素数。
   `shader_access` 只向后端、宿主制品实现和底层测试提供按字或文本构造的入口。
   两个模块共享私有头，宿主无需包含 GPU 后端目录，安装包不分发该头。
+  安装消费者只加载公共制品。原生输入限于[故障注入](../../tests/backends/internal/shader_fault.cpp)、
+  GPU 模拟测试和[外部 slangc 输出适配](../../tests/shader_tools/slang/inputs.cpp)。
+  专项探针验证原始编译结果，绘制端从同一份程序库查询代码和反射。
 - [采样保活](../../src/gpu/sample_access.h)通过友元为纹理视图与采样器保留独立身份。
   取消它可能使已绑定的材质提前失效。限定给 Rendering，验证原所有者释放和设备关闭。
 - [绘制访问](../../src/rendering/draw_access.h)被 Standard 的 7 个实现文件包含，

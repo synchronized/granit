@@ -97,15 +97,15 @@ foreach(mode IN ITEMS installed parent)
     # 独立复制调用方与测试输入，不向消费者开放源码目录、构建缓存或宿主工具。
     set(client "${work}/fixture/tests/packaging/gpu")
     set(dir "${work}/isolated")
+    # 复用构建目录时也不能让旧测试头掩盖对私有实现的依赖。
+    file(REMOVE "${work}/fixture/tests/support/shaders/native.h"
+      "${work}/fixture/tests/backends/common/progress.cpp")
     file(COPY "${fixture}/" DESTINATION "${client}")
     foreach(group IN ITEMS backends/common regression/rendering stress assets/shaders)
-      file(COPY "${fixture}/../../${group}/" DESTINATION "${work}/fixture/tests/${group}")
+      file(COPY "${fixture}/../../${group}/" DESTINATION "${work}/fixture/tests/${group}"
+        PATTERN "progress.cpp" EXCLUDE)
     endforeach()
     file(COPY "${fixture}/../../support/drive.h" DESTINATION "${work}/fixture/tests/support")
-    # 底层回归和故障注入使用内部构造器。只复制这个测试辅助头，不随 SDK 安装。
-    file(MAKE_DIRECTORY "${work}/fixture/tests/support/shaders")
-    file(COPY_FILE "${fixture}/../../../src/formats/shader/shader_access.h"
-      "${work}/fixture/tests/support/shaders/native.h")
     file(COPY "${fixture}/../../support/shaders/shaders.h"
       "${fixture}/../../support/shaders/library.h"
       "${fixture}/../../support/shaders/assets.cmake" DESTINATION "${work}/fixture/tests/support/shaders")

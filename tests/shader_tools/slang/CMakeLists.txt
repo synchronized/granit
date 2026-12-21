@@ -4,7 +4,7 @@
 cmake_minimum_required(VERSION 3.23)
 project(granit_slang_probe LANGUAGES CXX)
 find_package(Granit CONFIG REQUIRED COMPONENTS rendering)
-add_executable(slang_draw draw.cpp)
+add_executable(slang_draw draw.cpp inputs.cpp)
 target_include_directories(slang_draw PRIVATE "${PROBE_DIR}")
 target_link_libraries(slang_draw PRIVATE granit::rendering)
 if(WIN32)
