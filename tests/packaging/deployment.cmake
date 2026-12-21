@@ -2,6 +2,9 @@
 # Copyright (c) 2026 Granit contributors
 
 function(check_sdk)
+  if(EXISTS "${prefix}/include/granit/gpu/backends")
+    message(FATAL_ERROR "GPU 后端实现不得进入公共 SDK")
+  endif()
   set(licenses "${prefix}/${datadir}/licenses/Granit")
   set(required "${licenses}/LICENSE")
   if(backend STREQUAL "VULKAN")

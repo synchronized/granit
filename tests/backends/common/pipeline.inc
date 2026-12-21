@@ -117,13 +117,16 @@ struct pipeline_case {
   unsigned checked{};
   void start(gpu::device& d, gpu::device& peer) {
 #ifdef __EMSCRIPTEN__
-    simple = d.request_shader_module(gpu::shader_input::wgsl(portable::empty_text));
-    vs = d.request_shader_module(gpu::shader_input::wgsl(portable::triangle_text));
-    fs = d.request_shader_module(gpu::shader_input::wgsl(portable::sample_text));
+    simple = d.request_shader_module(gpu::detail::shader_access::wgsl(portable::empty_text));
+    vs = d.request_shader_module(gpu::detail::shader_access::wgsl(portable::triangle_text));
+    fs = d.request_shader_module(gpu::detail::shader_access::wgsl(portable::sample_text));
 #else
-    simple = d.request_shader_module(gpu::shader_input::validated_spirv(portable::empty_words));
-    vs = d.request_shader_module(gpu::shader_input::validated_spirv(portable::triangle_words));
-    fs = d.request_shader_module(gpu::shader_input::validated_spirv(portable::sample_words));
+    simple =
+        d.request_shader_module(gpu::detail::shader_access::validated_spirv(portable::empty_words));
+    vs = d.request_shader_module(
+        gpu::detail::shader_access::validated_spirv(portable::triangle_words));
+    fs = d.request_shader_module(
+        gpu::detail::shader_access::validated_spirv(portable::sample_words));
 #endif
     gpu::shader_artifact artifacts[] = {portable::dynamic_artifact("scale")};
     auto library = gpu::shader_library::load(artifacts).value();

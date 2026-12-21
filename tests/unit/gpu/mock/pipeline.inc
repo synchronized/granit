@@ -115,21 +115,22 @@ TEST_CASE("离线反射与制品深复制输入，错误候选不影响当前版
     auto reflection = shader_reflection::create(entries).value();
     auto words = std::to_array(comp_words);
     std::string text = "@compute @workgroup_size(1) fn main() {}";
-    shader_artifact artifacts[] = {{name, shader_input::validated_spirv(words), reflection},
-                                   {name, shader_input::wgsl(text), reflection}};
+    shader_artifact artifacts[] = {
+        {name, detail::shader_access::validated_spirv(words), reflection},
+        {name, detail::shader_access::wgsl(text), reflection}};
     active = shader_library::load(artifacts).value();
     REQUIRE(active.find(name) != nullptr);
-    CHECK(active.find(name) == active.find(name, shader_input::spirv_format));
+    CHECK(active.find(name) == active.find(name, detail::shader_access::spirv_format));
     CHECK(active.find("missing") == nullptr);
     auto reversed = std::to_array({artifacts[1], artifacts[0]});
     auto copy = shader_library::load(reversed).value();
-    CHECK(copy.find(name) == copy.find(name, shader_input::spirv_format));
+    CHECK(copy.find(name) == copy.find(name, detail::shader_access::spirv_format));
     auto foreign = shader_library::load(std::span(reversed).first(1)).value();
     CHECK(foreign.find(name) == nullptr);
     CHECK(shader_library{}.find(name) == nullptr);
     artifacts[1].code = artifacts[0].code;
     CHECK(shader_library::load(artifacts).failed());
-    artifacts[1].code = shader_input::wgsl({});
+    artifacts[1].code = detail::shader_access::wgsl({});
     CHECK(shader_library::load(artifacts).failed());
     words[0] = 0;
     text[0] = 'X';
@@ -151,9 +152,9 @@ TEST_CASE("离线反射与制品深复制输入，错误候选不影响当前版
     name[0] = field[0] = entry[0] = 'X';
     bindings[0].min_size = 8;
   }
-  REQUIRE_FALSE(active.find("missing", shader_input::wgsl_format));
-  auto* wgsl = active.find("scale", shader_input::wgsl_format);
-  auto* spirv = active.find("scale", shader_input::spirv_format);
+  REQUIRE_FALSE(active.find("missing", detail::shader_access::wgsl_format));
+  auto* wgsl = active.find("scale", detail::shader_access::wgsl_format);
+  auto* spirv = active.find("scale", detail::shader_access::spirv_format);
   REQUIRE(wgsl);
   REQUIRE(spirv);
   CHECK(*static_cast<const char*>(wgsl->code.data()) == '@');
@@ -172,7 +173,7 @@ TEST_CASE("同设备合并模块请求，跨设备隔离且候选失败可重试
   // 同一逻辑名称的两个片元制品，分别代表依赖更新前后的库快照。
   // 模拟设备固定接收 SPIR-V，不能按宿主平台选择 WGSL。
   auto load = [](auto& words, auto& entries) {
-    shader_artifact artifact{"surface", shader_input::validated_spirv(words),
+    shader_artifact artifact{"surface", detail::shader_access::validated_spirv(words),
                              shader_reflection::create(entries).value()};
     return shader_library::load({&artifact, 1}).value();
   };
@@ -241,7 +242,8 @@ TEST_CASE("预热按项限额，普通请求和驻留命中共享同一次后端
   root.poll();
   auto gpu = std::move(*opening.try_take()).value();
   auto layout_request = gpu.request_pipeline_layout({});
-  auto module_request = gpu.request_shader_module(shader_input::validated_spirv(comp_words));
+  auto module_request =
+      gpu.request_shader_module(detail::shader_access::validated_spirv(comp_words));
   root.poll();
   auto layout = std::move(*layout_request.try_take()).value();
   auto module = std::move(*module_request.try_take()).value();
@@ -294,7 +296,7 @@ TEST_CASE("管线索引碰撞仍需比较模块原文与固定状态", "[pipelin
   auto layout = std::make_shared<impl::resource_record>();
   auto make = [&](std::string_view text) {
     auto module = std::make_shared<impl::resource_record>();
-    module->source = std::make_unique<impl::module_source>(shader_input::wgsl(text));
+    module->source = std::make_unique<impl::module_source>(detail::shader_access::wgsl(text));
     module->source->hash = 7;
     auto p = std::make_shared<impl::resource_record>();
     p->kind = request_stage::compute_pipeline;
@@ -371,8 +373,8 @@ TEST_CASE("图形特化按阶段、编号和值合并在途请求", "[pipeline]"
       return std::move(*result).value();
     };
     auto layout = resolve(d.request_pipeline_layout({}));
-    auto vs = resolve(d.request_shader_module(shader_input::validated_spirv(vert_words)));
-    auto fs = resolve(d.request_shader_module(shader_input::validated_spirv(frag_words)));
+    auto vs = resolve(d.request_shader_module(detail::shader_access::validated_spirv(vert_words)));
+    auto fs = resolve(d.request_shader_module(detail::shader_access::validated_spirv(frag_words)));
     graphics_pipeline_desc desc{layout.ref(), {vs.ref(), "main"}, {fs.ref(), "main"}};
     pipeline_constant values[] = {{7, 4}, {0, -1}};
     desc.specialization.fragment = values;
@@ -425,8 +427,10 @@ TEST_CASE("顶点输入按真实范围验证布局、初始化、跨设备与退
       return std::move(*v).value();
     };
     auto layout = resolve(d.request_pipeline_layout({}));
-    auto vertex = resolve(d.request_shader_module(shader_input::validated_spirv(vert_words)));
-    auto fragment = resolve(d.request_shader_module(shader_input::validated_spirv(frag_words)));
+    auto vertex =
+        resolve(d.request_shader_module(detail::shader_access::validated_spirv(vert_words)));
+    auto fragment =
+        resolve(d.request_shader_module(detail::shader_access::validated_spirv(frag_words)));
     vertex_stream_layout streams[] = {{12, false}, {16, true}};
     vertex_attribute attrs[] = {{0, 0, 0, vertex_format::float3}, {1, 1, 0, vertex_format::float4}};
     graphics_pipeline_desc desc{layout.ref(), {vertex.ref(), "main"}, {fragment.ref(), "main"}};
@@ -531,8 +535,10 @@ TEST_CASE("双视图共享图形创建，撤回等待与异格式延迟互不影
     return std::move(*result).value();
   };
   auto layout = resolve(d.request_pipeline_layout({}));
-  auto vertex = resolve(d.request_shader_module(shader_input::validated_spirv(vert_words)));
-  auto fragment = resolve(d.request_shader_module(shader_input::validated_spirv(frag_words)));
+  auto vertex =
+      resolve(d.request_shader_module(detail::shader_access::validated_spirv(vert_words)));
+  auto fragment =
+      resolve(d.request_shader_module(detail::shader_access::validated_spirv(frag_words)));
   graphics_pipeline_desc desc{layout.ref(), {vertex.ref(), "main"}, {fragment.ref(), "main"}};
   const auto count = impl::pipeline_creations;
   auto game = d.request_graphics_pipeline(desc);
@@ -585,12 +591,14 @@ TEST_CASE("管线按代码与入口合并，观察者独立取消、交付和重
   auto peer = open_ready(root);
   auto layout_request = gpu.request_pipeline_layout({});
   auto other_layout = peer.request_pipeline_layout({});
-  auto code = shader_input::validated_spirv(comp_words);
+  auto code = detail::shader_access::validated_spirv(comp_words);
   auto module_request = gpu.request_shader_module(code);
   auto copy_request = gpu.request_shader_module(code);
   auto other_module = peer.request_shader_module(code);
-  auto vertex_request = gpu.request_shader_module(shader_input::validated_spirv(vert_words));
-  auto fragment_request = gpu.request_shader_module(shader_input::validated_spirv(frag_words));
+  auto vertex_request =
+      gpu.request_shader_module(detail::shader_access::validated_spirv(vert_words));
+  auto fragment_request =
+      gpu.request_shader_module(detail::shader_access::validated_spirv(frag_words));
   root.poll();
   auto take = [](auto& request) { return std::move(*request.try_take()).value(); };
   auto layout = take(layout_request);

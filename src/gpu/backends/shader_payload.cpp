@@ -3,10 +3,10 @@
 
 #include "shader_payload.h"
 #include "../../shader_codec.h"
+#include "backends/shader_access.h"
 #include "pipeline/bindings.h"
 #include <algorithm>
 #include <functional>
-#include <granit/gpu/backends/shader_input.h>
 
 namespace granit::gpu::detail {
 // 离线制品库允许同名双目标，两个结构检查器均不调用原生 SDK。
@@ -14,7 +14,7 @@ shader_code decode_payload(std::uint32_t format, std::span<const std::byte> byte
                            std::vector<std::uint32_t>& words) {
   namespace wire = granit::detail::shader_codec;
   if (format == wire::wgsl)
-    return shader_input::wgsl({reinterpret_cast<const char*>(bytes.data()), bytes.size()});
+    return shader_access::wgsl({reinterpret_cast<const char*>(bytes.data()), bytes.size()});
   if (format != wire::spirv || bytes.size() % 4)
     return {};
   words.reserve(bytes.size() / 4);
@@ -25,14 +25,14 @@ shader_code decode_payload(std::uint32_t format, std::span<const std::byte> byte
     words.push_back(value);
     bytes = bytes.subspan(4);
   }
-  return shader_input::validated_spirv(words);
+  return shader_access::validated_spirv(words);
 }
 
 // 制品须预先通过目标环境验证。这里拦截截断、错误封装和缺失必要指令。
 bool valid_module(shader_code shader) noexcept {
   if (!shader.count() || !shader.data())
     return false;
-  if (shader.format() == shader_input::wgsl_format) {
+  if (shader.format() == shader_access::wgsl_format) {
     std::string_view text(static_cast<const char*>(shader.data()),
                           static_cast<std::size_t>(shader.count()));
     return text.find(char{}) == text.npos;
@@ -80,7 +80,7 @@ bool valid_module(shader_code shader) noexcept {
 }
 module_source::module_source(shader_code code) {
   auto count = static_cast<std::size_t>(code.count());
-  if (code.format() == shader_input::spirv_format) {
+  if (code.format() == shader_access::spirv_format) {
     auto* first = static_cast<const std::uint32_t*>(code.data());
     words.assign(first, first + count);
     count *= sizeof(std::uint32_t);
@@ -97,8 +97,8 @@ bool module_source::operator==(const module_source& other) const noexcept {
 
 shader_code module_source::view() const noexcept {
   if (!words.empty())
-    return shader_input::validated_spirv(words);
+    return shader_access::validated_spirv(words);
   auto bytes = text.view();
-  return shader_input::wgsl({reinterpret_cast<const char*>(bytes.data()), bytes.size()});
+  return shader_access::wgsl({reinterpret_cast<const char*>(bytes.data()), bytes.size()});
 }
 } // namespace granit::gpu::detail

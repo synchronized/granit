@@ -12,11 +12,11 @@
 同名但仅有异端制品时也返回空指针。诊断时用 `find(name, format)`。
 命中结果借用至最后一份库快照释放。使用设备接口时显式包含 `<granit/gpu/device.h>`。
 
-手动提供目标代码时，包含[后端适配头](../../include/granit/gpu/backends/shader_input.h)。
-将原来的 `shader_code::validated_spirv` 和 `shader_code::wgsl` 改用
-`shader_input::validated_spirv` 和 `shader_input::wgsl`。显式标识分别为
-`shader_input::spirv_format` 和 `shader_input::wgsl_format`。载荷的 `count()` 分别按
-32 位字和 UTF-8 字节计。请求返回后可以释放输入。不要把原生格式标识当成文件编号。
+从 Slang 编译结果或可信的离线制品取得代码。公共 API 不接受手写原生着色器。
+同进程编译时，使用 `device.request_shader_module(entry.code_view())`。
+离线制品用 `shader_library::load_encoded` 加载，检查 `library.find(name)` 命中后，
+调用 `device.request_shader_module(shader->code)`。两条路径都只借用输入到请求返回。
+运行库无需链接编译器。详见[制品交接](shader-tools.md#缓存与运行库交接)。
 
 ## 请求与借用
 

@@ -6,9 +6,9 @@
 #include <span>
 #include <string_view>
 
-namespace granit::gpu {
-/** 手动提供已验证的目标代码。无需原生 SDK，调用方负责保持输入有效。 */
-struct shader_input {
+namespace granit::gpu::detail {
+// 只在后端、宿主编译实现与底层测试中构造目标代码。
+struct shader_access {
   static constexpr auto spirv_format = static_cast<shader_format>(0);
   static constexpr auto wgsl_format = static_cast<shader_format>(1);
   /** 输入须为经过验证且符合目标设备功能的 SPIR-V，长度按 32 位字计。 */
@@ -20,4 +20,4 @@ struct shader_input {
     return {wgsl_format, text.data(), text.size()};
   }
 };
-} // namespace granit::gpu
+} // namespace granit::gpu::detail

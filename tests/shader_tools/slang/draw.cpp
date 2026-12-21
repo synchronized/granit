@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Granit contributors
 
 #include "../../support/drive.h"
+#include "../../support/shaders/native.h"
 #include <array>
 #include <chrono>
 #include <cstdio>

@@ -37,7 +37,7 @@ class Scope(unittest.TestCase):
         self.assertIn("desktop", jobs("tools/CMakeLists.txt"))
         self.assertEqual(jobs("tools/shader_compiler/main.cpp"), {"native", "desktop", "webgpu"})
         for path in ("src/shader_codec.h", "include/granit/gpu/shader/binding.h",
-                     "include/granit/gpu/backends/shader_input.h"):
+                     "src/gpu/backends/shader_access.h"):
             self.assertEqual(jobs(path), ci_scope.FULL | {"desktop"})
         self.assertEqual(jobs("src/spirv_storage.h"), {"native", "desktop"})
         self.assertEqual(jobs("src/resource_shape.h"), {"native", "webgpu"})

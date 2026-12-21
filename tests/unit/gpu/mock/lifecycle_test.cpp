@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Granit contributors
 
+#include "../../../support/shaders/native.h"
 #include "../../../support/shaders/pipeline_words.h"
 #include "../../../support/shaders/portable.h"
 #include "command/recording.h"
 #include "command/timeline.h"
 #include "pipeline/pipeline_cache.h"
 #include <caors/execution/manual_executor.h>
-#include <granit/gpu/backends/shader_input.h>
 #include <granit/gpu/shader_library.h>
 #include <granit/gpu/surface_source.h>
 #include <granit/integrations/caors/gpu_async.h>
@@ -139,7 +139,7 @@ caors::errc import_driver_cache(native_task&, std::span<const std::byte>) noexce
 caors::result<caors::byte_buffer> export_driver_cache(native_task&) noexcept {
   return caors::unexpected{caors::error{caors::errc::unsupported}};
 }
-shader_format shader_target() noexcept { return shader_input::spirv_format; }
+shader_format shader_target() noexcept { return detail::shader_access::spirv_format; }
 unsigned module_creations{};
 native_resource* last_module{};
 native_resource* create_shader(native_task&, shader_code) noexcept {

@@ -31,7 +31,7 @@ caors::result<std::vector<std::byte>, diagnostic> encode_stage(const entry_artif
     return caors::unexpected{diagnostic{entry.emitted_name, "无效的运行时阶段制品"}};
   };
   const auto& layout = entry.paired_layout ? *entry.paired_layout : entry.layout;
-  const auto* words = std::get_if<0>(&entry.code);
+  const auto* words = std::get_if<0>(&entry.code());
   if (layout.entry != entry.emitted_name || layout.target != entry.source.execution ||
       entry.layout.entry != layout.entry || entry.layout.target != layout.target ||
       layout.resources.size() > UINT32_MAX || (words && entry.paired_layout))
@@ -113,7 +113,7 @@ caors::result<std::vector<std::byte>, diagnostic> encode_stage(const entry_artif
     out.number(static_cast<std::uint32_t>(words->size() * 4));
     for (auto word : *words)
       out.number(word);
-  } else if (auto* text = std::get_if<1>(&entry.code); !text || !out.text(*text))
+  } else if (auto* text = std::get_if<1>(&entry.code()); !text || !out.text(*text))
     return fail();
   auto digest = caors::sha256(out.bytes);
   if (digest.failed())

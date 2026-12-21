@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Granit contributors
 
 #include "artifact.h"
+#include "../gpu/backends/shader_access.h"
 #include "input_hash.h"
 #include <algorithm>
 #include <caors/platform/config.h>
@@ -19,6 +20,16 @@
 #include <sys/wait.h>
 extern char** environ;
 #endif
+
+namespace granit::shader_tools {
+gpu::shader_code entry_artifact::code_view() const& noexcept {
+  if (auto* words = std::get_if<0>(&code_); words && !words->empty())
+    return gpu::detail::shader_access::validated_spirv(*words);
+  if (auto* text = std::get_if<1>(&code_); text && !text->empty())
+    return gpu::detail::shader_access::wgsl(*text);
+  return {};
+}
+} // namespace granit::shader_tools
 
 namespace granit::shader_tools::detail {
 namespace {
@@ -307,12 +318,12 @@ build_result<void> validate_artifact(program_artifact& artifact, const validatio
       if (!hash.number(static_cast<unsigned>(entry.source.execution)))
         return fail(where, "阶段摘要失败");
       if (native) {
-        words = std::get<0>(entry.code);
+        words = std::get<0>(entry.code());
         if (!write(spv, std::as_bytes(words)) || !hash.number(words.size()) ||
             !hash.hash.update(std::as_bytes(words)).ok())
           return fail(where, "SPIR-V 写入或摘要失败");
       } else {
-        auto& text = std::get<1>(entry.code);
+        auto& text = std::get<1>(entry.code());
         if (!write(wgsl, std::as_bytes(std::span(text))) || !hash.text(text))
           return fail(where, "WGSL 写入或摘要失败");
         if (!run({tools.tint, "-f", "spirv", "-o", spv, wgsl}))
@@ -357,7 +368,7 @@ build_result<void> validate_artifact(program_artifact& artifact, const validatio
             }))
           return fail(where, "双目标特化项声明或默认值不一致");
         auto pair =
-            reflect_portable_pair(std::get<0>(artifact.targets.front().entries[i].code), words);
+            reflect_portable_pair(std::get<0>(artifact.targets.front().entries[i].code()), words);
         if (pair.failed())
           return fail(where, pair.error().location + " " + pair.error().message);
         entry.paired_layout = std::move(pair.value());

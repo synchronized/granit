@@ -6,6 +6,9 @@ concept borrows_temporary_code = requires(T entry) { std::move(entry).code_view(
 template <class T>
 concept borrows_temporary_name = requires(T item) { std::move(item).view(); };
 static_assert(!borrows_temporary_code<entry_artifact>);
+static_assert(!std::is_aggregate_v<entry_artifact>);
+static_assert(std::is_same_v<decltype(std::declval<entry_artifact&>().code()),
+                             const entry_artifact::payload&>);
 static_assert(!borrows_temporary_name<specialization_constant>);
 
 void portable_budget_contract() {
@@ -112,19 +115,19 @@ struct Out {float4 position:SV_Position; float2 uv:TEXCOORD0;};
   auto linked = build(vertex + fragment, "", both, tools);
   require(linked);
   auto& result = linked.value();
+  check(result.targets.size() == 2 && !result.targets[0].entries.empty() &&
+            !result.targets[1].entries.empty() &&
+            result.targets[0].entries.front().code_view().format() !=
+                result.targets[1].entries.front().code_view().format(),
+        "两端制品必须带不同的目标标识");
   for (const auto& output : result.targets) {
     for (auto entry : output.entries) {
       auto code = entry.code_view();
-      using granit::gpu::shader_input;
-      if (auto* words = std::get_if<0>(&entry.code))
-        check(code.format() == shader_input::spirv_format && code.data() == words->data() &&
-                  code.count() == words->size(),
-              "字序列视图不匹配");
+      if (auto* words = std::get_if<0>(&entry.code()))
+        check(code.data() == words->data() && code.count() == words->size(), "字序列视图不匹配");
       else {
-        auto& text = std::get<1>(entry.code);
-        check(code.format() == shader_input::wgsl_format && code.data() == text.data() &&
-                  code.count() == text.size(),
-              "文本视图不匹配");
+        auto& text = std::get<1>(entry.code());
+        check(code.data() == text.data() && code.count() == text.size(), "文本视图不匹配");
       }
       auto encoded = encode_stage(entry);
       check(encoded.ok() && encode_stage(entry).value() == encoded.value(), "阶段编码不确定");
@@ -134,8 +137,8 @@ struct Out {float4 position:SV_Position; float2 uv:TEXCOORD0;};
   }
   check(result.targets.size() == 2 && result.targets[0].entries.size() == 2 &&
             result.targets[1].entries.size() == 2 &&
-            !std::get<0>(result.targets[0].entries[0].code).empty() &&
-            !std::get<1>(result.targets[1].entries[1].code).empty() &&
+            !std::get<0>(result.targets[0].entries[0].code()).empty() &&
+            !std::get<1>(result.targets[1].entries[1].code()).empty() &&
             result.targets[0].entries[0].emitted_name == "vs" &&
             result.targets[1].entries[1].emitted_name == "fs",
         "双端图形输出");
@@ -162,8 +165,8 @@ T select_value<T, let Channel : int, let Flip : bool>(T a, T b) {
     const auto& entry = original.value().targets.at(i).entries.at(1);
     const auto& other = channel.value().targets.at(i).entries.at(1);
     const auto& flip = flipped.value().targets.at(i).entries.at(1);
-    check(entry.source.execution == stage::fragment && entry.code != other.code &&
-              entry.code != flip.code && entry.layout.resources == other.layout.resources &&
+    check(entry.source.execution == stage::fragment && entry.code() != other.code() &&
+              entry.code() != flip.code() && entry.layout.resources == other.layout.resources &&
               entry.layout.resources == flip.layout.resources,
           "泛型特化未改变目标代码或意外改变了绑定");
   }
@@ -208,8 +211,8 @@ T select_value<T, let Channel : int, let Flip : bool>(T a, T b) {
     auto b = cache.compile(session, changed.value());
     require(b);
     for (std::size_t i = 0; i < 2; ++i)
-      check(a.value().artifact->targets.at(i).entries.at(1).code !=
-                b.value().artifact->targets.at(i).entries.at(1).code,
+      check(a.value().artifact->targets.at(i).entries.at(1).code() !=
+                b.value().artifact->targets.at(i).entries.at(1).code(),
             "入口实参未生效");
     auto missing = session.compile(plan(0).value());
     check(missing.failed() && missing.error().detail.message.starts_with("fs "), "缺少泛型实参");

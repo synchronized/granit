@@ -62,7 +62,7 @@ def classify(paths):
             checks.update(("native", "webgpu"))
         if path == "src/spirv_storage.h":
             checks.add("desktop")
-        if path in ("src/shader_codec.h", "include/granit/gpu/backends/shader_input.h") or (
+        if path in ("src/shader_codec.h", "src/gpu/backends/shader_access.h") or (
             path.startswith("include/granit/gpu/shader/")
         ):
             checks.update(FULL)

@@ -652,11 +652,11 @@ build_result<program_artifact> build_session::compile_impl(const program_plan& p
             }
             std::ranges::sort(entry.constants, {}, &specialization_constant::name);
             if (profile.format == target::wgsl)
-              entry.code = text(code);
+              entry.code_ = text(code);
             else {
               if (code->getBufferSize() % 4)
                 return caors::unexpected{diagnostic{e.function, "SPIR-V 未对齐"}};
-              auto& words = std::get<0>(entry.code);
+              auto& words = std::get<0>(entry.code_);
               words.resize(code->getBufferSize() / 4);
               std::memcpy(words.data(), code->getBufferPointer(), code->getBufferSize());
             }

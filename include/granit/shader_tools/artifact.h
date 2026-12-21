@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Granit contributors
 
 #pragma once
-#include <granit/gpu/backends/shader_input.h>
+#include <granit/gpu/shader/artifact.h>
 #include <granit/gpu/shader/reflection.h>
 #include <granit/shader_tools/reflection.h>
 #include <granit/shader_tools/variant.h>
@@ -23,20 +23,23 @@ struct specialization_constant {
 struct entry_artifact {
   entry_ref source;
   std::string emitted_name;
-  std::variant<std::vector<std::uint32_t>, std::string> code;
+  using payload = std::variant<std::vector<std::uint32_t>, std::string>;
+
+private:
+  friend class build_session;
+  payload code_;
+
+public:
+  /** 用于检查或导出编译结果，借用至原对象修改或销毁。 */
+  [[nodiscard]] const payload& code() const& noexcept { return code_; }
+  const payload& code() const&& = delete;
   portable_interface layout;
   /** WGSL 与同源 SPIR-V 核对后的接口。保留回译可能合并的原始成员。 */
   std::optional<portable_interface> paired_layout{};
   /** 按声明名排序。WGSL 使用原始目标的元数据，回译可能丢失特化项。 */
   std::vector<specialization_constant> constants{};
   /** 仅供已验证的目标制品使用。载荷借用至原对象修改或销毁，不包含反射。 */
-  [[nodiscard]] gpu::shader_code code_view() const& noexcept {
-    if (auto* words = std::get_if<0>(&code))
-      return gpu::shader_input::validated_spirv(*words);
-    if (auto* text = std::get_if<1>(&code))
-      return gpu::shader_input::wgsl(*text);
-    return {};
-  }
+  [[nodiscard]] gpu::shader_code code_view() const& noexcept;
   gpu::shader_code code_view() const&& = delete;
 };
 /** 将未修改的成功编译入口编码为独立运行时制品。输入只借用至返回。

@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Granit contributors
 
 #include "pipeline.h"
-#include <granit/gpu/backends/shader_input.h>
+#include "backends/shader_access.h"
 
 namespace granit::gpu::detail {
 
@@ -21,7 +21,7 @@ caors::errc import_driver_cache(native_task&, std::span<const std::byte>) noexce
 caors::result<caors::byte_buffer> export_driver_cache(native_task&) noexcept {
   return caors::unexpected{caors::error{caors::errc::unsupported}};
 }
-shader_format shader_target() noexcept { return shader_input::wgsl_format; }
+shader_format shader_target() noexcept { return shader_access::wgsl_format; }
 native_resource* create_shader(native_task& task, shader_code code) noexcept {
   auto* out = new (std::nothrow) module_allocation;
   if (!out)

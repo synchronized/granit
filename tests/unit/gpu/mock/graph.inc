@@ -284,8 +284,8 @@ TEST_CASE("图提交拒绝尺寸不匹配和已取消的窗口图像，拒绝后
     auto group = take(d.request_bind_group_layout(fields));
     bind_group_layout_ref layouts[] = {group.ref()};
     auto layout = take(d.request_pipeline_layout(layouts));
-    auto vs = take(d.request_shader_module(shader_input::validated_spirv(vert_words)));
-    auto fs = take(d.request_shader_module(shader_input::validated_spirv(frag_words)));
+    auto vs = take(d.request_shader_module(detail::shader_access::validated_spirv(vert_words)));
+    auto fs = take(d.request_shader_module(detail::shader_access::validated_spirv(frag_words)));
     graphics_pipeline_desc pd{layout.ref(), {vs.ref(), "main"}, {fs.ref(), "main"}};
     auto pipeline = take(d.request_graphics_pipeline(pd));
     texture_desc source{64, 32, 1, 1, texture_format::rgba8_unorm,

@@ -22,12 +22,14 @@
 
 ## 033 从目标代码请求模块
 
-调用方按目标提供已验证的 SPIR-V 字序列或 UTF-8 WGSL 文本。输入只借用到发起调用返回，
-入口与阶段由后续 Pipeline 指定。示例分两次宿主事件执行。
+模块请求只接收制品提供的代码视图。调用方从成功编译的入口取得 `entry.code_view()`，
+或按下例从已加载的制品库查找当前目标。输入只借用到发起调用返回，入口与阶段由后续
+Pipeline 指定。示例分两次宿主事件执行。
 
 ```cpp
-// 显式包含 <granit/gpu/backends/shader_input.h>
-auto code = gpu::shader_input::wgsl("@compute @workgroup_size(1) fn main() {}");
+auto* artifact = library.find("scale");
+if (!artifact) return report_missing_target();
+auto code = artifact->code;
 auto pending = device.request_shader_module(code);
 ```
 
@@ -39,7 +41,7 @@ if (result->failed()) return report(result->error());
 auto module = std::move(*result).value();
 ```
 
-原生端使用 `gpu::shader_input::validated_spirv(words)`。
+直接构造原生代码的能力限后端实现、宿主编译实现和内部测试。
 [Vulkan 要求有效的 SPIR-V](https://docs.vulkan.org/refpages/latest/refpages/source/VkShaderModuleCreateInfo.html)。
 完整语义及设备功能适配由制品生产者保证，外部输入应先用与目标匹配的工具验证。
 后端适配层检查头部、指令边界和必要结构。原生后端私有编入 SPIRV-Reflect 1.4.350.0，
@@ -49,7 +51,7 @@ auto module = std::move(*result).value();
 目标不符返回 `wrong_shader_target`，代码错误返回 `invalid_shader`。
 失败请求不发布身份。模块按设备和完整代码复用，详见下文。
 
-[独立消费者](../../../tests/backends/common/lifecycle.cpp)内嵌最小计算模块。
+[底层回归测试](../../../tests/backends/common/lifecycle.cpp)内嵌最小计算模块。
 下列命令只记录该测试数据的来源。应用着色器的源码入口见[Slang 联合编译](#program-联合编译)。
 [源文件](../../../tests/backends/common/shader.comp)用 Vulkan SDK 1.4.321.1 的 glslc
 执行 `glslc --target-env=vulkan1.3 -O shader.comp -o shader.spv`，

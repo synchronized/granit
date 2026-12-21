@@ -205,7 +205,7 @@ import palette_color;
               before.profile.format == after.profile.format && before.digest != after.digest &&
               before.entries[1].source.execution == stage::fragment &&
               after.entries[1].source.execution == stage::fragment &&
-              before.entries[1].code != after.entries[1].code,
+              before.entries[1].code() != after.entries[1].code(),
           "import 变更未更新片元代码或覆盖了旧快照");
   }
   program_cache disabled(0);
