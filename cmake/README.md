@@ -1,6 +1,8 @@
 # CMake 构建目录
 
-根项目编排 GPU Core、Render Graph、Rendering 和可选宿主 Shader Tools。
+根项目选择运行库、示例和可选宿主 Shader Tools。
+[运行库编排](runtime.cmake)在 GPU 目录组织 Render Graph、Rendering、Standard 和安装导出。
+[测试注册](../tests/packaging/register.cmake)只在根工程或独立 GPU 入口启用测试时加载。
 `src/gpu` 也支持单独配置。CaorsBuild 负责目标平台、编译器、链接模式、警告和源码缓存。
 使用方式和独立安装前缀见[构建指南](../docs/guides/build.md#选择源码入口)。
 

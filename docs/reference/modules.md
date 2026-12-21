@@ -22,6 +22,10 @@ target_link_libraries(app PRIVATE granit::standard)
 需要[协程等待](../guides/async.md#在-caors-协程中等待-gpu)时，额外链接
 `caors::async` 并包含 `granit/integrations/caors/gpu_async.h`。适配器仅由调用方编译。
 
+默认组件也可显式写成 `COMPONENTS gpu render_graph`。`standard` 同时加载 `rendering`。
+未知必需组件使查找失败，错误信息包含组件名。未知 `OPTIONAL_COMPONENTS` 的
+`GranitGPU_<组件>_FOUND` 为假，不影响其他组件。Shader Tools 使用独立包。
+
 标准层传递通用渲染层。公共 C++ 命名空间与安装目录并非一一对应，例如标准绘制沿用
 `granit::rendering`。查看[材质消费者](../../tests/regression/rendering/material_case.h)
 和[标准绘制消费者](../../tests/regression/rendering/unlit_case.h)可对照调用。

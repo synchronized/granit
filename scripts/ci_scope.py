@@ -15,7 +15,9 @@ FULL = {"native", "static", "windows", "webgpu"}
 def classify(paths):
     checks = set()
     for path in paths:
-        if path in ("README.md", "CHANGELOG.md", "DOCUMENTATION_GUIDE.md") or (
+        # 文档作业已经执行这两个入口。混合改动仍逐文件累加平台检查。
+        if path in ("README.md", "CHANGELOG.md", "DOCUMENTATION_GUIDE.md", "cmake/README.md",
+                    "tests/cmake/check_documentation.cmake", "tests/ci/test_documentation.py") or (
             path.startswith("docs/") and path.endswith(".md")
         ) or (
             path.startswith("examples/") and path.count("/") == 2 and path.endswith("/README.md")
@@ -40,7 +42,12 @@ def classify(paths):
             continue
         else:
             checks.update(("native", "webgpu"))
-        if path.startswith(("include/granit/integrations/", "cmake/dependencies/integrations")):
+        # 常规平台构建未启用宿主编译器和示例，保留原检查并追加实际消费路径。
+        if path.startswith(("include/granit/integrations/", "cmake/dependencies/integrations",
+                            "include/granit/shader_tools/", "cmake/toolchain/")) or path in (
+            "cmake/dependencies/slang.cmake", "cmake/dependencies/spirv.cmake",
+            "cmake/granit_imgui.cmake",
+        ):
             checks.add("desktop")
         if path.startswith(("tools/shader_compiler/", "include/granit/standard/slang/",
                             "src/shader_tools/")):

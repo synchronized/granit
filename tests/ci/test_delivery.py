@@ -41,6 +41,20 @@ class Scope(unittest.TestCase):
         self.assertEqual(jobs("include/api.h", "docs/api.md"), ci_scope.FULL)
         self.assertEqual(jobs("unknown"), {"native", "webgpu"})
 
+    def test_build_inputs(self):
+        for path in ("cmake/README.md", "tests/cmake/check_documentation.cmake",
+                     "tests/ci/test_documentation.py"):
+            with self.subTest(path=path):
+                self.assertFalse(any(ci_scope.select([path], "auto").values()))
+                self.assertEqual(ci_scope.select([path, "CMakeLists.txt"], "auto"),
+                                 ci_scope.select([], "headers"))
+        for path in ("include/granit/shader_tools/compiler.h", "cmake/dependencies/slang.cmake",
+                     "cmake/toolchain/download_shader_toolchain.cmake", "cmake/granit_imgui.cmake",
+                     "cmake/dependencies/spirv.cmake"):
+            with self.subTest(path=path):
+                plan = ci_scope.select([path], "auto")
+                self.assertEqual({k for k, v in plan.items() if v}, ci_scope.FULL | {"desktop"})
+
     def test_consumers(self):
         for path in ("examples/headless/graph_minimal.cpp", "examples/shader_program/main.cpp",
                      "tests/shader_tools/host.cpp", "benchmarks/profiling/benchmark.cpp"):

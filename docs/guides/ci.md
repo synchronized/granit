@@ -58,7 +58,10 @@ Windows 和 Web 作业复用 [caors-ci v0.1.0](https://github.com/synchronized/c
 | 后端共用场景、图像回归、压力 | 跨平台消费及桌面检查 |
 | 未归类路径 | Linux 共享和 Emscripten 完整单配置 |
 
-仅修改 `examples/<名称>/README.md` 时按文档检查，混合改动仍合并源码检查范围。
+示例 README、`cmake/README.md`、`tests/cmake/check_documentation.cmake` 和
+`tests/ci/test_documentation.py` 单独变更只运行文档检查。混合改动仍合并源码检查范围。
+Shader Tools 公共头、Slang 与 SPIR-V 依赖脚本、Tint 工具链和 ImGui 构建模块
+在跨平台消费之外追加 Linux 桌面专项，覆盖实际宿主工具和示例。
 手动 `headers` 走跨平台消费，`core` 走 Linux 共享完整配置。纯文档无需另外派发
 Documentation。含 Shader Tools 的变更还需按[宿主工具指南](build.md#宿主着色器工具)
 独立验收，普通运行库构建不启用该目标。PR 作业默认检出临时合并提交。

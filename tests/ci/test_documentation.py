@@ -76,6 +76,14 @@ class Documentation(unittest.TestCase):
             errors.extend(f"{path}: {err}" for err in broken_presets(text, presets))
         self.assertFalse(errors, "\n".join(errors))
 
+    def test_preset_pairs(self):
+        data = json.loads((ROOT / "CMakePresets.json").read_bytes())
+        names = {p["name"] for p in data["configurePresets"] if not p.get("hidden")}
+        for kind in ("buildPresets", "testPresets"):
+            with self.subTest(kind=kind):
+                pairs = {p["name"]: p["configurePreset"] for p in data[kind] if not p.get("hidden")}
+                self.assertEqual(pairs, {name: name for name in names})
+
     def test_local_links(self):
         doc = ROOT / "docs/test.md"
         text = ("# API 使用\n## API 使用\n[重复](#api-使用-1)\n"

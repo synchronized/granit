@@ -57,14 +57,17 @@ function(granit_find_shader_toolchain)
   endif()
   if(GRANIT_SHADER_TOOLCHAIN_MODE STREQUAL "download" AND NOT GRANIT_SHADER_TOOLCHAIN_ROOT)
     set(result_file "${CMAKE_BINARY_DIR}/granit-shader-toolchain-root.txt")
-    set(offline OFF)
-    if(CAORS_BUILD_OFFLINE OR GRANIT_DEPENDENCY_OFFLINE OR FETCHCONTENT_FULLY_DISCONNECTED)
-      set(offline ON)
-    endif()
+    set(cache_args)
+    foreach(key IN ITEMS CAORS_BUILD_OFFLINE GRANIT_DEPENDENCY_OFFLINE
+        FETCHCONTENT_FULLY_DISCONNECTED CAORS_BUILD_LOCK_TIMEOUT)
+      if(DEFINED ${key})
+        list(APPEND cache_args "-D${key}=${${key}}")
+      endif()
+    endforeach()
     execute_process(
       COMMAND
         "${CMAKE_COMMAND}" "-DDESTINATION=${GRANIT_SHADER_TOOLCHAIN_CACHE_DIR}"
-        "-DOFFLINE=${offline}" "-DRESULT_FILE=${result_file}" -P
+        ${cache_args} "-DRESULT_FILE=${result_file}" -P
         "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/download_shader_toolchain.cmake"
       RESULT_VARIABLE download_result
     )

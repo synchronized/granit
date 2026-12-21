@@ -1,0 +1,57 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Granit contributors
+
+"""在隔离目录验证 Tint 归档恢复，不依赖网络或本机已有缓存。"""
+import hashlib
+import json
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import unittest
+import zipfile
+
+
+class ToolchainCache(unittest.TestCase):
+    def test_offline_archive(self):
+        tools = Path(__file__).resolve().parents[2] / "cmake/toolchain"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for name in ("download_shader_toolchain.cmake", "verify_shader_toolchain_manifest.cmake"):
+                shutil.copyfile(tools / name, root / name)
+            archive = root / "archives/shader-toolchain/sample.zip"
+            archive.parent.mkdir(parents=True)
+            tool = b"test"
+            manifest = {"schema": 1, "files": [{
+                "path": "bin/tint", "size": len(tool), "role": "tool",
+                "sha256": hashlib.sha256(tool).hexdigest(),
+            }]}
+            with zipfile.ZipFile(archive, "w") as package:
+                package.writestr("sample/bin/tint", tool)
+                package.writestr("sample/shader-toolchain.json", json.dumps(manifest))
+            content = archive.read_bytes()
+            digest = hashlib.sha256(content).hexdigest()
+            (root / "GranitShaderToolchainLock.cmake").write_text(
+                "set(GRANIT_SHADER_TOOLCHAIN_PACKAGE_NAME sample)\n"
+                "set(GRANIT_SHADER_TOOLCHAIN_ARCHIVE_NAME sample.zip)\n"
+                f"set(GRANIT_SHADER_TOOLCHAIN_ARCHIVE_SHA256 {digest})\n", encoding="utf8")
+
+            def run(timeout=0):
+                return subprocess.run([
+                    "cmake", "-DDESTINATION=.", "-DCAORS_BUILD_OFFLINE=ON",
+                    f"-DCAORS_BUILD_LOCK_TIMEOUT={timeout}", "-P", "download_shader_toolchain.cmake"
+                ], cwd=root, capture_output=True)
+
+            archive.unlink()
+            self.assertIn("离线缺少".encode(), run().stderr)
+            archive.write_bytes(b"broken")
+            self.assertIn("摘要不匹配".encode(), run().stderr)
+            self.assertEqual(archive.read_bytes(), b"broken")
+            archive.write_bytes(content)
+            self.assertNotEqual(run(-1).returncode, 0)
+            result = run()
+            self.assertEqual(result.returncode, 0, result.stderr)
+            installed = root / "toolchains/shader-toolchain/sample/bin/tint"
+            self.assertEqual(installed.read_bytes(), tool)
+            installed.write_bytes(b"mock")
+            self.assertNotEqual(run().returncode, 0)

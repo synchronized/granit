@@ -247,7 +247,13 @@ target_link_libraries(app PRIVATE granit::standard)
 2026.24.1，Windows 和 Linux x86_64 可按[锁定摘要](../../cmake/dependencies/slang.cmake)
 下载到 CaorsBuild 缓存。离线时复用缓存，或用 `GRANIT_SLANG_ROOT` 指定解包根目录。
 SDK 采用 Apache-2.0 WITH LLVM-exception 许可。
-构建测试还需要 Python 3、`spirv-val` 和 Tint。下例的 `package` 为 Tint 工具包根目录。
+构建测试还需要 Python 3、`spirv-val` 和 Tint。
+`GRANIT_SHADER_TOOLCHAIN_MODE=download` 从 `GRANIT_SHADER_TOOLCHAIN_CACHE_DIR`
+（默认构建目录下的 `toolchains`）取得锁定的 Tint。设置 `CAORS_BUILD_OFFLINE=ON` 时，
+可复用已校验目录或从 `archives/shader-toolchain/` 中匹配摘要的归档恢复。
+锁等待秒数使用 `CAORS_BUILD_LOCK_TIMEOUT`，默认 300。损坏的缓存会报错并保留。
+
+下例的 `package` 为 Tint 工具包根目录。
 
 ```sh
 cmake -S src/shader_tools -B build/host -G Ninja -DCMAKE_BUILD_TYPE=Release \
