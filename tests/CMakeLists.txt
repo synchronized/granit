@@ -1,11 +1,25 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Granit contributors
 
+include(packaging/register.cmake)
+if(GRANIT_BUILD_SHADER_TOOLS)
+  set(GRANIT_VALIDATE_SCRIPT "${root}/src/shader_tools/validate.py")
+  add_subdirectory(shader_tools)
+endif()
+if(NOT CMAKE_CROSSCOMPILING AND TARGET caors::profiling)
+  add_executable(granit_profile_benchmark EXCLUDE_FROM_ALL "${root}/benchmarks/profiling/benchmark.cpp")
+  target_link_libraries(granit_profile_benchmark PRIVATE granit::gpu caors::profiling)
+  caors_target_warnings(granit_profile_benchmark LEVEL STRICT WARNINGS_AS_ERRORS ON)
+endif()
+
 # 用户关闭 BUILD_TESTING 时不会加载或下载任何测试依赖。
 include("${root}/cmake/dependencies/catch2.cmake")
 granit_prepare_gpu_catch2()
 
 # Mock 替换设备实现，使用各层生产目标的源码清单，避免链接真实设备或重复维护清单。
+get_target_property(gpu_common_sources granit_gpu GRANIT_COMMON_SOURCES)
+get_target_property(gpu_binary granit_gpu BINARY_DIR)
+set(generated "${gpu_binary}/include")
 add_executable(granit_gpu_contract ${gpu_common_sources})
 foreach(layer IN ITEMS render_graph rendering standard)
   get_target_property(sources granit_${layer} SOURCES)
@@ -43,6 +57,9 @@ endforeach()
 
 # 与模拟设备分开链接，只替换 Vulkan 函数表，复用生产交换链和视图实现。
 if(backend STREQUAL "VULKAN")
+  find_package(Threads REQUIRED)
+  caors_cache_source(vulkan_headers NAME Vulkan-Headers MARKER include/vulkan/vulkan_core.h)
+  caors_cache_source(volk NAME volk MARKER volk.h)
   add_executable(granit_vulkan_retirement backends/vulkan/retirement.cpp
     "${root}/src/gpu/backends/vulkan/device.cpp"
     "${root}/src/gpu/backends/vulkan/swapchain.cpp"

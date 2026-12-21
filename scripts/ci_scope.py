@@ -49,7 +49,7 @@ def classify(paths):
             "cmake/granit_imgui.cmake",
         ):
             checks.add("desktop")
-        if path.startswith(("tools/shader_compiler/", "include/granit/standard/slang/",
+        if path.startswith(("tools/", "include/granit/standard/slang/",
                             "src/shader_tools/")):
             checks.add("desktop")
         if path.endswith("/progress.cpp") and path.startswith("tests/"):

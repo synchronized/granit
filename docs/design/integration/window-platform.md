@@ -110,7 +110,7 @@ Context、平台后端、窗口、事件、字体配置和帧循环。[设备级
 源码消费者可在引入 Granit 后直接调用同一函数。
 
 ```cmake
-find_package(GranitGPU CONFIG REQUIRED COMPONENTS standard)
+find_package(Granit CONFIG REQUIRED COMPONENTS standard)
 granit_add_imgui_renderer(editor_imgui)
 target_link_libraries(editor PRIVATE granit::imgui)
 ```

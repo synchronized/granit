@@ -34,6 +34,7 @@ class Scope(unittest.TestCase):
                          {"webgpu", "native", "unit"})
         self.assertEqual(jobs("examples/model_viewer/main.cpp"), {"native", "desktop"})
         self.assertEqual(jobs("examples/model_viewer/tests/main.cpp"), {"native", "desktop"})
+        self.assertIn("desktop", jobs("tools/CMakeLists.txt"))
         self.assertEqual(jobs("tools/shader_compiler/main.cpp"), {"native", "desktop", "webgpu"})
         self.assertEqual(jobs("src/shader_codec.h"), ci_scope.FULL | {"desktop"})
         self.assertEqual(jobs("tests/support/shaders/portable.h"), ci_scope.FULL)
@@ -98,8 +99,19 @@ class Candidate(unittest.TestCase):
             archive = folder / f"granit-{preset}.tar.gz"
             self.make_sdk(preset, archive)
 
+    layout = ("tools/CMakeLists.txt", "src/CMakeLists.txt", "cmake/packaging/install.cmake",
+              "cmake/packaging/GranitConfig.cmake.in",
+              "cmake/packaging/GranitShaderToolsConfig.cmake.in")
+
+    def test_package_layout(self):
+        preset = "windows-clang-release"
+        for version, package in (("0.79.0", "GranitGPU"), ("0.80.0", "Granit")):
+            paths = assets.components(preset, version)
+            self.assertIn(f"granit/lib/cmake/{package}/{package}Config.cmake", paths)
+            self.assertIn(f"granit/share/licenses/{package}/LICENSE", paths)
+
     def make_source(self, commit=None, extra=None, omit=()):
-        paths = ["CMakeLists.txt", "LICENSE", "cmake/granit_version.cmake",
+        paths = [*self.layout, "CMakeLists.txt", "LICENSE", "cmake/granit_version.cmake",
                  "include/granit/gpu/device.h", "src/gpu/CMakeLists.txt",
                  "tools/shader_compiler/CMakeLists.txt", "tools/shader_compiler/main.cpp"]
         paths = [path for path in paths if path not in omit]
@@ -114,7 +126,7 @@ class Candidate(unittest.TestCase):
 
     def test_host_compiler_sources(self):
         compiler = ("tools/shader_compiler/CMakeLists.txt", "tools/shader_compiler/main.cpp")
-        for missing in compiler:
+        for missing in compiler + self.layout:
             with self.subTest(missing=missing):
                 self.make_source(omit=(missing,))
                 with self.assertRaisesRegex(ValueError, "源码包缺少"):
@@ -122,7 +134,9 @@ class Candidate(unittest.TestCase):
         self.make_source(extra="tools/shader_compiler/untracked.bin")
         with self.assertRaisesRegex(ValueError, "无效源码条目"):
             assets.source_entry(self.source, self.info)
-        self.make_source(omit=compiler)
+        self.make_source(omit=self.layout)
+        assets.source_entry(self.source, dict(self.info, version="0.79.0"))
+        self.make_source(omit=compiler + self.layout)
         assets.source_entry(self.source, dict(self.info, version="0.77.0"))
 
     def test_source_only(self):
@@ -169,7 +183,7 @@ class Candidate(unittest.TestCase):
         if web:
             build["emscripten"] = "5.0.6"
             pins["emdawnwebgpu"] = dict(version="v20251002.162335", sha512="b" * 128)
-        payload = {name: b"example" for name in assets.components(preset)}
+        payload = {name: b"example" for name in assets.components(preset, self.info["version"])}
         files = {name: dict(size=len(data), sha256=hashlib.sha256(data).hexdigest())
                  for name, data in payload.items()}
         record = dict(schema=1, preset=preset, config="Release", commit="a" * 40,

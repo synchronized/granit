@@ -89,10 +89,10 @@ ctest --test-dir build/ui-deps --output-on-failure
 ### ImGui 渲染适配验收
 
 [宿主调用与关闭顺序](../design/integration/window-platform.md#171-imgui-渲染适配)
-使用与宿主一致的 ImGui 目标。根工程或独立 GPU 构建可加 `-DGRANIT_GPU_TEST_IMGUI=ON`。
+使用与宿主一致的 ImGui 目标。根工程可加 `-DGRANIT_GPU_TEST_IMGUI=ON`。
 默认关闭。自定义目标可通过 `GRANIT_IMGUI_TARGET` 指定。
 下面的独立消费者显式启用源码回退，使用已安装的
-GranitGPU、Caors 和 CaorsBuild。在有 Vulkan 设备的原生环境加
+Granit、Caors 和 CaorsBuild。在有 Vulkan 设备的原生环境加
 `-DGRANIT_GPU_TEST_LIVE=ON` 验证实际像素。Windows 还会运行 `imgui.live.surfaces`，
 需要可创建窗口的桌面环境。Linux 可额外指定 `-DGRANIT_GPU_TEST_XCB=ON`，
 通过 pkg-config 找到系统 xcb 并只链接到测试程序，在 X11 桌面或 Xvfb 下运行。
@@ -107,7 +107,7 @@ ctest --test-dir build/imgui-test --output-on-failure
 
 ## SDK 许可文件
 
-Granit 在安装数据目录的 `licenses/GranitGPU` 提供项目 LICENSE。Vulkan 配置还安装
+Granit 在安装数据目录的 `licenses/Granit` 提供项目 LICENSE。Vulkan 配置还安装
 Volk、Vulkan-Headers、SPIRV-Headers 和 SPIRV-Reflect 的许可文件。随源码构建的 Caors
 在自己的前缀提供 `doc/caors/LICENSE` 和 `licenses/caors/glm/copying.txt`。
 [部署检查](ci.md#安装迁移和运行目录)检查这些文件。发布时另按实际制品核对引入的工具链、

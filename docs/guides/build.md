@@ -83,8 +83,7 @@ Windows 静态库使用 `windows-clang-static-debug`。Linux 可使用 `linux-cl
 | 源码入口 | 目标与开关 |
 |---|---|
 | 根目录独立配置 | 默认构建四个运行库。原生平台可加 `-DGRANIT_BUILD_SHADER_TOOLS=ON` 同时构建宿主工具 |
-| [独立 GPU 工程](../../src/gpu/CMakeLists.txt) | 同一组运行库与安装导出。根工程的示例、宿主工具开关不在此入口生效 |
-| 父工程 `add_subdirectory` 引入根目录或 GPU | 复用父工程依赖，不自动注册 Granit 测试、示例或宿主工具 |
+| 父工程 `add_subdirectory` 引入根目录 | 复用父工程依赖，不自动注册 Granit 测试、示例或宿主工具 |
 | [独立宿主工具](#宿主着色器工具) | 构建 `granit::shader_tools` 与命令行编译器。交叉编译目标运行库时单独用宿主工具链配置 |
 
 桌面根工程将可执行程序和 Windows 运行时 DLL 放在构建目录的 `bin/` 下。
@@ -96,7 +95,10 @@ Windows 静态库使用 `windows-clang-static-debug`。Linux 可使用 `linux-cl
 
 ## 构建 GPU Core
 
-根目录、`src/gpu` 和 `src/shader_tools` 共用[依赖入口](../../cmake/dependencies/granit.cmake)。
+只编译 GPU 时，从根目录配置后运行 `cmake --build build/gpu --target granit_gpu`。
+安装整个 SDK 前仍需构建全部运行库。旧入口见[0.80.0 迁移指南](migrate-0.80.0.md)。
+
+根目录和 `src/shader_tools` 共用[依赖入口](../../cmake/dependencies/granit.cmake)。
 最外层加载 CaorsBuild 0.1.2，配置缓存并锁定源码。可用 `CaorsBuild_DIR` 指定已安装的工具；
 未提供时按 SHA256 校验并解包。下面用空缓存联网配置，再用同一缓存离线独立构建。
 
@@ -105,7 +107,7 @@ cmake -S . -B build/gpu -G Ninja -DCMAKE_BUILD_TYPE=Release \
   "-DCAORS_BUILD_CACHE_DIR=$PWD/build/cache" -DBUILD_SHARED_LIBS=ON
 cmake --build build/gpu
 ctest --test-dir build/gpu --output-on-failure
-cmake -S src/gpu -B build/offline -G Ninja -DCMAKE_BUILD_TYPE=Release \
+cmake -S . -B build/offline -G Ninja -DCMAKE_BUILD_TYPE=Release \
   "-DCAORS_BUILD_CACHE_DIR=$PWD/build/cache" -DCAORS_BUILD_OFFLINE=ON
 cmake --build build/offline
 cmake --install build/gpu --prefix build/gpu-sdk
@@ -170,7 +172,7 @@ ctest --test-dir build/host-source --output-on-failure
 所用 DLL 在程序目录或明确配置的加载路径中。安装消费者把两个安装前缀加入 `CMAKE_PREFIX_PATH`，然后使用下列入口。父工程直接链接相同目标。
 
 ```cmake
-find_package(GranitGPU CONFIG REQUIRED)
+find_package(Granit CONFIG REQUIRED)
 target_link_libraries(app PRIVATE granit::gpu)
 ```
 
@@ -182,7 +184,7 @@ C++20 调用方包含 `<granit/gpu/backend.h>`，通过 `granit::gpu::compiled_b
 `granit::rendering` 传递 Caors Math 的 GLM 配置。仅请求该组件不会加载标准效果。
 
 ```cmake
-find_package(GranitGPU CONFIG REQUIRED COMPONENTS rendering)
+find_package(Granit CONFIG REQUIRED COMPONENTS rendering)
 target_link_libraries(app PRIVATE granit::rendering)
 ```
 
@@ -190,7 +192,7 @@ target_link_libraries(app PRIVATE granit::rendering)
 它传递通用框架依赖。两层都是静态库，GPU 继续按所选模式链接。
 
 ```cmake
-find_package(GranitGPU CONFIG REQUIRED COMPONENTS standard)
+find_package(Granit CONFIG REQUIRED COMPONENTS standard)
 target_link_libraries(app PRIVATE granit::standard)
 ```
 
@@ -226,7 +228,7 @@ target_link_libraries(app PRIVATE granit::standard)
 - Web 构建完成并运行打包测试后，在日志所示的 `consumer-check/deploy-<标识>` 目录执行
   `python -m http.server 8000 --bind 127.0.0.1`。使用支持 WebGPU 的浏览器打开
   `http://127.0.0.1:8000/lifecycle.html`。只有 `gpu-live-ok` 表示真实设备用例通过。
-  在 `lifecycle.html` 或静态测试目录 `contract-tests/progress.html` 的地址后追加
+  在 `lifecycle.html` 或静态测试目录 `tests/progress.html` 的地址后追加
   `?loss=close-first` 或 `?loss=poll-first`，分别复核注入后先关闭或先推进。
   测试页用 Promise 模拟丢失通知，未触发硬件故障。安装消费者应依次输出
   `inject-loss`、`fault-report-ok` 和 `gpu-live-ok`，核对[关闭报告](../design/diagnostics-testing.md#203-从关闭快照生成故障报告)。

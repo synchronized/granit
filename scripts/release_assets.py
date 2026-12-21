@@ -45,23 +45,29 @@ def check_files(directory, expected):
 
 # 旧版只支持按可信清单复核原始字节。新候选始终检查包内记录。
 LEGACY_MANIFEST = "0dfeca24b87dfbfa769142b872f9b2e7644847c884b9420923a05fa329dcd7ab"
-LICENSE = "granit/share/licenses/GranitGPU/"
 
 
-def components(preset):
+def uses_granit_package(version):
+    # 历史发布复核必须按原版本验证目录，不能接受两个包名任选其一。
+    return tuple(map(int, version.split("."))) >= (0, 80, 0)
+
+
+def components(preset, version):
+    package = "Granit" if uses_granit_package(version) else "GranitGPU"
+    licenses = f"granit/share/licenses/{package}/"
     web = preset == "emscripten-release"
     windows = preset.startswith("windows-")
     shared = not web and "-static-" not in preset
     required = {
-        LICENSE + "LICENSE", "caors/share/doc/caors/LICENSE",
+        licenses + "LICENSE", "caors/share/doc/caors/LICENSE",
         "caors/share/licenses/caors-build/LICENSE", "caors/share/licenses/caors/glm/copying.txt",
         "caors/include/caors-deps/glm/glm.hpp", "caors/lib/cmake/caors/caorsConfig.cmake",
         "caors/lib/cmake/CaorsBuild/CaorsBuildConfig.cmake",
         "granit/include/granit/gpu/device.h", "granit/include/granit/render_graph/graph.h",
-        "granit/lib/cmake/GranitGPU/GranitGPUConfig.cmake",
+        f"granit/lib/cmake/{package}/{package}Config.cmake",
     }
     for target in ("GPU", "Rendering", "Standard"):
-        required.add(f"granit/lib/cmake/GranitGPU/Granit{target}Targets.cmake")
+        required.add(f"granit/lib/cmake/{package}/Granit{target}Targets.cmake")
     libraries = ("granit_gpu", "granit_render_graph", "granit_rendering", "granit_standard", "caors")
     for name in libraries:
         root = "caors" if name == "caors" else "granit"
@@ -74,7 +80,7 @@ def components(preset):
             suffix = "so" if dynamic else "a"
             required.add(f"{root}/lib/lib{name}.{suffix}")
     if not web:
-        required.update(LICENSE + path for path in (
+        required.update(licenses + path for path in (
             "volk/LICENSE.md", "vulkan-headers/LICENSE.md", "vulkan-headers/LICENSES/MIT.txt",
             "vulkan-headers/LICENSES/Apache-2.0.txt", "spirv-headers/LICENSE",
             "spirv-reflect/LICENSE", "spirv-reflect/COPYRIGHT"))
@@ -153,7 +159,7 @@ def inspect_sdk(path, preset, info, source_sha):
         if "link" in item:
             target = "caors/lib/" + item["link"]
             require(target.startswith(name + ".") and target in files, f"断开的链接 {name}")
-    for name in components(preset):
+    for name in components(preset, info["version"]):
         require(name in files and files[name].get("size", 1) > 0, f"组件或许可证缺失 {name}")
     build = record["build"]
     modes = validate_build(build, preset, info["version"])
@@ -171,6 +177,12 @@ def source_entry(path, info):
     # 0.77.0 是首个源码发布版本，保留其原始清单以支持历史复核。
     compiler = () if info["version"] == "0.77.0" else (
         "tools/shader_compiler/CMakeLists.txt", "tools/shader_compiler/main.cpp")
+    layout = ()
+    if uses_granit_package(info["version"]):
+        compiler += ("tools/CMakeLists.txt",)
+        layout = ("src/CMakeLists.txt", "cmake/packaging/install.cmake",
+                  "cmake/packaging/GranitConfig.cmake.in",
+                  "cmake/packaging/GranitShaderToolsConfig.cmake.in")
     files = {}
     with tarfile.open(path, "r:gz") as archive:
         require(archive.pax_headers.get("comment") == info["commit"], "源码提交不符")
@@ -189,7 +201,7 @@ def source_entry(path, info):
                 files[name] = dict(size=member.size,
                                    sha256=hashlib.file_digest(stream, "sha256").hexdigest())
     for required in ("CMakeLists.txt", "LICENSE", "cmake/granit_version.cmake",
-                     "include/granit/gpu/device.h", "src/gpu/CMakeLists.txt", *compiler):
+                     "include/granit/gpu/device.h", "src/gpu/CMakeLists.txt", *compiler, *layout):
         require(files.get("granit/" + required, {}).get("size"), f"源码包缺少 {required}")
     return dict(size=path.stat().st_size, sha256=digest(path), files=files)
 

@@ -219,7 +219,7 @@ Caors 0.19.0 的 `caors_as_task` 接入当前任务的作用域。操作按值�
 ## 今天能调用什么
 
 [现有消费程序](../../tests/packaging/gpu/main.cpp)验证下列两个查询。
-通过 `find_package(GranitGPU CONFIG REQUIRED)` 导入包，链接 `granit::gpu`。
+通过 `find_package(Granit CONFIG REQUIRED)` 导入包，链接 `granit::gpu`。
 检查通过表示编译选项和运行库符合预期，不能据此判断机器上是否有可用设备。
 
 ```cpp

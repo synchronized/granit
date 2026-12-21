@@ -2,7 +2,7 @@
 # Copyright (c) 2026 Granit contributors
 
 function(check_sdk)
-  set(licenses "${prefix}/${datadir}/licenses/GranitGPU")
+  set(licenses "${prefix}/${datadir}/licenses/Granit")
   set(required "${licenses}/LICENSE")
   if(backend STREQUAL "VULKAN")
     foreach(path IN ITEMS spirv-headers/LICENSE spirv-reflect/LICENSE volk/LICENSE.md
@@ -24,7 +24,7 @@ function(check_sdk)
 
   # 导出文件只能相对迁移后的前缀定位 SDK，原工作区仍存在时也要拒绝泄漏。
   get_filename_component(repo "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../.." ABSOLUTE)
-  set(packages "${prefix}/${libdir}/cmake/GranitGPU")
+  set(packages "${prefix}/${libdir}/cmake/Granit")
   if(sdk_binary)
     list(APPEND packages "${runtime_dir}")
   endif()

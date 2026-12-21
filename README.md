@@ -24,11 +24,12 @@ ctest --preset windows-clang-debug --output-on-failure
 
 ## 接入应用
 
+以下用法适用于当前源码。旧版用户见[构建迁移](docs/guides/migrate-0.80.0.md)。
 已安装 Granit 和匹配的 Caors SDK 时，将两个安装前缀加入 `CMAKE_PREFIX_PATH`。
 已有 C++20 目标 `app` 可直接使用设备接口。
 
 ```cmake
-find_package(GranitGPU CONFIG REQUIRED)
+find_package(Granit CONFIG REQUIRED)
 target_link_libraries(app PRIVATE granit::gpu)
 ```
 

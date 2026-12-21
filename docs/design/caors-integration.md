@@ -29,7 +29,7 @@
 
 [GPU Core](../../src/gpu/CMakeLists.txt)公开链接 `caors::base` 和 `caors::core`。
 [传输接口](gpu/memory-transfer.md#基础上传与回读)使用 Core 的 `caors::shared_byte_buffer`。
-[包配置](../../src/gpu/GranitGPUConfig.cmake.in)解析固定版本和链接方式。
+[包配置](../../cmake/packaging/GranitConfig.cmake.in)解析固定版本和链接方式。
 [目标检查](../../tests/packaging/gpu/CMakeLists.txt)要求公开传递 Base 和 Core，
 拒绝聚合目标、无关组件、后端 SDK 和私有警告选项。
 GPU Core 私有链接 `caors::platform` 和 `caors::containers`。静态包通过

@@ -4,7 +4,7 @@
 # 组件与公共入口
 
 根工程通过 `add_subdirectory` 引入时直接提供下列运行时目标。
-消费安装包时使用 `find_package(GranitGPU CONFIG REQUIRED)`，按表中要求追加组件。
+消费安装包时使用 `find_package(Granit CONFIG REQUIRED)`，按表中要求追加组件。
 同一应用中的宿主与插件共用匹配的 Caors 运行库。
 
 | 目标 | 安装包组件 | 公共头示例 | 用途 |
@@ -15,7 +15,7 @@
 | `granit::standard` | `standard` | [forward.h](../../include/granit/standard/forward/forward.h) | 标准材质、Forward、阴影与后处理 |
 
 ```cmake
-find_package(GranitGPU CONFIG REQUIRED COMPONENTS standard)
+find_package(Granit CONFIG REQUIRED COMPONENTS standard)
 target_link_libraries(app PRIVATE granit::standard)
 ```
 
@@ -24,7 +24,7 @@ target_link_libraries(app PRIVATE granit::standard)
 
 默认组件也可显式写成 `COMPONENTS gpu render_graph`。`standard` 同时加载 `rendering`。
 未知必需组件使查找失败，错误信息包含组件名。未知 `OPTIONAL_COMPONENTS` 的
-`GranitGPU_<组件>_FOUND` 为假，不影响其他组件。Shader Tools 使用独立包。
+`Granit_<组件>_FOUND` 为假，不影响其他组件。Shader Tools 使用独立包。
 
 标准层传递通用渲染层。公共 C++ 命名空间与安装目录并非一一对应，例如标准绘制沿用
 `granit::rendering`。查看[材质消费者](../../tests/regression/rendering/material_case.h)

@@ -1,11 +1,13 @@
 # CMake 构建目录
 
-根项目选择运行库、示例和可选宿主 Shader Tools。
-[运行库编排](runtime.cmake)在 GPU 目录组织 Render Graph、Rendering、Standard 和安装导出。
-[测试注册](../tests/packaging/register.cmake)只在根工程或独立 GPU 入口启用测试时加载。
-`src/gpu` 也支持单独配置。CaorsBuild 负责目标平台、编译器、链接模式、警告和源码缓存。
-使用方式和独立安装前缀见[构建指南](../docs/guides/build.md#选择源码入口)。
+[根工程](../CMakeLists.txt)负责依赖、开关和安装包。CaorsBuild 提供平台、编译器、
+链接模式、警告和源码缓存。命令见[构建指南](../docs/guides/build.md#选择源码入口)。
 
+- [库目录](../src/CMakeLists.txt)按依赖顺序加入各模块。模块声明各自的目标、头文件和安装集。
+- [安装导出](packaging/install.cmake)生成 [Granit 包](packaging/GranitConfig.cmake.in)。
+  [宿主库](../src/shader_tools/CMakeLists.txt)可独立配置，使用[单独的包](packaging/GranitShaderToolsConfig.cmake.in)。
+- [工具](../tools/CMakeLists.txt)、[示例](../examples/CMakeLists.txt)和
+  [测试](../tests/CMakeLists.txt)分别组织。安装消费检查见[测试注册](../tests/packaging/register.cmake)。
 - [dependencies/granit.cmake](dependencies/granit.cmake) 统一解析运行库和源码锁。
   [Caors 发布包](dependencies/caors_pin.cmake)供主工程和父工程测试共用。
   [自举模块](dependencies/caors_build.cmake) 负责加载工具和配置缓存。
