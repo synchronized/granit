@@ -66,7 +66,7 @@ def classify(paths):
             checks.update(FULL)
             checks.add("desktop")
         if path.startswith(("tests/backends/common/", "tests/regression/", "tests/stress/",
-                            "tests/support/drive.h", "benchmarks/rendering.cpp")):
+                            "tests/support/drive.h", "tests/assets/shaders/", "benchmarks/rendering.cpp")):
             checks.update(FULL)
             checks.add("desktop")
         if path.startswith("tests/support/shaders/"):

@@ -303,8 +303,10 @@ granit_shader_compiler embed out/standard.grshlib out/standard.h
 .spv、.wgsl 和各 Program 的依赖计数，供离线核对。
 [查看器](../../examples/model_viewer/README.md)使用前一种模式。宿主静态库的安装导出不包含工具可执行文件。
 
-[双端检查](../../tests/shader_tools/portable.py)默认核对 `tests/support/shaders/portable.h`。
-基准内嵌标准程序库和测试程序库两份 GRSL 归档，各含 SPIR-V 和 WGSL。
+[双端检查](../../tests/shader_tools/portable.py)默认逐字节核对
+`tests/assets/shaders/` 下的 `standard.grshlib` 和 `test.grshlib`，各含 SPIR-V 和 WGSL。
+桌面测试从构建目录的 `shaders/` 读取副本。Emscripten 将归档嵌入虚拟文件系统的
+`/shaders/`，浏览器和 Node 共用同一加载路径。
 新增回归程序时维护 Slang 源码与[程序组合](../../tests/shader_tools/generation.inc)，统一重新生成。
 该基准让交叉编译和独立安装测试无需运行宿主编译器。需要更新时按
 `ctest --test-dir build/host -N -V` 列出的 portable 命令追加 `--write`，
@@ -333,7 +335,7 @@ ctest --test-dir build/shader-consumer --output-on-failure
 `main` 由宿主显式指定阶段。多个组合共享同一入口时，只有代码和布局一致才打包一份。
 非标准的单入口回归样例继续使用 `compile_slang`。打包前独立复核实际交付文件的反射与槽位。
 
-独立资源构建目标写出双目标回归基准 `portable.h` 与[嵌入程序库](../reference/shader-tools.md#程序库交付)
+独立资源构建目标在 `assets/` 下写出两份双目标归档与[嵌入程序库](../reference/shader-tools.md#程序库交付)
 `standard.h`。指定后者时，`lifecycle` 整批解码并逐字节比对当前平台代码，使用解码结果绘制。
 以下以桌面共享库为例，
 把生成文件显式传给安装消费者。切换到 Web 时沿用同一份文件，改用目标工具链、
@@ -344,7 +346,7 @@ cmake --build build/shader-consumer --target granit_test_assets
 cmake -S tests/packaging/gpu -B build/asset-client -G Ninja -DCMAKE_BUILD_TYPE=Release \
   -DBUILD_SHARED_LIBS=ON -DGPU_TEST_LIVE=ON \
   "-DCMAKE_PREFIX_PATH=$PWD/build/gpu-sdk;$PWD/build/caors-sdk" \
-  "-DGRANIT_TEST_PORTABLE_HEADER=$PWD/build/shader-consumer/assets/portable.h" \
+  "-DGRANIT_TEST_SHADER_DIR=$PWD/build/shader-consumer/assets" \
   "-DGRANIT_TEST_ENCODED_HEADER=$PWD/build/shader-consumer/assets/standard.h"
 cmake --build build/asset-client
 ctest --test-dir build/asset-client --output-on-failure

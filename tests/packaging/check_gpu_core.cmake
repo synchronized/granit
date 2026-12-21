@@ -98,7 +98,7 @@ foreach(mode IN ITEMS installed parent)
     set(client "${work}/fixture/tests/packaging/gpu")
     set(dir "${work}/isolated")
     file(COPY "${fixture}/" DESTINATION "${client}")
-    foreach(group IN ITEMS backends/common regression/rendering stress)
+    foreach(group IN ITEMS backends/common regression/rendering stress assets/shaders)
       file(COPY "${fixture}/../../${group}/" DESTINATION "${work}/fixture/tests/${group}")
     endforeach()
     file(COPY "${fixture}/../../support/drive.h" DESTINATION "${work}/fixture/tests/support")
@@ -108,7 +108,7 @@ foreach(mode IN ITEMS installed parent)
       "${work}/fixture/tests/support/shaders/native.h")
     file(COPY "${fixture}/../../support/shaders/shaders.h"
       "${fixture}/../../support/shaders/library.h"
-      "${fixture}/../../support/shaders/portable.h" DESTINATION "${work}/fixture/tests/support/shaders")
+      "${fixture}/../../support/shaders/assets.cmake" DESTINATION "${work}/fixture/tests/support/shaders")
     set(inputs "-DGranit_DIR=${prefix}/${libdir}/cmake/Granit"
       -DCMAKE_FIND_USE_PACKAGE_REGISTRY=OFF -DCMAKE_FIND_USE_SYSTEM_PACKAGE_REGISTRY=OFF)
   else()

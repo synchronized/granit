@@ -47,6 +47,8 @@ function(granit_configure_gpu_test target)
 endfunction()
 
 granit_configure_gpu_test(granit_gpu_contract)
+include(support/shaders/assets.cmake)
+granit_test_shaders(granit_gpu_contract)
 target_link_libraries(granit_gpu_contract PRIVATE caors::diagnostics caors::math caors::async)
 # 源码依赖与安装包一样按外部头处理，契约测试自身仍启用严格警告。
 target_include_directories(granit_gpu_contract SYSTEM PRIVATE

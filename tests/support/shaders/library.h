@@ -2,20 +2,35 @@
 // Copyright (c) 2026 Granit contributors
 
 #pragma once
-#ifdef GRANIT_TEST_PORTABLE_HEADER
-#include GRANIT_TEST_PORTABLE_HEADER
-#else
-#include "portable.h"
-#endif
+#include <cstdio>
 #include <cstdlib>
+#include <fstream>
 #include <granit/gpu/shader_library.h>
+#include <utility>
+#include <vector>
 
 namespace portable {
 namespace gpu = granit::gpu;
 
-inline gpu::shader_library load_fixtures() {
-  return gpu::shader_library::load_archive(std::as_bytes(std::span(data::fixtures))).value();
+inline gpu::shader_library load(const char* path) {
+  auto fail = [path] {
+    std::fprintf(stderr, "无法读取或解码测试着色器程序库 %s\n", path);
+    std::abort();
+  };
+  std::ifstream input(path, std::ios::binary | std::ios::ate);
+  const std::streamoff size = input.tellg();
+  if (size <= 0)
+    fail();
+  std::vector<std::byte> bytes(static_cast<std::size_t>(size));
+  if (!input.seekg(0).read(reinterpret_cast<char*>(bytes.data()), size))
+    fail();
+  auto lib = gpu::shader_library::load_archive(bytes);
+  if (lib.failed())
+    fail();
+  return std::move(lib).value();
 }
+
+inline gpu::shader_library load_fixtures() { return load(GRANIT_TEST_SHADER_DIR "/test.grshlib"); }
 
 inline const gpu::shader_library& fixtures() {
   static const auto lib = load_fixtures();
@@ -23,8 +38,7 @@ inline const gpu::shader_library& fixtures() {
 }
 
 inline const gpu::shader_library& standard() {
-  static const auto lib =
-      gpu::shader_library::load_archive(std::as_bytes(std::span(data::standard))).value();
+  static const auto lib = load(GRANIT_TEST_SHADER_DIR "/standard.grshlib");
   return lib;
 }
 

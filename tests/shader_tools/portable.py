@@ -57,15 +57,6 @@ def locations(path):
     return sorted((storage[k], v) for k, v in slots.items() if storage.get(k) in (1, 3))
 
 
-def embed(name, archive):
-    data = archive.read_bytes()
-    lines = [f"inline constexpr unsigned char {name}[] = {{"]
-    for i in range(0, len(data), 24):
-        lines.append("  " + ",".join(map(str, data[i:i+24])) + ",")
-    lines.append("};")
-    return "\n".join(lines)
-
-
 def publish(target, data):
     target.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=target.parent) as staging:
@@ -78,27 +69,19 @@ def main():
     parser = argparse.ArgumentParser()
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--write", action="store_true")
-    mode.add_argument("--output", type=Path)
-    parser.add_argument("--encoded-output", type=Path)
+    mode.add_argument("--output-dir", type=Path)
     args = parser.parse_args(sys.argv[7:])
-    if args.encoded_output and (
-        not args.output or args.output.resolve() == args.encoded_output.resolve()
-    ):
-        parser.error("编码制品需要独立的输出文件和 --output")
     host, tint, validator = sys.argv[1:4]
     validate = runpy.run_path(sys.argv[4])["validate"]
     headers = Path(sys.argv[5])
     source = Path(__file__).resolve().parent
-    fixture = source.parent / "support/shaders/portable.h"
-    if args.encoded_output and args.encoded_output.resolve() == fixture.resolve():
-        parser.error("编码制品不能覆盖源码基准")
-    parts = ["// SPDX-License-Identifier: MIT\n// Copyright (c) 2026 Granit contributors",
-             "#pragma once",
-             "// 由 tests/shader_tools/portable.py 生成。只在宿主机更新。\n"
-             "// clang-format off\nnamespace portable::data {"]
+    baseline = source.parent / "assets/shaders"
+    archives = ("standard.grshlib", "test.grshlib")
+    if args.output_dir and args.output_dir.resolve() == baseline.resolve():
+        parser.error("更新源码基准需要 --write")
     with tempfile.TemporaryDirectory() as temp:
         run(sys.argv[6], headers, temp, validator, tint)
-        if not args.output and not args.write:
+        if not args.output_dir and not args.write:
             check_library(sys.argv[6], headers, temp, validator, tint)
         reload_header = Path(temp, "reload.h")
         run(host, "--reload", validator, tint, reload_header)
@@ -153,8 +136,6 @@ def main():
         run(host, "--compare", temp)
         fixtures = Path(temp, "test.grshlib")
         run(host, "--fixtures", source, headers, validator, tint, fixtures)
-        parts.append(embed("standard", Path(temp, "standard.grshlib")))
-        parts.append(embed("fixtures", fixtures))
         # 输入验证通过后让 Tint 启动失败，既有交付文件仍须可用。
         saved = wgsl.read_bytes()
         try:
@@ -165,18 +146,15 @@ def main():
             sys.exit("缺失 Tint 时未报告失败")
         if wgsl.read_bytes() != saved:
             sys.exit("校验失败时覆盖了既有 WGSL")
-    parts.append("} // namespace portable::data\n// clang-format on\n")
-    data = "\n\n".join(parts).encode()
-    if args.write or args.output:
-        target = args.output or fixture
-        if args.output and target.resolve() == fixture.resolve():
-            parser.error("更新源码基准需要 --write")
         # 编译、校验和反射比对全部成功后才替换目标文件。
-        publish(target, data)
-        if args.encoded_output:
-            publish(args.encoded_output, encoded)
-    elif fixture.read_bytes() != data:
-        sys.exit("回归基准与工具输出不一致，请检查工具版本和源码差异")
+        for name in archives:
+            data = Path(temp, name).read_bytes()
+            if args.output_dir or args.write:
+                publish((args.output_dir or baseline) / name, data)
+            elif (baseline / name).read_bytes() != data:
+                sys.exit(f"{name} 与工具输出不一致，请检查工具版本和源码差异")
+        if args.output_dir:
+            publish(args.output_dir / "standard.h", encoded)
 
 
 if __name__ == "__main__":

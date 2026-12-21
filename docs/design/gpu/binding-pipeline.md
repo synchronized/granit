@@ -196,7 +196,7 @@ auto draw = device.request_graphics_pipeline(desc, pipeline_use::warmup);
 首批样例不保证两端接受的全部着色器特性一致。
 
 [后端消费者](../../../tests/backends/common/pipeline.inc)和[模拟测试](../../../tests/unit/gpu/mock/pipeline.inc)
-从[双端测试制品](../../../tests/support/shaders/portable.h)加载程序库，按目标查询图形和计算程序。
+从[双端测试制品](../../../tests/assets/shaders/test.grshlib)加载程序库，按目标查询图形和计算程序。
 测试覆盖阶段错误、入口缺失与布局不兼容的拒绝。
 [固定工作组样本](../../../tests/shader_tools/fixed.slang)用于核对存储绑定和工作组大小。
 
