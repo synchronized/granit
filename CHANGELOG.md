@@ -8,6 +8,15 @@
 
 ## Unreleased
 
+- **构建接入不兼容**。运行库包名从 `GranitGPU` 改为 `Granit`，运行库和宿主工具
+  均从根目录配置。取消 `src/gpu` 和 `src/shader_tools` 独立入口。
+  C++ 头文件和 `granit::*` 目标名保持不变。见[0.80.0 迁移指南](docs/guides/migrate-0.80.0.md)。
+- 移除旧版 Vulkan Runtime Bundle 脚本（`cmake/vulkan/`）和 `cmake/assets/embed_binary.cmake`。
+  直接调用这些脚本的源码使用者可从 `v0.79.0` 取回。这些脚本未随 SDK 安装。
+- 源码构建升级到 CaorsBuild 0.1.2。父工程请同步升级工具，离线环境按[缓存说明](docs/guides/third-party-dependencies.md#宿主工具缓存)准备归档。Caors 运行库仍为 0.19.0。
+- [安装包](docs/reference/modules.md)拒绝未知必需组件，支持显式请求默认的 `gpu` 和 `render_graph`。
+  Tint 可从已校验的归档离线恢复。
+
 ## 0.79.0 - 2026-12-21
 
 - 新增[六篇教程](docs/README.md#教程)与[五组公共 API 参考](docs/README.md#公共-api-参考)，

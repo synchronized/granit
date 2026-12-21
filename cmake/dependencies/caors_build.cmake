@@ -3,16 +3,17 @@
 
 # 工具自身尚未加载，只在这里处理自举归档。与 Caors 共用内容键和锁。
 function(granit_load_build cache offline timeout)
+  set(required_version "0.1.2")
   get_property(origin GLOBAL PROPERTY CAORS_BUILD_MODULE_ORIGIN)
   if(NOT origin)
     if(CaorsBuild_DIR)
-      find_package(CaorsBuild 0.1.0 EXACT CONFIG REQUIRED
+      find_package(CaorsBuild ${required_version} EXACT CONFIG REQUIRED
         PATHS "${CaorsBuild_DIR}" NO_DEFAULT_PATH NO_CMAKE_FIND_ROOT_PATH)
     else()
-      find_package(CaorsBuild 0.1.0 EXACT QUIET CONFIG NO_CMAKE_FIND_ROOT_PATH)
+      find_package(CaorsBuild ${required_version} EXACT QUIET CONFIG NO_CMAKE_FIND_ROOT_PATH)
     endif()
     if(NOT CaorsBuild_FOUND)
-      set(sha 60c5376c070d294b1ff7f78a1ed4b9619aa0915967b2957b7d4c0064896f7218)
+      set(sha 5cf2b397eb266de35595ff9417a0b652feac9060cdb88bbc89d10a1fcf154b6b)
       set(archive "${cache}/archives/caors-build-${sha}.tar.gz")
       if(NOT EXISTS "${archive}")
         if(offline)
@@ -22,7 +23,7 @@ function(granit_load_build cache offline timeout)
         file(LOCK "${cache}/locks/caors-build-${sha}.lock" GUARD FUNCTION TIMEOUT "${timeout}")
         if(NOT EXISTS "${archive}")
           file(DOWNLOAD
-            "https://codeload.github.com/synchronized/caors-build/tar.gz/refs/tags/v0.1.0"
+            "https://codeload.github.com/synchronized/caors-build/tar.gz/refs/tags/v${required_version}"
             "${archive}.part" EXPECTED_HASH "SHA256=${sha}"
             TLS_VERIFY ON TIMEOUT 300 INACTIVITY_TIMEOUT 30)
           file(RENAME "${archive}.part" "${archive}")
@@ -35,12 +36,12 @@ function(granit_load_build cache offline timeout)
       set(dest "${CMAKE_CURRENT_BINARY_DIR}/_deps/caors-build-tools")
       file(ARCHIVE_EXTRACT INPUT "${archive}" DESTINATION "${dest}")
       set_property(GLOBAL PROPERTY GRANIT_BUILD_ARCHIVE_SHA256 "${sha}")
-      include("${dest}/caors-build-0.1.0/cmake/CaorsBuild.cmake")
+      include("${dest}/caors-build-${required_version}/cmake/CaorsBuild.cmake")
     endif()
   endif()
   get_property(version GLOBAL PROPERTY CAORS_BUILD_VERSION)
-  if(NOT version STREQUAL "0.1.0" OR NOT COMMAND caors_declare_dependency)
-    message(FATAL_ERROR "需要 CaorsBuild 0.1.0，实际为 ${version}")
+  if(NOT version STREQUAL "${required_version}" OR NOT COMMAND caors_declare_dependency)
+    message(FATAL_ERROR "需要 CaorsBuild ${required_version}，实际为 ${version}")
   endif()
 endfunction()
 

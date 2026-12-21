@@ -9,13 +9,20 @@ set(GRANIT_SHADER_TOOLCHAIN_RELEASE_TAG
 set(GRANIT_SHADER_TOOLCHAIN_RELEASE_BASE
     "https://github.com/synchronized/granit/releases/download/${GRANIT_SHADER_TOOLCHAIN_RELEASE_TAG}")
 
-if(CMAKE_HOST_WIN32)
+# 独立下载脚本和安装包消费者无需额外加载 CaorsBuild。
+if(COMMAND caors_detect_platform)
+  caors_detect_platform(PREFIX _granit_tint)
+else()
+  set(_granit_tint_HOST_SYSTEM "${CMAKE_HOST_SYSTEM_NAME}")
+endif()
+
+if(_granit_tint_HOST_SYSTEM STREQUAL "Windows")
   set(GRANIT_SHADER_TOOLCHAIN_PACKAGE_NAME
       "granit-shader-toolchain-v20260720.160313-windows-x64")
   set(GRANIT_SHADER_TOOLCHAIN_ARCHIVE_NAME "${GRANIT_SHADER_TOOLCHAIN_PACKAGE_NAME}.zip")
   set(GRANIT_SHADER_TOOLCHAIN_ARCHIVE_SHA256
       "4726f9dc631c25b5aec18db3b2a0c416b6d9b45b5050f2c6c71b66c28ea98626")
-elseif(CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux")
+elseif(_granit_tint_HOST_SYSTEM STREQUAL "Linux")
   set(GRANIT_SHADER_TOOLCHAIN_PACKAGE_NAME
       "granit-shader-toolchain-v20260720.160313-linux-x64")
   set(GRANIT_SHADER_TOOLCHAIN_ARCHIVE_NAME "${GRANIT_SHADER_TOOLCHAIN_PACKAGE_NAME}.tar.gz")

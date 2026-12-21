@@ -5,6 +5,12 @@
 
 [路线图](../roadmap.md) · [任务与前置](task-catalog.md) · [阶段证据](../records/acceptance.md)
 
+## 0.80.0 构建系统治理
+
+交付范围为源码入口分层、运行库包名迁移、CaorsBuild 统一探测与缓存、安装消费和制品检查。
+按[迁移指南](../guides/migrate-0.80.0.md)验收父工程、独立宿主工具和安装消费者。
+合并前补齐跨平台检查，发布准备时按[发布流程](../guides/release.md)收口版本页与候选验收。
+
 ## Gneiss 交付缺口核对
 
 **GRANIT-216 仍待签发。** 本节只跟踪 Granit 的交付责任。

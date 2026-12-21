@@ -4,7 +4,7 @@
 cmake_minimum_required(VERSION 3.23)
 project(granit_async_consumer LANGUAGES CXX)
 
-find_package(GranitGPU CONFIG REQUIRED)
+find_package(Granit CONFIG REQUIRED)
 find_package(CaorsBuild CONFIG REQUIRED)
 add_executable(lifecycle ../../backends/common/async.cpp)
 target_compile_definitions(lifecycle PRIVATE GRANIT_ASYNC_STANDALONE)

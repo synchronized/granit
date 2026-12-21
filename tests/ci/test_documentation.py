@@ -63,6 +63,7 @@ def broken_presets(text, presets):
 class Documentation(unittest.TestCase):
     def test_repository(self):
         paths = [ROOT / name for name in ("README.md", "DOCUMENTATION_GUIDE.md", "CHANGELOG.md")]
+        paths.append(ROOT / "cmake/README.md")
         paths.extend((ROOT / "docs").rglob("*.md"))
         paths.extend((ROOT / "examples").glob("*/README.md"))
         files = {p: p.read_text(encoding="utf8") for p in paths}
@@ -75,6 +76,14 @@ class Documentation(unittest.TestCase):
                 continue
             errors.extend(f"{path}: {err}" for err in broken_presets(text, presets))
         self.assertFalse(errors, "\n".join(errors))
+
+    def test_preset_pairs(self):
+        data = json.loads((ROOT / "CMakePresets.json").read_bytes())
+        names = {p["name"] for p in data["configurePresets"] if not p.get("hidden")}
+        for kind in ("buildPresets", "testPresets"):
+            with self.subTest(kind=kind):
+                pairs = {p["name"]: p["configurePreset"] for p in data[kind] if not p.get("hidden")}
+                self.assertEqual(pairs, {name: name for name in names})
 
     def test_local_links(self):
         doc = ROOT / "docs/test.md"

@@ -58,7 +58,8 @@ cmake --install out --prefix sdk
 或使用支持自动下载的平台。交叉编译时单独使用本机工具链。
 
 ```sh
-cmake -S granit/src/shader_tools -B host -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
+cmake -S granit -B host -G Ninja -DCMAKE_BUILD_TYPE=Release \
+  -DGRANIT_BUILD_RUNTIME=OFF -DGRANIT_BUILD_SHADER_TOOLS=ON -DBUILD_TESTING=OFF
 cmake --build host --target granit_shader_compiler
 ```
 
@@ -76,10 +77,20 @@ Windows 静态库使用 `windows-clang-static-debug`。Linux 可使用 `linux-cl
 
 ## 选择源码入口
 
-根目录和根 preset 默认构建 C++20 渲染库，提供 `granit::gpu`、`granit::render_graph`、
-`granit::rendering` 和 `granit::standard`。根 preset 写入 `build/<preset>`。父工程引入根目录时不建立测试目标。
-[GPU Core](../../src/gpu/CMakeLists.txt) 仍可独立配置。原生平台可加
-`-DGRANIT_BUILD_SHADER_TOOLS=ON` 同时构建宿主工具，交叉编译时请单独准备宿主工具。
+四个运行库目标及安装组件见[组件与公共入口](../reference/modules.md)。
+根 preset 写入 `build/<preset>`，配置、构建和测试使用同名 preset。
+[构建模块索引](../../cmake/README.md)说明各入口如何复用依赖和安装导出。
+
+库和命令行工具统一从仓库根目录配置。独立构建时至少开启一个库开关。
+
+| 源码入口 | 目标与开关 |
+|---|---|
+| 根目录独立配置 | 默认构建四个运行库。原生平台可加 `-DGRANIT_BUILD_SHADER_TOOLS=ON` 同时构建宿主工具 |
+| 父工程 `add_subdirectory` 引入根目录 | 复用父工程依赖，不自动注册 Granit 测试、示例或宿主工具 |
+| [独立宿主工具](#宿主着色器工具) | `-DGRANIT_BUILD_RUNTIME=OFF -DGRANIT_BUILD_SHADER_TOOLS=ON`，构建宿主库和命令行编译器 |
+
+`GRANIT_BUILD_RUNTIME` 默认开启，示例依赖运行库。只构建宿主工具时不解析图形后端，
+也不注册运行库测试。交叉编译使用两个构建目录，宿主目录用本机编译器，目标目录关闭宿主工具。
 
 桌面根工程将可执行程序和 Windows 运行时 DLL 放在构建目录的 `bin/` 下。
 多配置生成器使用 `bin/<配置名>/`。显式指定的 `CMAKE_RUNTIME_OUTPUT_DIRECTORY`
@@ -90,8 +101,11 @@ Windows 静态库使用 `windows-clang-static-debug`。Linux 可使用 `linux-cl
 
 ## 构建 GPU Core
 
-根目录、`src/gpu` 和 `src/shader_tools` 共用[依赖入口](../../cmake/dependencies/granit.cmake)。
-最外层加载 CaorsBuild 0.1.0，配置缓存并锁定源码。可用 `CaorsBuild_DIR` 指定已安装的工具；
+只编译 GPU 时，从根目录配置后运行 `cmake --build build/gpu --target granit_gpu`。
+安装整个 SDK 前仍需构建全部运行库。旧入口见[0.80.0 迁移指南](migrate-0.80.0.md)。
+
+根目录按所选目标初始化[依赖入口](../../cmake/dependencies/granit.cmake)。
+最外层加载 CaorsBuild 0.1.2，配置缓存并锁定源码。可用 `CaorsBuild_DIR` 指定已安装的工具；
 未提供时按 SHA256 校验并解包。下面用空缓存联网配置，再用同一缓存离线独立构建。
 
 ```sh
@@ -99,7 +113,7 @@ cmake -S . -B build/gpu -G Ninja -DCMAKE_BUILD_TYPE=Release \
   "-DCAORS_BUILD_CACHE_DIR=$PWD/build/cache" -DBUILD_SHARED_LIBS=ON
 cmake --build build/gpu
 ctest --test-dir build/gpu --output-on-failure
-cmake -S src/gpu -B build/offline -G Ninja -DCMAKE_BUILD_TYPE=Release \
+cmake -S . -B build/offline -G Ninja -DCMAKE_BUILD_TYPE=Release \
   "-DCAORS_BUILD_CACHE_DIR=$PWD/build/cache" -DCAORS_BUILD_OFFLINE=ON
 cmake --build build/offline
 cmake --install build/gpu --prefix build/gpu-sdk
@@ -164,7 +178,7 @@ ctest --test-dir build/host-source --output-on-failure
 所用 DLL 在程序目录或明确配置的加载路径中。安装消费者把两个安装前缀加入 `CMAKE_PREFIX_PATH`，然后使用下列入口。父工程直接链接相同目标。
 
 ```cmake
-find_package(GranitGPU CONFIG REQUIRED)
+find_package(Granit CONFIG REQUIRED)
 target_link_libraries(app PRIVATE granit::gpu)
 ```
 
@@ -176,7 +190,7 @@ C++20 调用方包含 `<granit/gpu/backend.h>`，通过 `granit::gpu::compiled_b
 `granit::rendering` 传递 Caors Math 的 GLM 配置。仅请求该组件不会加载标准效果。
 
 ```cmake
-find_package(GranitGPU CONFIG REQUIRED COMPONENTS rendering)
+find_package(Granit CONFIG REQUIRED COMPONENTS rendering)
 target_link_libraries(app PRIVATE granit::rendering)
 ```
 
@@ -184,7 +198,7 @@ target_link_libraries(app PRIVATE granit::rendering)
 它传递通用框架依赖。两层都是静态库，GPU 继续按所选模式链接。
 
 ```cmake
-find_package(GranitGPU CONFIG REQUIRED COMPONENTS standard)
+find_package(Granit CONFIG REQUIRED COMPONENTS standard)
 target_link_libraries(app PRIVATE granit::standard)
 ```
 
@@ -220,7 +234,7 @@ target_link_libraries(app PRIVATE granit::standard)
 - Web 构建完成并运行打包测试后，在日志所示的 `consumer-check/deploy-<标识>` 目录执行
   `python -m http.server 8000 --bind 127.0.0.1`。使用支持 WebGPU 的浏览器打开
   `http://127.0.0.1:8000/lifecycle.html`。只有 `gpu-live-ok` 表示真实设备用例通过。
-  在 `lifecycle.html` 或静态测试目录 `contract-tests/progress.html` 的地址后追加
+  在 `lifecycle.html` 或静态测试目录 `tests/progress.html` 的地址后追加
   `?loss=close-first` 或 `?loss=poll-first`，分别复核注入后先关闭或先推进。
   测试页用 Promise 模拟丢失通知，未触发硬件故障。安装消费者应依次输出
   `inject-loss`、`fault-report-ok` 和 `gpu-live-ok`，核对[关闭报告](../design/diagnostics-testing.md#203-从关闭快照生成故障报告)。
@@ -245,12 +259,21 @@ target_link_libraries(app PRIVATE granit::standard)
 [Shader Tools](../../src/shader_tools/CMakeLists.txt) 是独立宿主静态库。
 宿主使用 Caors 的 `base`、`identity` 组件与 CaorsBuild。Slang SDK 锁定为
 2026.24.1，Windows 和 Linux x86_64 可按[锁定摘要](../../cmake/dependencies/slang.cmake)
-下载到 CaorsBuild 缓存。离线时复用缓存，或用 `GRANIT_SLANG_ROOT` 指定解包根目录。
+下载到 CaorsBuild 缓存。离线升级见[宿主工具缓存](third-party-dependencies.md#宿主工具缓存)。
 SDK 采用 Apache-2.0 WITH LLVM-exception 许可。
-构建测试还需要 Python 3、`spirv-val` 和 Tint。下例的 `package` 为 Tint 工具包根目录。
+构建测试还需要 Python 3、`spirv-val` 和 Tint。
+`GRANIT_SHADER_TOOLCHAIN_MODE=download` 从 `GRANIT_SHADER_TOOLCHAIN_CACHE_DIR`
+（默认构建目录下的 `toolchains`）取得锁定的 Tint。设置 `CAORS_BUILD_OFFLINE=ON` 时，
+可复用已校验目录或从 `archives/shader-toolchain/` 中匹配摘要的归档恢复。
+`download` 和 `auto` 复用自动下载的目录时，每次配置均复核包内清单。
+显式指定的其他工具目录由宿主管理。锁等待秒数使用 `CAORS_BUILD_LOCK_TIMEOUT`，
+默认 300。损坏的缓存会报错并保留。
+
+下例的 `package` 为 Tint 工具包根目录。
 
 ```sh
-cmake -S src/shader_tools -B build/host -G Ninja -DCMAKE_BUILD_TYPE=Release \
+cmake -S . -B build/host -G Ninja -DCMAKE_BUILD_TYPE=Release \
+  -DGRANIT_BUILD_RUNTIME=OFF -DGRANIT_BUILD_SHADER_TOOLS=ON \
   "-DCMAKE_PREFIX_PATH=$PWD/build/caors-sdk" "-DGRANIT_SHADER_TOOLCHAIN_ROOT=$package" \
   -DGRANIT_SHADER_TOOLCHAIN_POLICY=locked \
   "-DGRANIT_TINT_REVISION=$(python -c 'import json,sys;print(json.load(open(sys.argv[1]))["tint_revision"])' "$package/shader-toolchain.json")"

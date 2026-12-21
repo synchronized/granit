@@ -23,14 +23,16 @@ cmake --build --preset windows-clang-debug
 
 ## 从安装包构建
 
-也可独立配置示例，使用已安装的 GranitGPU standard 组件与
+也可独立配置示例，使用已安装的 Granit standard 组件与
 匹配的 Caors SDK。依赖和离线策略见[第三方依赖](../../docs/guides/third-party-dependencies.md#依赖来源)。
 在仓库根目录执行，以下为 Ninja 单配置示例。
 
 ```sh
-cmake -S src/shader_tools -B build/host -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
+cmake -S . -B build/host -G Ninja -DCMAKE_BUILD_TYPE=Release \
+  -DGRANIT_BUILD_RUNTIME=OFF -DGRANIT_BUILD_SHADER_TOOLS=ON -DBUILD_TESTING=OFF
 cmake --build build/host --target granit_shader_compiler
-build/host/compiler/granit_shader_compiler /path/to/granit/include build/generated "$(command -v spirv-val)"
+build/host/bin/granit_shader_compiler /path/to/granit/include \
+  build/generated "$(command -v spirv-val)"
 cmake -S examples/model_viewer -B build/viewer -G Ninja -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_PREFIX_PATH="/path/to/granit;/path/to/caors" \
   "-DGRANIT_STANDARD_SHADER_HEADER=$PWD/build/generated/standard.h"

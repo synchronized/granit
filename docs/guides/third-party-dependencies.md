@@ -5,7 +5,7 @@
 
 ## 依赖来源
 
-[CaorsBuild v0.1.0](https://github.com/synchronized/caors-build/tree/v0.1.0)
+[CaorsBuild v0.1.2](https://github.com/synchronized/caors-build/tree/v0.1.2)
 为 MIT 许可的 CMake 工具，独立于 Caors 运行库版本，不增加链接依赖。
 使用方式见[构建指南](build.md#选择源码入口)。
 [Caors 0.19.0](https://github.com/synchronized/caors-core/releases/tag/v0.19.0)
@@ -38,6 +38,28 @@ WebGPU 使用 Emscripten Port。预编译宿主工具包保留独立验证流程
 `GRANIT_DEPENDENCY_CATCH2` 支持 auto、system、download。旧 SDK 的 commit 目录不能当作
 Caors 的 SHA256 完成凭证。只共享校验后的源码，各项目独立编译。
 
+### 平台选择
+
+源码配置加载 CaorsBuild 后，使用 `caors_detect_platform` 的 `SYSTEM` 和 `ARCH`
+选择 GPU 后端和 SDK 目标，使用 `HOST_SYSTEM` 和 `HOST_ARCH` 选择宿主工具。
+例如 Windows 构建 WebGPU 时，目标为 Emscripten，宿主工具仍使用 Windows 包。
+SDL 通过 `caors_detect_compiler` 同时检查编译器标识、前端风格和模拟 ABI。
+只有使用 GNU 命令行且模拟 MSVC ABI 的 Clang 才启用对应的兼容处理。
+工具加载前、独立脚本和未加载 CaorsBuild 的安装包消费者
+可直接读取 CMake 平台变量，无需额外引入构建依赖。
+
+### 宿主工具缓存
+
+父工程须在引入 Granit 前加载 CaorsBuild 0.1.2。已加载其他版本时配置会失败，
+请更新宿主工具或 `CaorsBuild_DIR`，用新构建目录重配。离线自举需要缓存根下的
+`archives/caors-build-<摘要>.tar.gz`，摘要见[自举脚本](../../cmake/dependencies/caors_build.cmake)。
+
+[Slang SDK](../../cmake/dependencies/slang.cmake) 使用 `caors_cache_source(LAYOUT AS_IS)`
+保留 ZIP 顶层布局。已有 `archives/slang-sdk-<摘要>.zip` 可直接离线复用，
+解包到 `unpacked/slang-sdk/<摘要>`。若仅保留旧解包目录，可将 `GRANIT_SLANG_ROOT`
+指向该目录。宿主已有 `slang::slang` 时直接复用。运行库构建不引入 Slang。
+Tint 使用独立的[工具包清单校验](build.md#宿主着色器工具)。
+
 ### 可选宿主目标
 
 源码集成时，宿主配置 CaorsBuild 并通过 `add_subdirectory` 引入 Granit 后，可调用
@@ -67,10 +89,10 @@ ctest --test-dir build/ui-deps --output-on-failure
 ### ImGui 渲染适配验收
 
 [宿主调用与关闭顺序](../design/integration/window-platform.md#171-imgui-渲染适配)
-使用与宿主一致的 ImGui 目标。根工程或独立 GPU 构建可加 `-DGRANIT_GPU_TEST_IMGUI=ON`。
+使用与宿主一致的 ImGui 目标。根工程可加 `-DGRANIT_GPU_TEST_IMGUI=ON`。
 默认关闭。自定义目标可通过 `GRANIT_IMGUI_TARGET` 指定。
 下面的独立消费者显式启用源码回退，使用已安装的
-GranitGPU、Caors 和 CaorsBuild。在有 Vulkan 设备的原生环境加
+Granit、Caors 和 CaorsBuild。在有 Vulkan 设备的原生环境加
 `-DGRANIT_GPU_TEST_LIVE=ON` 验证实际像素。Windows 还会运行 `imgui.live.surfaces`，
 需要可创建窗口的桌面环境。Linux 可额外指定 `-DGRANIT_GPU_TEST_XCB=ON`，
 通过 pkg-config 找到系统 xcb 并只链接到测试程序，在 X11 桌面或 Xvfb 下运行。
@@ -85,7 +107,7 @@ ctest --test-dir build/imgui-test --output-on-failure
 
 ## SDK 许可文件
 
-Granit 在安装数据目录的 `licenses/GranitGPU` 提供项目 LICENSE。Vulkan 配置还安装
+Granit 在安装数据目录的 `licenses/Granit` 提供项目 LICENSE。Vulkan 配置还安装
 Volk、Vulkan-Headers、SPIRV-Headers 和 SPIRV-Reflect 的许可文件。随源码构建的 Caors
 在自己的前缀提供 `doc/caors/LICENSE` 和 `licenses/caors/glm/copying.txt`。
 [部署检查](ci.md#安装迁移和运行目录)检查这些文件。发布时另按实际制品核对引入的工具链、

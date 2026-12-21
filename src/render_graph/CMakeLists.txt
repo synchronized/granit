@@ -11,6 +11,6 @@ endif()
 caors_target_warnings(granit_render_graph LEVEL STRICT WARNINGS_AS_ERRORS ON)
 target_sources(granit_render_graph PUBLIC FILE_SET HEADERS BASE_DIRS "${root}/include"
   FILES "${root}/include/granit/render_graph/graph.h")
-install(TARGETS granit_render_graph EXPORT GranitGPU
+install(TARGETS granit_render_graph EXPORT Granit
   ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}"
   FILE_SET HEADERS DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")

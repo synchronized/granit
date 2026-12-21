@@ -20,8 +20,11 @@ function(granit_resolve_sdl3 output)
   if(NOT TARGET SDL3::SDL3 AND arg_ALLOW_SOURCE)
     granit_declare_sdl3()
     set(sdl_clang_windows OFF)
-    if(CMAKE_C_COMPILER_ID STREQUAL "Clang" AND CMAKE_C_SIMULATE_ID STREQUAL "MSVC"
-        AND CMAKE_C_COMPILER_FRONTEND_VARIANT STREQUAL "GNU")
+    if(CMAKE_C_COMPILER_LOADED)
+      caors_detect_compiler(PREFIX sdl_c LANGUAGE C)
+    endif()
+    if(CMAKE_C_COMPILER_LOADED AND sdl_c_ID STREQUAL "Clang"
+        AND sdl_c_SIMULATE_ID STREQUAL "MSVC" AND sdl_c_FRONTEND_VARIANT STREQUAL "GNU")
       set(sdl_clang_windows ON)
       # lld-link 忽略这些 ELF 选项仍返回成功，导致 SDL 误判为支持。
       set(HAVE_WL_VERSION_SCRIPT OFF)

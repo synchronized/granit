@@ -7,7 +7,7 @@
 
 ## 120–122 几何与网格
 
-从 `GranitGPU` 的 `rendering` 组件链接静态目标 `granit::rendering`，包含
+从 `Granit` 的 `rendering` 组件链接静态目标 `granit::rendering`，包含
 `<granit/rendering/geometry.h>`。下例把宿主已经上传的顶点与 16 位索引放在同一个
 缓冲区中，创建时指定 `vertex | index | copy_dst`。示例省略创建错误处理。
 
@@ -33,7 +33,7 @@ auto mesh = rd::mesh::create(device, parts, 2).value();
 
 ## 131–138 增量、快照与可见性
 
-安装包使用 `find_package(GranitGPU CONFIG REQUIRED COMPONENTS rendering)`，
+安装包使用 `find_package(Granit CONFIG REQUIRED COMPONENTS rendering)`，
 链接 `granit::rendering` 并包含 `<granit/rendering/scene.h>`。示例省略错误处理。
 `frustum` 为六个平面朝内的 Caors 视锥，包围体和视点都使用世界坐标。
 

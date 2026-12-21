@@ -3,7 +3,7 @@
 
 cmake_minimum_required(VERSION 3.23)
 
-# 由独立 Core 的 CTest 调用。使用相同的目标工具链，禁止自动拉取源码。
+# 由根工程的 CTest 调用。使用相同的目标工具链，禁止自动拉取源码。
 set(args "-DCAORS_BUILD_CACHE_DIR=${cache_root}"
   "-DGPU_TEST_LIVE=${live}" "-DCAORS_BUILD_OFFLINE=ON" "-DEXPECTED_CAORS=${expected_version}"
   -G "${generator}" "-DCMAKE_BUILD_TYPE=${config}" "-DBUILD_SHARED_LIBS=${shared}")
@@ -104,7 +104,7 @@ foreach(mode IN ITEMS installed parent)
     file(COPY "${fixture}/../../support/drive.h" DESTINATION "${work}/fixture/tests/support")
     file(COPY "${fixture}/../../support/shaders/shaders.h"
       "${fixture}/../../support/shaders/portable.h" DESTINATION "${work}/fixture/tests/support/shaders")
-    set(inputs "-DGranitGPU_DIR=${prefix}/${libdir}/cmake/GranitGPU"
+    set(inputs "-DGranit_DIR=${prefix}/${libdir}/cmake/Granit"
       -DCMAKE_FIND_USE_PACKAGE_REGISTRY=OFF -DCMAKE_FIND_USE_SYSTEM_PACKAGE_REGISTRY=OFF)
   else()
     set(inputs "-DCHECK_MATH=ON" "-DGPU_SOURCE=${parent_source}" "-DMODULES=${modules}")
@@ -139,8 +139,16 @@ endfunction()
 
 if(backend STREQUAL "WEBGPU")
   set(wrong VULKAN)
+  expect_failure(host_tools "GRANIT_BUILD_SHADER_TOOLS"
+    -DGRANIT_BUILD_RUNTIME=OFF -DGRANIT_BUILD_SHADER_TOOLS=ON)
 else()
   set(wrong WEBGPU)
+endif()
+if(backend STREQUAL "VULKAN")
+  expect_failure(no_targets "GRANIT_BUILD_SHADER_TOOLS"
+    -DGRANIT_BUILD_RUNTIME=OFF -DGRANIT_BUILD_SHADER_TOOLS=OFF)
+  expect_failure(examples_without_runtime "GRANIT_BUILD_RUNTIME=ON"
+    -DGRANIT_BUILD_RUNTIME=OFF -DGRANIT_BUILD_SHADER_TOOLS=ON -DGRANIT_BUILD_EXAMPLES=ON)
 endif()
 # 源码模块只有版本吻合后才允许加载。
 file(MAKE_DIRECTORY "${work}/wrong-version/cmake")

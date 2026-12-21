@@ -21,12 +21,18 @@ set(toolchain_root "${toolchain_directory}/${package_name}")
 set(manifest "${toolchain_root}/shader-toolchain.json")
 set(verifier "${CMAKE_CURRENT_LIST_DIR}/verify_shader_toolchain_manifest.cmake")
 file(MAKE_DIRECTORY "${archive_directory}" "${toolchain_directory}" "${extract_directory}")
-file(LOCK "${destination_absolute}/.shader-toolchain.lock" GUARD PROCESS TIMEOUT 300)
+if(NOT DEFINED CAORS_BUILD_LOCK_TIMEOUT)
+  set(CAORS_BUILD_LOCK_TIMEOUT 300)
+elseif(NOT CAORS_BUILD_LOCK_TIMEOUT MATCHES "^[0-9]+$")
+  message(FATAL_ERROR "CAORS_BUILD_LOCK_TIMEOUT 必须为非负整数")
+endif()
+file(LOCK "${destination_absolute}/.shader-toolchain.lock"
+  GUARD PROCESS TIMEOUT "${CAORS_BUILD_LOCK_TIMEOUT}")
 
 if(EXISTS "${toolchain_root}")
   execute_process(
     COMMAND "${CMAKE_COMMAND}" -DSTAGE=${toolchain_root} -DMANIFEST=${manifest} -P "${verifier}"
-    RESULT_VARIABLE existing_result
+    RESULT_VARIABLE existing_result ENCODING UTF-8
   )
   if(NOT existing_result EQUAL 0)
     message(FATAL_ERROR "已有 Shader 工具链目录未通过完整性校验：${toolchain_root}")
@@ -38,26 +44,21 @@ if(EXISTS "${toolchain_root}")
   return()
 endif()
 
-if(OFFLINE)
-  message(FATAL_ERROR "离线缺少 Tint 工具包，请设置 GRANIT_SHADER_TOOLCHAIN_ROOT")
-endif()
 set(archive "${archive_directory}/${archive_name}")
-set(archive_temporary "${archive}.tmp")
-file(REMOVE "${archive_temporary}")
-message(STATUS "正在下载 Shader 工具链：${archive_name}")
-file(
-  DOWNLOAD "${GRANIT_SHADER_TOOLCHAIN_RELEASE_BASE}/${archive_name}" "${archive_temporary}"
-  EXPECTED_HASH "SHA256=${archive_sha256}"
-  TLS_VERIFY ON
-  STATUS download_status
-)
-list(GET download_status 0 download_code)
-list(GET download_status 1 download_message)
-if(NOT download_code EQUAL 0)
-  message(FATAL_ERROR "下载 Shader 工具链失败：${download_message}")
+if(EXISTS "${archive}")
+  # 只有归档时也能离线重建。损坏的缓存保留现场，不自动覆盖。
+  file(SHA256 "${archive}" actual)
+  if(NOT actual STREQUAL archive_sha256)
+    message(FATAL_ERROR "Tint 归档摘要不匹配：${archive}")
+  endif()
+elseif(OFFLINE OR CAORS_BUILD_OFFLINE OR GRANIT_DEPENDENCY_OFFLINE OR FETCHCONTENT_FULLY_DISCONNECTED)
+  message(FATAL_ERROR "离线缺少 Tint 归档：${archive}，也可设置 GRANIT_SHADER_TOOLCHAIN_ROOT")
+else()
+  set(archive_temporary "${archive}.tmp")
+  file(DOWNLOAD "${GRANIT_SHADER_TOOLCHAIN_RELEASE_BASE}/${archive_name}" "${archive_temporary}"
+    EXPECTED_HASH "SHA256=${archive_sha256}" TLS_VERIFY ON TIMEOUT 300 INACTIVITY_TIMEOUT 30)
+  file(RENAME "${archive_temporary}" "${archive}")
 endif()
-file(REMOVE "${archive}")
-file(RENAME "${archive_temporary}" "${archive}")
 
 set(extract_root "${extract_directory}/${package_name}")
 cmake_path(IS_PREFIX destination_absolute "${extract_root}" NORMALIZE extract_is_scoped)
@@ -72,7 +73,7 @@ set(extracted_toolchain_root "${extract_root}/${package_name}")
 execute_process(
   COMMAND "${CMAKE_COMMAND}" -DSTAGE=${extracted_toolchain_root}
           -DMANIFEST=${extracted_toolchain_root}/shader-toolchain.json -P "${verifier}"
-  RESULT_VARIABLE verify_result
+  RESULT_VARIABLE verify_result ENCODING UTF-8
 )
 if(NOT verify_result EQUAL 0)
   message(FATAL_ERROR "下载的 Shader 工具链未通过包内完整性校验")
@@ -80,7 +81,7 @@ endif()
 file(RENAME "${extracted_toolchain_root}" "${toolchain_root}")
 file(REMOVE_RECURSE "${extract_root}")
 
-message(STATUS "Granit Shader Toolchain 已下载并通过校验：${toolchain_root}")
+message(STATUS "Granit Shader Toolchain 已解包并通过校验：${toolchain_root}")
 if(DEFINED RESULT_FILE AND NOT RESULT_FILE STREQUAL "")
   file(WRITE "${RESULT_FILE}" "${toolchain_root}")
 endif()

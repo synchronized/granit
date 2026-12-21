@@ -29,7 +29,7 @@
 
 [GPU Core](../../src/gpu/CMakeLists.txt)公开链接 `caors::base` 和 `caors::core`。
 [传输接口](gpu/memory-transfer.md#基础上传与回读)使用 Core 的 `caors::shared_byte_buffer`。
-[包配置](../../src/gpu/GranitGPUConfig.cmake.in)解析固定版本和链接方式。
+[包配置](../../cmake/packaging/GranitConfig.cmake.in)解析固定版本和链接方式。
 [目标检查](../../tests/packaging/gpu/CMakeLists.txt)要求公开传递 Base 和 Core，
 拒绝聚合目标、无关组件、后端 SDK 和私有警告选项。
 GPU Core 私有链接 `caors::platform` 和 `caors::containers`。静态包通过
@@ -58,7 +58,7 @@ GPU Core 私有链接 `caors::platform` 和 `caors::containers`。静态包通�
 ## 上游交接基线
 
 [构建入口](../../cmake/dependencies/granit.cmake) 优先复用宿主运行库，独立构建锁定 Caors 0.19.0。
-[CaorsBuild 0.1.0](../../cmake/dependencies/caors_build.cmake)负责自举和缓存配置，
+[CaorsBuild 0.1.2](../../cmake/dependencies/caors_build.cmake)负责自举和缓存配置，
 [运行库版本与摘要](../../cmake/dependencies/caors_pin.cmake)单独维护。
 安装包按构建时运行库版本与链接类型校验，
 无法仅凭版本证明来源。宿主和插件应共享同一动态库，测试比较两侧的错误域地址。

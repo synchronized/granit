@@ -11,6 +11,7 @@ set(
   granit_docs_files
   "${granit_docs_root}/README.md"
   "${granit_docs_root}/DOCUMENTATION_GUIDE.md"
+  "${granit_docs_root}/cmake/README.md"
   "${granit_docs_root}/CHANGELOG.md"
 )
 file(GLOB_RECURSE granit_docs_tree LIST_DIRECTORIES FALSE "${granit_docs_root}/docs/*.md")
@@ -74,7 +75,7 @@ function(granit_require_document_text relative_path expected_text description)
 endfunction()
 
 set_property(GLOBAL PROPERTY GRANIT_DOCUMENTATION_COMMAND_ERRORS "")
-granit_require_document_text("README.md" "find_package(GranitGPU CONFIG REQUIRED)" "GPU 安装入口")
+granit_require_document_text("README.md" "find_package(Granit CONFIG REQUIRED)" "GPU 安装入口")
 granit_require_document_text("README.md" "granit::gpu" "GPU 链接目标")
 granit_require_document_text("docs/guides/build.md" "COMPONENTS standard" "标准组件入口")
 granit_require_document_text("docs/guides/build.md" "ctest --test-dir build/asset-client" "安装消费者测试")
