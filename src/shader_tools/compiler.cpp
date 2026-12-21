@@ -621,6 +621,7 @@ build_result<program_artifact> build_session::compile_impl(const program_plan& p
               return error();
             auto& entry = target_result.entries.emplace_back();
             entry.source = e;
+            entry.arguments_ = plan.arguments_[i];
             // 全局布局包含同一程序其他阶段的声明，必须按本入口的使用记录过滤。
             ComPtr<slang::IMetadata> metadata;
             for (unsigned j = 0; j < layout->getParameterCount(); ++j) {

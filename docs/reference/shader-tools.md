@@ -56,6 +56,11 @@
 淘汰不影响已经返回的制品快照。单入口工具另见 [compiler.h](../../include/granit/shader_tools/compiler.h)。
 
 `program_artifact` 持有目标代码、布局和读取的源码。按目标格式和阶段选择入口，
+通过左值 `entry_artifact::arguments()` 取得按形参顺序保存的编译期泛型实参。
+无泛型时返回空视图，移动、赋值或销毁入口后不再使用该视图。
+即使 `variant_key` 相同，不同实参也可能产生不同代码，不能仅凭变体键去重。
+运行时管线特化声明另见 `constants`。
+
 用 `encode_stage` 将未修改的成功入口编码为运行库制品。宿主指定逻辑名称，
 运行库通过 [shader_library::load_encoded](../../include/granit/gpu/shader_library.h) 整批加载。
 只接受可信工具生成的制品，摘要校验不能证明来源。`find` 未命中返回空指针，

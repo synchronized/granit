@@ -5,6 +5,9 @@ template <class T>
 concept borrows_temporary_code = requires(T entry) { std::move(entry).code_view(); };
 template <class T>
 concept borrows_temporary_name = requires(T item) { std::move(item).view(); };
+template <class T>
+concept borrows_temporary_arguments = requires(T entry) { std::move(entry).arguments(); };
+static_assert(!borrows_temporary_arguments<entry_artifact>);
 static_assert(!borrows_temporary_code<entry_artifact>);
 static_assert(!std::is_aggregate_v<entry_artifact>);
 static_assert(std::is_same_v<decltype(std::declval<entry_artifact&>().code()),
@@ -218,10 +221,22 @@ T select_value<T, let Channel : int, let Flip : bool>(T a, T b) {
     require(a);
     auto b = cache.compile(session, changed.value());
     require(b);
-    for (std::size_t i = 0; i < 2; ++i)
-      check(a.value().artifact->targets.at(i).entries.at(1).code() !=
-                b.value().artifact->targets.at(i).entries.at(1).code(),
-            "入口实参未生效");
+    const generic_argument expected[] = {0, generic_type::float32, false, 1u};
+    for (std::size_t i = 0; i < 2; ++i) {
+      const auto& first = a.value().artifact->targets.at(i).entries;
+      const auto& second = b.value().artifact->targets.at(i).entries;
+      check(first.at(0).arguments().empty() && second.at(0).arguments().empty(),
+            "片元实参泄漏到顶点入口");
+      check(std::ranges::equal(first.at(1).arguments(), expected) &&
+                std::ranges::equal(second.at(1).arguments(), args),
+            "制品未保留实际的有序泛型实参");
+      check(first.at(1).code() != second.at(1).code(), "入口实参未生效");
+    }
+    auto retained = a.value().artifact->targets.at(0).entries.at(1);
+    check(retained.arguments().data() !=
+                  a.value().artifact->targets.at(0).entries.at(1).arguments().data() &&
+              std::ranges::equal(retained.arguments(), expected),
+          "制品副本未独立持有实参");
     auto missing = session.compile(plan(0).value());
     check(missing.failed() && missing.error().detail.message.starts_with("fs "), "缺少泛型实参");
     args[0] = false;

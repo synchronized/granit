@@ -1,0 +1,96 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Granit contributors
+
+// 两个程序共用顶点。一个程序按 Feature 和泛型实参分别生成四个不同片元。
+void archive_inputs(const validation_tools& tools) {
+  auto read_source = [](std::string_view path) -> build_result<std::optional<std::string>> {
+    if (path != "one.slang")
+      return std::optional<std::string>{};
+    return std::optional<std::string>{R"(
+struct Out { float4 position : SV_Position; float2 uv : TEXCOORD0; };
+[shader("vertex")] Out vs(uint i : SV_VertexID) {
+  Out o; o.position = float4(i,0,0,1); o.uv = float2(i,1); return o;
+}
+[shader("fragment")] float4 surface<let N:int>(float2 uv : TEXCOORD0) : SV_Target {
+#ifdef DETAIL
+  return float4(uv,N,DETAIL);
+#else
+  return float4(uv,N,0);
+#endif
+}
+[shader("fragment")] float4 pick(float2 uv : TEXCOORD0) : SV_Target {
+  return float4(uv,0,1);
+}
+)"};
+  };
+  auto require = [](auto result) {
+    if (result.failed())
+      throw std::runtime_error(result.error().detail.message);
+    return std::move(result.value());
+  };
+  auto session = require(build_session::open({{}, read_source}, tools));
+  std::string_view roots[] = {"one.slang"};
+  auto catalog = require(session.analyze(roots));
+  auto entry = [&](std::string_view name) {
+    auto entries = catalog.entries();
+    auto found = std::ranges::find(entries, name, &entry_ref::function);
+    check(found != entries.end(), "缺少测试入口");
+    return *found;
+  };
+  program_selection pairs[] = {{"surface", {entry("vs"), entry("surface")}},
+                               {"pick", {entry("vs"), entry("pick")}}};
+  constexpr auto guid = caors::guid::from_bytes({3});
+  feature_encoding domain[] = {{0, 0}, {1, 1}};
+  feature_definition feature{
+      {"detail", "feature"}, guid, feature_source::material, "DETAIL", domain, 0};
+  program_definition rules[] = {{{"surface", "surface"}, {&feature.id, 1}, feature_scope::exact},
+                                {{"pick", "pick"}, {}, feature_scope::exact}};
+  auto shader = require(session.resolve(catalog, {import_kind::initial,
+                                                  pairing_source::settings,
+                                                  pairs,
+                                                  {},
+                                                  {{}, {&feature, 1}, {}, {}, rules}}));
+  target_profile both[] = {{shader_format::spirv, "portable"}, {shader_format::wgsl, "portable"}};
+  auto build = [&](program_request request) {
+    return require(session.compile(require(session.plan(shader, request))));
+  };
+  auto encode = [](const entry_artifact& stage_entry) {
+    auto bytes = encode_stage(stage_entry);
+    if (bytes.failed())
+      throw std::runtime_error(bytes.error().message);
+    return std::move(bytes.value());
+  };
+  auto pick = build({"pick", {}, both});
+  std::map<shader_format, std::vector<std::byte>> vertices;
+  for (const auto& target : pick.targets)
+    vertices.emplace(target.profile.format, encode(target.entries.at(0)));
+  check(vertices.size() == 2, "缺少共享顶点目标");
+  std::map<shader_format, std::vector<std::vector<std::byte>>> fragments;
+  for (unsigned value : {0u, 1u}) {
+    feature_input input[] = {{guid, feature_source::material, value, "test"}};
+    for (int n : {0, 1}) {
+      generic_argument args[] = {n};
+      entry_specialization spec[] = {{stage::fragment, args}};
+      auto result = build({"surface", input, both, spec});
+      check(result.key.program == "surface" && result.key.features.size() == 1 &&
+                result.key.features[0] == feature_value{guid, value},
+            "制品变体投影错误");
+      for (const auto& target : result.targets) {
+        auto format = target.profile.format;
+        check(encode(target.entries.at(0)) == vertices.at(format), "共享顶点制品变化");
+        const auto& fs_entry = target.entries.at(1);
+        check(std::ranges::equal(fs_entry.arguments(), args), "变体实参不匹配");
+        auto bytes = encode(fs_entry);
+        auto& seen = fragments[format];
+        check(std::ranges::find(seen, bytes) == seen.end(), "不同片元变体意外合并");
+        seen.push_back(std::move(bytes));
+      }
+    }
+  }
+  for (const auto& profile : both) {
+    check(fragments.at(profile.format).size() == 4, "变体缺失");
+    auto single = build({"pick", {}, {&profile, 1}});
+    check(single.targets.size() == 1 && single.targets.front().profile == profile,
+          "单目标制品夹带验证目标");
+  }
+}

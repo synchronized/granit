@@ -33,6 +33,7 @@ void check(bool ok, const char* message) {
 }
 // 同一份根源码，依赖更新改变输出通道。只有完整编译成功的版本才交付设备测试。
 #include "program_cache.inc"
+#include "archive_inputs.inc"
 #include "artifacts.inc"
 #include "discovery.inc"
 #include "generation.inc"
@@ -48,6 +49,7 @@ int main(int argc, char** argv) try {
     return 0;
   }
   if (argc == 4 && std::string_view(argv[1]) == "--program") {
+    archive_inputs({argv[2], argv[3]});
     artifacts({argv[2], argv[3]});
     return 0;
   }

@@ -28,11 +28,15 @@ struct entry_artifact {
 private:
   friend class build_session;
   payload code_;
+  std::vector<generic_argument> arguments_;
 
 public:
   /** 用于检查或导出编译结果，借用至原对象修改或销毁。 */
   [[nodiscard]] const payload& code() const& noexcept { return code_; }
   const payload& code() const&& = delete;
+  /** 已应用的编译期泛型实参，按形参顺序保存。借用至本入口移动、赋值或销毁。 */
+  [[nodiscard]] std::span<const generic_argument> arguments() const& noexcept { return arguments_; }
+  std::span<const generic_argument> arguments() const&& = delete;
   portable_interface layout;
   /** WGSL 与同源 SPIR-V 核对后的接口。保留回译可能合并的原始成员。 */
   std::optional<portable_interface> paired_layout{};
