@@ -11,7 +11,7 @@ GAF、GRO 等编号表达目标约束，不能据此推断所有路径都已实�
 
 [设计核对记录](../records/design-audit.md)列出本次检查的源码依据和验证边界。
 
-[模块边界与着色器制品](module-boundaries.md)为 v0.81.0 候选方案，待评审。
+[模块边界与着色器制品](module-boundaries.md)记录 v0.81.0 的依赖方向与接口草案。
 
 ## 从哪里开始
 
