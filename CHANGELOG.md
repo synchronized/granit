@@ -37,7 +37,7 @@
   [具名字段](docs/design/rendering/material.md)。新增 `find_parameter` 查询逻辑 ID。
 - 宿主工具新增 `build_session::compile_program`，用于自动初次导入默认 Program。
 - 标准前向渲染支持共享 `forward_renderer` 并按视图持有 `forward_view_state`。
-  [无窗口示例](docs/guides/headless.md)展示上传、图执行和可组合前向渲染。
+  [无窗口示例](examples/headless/README.md)展示上传、图执行和可组合前向渲染。
 
 - 宿主着色器工具统一使用 Slang 源码。`build_session` 支持按 Program 联合编译
   SPIR-V 和 WGSL，`program_cache` 按实际读取的 include 和 import
@@ -50,7 +50,7 @@
   `float2/3/4` 数组别名。调用方需同步更新材质参数、颜色和坐标类型并重新编译。
   顶点格式枚举与着色器数据布局保持不变。
 
-- GPU 请求、提交观察和回读支持[直接协程等待](docs/guides/headless.md#在-caors-协程中等待-gpu)。
+- GPU 请求、提交观察和回读支持[直接协程等待](docs/guides/async.md#在-caors-协程中等待-gpu)。
   移除开发期的 `gpu_async` 对象和额外轮询。具名请求使用 `co_await std::move(request)`。
 - Caors 升级至 [0.19.0](https://github.com/synchronized/caors-core/releases/tag/v0.19.0)。
   父工程请统一使用 0.19.x，宿主与插件使用相同版本重新构建，动态部署时共享一份运行库。
@@ -81,7 +81,7 @@
   着色器以 HLSL 为源码入口，宿主工具独立构建。
 
 - Caors 升级至 0.17.0。父工程需同步升级到 0.17.x 并重建宿主与插件。
-  桌面查看器支持[可选的 Tracy CPU 分析](docs/guides/model-viewer.md#cpu-分析)。
+  桌面查看器支持[可选的 Tracy CPU 分析](examples/model_viewer/README.md#cpu-分析)。
 
 旧版 SDK 停止常规发布。源码、历史版本文档和旧工具保存在 `archive/legacy`。
 当前根项目使用 GranitGPU 包，迁移时请按[公共入口](docs/reference/modules.md)重新接入和构建。

@@ -9,6 +9,7 @@ Granit 是面向桌面 Vulkan 和浏览器 WebGPU 的 C++20 渲染库。引擎�
 ## 从源码构建
 
 准备 CMake 3.23 以上版本、C++20 编译器和对应的构建工具。首次配置需要获取依赖。
+查看器需要 Vulkan 设备和 `spirv-val`，请先检查[构建环境](docs/guides/build.md#环境要求)。
 以下命令在仓库根目录运行。
 
 ```powershell
@@ -18,7 +19,7 @@ ctest --preset windows-clang-debug --output-on-failure
 .\build\windows-clang-debug\bin\granit_model_viewer.exe
 ```
 
-[桌面查看器](docs/guides/model-viewer.md)默认展示 Suzanne。按住鼠标左键拖动旋转，
+[桌面查看器](examples/model_viewer/README.md)默认展示 Suzanne。按住鼠标左键拖动旋转，
 滚轮缩放。其他平台、离线构建和安装步骤见[构建指南](docs/guides/build.md)。
 
 ## 接入应用

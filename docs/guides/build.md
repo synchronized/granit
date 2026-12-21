@@ -26,7 +26,7 @@
 5. 自定义裁剪将原 `view` 改成 `visibility`，调试绘制的同名枚举改成 `debug_visibility`。
    需要[通用视图](../reference/modules.md#相机与视图)时引入 `<granit/rendering/view.h>`，
    传入快照、相机和输出尺寸。检查 `frame.scene_view` 的类型和尺寸。
-6. 在新构建目录验证[独立消费](headless.md#从安装包构建)。MSVC 配合 Ninja 时，
+6. 在新构建目录验证[独立消费](../../examples/headless/README.md#从安装包构建)。MSVC 配合 Ninja 时，
    配置和构建应使用相同语言与代码页。若链接器仍查找旧签名，用 `ninja -C <目录> -t deps`
    检查相关对象是否记录了公共头依赖。依赖缺失时另选空目录重新配置、构建和安装。
 
@@ -86,7 +86,7 @@ Windows 静态库使用 `windows-clang-static-debug`。Linux 可使用 `linux-cl
 和父工程的目录设置优先。此约定不改变安装路径。
 
 桌面根工程可用 `-DGRANIT_BUILD_EXAMPLES=ON` 构建
-[无窗口示例](headless.md)和 [Model Viewer](model-viewer.md#新架构桌面示例)。默认关闭，作为子工程时不自动构建示例。
+[无窗口示例](../../examples/headless/README.md)和 [Model Viewer](../../examples/model_viewer/README.md#从根工程运行)。默认关闭，作为子工程时不自动构建示例。
 
 ## 构建 GPU Core
 
@@ -268,7 +268,7 @@ cmake --install build/host --prefix build/host-sdk
 参数依次为 SDK 的 include 目录、输出目录和 spirv-val 绝对路径，生成带反射的 Vulkan
 `standard.h`。追加 Tint 绝对路径时生成双端编码表，并输出 .spv、.wgsl 和各 Program 的依赖计数，
 供离线核对。
-[查看器](model-viewer.md)使用前一种模式。宿主静态库的安装导出不包含工具可执行文件。
+[查看器](../../examples/model_viewer/README.md)使用前一种模式。宿主静态库的安装导出不包含工具可执行文件。
 
 [双端检查](../../tests/shader_tools/portable.py)默认核对 `tests/support/shaders/portable.h`。
 该基准让交叉编译和独立安装测试无需运行宿主编译器。需要更新时按

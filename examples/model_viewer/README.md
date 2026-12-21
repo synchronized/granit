@@ -3,13 +3,13 @@
 
 # 运行桌面模型查看器
 
-## 新架构桌面示例
+## 从根工程运行
 
 在仓库根目录使用 Windows Clang Debug preset 时，首次配置显式打开示例。
-[查看器](../../examples/model_viewer/main.cpp)通过 `granit::imgui` 使用当前构建的 `granit::standard`，
+[查看器](main.cpp)通过 `granit::imgui` 使用当前构建的 `granit::standard`，
 无需安装 SDK。首次配置可能下载 SDL3、ImGui、cgltf 和宿主 Slang SDK。
 请确保 PATH 或 Vulkan SDK 的 Bin 目录中有 `spirv-val`。
-默认由[宿主工具](build.md#宿主着色器工具)生成 Vulkan 标准库，查看器无需 Tint。
+默认由[宿主工具](../../docs/guides/build.md#宿主着色器工具)生成 Vulkan 标准库，查看器无需 Tint。
 
 ```powershell
 cmake --preset windows-clang-debug -DGRANIT_BUILD_EXAMPLES=ON
@@ -21,8 +21,10 @@ cmake --build --preset windows-clang-debug
 `cmake --build --preset windows-clang-debug --target granit_model_viewer`。
 关闭时重新配置并传入 `-DGRANIT_BUILD_EXAMPLES=OFF`。
 
+## 从安装包构建
+
 也可独立配置示例，使用已安装的 GranitGPU standard 组件与
-匹配的 Caors SDK。依赖和离线策略见[第三方依赖](third-party-dependencies.md#依赖来源)。
+匹配的 Caors SDK。依赖和离线策略见[第三方依赖](../../docs/guides/third-party-dependencies.md#依赖来源)。
 在仓库根目录执行，以下为 Ninja 单配置示例。
 
 ```sh
@@ -41,7 +43,9 @@ cmake --build build/viewer
 `integrations.cmake` 的相对位置。渲染库由安装包提供。
 传入预生成头后无需携带宿主工具、测试源码或回归基准。升级 SDK 后需重新生成。
 
-构建时将 [Suzanne](../../examples/model_viewer/assets/Suzanne/README.md) 复制到
+## 加载模型和控制相机
+
+构建时将 [Suzanne](assets/Suzanne/README.md) 复制到
 可执行文件旁的 `assets/Suzanne/`。移动程序时连同运行库和该目录一起复制。
 默认模型从可执行文件所在目录加载，启动时的工作目录可以不同。
 也可以把可信本地 glTF 或 GLB 路径作为唯一参数。使用活动场景的静态不透明三角网格，
@@ -61,7 +65,7 @@ cmake --build build/viewer
 ## 查看器回归
 
 根工程同时启用 `BUILD_TESTING` 和 `GRANIT_BUILD_EXAMPLES` 时构建
-[granit_viewer_tests](../../examples/model_viewer/tests/main.cpp)。下列选项只适用于测试程序。
+[granit_viewer_tests](tests/main.cpp)。下列选项只适用于测试程序。
 交互示例只接受可选的模型路径。
 
 `--present-smoke` 打开 768×512 和 512×384 两个窗口，使用同一设备与场景快照、
@@ -72,7 +76,7 @@ Windows 打开 `GRANIT_GPU_TEST_LIVE` 后可用 `ctest --preset windows-clang-de
 `-DGRANIT_VIEWER_TEST_WAYLAND=ON`，再运行
 `ctest --preset linux-clang-debug -R '^viewer[.]present$' --no-tests=error -V`。
 该用例强制 SDL3 选择 Wayland，需要真正取得并呈现两张窗口表面的图像。
-[无桌面的复验方式](ci.md#桌面安装消费者)使用 Weston。该测试不捕获桌面像素。
+[无桌面的复验方式](../../docs/guides/ci.md#桌面安装消费者)使用 Weston。该测试不捕获桌面像素。
 
 `--check` 检查默认资产。`--smoke` 保留隐藏窗口的离屏回读路径，
 在工作目录写入 `viewer.png` 和 `viewer-pitch.png`，依次验证俯仰、水平旋转、平移、

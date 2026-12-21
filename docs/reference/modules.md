@@ -19,7 +19,7 @@ find_package(GranitGPU CONFIG REQUIRED COMPONENTS standard)
 target_link_libraries(app PRIVATE granit::standard)
 ```
 
-需要[协程等待](../guides/headless.md#在-caors-协程中等待-gpu)时，额外链接
+需要[协程等待](../guides/async.md#在-caors-协程中等待-gpu)时，额外链接
 `caors::async` 并包含 `granit/integrations/caors/gpu_async.h`。适配器仅由调用方编译。
 
 标准层传递通用渲染层。公共 C++ 命名空间与安装目录并非一一对应，例如标准绘制沿用
@@ -80,7 +80,7 @@ GPU 关闭时读取 `close_status()`。可选的 [format_fault](../design/diagno
   返回的候选做一次非阻塞推进。返回空时保留候选，成功时发布并返回快照。
   错实例返回 `stale`，原实例仍可继续。错设备终止该候选。重复发布、实际编辑或
   新准备替换后的旧候选返回 `stale`。失败保留上一份已发布快照。
-  [异步推进指南](../guides/headless.md#在事件循环中推进异步操作)说明等待与关闭。
+  [异步推进指南](../guides/async.md#在事件循环中推进异步操作)说明等待与关闭。
 - [forward_renderer](../../include/granit/standard/forward/forward.h) 与
   `forward_view_state` 属于 `granit::rendering`，链接 `granit::standard`。
   `forward_input.scene_view` 借用到 `begin` 返回。前向路径从同一次观察取得视点、
@@ -96,6 +96,7 @@ GPU 关闭时读取 `close_status()`。可选的 [format_fault](../design/diagno
   [build_session::compile_program](../../include/granit/shader_tools/source.h)
   在创建线程同步编译自动配对的 `default` Program，调用时传根模块列表和目标列表。
   有条件、显式配对、泛型和缓存需求时使用完整构建流程。
+  [独立示例](../../examples/shader_program/README.md)演示双端编译和验证。
   [工具链配置](../guides/build.md#宿主着色器工具)说明 Slang、Tint 和目标 SDK 的关系。
 - SDL3 和 ImGui 由宿主选择。复用宿主已有目标的步骤见[第三方依赖](../guides/third-party-dependencies.md)。
 - [独立消费者工程](../../tests/packaging/gpu/CMakeLists.txt)同时演示安装包和源码接入。
@@ -103,9 +104,9 @@ GPU 关闭时读取 `close_status()`。可选的 [format_fault](../design/diagno
 
 ## 正式桌面示例
 
-[三个无窗口程序](../guides/headless.md)分别展示设备、图和标准渲染。
+[三个无窗口程序](../../examples/headless/README.md)分别展示设备、图和标准渲染。
 [模型查看器](../../examples/model_viewer/CMakeLists.txt)补充窗口呈现和交互。
-按[构建与运行指南](../guides/model-viewer.md)构建 `granit_model_viewer`。
+按[构建与运行指南](../../examples/model_viewer/README.md)构建 `granit_model_viewer`。
 [程序入口](../../examples/model_viewer/main.cpp)与[主循环](../../examples/model_viewer/viewer.h)
 展示从设备初始化、场景准备到呈现和关闭的调用顺序。
 `examples/common/` 存放示例共享代码。

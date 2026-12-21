@@ -151,7 +151,7 @@ SDL 视频与窗口由宿主维护，ImGui 纹理登记也需要宿主参与。�
   `source.h`、`program.h`、`definition.h`、`variant.h` 描述输入与计划，
   `compiler.h`、`reflection.h`、`artifact.h`、`cache.h` 参与编译与交付。
   验证只携带编码制品的应用可独立使用运行库，宿主编译器和验证器留在工具端。
-- P7.2 对照[模型查看器](../guides/model-viewer.md)，从空应用走通启动、首帧、调整尺寸和关闭。
+- P7.2 对照[模型查看器](../../examples/model_viewer/README.md)，从空应用走通启动、首帧、调整尺寸和关闭。
   标注哪些对象跨帧持有、哪些结果只能取一次、哪些等待要继续推进实例。示例展示正常用法，
   故障注入和双端像素断言留在 `tests/`。
 

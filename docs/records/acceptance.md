@@ -8,7 +8,7 @@
 ## 公共 API 版本内验证
 
 [开发顺序](../plans/public_api_implementation.md#单版本开发顺序) ·
-[使用示例](../guides/headless.md) · [接口](../reference/modules.md#材质与前向渲染)
+[使用示例](../../examples/headless/README.md) · [接口](../reference/modules.md#材质与前向渲染)
 
 - 01、04、05a 保留现有上传、几何、场景和图入口。独立桌面示例使用单次上传回读、
   两个自定义通道及无外部模型的标准三角形。Windows Clang 共享 Release 和静态
@@ -1245,7 +1245,7 @@ IBL 与可选的级联阴影，回读核对倍率、旋转及遮蔽。这些环�
 [安装消费者](../../tests/regression/rendering/unlit_case.h)覆盖两级阴影、IBL、天空和色调映射组合，
 另验透明混合、调试叠加、FXAA 与显式编码。
 
-173 的[桌面示例](../guides/model-viewer.md#新架构桌面示例)通过安装接口加载静态 glTF，
+173 的[桌面示例](../../examples/model_viewer/README.md#从根工程运行)通过安装接口加载静态 glTF，
 使用 Forward、阴影、环境和 ImGui，验证相机交互后的离屏输出。交互模式可直接呈现，离屏回读保留用于像素测试。
 跨平台窗口结果见 [063](#063-跨平台呈现与关闭) 和 [Linux 桌面复验](#linux-桌面复验)。
 
@@ -1532,7 +1532,7 @@ Shader Tools 以 Caors 0.16.0 和锁定工具链独立离线重建，宿主与�
 由宿主绑定的 ImGui 适配器。[正式桌面示例](../reference/modules.md#正式桌面示例)
 使用安装包或源码目标。测试消费者单独列出。
 
-Windows Clang Debug 根工程的模型、相机测试通过。另按[查看器指南](../guides/model-viewer.md)
+Windows Clang Debug 根工程的模型、相机测试通过。另按[查看器指南](../../examples/model_viewer/README.md)
 仅复制示例、公共示例代码和三个依赖模块，使用 211–213 的共享 Release 安装前缀，
 指定离线缓存，用 Ninja 构建。通过 `find_package` 取得 standard 组件，
 [查看器](../../examples/model_viewer/main.cpp)经公共接口请求设备、准备材质与场景、

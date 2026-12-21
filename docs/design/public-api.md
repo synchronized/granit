@@ -16,7 +16,7 @@
 [单版本计划](../plans/public_api_implementation.md#单版本开发顺序) ·
 [实测基线](../records/acceptance.md#api-00-使用侧基线) · [组件与链接](../reference/modules.md)
 
-三个程序见[无窗口示例](../guides/headless.md)。以下片段只展示关键调用。
+三个程序见[无窗口示例](../../examples/headless/README.md)。以下片段只展示关键调用。
 独立示例只使用公共入口，故障注入和像素断言留在 tests。
 
 ### 程序一 · 无窗口上传与读回
@@ -188,12 +188,12 @@ invalid_parameter。按 ID 查询 parameters 或 resource_parameters 区分类�
 
 Gneiss 是已明确的目标宿主。按 v0.280 的 GAF11、GAF12 和 EX01、03、07、10、12、
 15、17，宿主拥有执行器、作用域和事件循环。Granit 只负责把已有操作的终态交给
-等待者。独立应用继续使用[直接推进](../guides/headless.md#在事件循环中推进异步操作)。
+等待者。独立应用继续使用[直接推进](../guides/async.md#在事件循环中推进异步操作)。
 遵循 [Caors 集成约束](caors-integration.md)，不要求 GPU Core 链接 Async 或 Jobs。
 
 ### 调用方式
 
-[直接等待指南](../guides/headless.md#在-caors-协程中等待-gpu)和
+[直接等待指南](../guides/async.md#在-caors-协程中等待-gpu)和
 [安装消费者](../../tests/backends/common/async.cpp)展示调用端。可选头通过
 Caors 0.19.0 的 `caors_as_task` 接入当前任务的作用域。操作按值进入子协程，
 已就绪时直接返回，待定时登记一次独占 completion。独占请求在调用时即移交，
@@ -211,7 +211,7 @@ Caors 0.19.0 的 `caors_as_task` 接入当前任务的作用域。操作按值�
 只在设备线程执行登记和推进，恢复由宿主的渲染执行器负责。宿主控制同时发起的请求数。
 通知节点由消费模块创建和销毁，模块代码及执行器须活过所有在途通知和续体。
 
-[现有操作表](../guides/headless.md#在事件循环中推进异步操作)中的其余路径保留显式推进。
+[现有操作表](../guides/async.md#在事件循环中推进异步操作)中的其余路径保留显式推进。
 材质发布和前向准备可能触发上传，还依赖实例修订或视图失效。阴影缓存和图执行需要
 区分准备就绪与实际提交。拾取在取值时需要有效场景。暂不把这些借用存入跨帧协程，
 也不自动提交。Jobs 可用于 CPU 录制和依赖编排，CPU 任务结束后仍须观察 GPU 提交。
@@ -321,7 +321,7 @@ Window、Surface、Frame、SDL3、Jobs 或后端 SDK。调用方可以在每次�
 
 最容易误用的是[队列暂忙](gpu/presentation-api.md#共享队列暂忙)。提交前保留命令，
 提交后只保留图像和完成点。两者都可能返回 Caors `pending`，调用方还需检查操作回执。
-[延迟清理测试](../../tests/unit/gpu/mock/lifecycle_test.cpp)分别从这两个位置恢复，并核对后端调用次数。
+[延迟清理测试](../../tests/unit/gpu/mock/presentation.inc)分别从这两个位置恢复，并核对后端调用次数。
 各平台验证范围见 [M3 实施清单](../records/acceptance.md#m3-帧与呈现--gfpgwp)。
 
 ## 每项公共能力如何评审

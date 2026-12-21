@@ -25,6 +25,9 @@ class Scope(unittest.TestCase):
             return {k for k, v in ci_scope.select(paths, "auto").items() if v}
 
         self.assertEqual(jobs("docs/reference/modules.md"), set())
+        self.assertEqual(jobs("examples/headless/README.md"), set())
+        self.assertEqual(jobs("examples/headless/README.md", "examples/headless/host.h"),
+                         {"native", "desktop"})
         self.assertEqual(jobs("src/rendering/a.cpp"), {"native", "unit"})
         self.assertEqual(jobs("src/gpu/backends/webgpu/x.cpp"), {"webgpu"})
         self.assertEqual(jobs("src/gpu/backends/webgpu/x.cpp", "src/rendering/a.cpp"),

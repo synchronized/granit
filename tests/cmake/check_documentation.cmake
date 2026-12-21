@@ -14,7 +14,8 @@ set(
   "${granit_docs_root}/CHANGELOG.md"
 )
 file(GLOB_RECURSE granit_docs_tree LIST_DIRECTORIES FALSE "${granit_docs_root}/docs/*.md")
-list(APPEND granit_docs_files ${granit_docs_tree})
+file(GLOB granit_example_docs "${granit_docs_root}/examples/*/README.md")
+list(APPEND granit_docs_files ${granit_docs_tree} ${granit_example_docs})
 
 set(granit_docs_errors)
 foreach(granit_doc IN LISTS granit_docs_files)
@@ -78,7 +79,12 @@ granit_require_document_text("README.md" "granit::gpu" "GPU 链接目标")
 granit_require_document_text("docs/guides/build.md" "COMPONENTS standard" "标准组件入口")
 granit_require_document_text("docs/guides/build.md" "ctest --test-dir build/asset-client" "安装消费者测试")
 granit_require_document_text("docs/tutorials/device.md" "root.request_close()" "设备退出路径")
-granit_require_document_text("docs/guides/model-viewer.md" "GRANIT_BUILD_EXAMPLES=ON" "示例开关")
+granit_require_document_text("examples/model_viewer/README.md" "GRANIT_BUILD_EXAMPLES=ON" "示例开关")
+foreach(example IN ITEMS headless shader_program model_viewer)
+  set(entry "examples/${example}/README.md")
+  granit_require_document_text("docs/README.md" "(../${entry})" "示例导航")
+  granit_require_document_text("${entry}" "cmake -S examples/${example} " "独立配置命令")
+endforeach()
 if(granit_project_version)
   granit_require_document_text(
     "README.md"
@@ -101,7 +107,7 @@ if(granit_command_errors)
   list(APPEND granit_docs_errors ${granit_command_errors})
 endif()
 
-set(granit_current_contract_docs "${granit_docs_root}/README.md" "${granit_docs_root}/docs/README.md")
+set(granit_current_contract_docs ${granit_example_docs} "${granit_docs_root}/README.md" "${granit_docs_root}/docs/README.md")
 foreach(granit_contract_category IN ITEMS concepts reference tutorials)
   file(
     GLOB granit_contract_category_docs

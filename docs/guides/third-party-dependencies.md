@@ -13,7 +13,7 @@
 该版本在上游标记为预发布。默认关闭分析。原生构建显式开启时由
 [Caors 的依赖清单](https://github.com/synchronized/caors-core/blob/v0.19.0/cmake/caors_dependency_catalog.cmake)
 锁定 Tracy 0.15.0（BSD-3-Clause），复用同一源码缓存或匹配的宿主包。
-使用方式见[查看器 CPU 分析](model-viewer.md#cpu-分析)。
+使用方式见[查看器 CPU 分析](../../examples/model_viewer/README.md#cpu-分析)。
 最外层通过 `caors_configure_dependencies` 统一设置缓存、离线策略和锁超时，
 通过 `caors_declare_dependency` 锁定源码，子工程用 `DEFAULTS` 提供默认值。
 `caors_add_dependency` 只构建运行库，测试、示例和基准均关闭。

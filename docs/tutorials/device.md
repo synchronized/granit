@@ -4,11 +4,12 @@
 # 从设备请求到安全退出
 
 本教程用无窗口设备走通异步启动和关闭。按[构建指南](../guides/build.md)准备 SDK，
-给应用链接 `granit::gpu`。完整的宿主循环见[独立消费者](../../tests/backends/common/lifecycle.cpp)。
+给应用链接 `granit::gpu`。先运行[无窗口示例](../../examples/headless/README.md)的 `granit_gpu_minimal`，
+确认能读回 4 字节。下面将[命令行宿主](../../examples/headless/host.h)的等待过程拆成事件循环步骤。
 
 ## 1. 在宿主保存实例和请求
 
-以下片段放在同一作用域。先取得实例，再发起请求。设备在结果交付后才可使用。
+头文件和命名空间别名放在文件开头。其余片段放入同一个返回 `int` 的入口函数。先取得实例，再发起请求。设备在结果交付后才可使用。
 
 ```cpp
 #include <granit/gpu/device.h>
@@ -62,5 +63,5 @@ auto tick = [&](bool quit) {
 - 提前退出时第一次调用就传 `true`。即使没有取得设备，也要继续推进到排空。
   退出后才能释放宿主事件源。
 
-接入资源和提交时还需处理命令归还、在途工作和失败结果。见[设备接口](../design/gpu/device-api.md)
+接下来按[异步推进指南](../guides/async.md)处理在途工作和失败结果。另见[设备接口](../../include/granit/gpu/device.h)
 与[架构和寿命](../concepts/architecture.md)。

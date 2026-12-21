@@ -495,7 +495,7 @@ if (digest.failed()) return report(digest.error());
 | 调用场景 | 现有接口边界 | 使用约束与验证 |
 |---|---|---|
 | 同一 Program 同时交付两端 | `build_session::plan` 选择入口和目标，`compile` 联合构建，`program_cache` 复用结果 | [宿主](shader-tools-api.md#两条使用路径)用 `encode_stage` 交付各阶段，设备侧用 `shader_library::load_encoded` 加载匹配目标 |
-| 编辑材质后撤销局部覆盖 | [数值覆盖](material.md#123–126-从参数到-uniform)和[持续资源选择](material.md#持续资源选择)支持查询和清除 | 上层自行维护资产与局部覆盖的关联 |
+| 编辑材质后撤销局部覆盖 | [数值覆盖](material.md#123126-从参数到-uniform)和[持续资源选择](material.md#持续资源选择)支持查询和清除 | 上层自行维护资产与局部覆盖的关联 |
 | 同时切换阈值和贴图 | `edit` 批量提交数值和资源，同族迁移按参数 ID 和类型保留资源 | [多个 Program 共用参数](material.md#多个-program-共用一份材质参数)，离线 Feature 按 Program 投影 |
 | 多视图分批 | `geometry_input::first` 指向顶点或索引，后端固定首实例为零 | 保持首实例为零。按每个视图的可见顺序打包对象表，绑定起点承担基址，着色器只用批内序号 |
 | 深度与阴影覆盖 | [纯深度通道](../gpu/binding-pipeline.md#152-深度附件)支持无颜色输出的片元入口 | 保持标准阴影的编码与接收路径，[共用裁剪规则](material.md#alpha-mask-与纯深度绘制) |

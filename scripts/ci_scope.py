@@ -17,6 +17,8 @@ def classify(paths):
     for path in paths:
         if path in ("README.md", "CHANGELOG.md", "DOCUMENTATION_GUIDE.md") or (
             path.startswith("docs/") and path.endswith(".md")
+        ) or (
+            path.startswith("examples/") and path.count("/") == 2 and path.endswith("/README.md")
         ):
             continue
         if path.startswith(("src/gpu/backends/webgpu/", "tests/web/")) or path == ".github/workflows/emscripten.yml":

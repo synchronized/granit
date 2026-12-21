@@ -7,16 +7,17 @@
 
 | 改动 | 本地入口 | 关注点 |
 |---|---|---|
-| 文档、索引和归档 | 下列 CMake 脚本 | 文件链接、分类索引、新旧入口和版本标签 |
+| 文档、索引和归档 | 下列两项检查 | 文件链接、标题锚点、预设、分类索引、新旧入口和版本标签 |
 | 资源与生命周期 | `ctest --preset windows-clang-debug -R "granit.gpu.(resource|lifecycle|diagnostics)"` | 身份、保活、失败与关闭 |
 | 图与场景 | `ctest --preset windows-clang-debug -L "^(render_graph|rendering)$"` | 依赖、录制、快照与历史 |
 | 公共头、链接和安装 | `ctest --preset windows-clang-debug -R granit.gpu.packaging -V` | 安装包和父工程消费，另跑静态预设 |
 | 真实后端 | [实机步骤](build.md#验证无窗口设备) | 分列 Vulkan、浏览器 WebGPU 和注入故障 |
-| 桌面查看器 | [示例验证](model-viewer.md) | 启用示例和实机开关，检查离屏像素与窗口呈现 |
+| 桌面查看器 | [示例验证](../../examples/model_viewer/README.md) | 启用示例和实机开关，检查离屏像素与窗口呈现 |
 
 ```sh
 git diff --check
 cmake -DGRANIT_SOURCE_DIR=. -P tests/cmake/check_documentation.cmake
+python -m unittest discover -s tests/ci -p test_documentation.py
 ```
 
 ### 按职责选择
@@ -92,7 +93,7 @@ bash scripts/check_wayland.sh
 
 [桌面脚本](../../scripts/check_desktop.cmake)要求根工程通过源码依赖构建 Caors。
 它合并安装并迁移 Granit 和 Caors，检查两个消费工程实际解析的三个包路径。
-[查看器](model-viewer.md)只复制示例及三个依赖模块。ImGui 独立消费者检查绘制转换、
+[查看器](../../examples/model_viewer/README.md)只复制示例及三个依赖模块。ImGui 独立消费者检查绘制转换、
 错误处理和真实离屏像素。Windows Clang 共享 Release 构建完成后使用
 `cmake -Dpreset=windows-clang-release -P scripts/check_desktop.cmake`。缓存完整时
 可在 `-P` 前加 `-Doffline=ON`。
