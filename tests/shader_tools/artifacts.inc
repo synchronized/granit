@@ -116,6 +116,50 @@ struct Out {float4 position:SV_Position; float2 uv:TEXCOORD0;};
       throw std::runtime_error(result.error().detail.location + " " +
                                result.error().detail.message);
   };
+  {
+    std::string source = vertex + fragment;
+    auto reader = [&](std::string_view path) -> build_result<std::optional<std::string>> {
+      return path == "m.slang" ? std::optional{source} : std::optional<std::string>{};
+    };
+    auto session = build_session::open({{}, reader}, tools).value();
+    std::string_view roots[] = {"m.slang"};
+    auto catalog = session.analyze(roots).value();
+    auto initial = session.resolve(catalog, {}).value();
+    program_request request{"default", {}, both};
+    auto baseline = session.compile(session.plan(initial, request).value()).value();
+    auto migrate = [&](auto& prior, auto settings) {
+      return session.migrate_pairing(catalog, prior, settings, request, baseline);
+    };
+    auto explicit_pair = migrate(initial, initial.programs());
+    require(explicit_pair);
+    auto restored = session.migrate_pairing(catalog, explicit_pair.value(), {}, request, baseline);
+    require(restored);
+    check(restored.value().revision() == initial.revision(), "往返迁移改变了身份");
+    auto wrong = initial.programs().front();
+    wrong.key = "other";
+    check(migrate(initial, std::span{&wrong, 1}).failed(), "静默切换程序键");
+    source += R"([shader("fragment")] float4 extra():SV_Target{return 1;})";
+    auto expanded = build_session::open({{}, reader}, tools).value();
+    check(expanded
+              .migrate_pairing(expanded.analyze(roots).value(), explicit_pair.value(), {}, request,
+                               baseline)
+              .failed(),
+          "自动迁移存在歧义");
+    auto other = initial.programs().front();
+    auto expanded_catalog = expanded.analyze(roots).value();
+    auto extra = std::ranges::find(expanded_catalog.entries(), "extra", &entry_ref::function);
+    check(extra != expanded_catalog.entries().end(), "未发现新增入口");
+    other.entries.back() = *extra;
+    check(expanded.migrate_pairing(expanded_catalog, initial, {&other, 1}, request, baseline)
+              .failed(),
+          "同键静默重绑入口");
+    auto invalid = baseline;
+    invalid.targets.front().entries.front().layout.resources.push_back({});
+    check(session.migrate_pairing(catalog, initial, initial.programs(), request, invalid).failed(),
+          "未复查接口");
+    baseline.dependencies.front().text += " ";
+    check(migrate(initial, initial.programs()).failed(), "未复查依赖");
+  }
   auto linked = build(vertex + fragment, "", both, tools);
   require(linked);
   auto& result = linked.value();

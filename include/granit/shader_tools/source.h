@@ -113,6 +113,7 @@ public:
 class shader_definition;
 struct import_request;
 struct program_request;
+struct program_selection;
 struct target_profile;
 class program_plan;
 struct program_artifact;
@@ -146,6 +147,13 @@ public:
                                        std::span<const analysis_case> cases = {});
   /** 在相同快照上复核全部配对及规则。请求与结果类型见 program.h。 */
   build_result<shader_definition> resolve(const source_catalog& catalog, import_request request);
+  /** 显式切换唯一 default Program 的配对来源，保留原规则。
+   * settings 非空表示自动转显式，反向须传空。对指定变体重新编译，核对已成功制品的
+   * 入口、依赖、目标与接口。每个拟保留变体都应单独核对，全部成功后由宿主提交。 */
+  [[nodiscard]] build_result<shader_definition>
+  migrate_pairing(const source_catalog&, const shader_definition& previous,
+                  std::span<const program_selection> settings, const program_request&,
+                  const program_artifact& baseline);
   /** 投影逻辑变体并复核入口。请求与结果见 variant.h。 */
   build_result<program_plan> plan(const shader_definition& shader, program_request request);
   /** 在创建线程同步构建无条件的 default Program。输入只借用至返回。

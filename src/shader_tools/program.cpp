@@ -220,6 +220,49 @@ build_result<shader_definition> build_session::resolve(const source_catalog& cat
   return shader_definition(std::move(data));
 }
 
+build_result<shader_definition>
+build_session::migrate_pairing(const source_catalog& catalog, const shader_definition& previous,
+                               std::span<const program_selection> settings,
+                               const program_request& request, const program_artifact& baseline) {
+  if (!previous.data_ || previous.programs().size() != 1 || request.program != "default" ||
+      previous.programs().front().key != request.program)
+    return fail({}, "仅唯一 default Program 可切换配对来源");
+  const auto next = settings.empty() ? pairing_source::automatic : pairing_source::settings;
+  if (previous.authority() == next)
+    return fail("default", "配对来源没有改变");
+  // 反向迁移必须重新证明自动配对唯一，不可沿用重导入时锁定旧入口的捷径。
+  auto candidate = resolve(catalog, {import_kind::initial, next, settings, {}, previous.rules()});
+  if (candidate.failed())
+    return caors::unexpected{candidate.error()};
+  if (!std::ranges::equal(candidate.value().programs(), previous.programs()))
+    return fail("default", "迁移不能改变入口组合或 Program 键");
+  auto planned = plan(candidate.value(), request);
+  if (planned.failed())
+    return caors::unexpected{planned.error()};
+  if (planned.value().key() != baseline.key)
+    return fail("default", "变体身份不匹配");
+  auto built = compile(planned.value());
+  if (built.failed())
+    return caors::unexpected{built.error()};
+  auto& output = built.value();
+  if (!std::ranges::equal(output.dependencies, baseline.dependencies,
+                          [](auto& a, auto& b) { return a.path == b.path && a.text == b.text; }))
+    return fail("default", "迁移期间源码依赖已变化，请先完成重导入");
+  for (auto& target : output.targets) {
+    auto old = std::ranges::find(baseline.targets, target.profile, &target_artifact::profile);
+    if (old == baseline.targets.end() ||
+        !std::ranges::equal(target.entries, old->entries, [](auto& a, auto& b) {
+          return a.source == b.source && a.emitted_name == b.emitted_name &&
+                 std::ranges::equal(a.arguments(), b.arguments()) && a.constants == b.constants &&
+                 a.layout == b.layout && a.paired_layout == b.paired_layout && a.code() == b.code();
+        }))
+      return fail("default", "迁移目标、阶段接口或实现不一致");
+  }
+  if (output.targets.size() != baseline.targets.size())
+    return fail("default", "迁移缺少原目标");
+  return candidate;
+}
+
 bool build_session::owns(const program_plan& plan) const noexcept {
   return snapshot_ && thread_ == std::this_thread::get_id() && plan.creator_.lock() == snapshot_;
 }
