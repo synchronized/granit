@@ -54,17 +54,25 @@
 - GFP39：Window Integration 不成为 GPU Core 必需依赖
 - GFP40：Granit 不接管应用全局主循环
 
-## 生命周期与 API 草案
+## 取得、呈现与重配
 
-`swapchain.try_acquire()` 返回 move-only `acquired_image`，携带 generation/acquisition identity。view 仅在合法 acquisition 中使用。`present(image, completion_point)` 必须验证实际提交与 acquisition 的关联。首版一次最终呈现提交。取消及析构移交合法清理，不自动 present 或 wait idle。`request_reconfigure(desc)` 仅表示接纳，旧代停止新 acquire，按 GPU 与 presentation 两种边界退休。后端不支持共存时显式推进排空。
+[交换链](../../../include/granit/gpu/device.h)的 `try_acquire()` 返回
+`caors::result<acquired_image, acquire_error>`。成功值只能移动，图像身份限于本次取得。
+`present(image, point)` 校验提交点是否对应写入该图像的提交。调用后根据
+[呈现回执](presentation-api.md#共享队列暂忙)判断是否保留图像，仅重试允许的操作。
+取消或析构移交清理，不能代替呈现。`request_reconfigure(desc)` 成功只表示接纳，
+旧配置立即不可用。宿主继续推进实例，直至新配置就绪或报告失败。
 
 [帧租约](presentation-api.md#058059-帧上下文与租约)已接入录制器和提交。
 每个槽独立递增代次。结束租约只关闭借出入口，最后一个录制或执行引用释放后才能复用。
 工作线程归还录制器时只发布归还标志，由宿主推进清理。帧级临时缓冲区借用仍待设计。
 
-## 验收与未决
+## 验收边界
 
-多窗口最小化不阻塞其他窗口、离屏无 swapchain、旧 acquisition 提交拒绝、resize 失败/旧代退休、cancel 前后、Web 非阻塞推进。具体 API 与各绑定对失败的报告方式仍待核验。
+[双窗口消费者](../../../tests/backends/common/windows.inc)和
+[模拟后端](../../../tests/unit/gpu/mock/presentation.inc)分别覆盖宿主操作和可控故障。
+核对最小化、旧图像、重配、取消和关闭时，按[平台记录](../../records/acceptance.md#063-跨平台呈现与关闭)
+区分实机、软件驱动和注入结果。
 
 ## GFP11–25、35–38 失败与消费
 

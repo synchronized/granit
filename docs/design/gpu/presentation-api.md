@@ -4,10 +4,10 @@
 # M3 呈现公共 API
 
 [设计索引](../README.md) · [窗口归属](../integration/window-platform.md) ·
-[帧与呈现](frame-presentation.md) · [使用侧复审](../public-api.md#m2-使用侧复审)
+[帧与呈现](frame-presentation.md) · [使用侧复审](../public-api.md#m3-使用侧复审)
 
 **050–062 已接入。** 现在可以配置目标、取得图像、提交并呈现。
-基础交换链和增强路径的验收分开记录，见[实施清单](../../records/acceptance.md#m3-帧与呈现--gfpgwp)。
+基础交换链和增强路径的验收分开记录，见[063 跨平台呈现与关闭](../../records/acceptance.md#063-跨平台呈现与关闭)。
 现有离屏应用不提供窗口来源，不创建交换链，也不需要帧槽。
 
 ## 调用方先做什么

@@ -49,6 +49,7 @@ Core 检查头部、指令边界和必要结构。原生后端私有编入 SPIRV
 失败请求不发布身份。模块按设备和完整代码复用，详见下文。
 
 [独立消费者](../../../tests/backends/common/lifecycle.cpp)内嵌最小计算模块。
+下列命令只记录该测试数据的来源。应用着色器的源码入口见[Slang 联合编译](#program-联合编译)。
 [源文件](../../../tests/backends/common/shader.comp)用 Vulkan SDK 1.4.321.1 的 glslc
 执行 `glslc --target-env=vulkan1.3 -O shader.comp -o shader.spv`，
 再用 SPIRV-Tools 2025.3 执行 `spirv-val --target-env vulkan1.3 shader.spv`。
@@ -227,7 +228,7 @@ Definition IR 描述通道、属性、变体与状态。目标运行库只消费
 
 `shader_definition` 持有嵌套规则与配对，可在会话结束后用 `rules()` 调用
 `project_variant`。定义修订覆盖分析修订、来源、排序后的配对及规则内容和顺序，
-不计诊断位置。配对检查只验证逻辑身份与阶段组合，尚未联合链接或验证阶段间布局。
+不计诊断位置。配对阶段只验证逻辑身份与阶段组合，阶段间布局由后续[联合编译](#program-联合编译)核对。
 
 宿主在创建设备前调用 `shader_tools::compile_slang`，传入逻辑源文件名、Slang 文本、
 阶段、入口和 Include Resolver。解析器同步返回文本，缺失时返回空值，不回退到宿主文件系统。
@@ -470,7 +471,7 @@ if (digest.failed()) return report(digest.error());
 ## Slang 专题 v0.59
 
 宿主前端已切换到 Slang。v0.280 的导入和编译调用见
-[Shader Tools 公共 API 草案](shader-tools-api.md)。材质、泛型特化和资产重载按
+[Shader Tools 公共 API 与接入边界](shader-tools-api.md)。材质、泛型特化和资产重载按
 [专项验收](../../plans/implementation.md#slang-专题-v059)分别推进。
 
 ### 调用方契约草案

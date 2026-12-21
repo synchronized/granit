@@ -19,7 +19,11 @@ auto created = co_await std::move(request);
 Caors 负责受控转换、任务上下文、取消和恢复。第三方负责自身操作的推进和终态通知。
 本需求可用模拟请求独立开发、测试和发布，无需 Granit、Gneiss、GPU 或新第三方依赖。
 
-## 现状与最小复现
+Granit 已为请求、提交观察者和回读提供[适配](../../../include/granit/integrations/caors/gpu_async.h)。
+实际接入见[协程指南](../../guides/async.md#在-caors-协程中等待-gpu)和
+[独立消费者](../../../tests/backends/common/async.cpp)。下文保留提出需求时的复现与候选协议。
+
+## v0.18.0 的限制与最小复现
 
 基线为 caors-core v0.18.0（a0373752）。在链接 `caors::async` 的 C++20 消费者中
 单独编译以下翻译单元，无需运行。定义 `CONTROL` 验证内建等待路径。

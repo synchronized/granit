@@ -5,7 +5,7 @@
 
 [目标设计](README.md) · F01、F02。以下约束用于重建任务。当前可执行的配置与命令见
 [构建指南](../guides/build.md)。跨项目条款只用于检查 Granit 直接消费或交付的边界，
-不把宿主的依赖、平台和 CI 矩阵引入 GPU Core。CaorsBuild 的示例签名须在选定版本核实。
+不把宿主的依赖、平台和 CI 矩阵引入 GPU Core。实际检查范围见[验证与 CI](../guides/ci.md)。
 
 ## 消费方平台条件
 
@@ -50,7 +50,9 @@ CPB50：AUTO 优先遵守宿主明确配置（包括 BUILD_SHARED_LIBS），无�
 | DEP11 | 复用前核验版本、配置及许可证。 |
 | DEP12 | 选型、Target 可见性、物理链接分别决定。 |
 
-归属：Caors Math/GLM、开发期 Catch2/ctrack。Granit GPU Backend、Shader Tools、可选 SDL3/ImGui Adapter。Gneiss World/EnTT、Platform/SDL3、Physics/Jolt、Editor/ImGui、Asset Importer/Cooker。具体 GPU backend、VMA、音频、Profiler、压缩及解析器选型与版本仍为候选。运行时只保留实际所需格式能力。Caors 当前 catalog 声明 GLM 1.0.3、Catch2 3.15.0、ctrack 1.1.0（固定审计 SHA 99db6521cfff3004f43a301811e7e816f4dafc9e），不等于新版本冻结或许可证原件验收。
+Granit 直接消费的依赖见[依赖指南](../guides/third-party-dependencies.md)和
+[版本清单](../../cmake/dependencies/catalog.cmake)。平台后端、Shader Tools、测试和可选
+SDL3、ImGui 集成分别声明所需依赖。宿主的资产、编辑器和物理系统选型不进入 Granit。
 
 ## F01.7 CMake 基础设施（CMB01–18）
 
@@ -79,19 +81,26 @@ CPB50：AUTO 优先遵守宿主明确配置（包括 BUILD_SHARED_LIBS），无�
 
 L0 CMake/Toolchain。L1 Caors Build Modules。L2 Project Policy。L3 Project Composition。L1 不隐式读取各项目策略变量。modules/ 为公共机制，project/ 为私有策略，templates/ 为生成模板，toolchains/ 可选。vendor/ 与 3rd/ 命名不强制迁移。现有模块增量迁移，避免平行实现。
 
-源码入口 `include("${CAORS_SOURCE_DIR}/cmake/CaorsBuild.cmake")`。安装入口 `find_package(CaorsBuild CONFIG REQUIRED)`（已确认入口名称）。加载只定义函数，不调用 project/enable_language、不创建 Runtime target、不下载、不修改全局 flags 或父 CACHE。编译探测在语言启用后执行。工具链由调用者在 project 前选定。公共入口须检查已加载版本/来源兼容，不能用 include_guard 静默掩盖冲突。Build package 与 Runtime package 可独立发现，版本随同一发布维护，不要求另建仓库或独立发版。
+[CaorsBuild 自举](../../cmake/dependencies/caors_build.cmake)与
+[Caors 运行库](../../cmake/dependencies/caors_pin.cmake)独立发布并分别固定版本。
+优先复用已加载工具，其次查找匹配的安装包，最后按离线策略从校验过的归档加载。
+加载工具不创建运行库目标。最外层通过 `caors_configure_dependencies` 统一缓存、
+离线策略和锁超时，子工程通过 `DEFAULTS` 补充默认值。
 
-实施 API 规格（签名可经验证局部调整）：
+[运行库入口](../../cmake/dependencies/granit.cmake)复用已有目标，支持安装包和显式源码，
+归档路径使用 `caors_add_dependency`。宿主和插件共享同一份运行库。
+平台探测在启用对应语言后执行，实际调用见[GPU 构建目标](../../src/gpu/CMakeLists.txt)。
+
 ```cmake
 caors_detect_platform(PREFIX MY_TARGET)
 caors_detect_compiler(PREFIX MY_COMPILER LANGUAGE CXX)
 caors_target_warnings(my_target LEVEL STRICT WARNINGS_AS_ERRORS ON)
-caors_target_sanitizers(my_target SANITIZERS address undefined)
 caors_resolve_linkage(OUT_VAR my_linkage REQUEST AUTO)
 ```
+
 Platform identity、capability、实际配置及 runtime 分离。多架构不伪造单一架构。编译器 frontend 与 compiler ID 分离（clang-cl）。探测结果用显式输出，不强制全局缓存。编译探针不得假定可运行目标程序。Warning 私有且按语言/编译器选择。不修改第三方 target。ABI 所需宏另走 usage requirements。Sanitizer 须验证工具链组合、编译和最终链接闭包，静态库 PRIVATE link options 不足以保证最终链接。不支持明确报错，不静默忽略。依赖机制按 DEP/CPB，catalog 归项目，Host tools 与 target libraries 分离。缓存仅复用已校验源码，不共享构建目录。Package 辅助不隐藏实际 export/link 关系。
 
-验收要求：纯 CMake 加载无 Runtime、无联网。源码/安装重定位。重复加载与冲突版本。父工程变量不污染。C/CXX 与 clang-cl warning 参数。第三方及安装消费者不继承 Werror。sanitizer 最终链接。交叉编译不执行 target。AUTO 明确 OFF 与未定义区别。离线依赖及版本冲突拒绝。未执行测试。
+验收要求：纯 CMake 加载无 Runtime、无联网。源码/安装重定位。重复加载与冲突版本。父工程变量不污染。C/CXX 与 clang-cl warning 参数。第三方及安装消费者不继承 Werror。sanitizer 最终链接。交叉编译不执行 target。AUTO 明确 OFF 与未定义区别。离线依赖及版本冲突拒绝。具体覆盖见[验收记录](../records/acceptance.md)。
 
 ## F01.2 依赖解析（DPM01–12）
 
@@ -107,7 +116,7 @@ Platform identity、capability、实际配置及 runtime 分离。多架构不�
 | DPM08 | 第三方配置由项目 adapter 负责。不全局 FORCE 父工程选项。 |
 | DPM09 | Host Tool 与 Target Library 分开解析，交叉编译不得执行目标二进制。 |
 | DPM10 | 固定归档优先。submodule/FetchContent 可按显式来源使用，不跟随浮动分支。 |
-| DPM11 | Caors bootstrap 由宿主显式源码路径或已安装 Build package 提供。不依赖尚未加载的 resolver。 |
+| DPM11 | 独立自举 CaorsBuild 后才能解析运行库。自举本身不依赖尚未加载的解析器。 |
 | DPM12 | 升级独立审查版本、摘要、许可证、ABI、平台和消费者。记录实际解析来源。 |
 
 ## F01.3 Target 与传递依赖
@@ -244,7 +253,7 @@ PR 基础矩阵为已确认设计而非已运行配置。Nightly 扩展工具链
 
 | ID | 已确认契约 |
 |---|---|
-| BM01 | 复用现有 ctrack 与 Jobs 测量基础，公共采样、统计、结果导出按实际重复提取。不强制新框架，Benchmark 不进入 Runtime。 |
+| BM01 | [Granit 基准](../../benchmarks/rendering.cpp)用 `std::chrono::steady_clock` 测量宿主区间。统计与结果导出按需复用，基准不进入运行库。 |
 | BM02 | Wall/CPU/Queue/Execution/GPU/End-to-end 时间分别定义起止与单位。重叠区间不简单相加，GPU 时间不以 CPU submit 时间替代。 |
 | BM03 | 明确 workload、规模、seed、冷/热、构建/复用、并发、完成条件。准备与测量分离，另测端到端。禁止通过省略实际工作优化结果。 |
 | BM04 | 记录 warm-up、独立轮次、样本数、原始样本、分位算法及 P50/P95/P99（样本充分时）、吞吐。保留异常样本与排除理由。 |

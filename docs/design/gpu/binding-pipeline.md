@@ -32,7 +32,7 @@ auto pipeline_request = device.request_pipeline_layout(groups);
 `request_pipeline_layout(groups, requirements)` 的第二项可选，使用 `shader_binding`
 逐项核对组号、编号、类型、可见阶段和最小范围。调用方提供显式声明，
 接口不从着色器二进制自动推导。实际入口与 Pipeline 的匹配仍由管线创建验证。
-[独立消费者](../../../tests/backends/common/lifecycle.cpp)覆盖两组布局、交换组号、
+[独立消费者](../../../tests/backends/common/bindings.inc)覆盖两组布局、交换组号、
 偏移对齐和跨设备拒绝。
 
 ### 设备绑定预检
@@ -190,16 +190,16 @@ auto draw = device.request_graphics_pipeline(desc, pipeline_use::warmup);
 单个 RGBA8、BGRA8 Unorm 或 RGBA16Float 颜色附件，单采样，默认无混合，可选[顶点流](#顶点流索引与实例)和[深度附件](#152-深度附件)。原生端要求动态渲染。
 计算样例使用固定工作组大小。原生端按实际入口检查阶段、设备工作组限制和静态绑定范围，
 计算 Storage 允许[单一运行时数组](../rendering/shader.md#宿主编译与定义)。
-暂不支持推送常量和用户跨阶段输入。浏览器由 WebGPU 校验实际接口。
+公共管线描述没有推送常量入口。[标准前向片元](../../../include/granit/standard/slang/forward.slang)
+已使用跨阶段输入。[宿主联合编译](../rendering/shader.md#program-联合编译)检查位置、类型与插值，
+范围限于支持的标量和向量。浏览器创建管线时仍由 WebGPU 校验实际接口。
 首批样例不保证两端接受的全部着色器特性一致。
 
-[消费者](../../../tests/backends/common/lifecycle.cpp)同时覆盖 WGSL 和
-[固定字序列](../../../tests/support/shaders/pipeline_words.h)。原生
-[顶点](../../../tests/support/shaders/pipeline.vert)、
-[片元](../../../tests/support/shaders/pipeline.frag)和
-[计算](../../../tests/support/shaders/pipeline.comp)使用与
-[模块样例](../rendering/shader.md#033-从目标代码请求模块)相同的编译和校验参数。
-计算用例将最小范围从 16 降至 8，或删除整组，均须在管线交付前失败。
+[后端消费者](../../../tests/backends/common/pipeline.inc)从[双端测试制品](../../../tests/support/shaders/portable.h)
+选取 WGSL 或 SPIR-V，计算入口通过 `shader_library` 按当前目标取得。
+测试覆盖阶段错误、入口缺失与布局不兼容的拒绝。
+[模拟测试](../../../tests/unit/gpu/mock/lifecycle_test.cpp)另引入
+[固定字序列](../../../tests/support/shaders/pipeline_words.h)，两组证据分开核对。
 
 ## 布局与绑定
 

@@ -91,9 +91,9 @@ if (status.first_fault() != gpu::close_fault::none) {
 
 [内部错误记录](../../src/gpu/diagnostics/diagnostics.h)保存失败原因、设备代和代内操作号。
 操作号在调用后端前分配，拒绝后重试使用新号，不依赖已接纳的提交序号。
-先保存业务结果，再尝试向 Caors 写入 `granit.gpu` 日志。`source` 标识失败原因，
+[模拟后端](../../tests/unit/gpu/mock/mock_backend.h)先保存业务结果，再尝试向 Caors 写入 `granit.gpu` 日志。`source` 标识失败原因，
 `context.trace` 和 `context.span` 分别复制设备代和操作号。日志不持有资源，
-丢弃计数只用于诊断。模拟验证范围见[实施清单](../records/acceptance.md#007-诊断验证)。
+丢弃计数只用于诊断。此适配不代表生产后端会写入 Caors 日志。模拟验证范围见[验收记录](../records/acceptance.md#007-诊断验证)。
 
 Query pool 与高层 scope 分离。录制、接纳、GPU 完成、resolve/readback ready、sample publication 分离。未提交引用、GPU 写入/resolve、必要读取结束前不复用范围。容量不足跳过采样。样本关联 device epoch、queue、serial、execution、scope。未校准时钟不直接比较。Inspector 返回有界拥有型元数据，不长期保活 GPU 对象。依赖及裁剪原因来自实际 compiler/registry。Fault 状态发布不依赖报告分配或日志成功。
 T0 CPU、T1 Mock、T2 实际 backend、T3 图像回归（容差）、T4 性能/压力。首批目标为 Windows/Linux Vulkan 和 Emscripten 浏览器 WebGPU。无窗口 GPU 测试与无渲染 Headless 测试分别记录。其他平台不在本轮验收范围。区分通过、失败、不支持、未执行。Benchmark 覆盖资源、录制、提交、退休、传输、graph、material、scene、visibility、pipeline、diagnostics。无实测指标。

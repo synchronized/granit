@@ -8,7 +8,7 @@
 从调用方要完成的工作开始评审。跨模块问题见[使用侧清单](../plans/public-api-review.md)。本文以 C++ GPU Core 为起点，设备初始化与队列检查已提供公开入口。已提供[缓冲区、纹理和视图请求与借用](gpu/resource-api.md)和提交观察类型，可通过[命令录制](gpu/command-recording.md)提交真实工作。B01/B02 已确认的名字沿用架构表，
 已确认公共 C++ API 直接使用 [Caors 类型](caors-integration.md)。设备用法见[当前入口](gpu/device-api.md)。
 
-宿主端另见 [Shader Tools 公共 API 草案](rendering/shader-tools-api.md)，
+宿主端另见 [Shader Tools 公共 API 与接入边界](rendering/shader-tools-api.md)，
 分别评审独立应用与 Gneiss Cooker 的调用路径。
 
 ## API-00 使用侧评审稿
@@ -315,7 +315,7 @@ Window、Surface、Frame、SDL3、Jobs 或后端 SDK。调用方可以在每次�
 
 ### M3 使用侧复审
 
-[双窗口宿主](../../tests/backends/common/lifecycle.cpp)需要分别保存两条交换链和各自的关闭进度，
+[双窗口宿主](../../tests/backends/common/windows.inc)需要分别保存两条交换链和各自的关闭进度，
 只需一台设备和一个实例推进入口。替换左侧 Canvas 后，宿主可以通过旧 Surface 查询失败
 识别失效，右侧沿用原设备。原生窗口由宿主在对应 Surface 排空后单独销毁。
 
@@ -362,7 +362,7 @@ Window、Surface、Frame、SDL3、Jobs 或后端 SDK。调用方可以在每次�
 | 013–015 | 旧草案把推进入口放在可丢弃请求上，退出时可能失去清理入口 | [当前方案](gpu/device-api.md)由宿主持有 Instance，`poll()` 统一推进，`try_take()` 只交付。验证启动即退出、取消后迟到和失败重试。 |
 | 014–016 | 为指定一个大小限制就要手动管理三层对象 | 默认路径接受描述。仅在应用要检查候选能力时拆开步骤。两条路径使用相同限制，核对实际启用值。 |
 | 016 | 把队列和设备分开交给应用，容易误以为两者独立拥有 | 设备接管后再借用默认队列。核对移动后有效、关闭后拒绝、旧代不复活。 |
-| 021–025 | 一次性错误结果已取走，调用者无法知道何时能释放宿主设施 | 按[关闭草案](gpu/device-api.md)分别观察错误和排空。注入先失败后完成清理的序列。 |
+| 021–025 | 一次性错误结果已取走，调用者无法知道何时能释放宿主设施 | 按[关闭契约](gpu/device-api.md)分别观察错误和排空。注入先失败后完成清理的序列。 |
 | 030–031 | 示例把测试用的移动、重置和有效性检查都放在常用路径 | [普通录制函数](gpu/resource-api.md)只接收 Ref。另测提前释放 Owner、旧借用失效、既有 View 仍可用。 |
 | 040–043 | 拒绝分支把已消费命令也传入重试处理，多个布尔值易误读 | 按 `submit_status` 区分接纳和三种拒绝或不确定结果。仅可复用拒绝保留原命令。 |
 
@@ -377,7 +377,9 @@ Window、Surface、Frame、SDL3、Jobs 或后端 SDK。调用方可以在每次�
 
 ### 本轮证据边界
 
-用安装的 Caors 0.13.0 在隔离 CMake 工程中让一个接口目标传递 `caors::base`，
+以下记录保留最初评审的条件。当前版本与安装依赖见[Caors 接入](caors-integration.md#上游交接基线)。
+
+早期类型试验用安装的 Caors 0.13.0 在隔离 CMake 工程中让一个接口目标传递 `caors::base`，
 可执行程序只链接该接口目标。Windows Clang 共享和静态、Emscripten 静态（Node）
 均编译、链接并运行通过。检查了静态宏、`std::optional<caors::result<T>>` 的等待和值提取、
 只移动载荷、带自定义错误的 `caors::result<T, E>`、错误分类和值以及 `caors::result<void>`。

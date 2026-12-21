@@ -39,6 +39,7 @@
 - [公共 API 使用侧评审](plans/public-api-review.md)列出各模块的调用任务、设计差异和验收问题。
 - [公共 API 易用性实施提案](plans/public_api_implementation.md)列出版本内开发批次与验收条件。
 - [v0.78.0 测试与 CI](versions/v0.78.0.md) · [验收记录](versions/v0.78.0-acceptance.md)
+- [设计与源码核对](records/design-audit.md)记录 v0.79.0 文档专项的审查范围。
 - [测试迁移对照基线](records/testing-baseline.md)
 - [v0.78.0 测试体系整理计划](plans/v0.78.0.md)
 - [v0.77.1 宿主工具打包修复](versions/v0.77.1.md) · [验收记录](versions/v0.77.1-acceptance.md)

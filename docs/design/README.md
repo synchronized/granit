@@ -3,16 +3,20 @@
 
 # Granit 重建目标设计
 
-这里以 Granit 开发准备包 v0.269 为基线。Shader Tools 草案另核对联合设计 v0.280。
-当前可用接口见[文档中心](../README.md)。
+这里以 Granit 开发准备包 v0.269 为基线。Shader Tools 另核对联合设计 v0.280。
+查当前接口先看[组件参考](../reference/modules.md)与[公共头](../../include/granit)。
+GAF、GRO 等编号表达目标约束，不能据此推断所有路径都已实现。查运行结果时按
+[验收记录](../records/acceptance.md)区分平台、测试替身与实际后端。
 项目内部从本索引进入，无需准备包所在目录。领域页面维护行为，任务编号关联范围和验收证据。
+
+[设计核对记录](../records/design-audit.md)列出本次检查的源码依据和验证边界。
 
 ## 从哪里开始
 
 1. [架构与公共边界](architecture.md)说明分层、所有权、后端和公共符号。
 2. [重建策略与审计](reconstruction.md)说明现有模块处置、复用限制和数据保护。
 3. [Caors 接入](caors-integration.md)与[构建和平台](build-platform.md)说明消费和交接条件。
-   [Caors Async 需求规格](integration/caors-async-requirements.md)说明第三方请求直接等待的上游需求。
+   [Caors Async 需求规格](integration/caors-async-requirements.md)保留上游需求，当前用法见[协程指南](../guides/async.md#在-caors-协程中等待-gpu)。
 4. 从[公共 API 使用与验收](public-api.md)走读[设备启动与退出](gpu/device-api.md)和[资源创建、借用与提交](gpu/resource-api.md)。无窗口消费者已覆盖绘制、计算与回读。窗口来源、能力查询、交换链配置、呈现和[帧租约](gpu/presentation-api.md#058059-帧上下文与租约)已接入。
 5. 按[路线图](../roadmap.md)选择阶段，在[实施清单](../plans/implementation.md)核对输入和验收。
 
@@ -26,9 +30,9 @@
 | [内存、上传与回读](gpu/memory-transfer.md) · [传输公共 API](gpu/transfer-api.md) | GMT |
 | [绑定与管线对象](gpu/binding-pipeline.md) | GBP |
 | [帧与呈现](gpu/frame-presentation.md) | GFP |
-| [M3 呈现公共 API](gpu/presentation-api.md) | 050–063 调用方式与待验证条件 |
+| [M3 呈现公共 API](gpu/presentation-api.md) | 050–062 调用方式与 [063 验收范围](../records/acceptance.md#063-跨平台呈现与关闭) |
 | [着色器基础与语言](rendering/shader.md) | GSH / GSL |
-| [Shader Tools 公共 API 草案](rendering/shader-tools-api.md) | 086–090 的宿主调用路径 |
+| [Shader Tools 公共 API 与接入边界](rendering/shader-tools-api.md) | 086–090 的宿主调用路径 |
 | [渲染图](rendering/render-graph.md) | GRG |
 | [材质系统](rendering/material.md) | GMS |
 | [场景同步与快照](rendering/render-scene.md) | GSC |

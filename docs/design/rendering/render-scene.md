@@ -167,7 +167,9 @@ for (auto batch : groups) {
 
 首版直接实现 retained scene、批量增量更新、全量重建、固定 revision 的拥有型 snapshot（B02：不自动冻结外部 GPU 资源字节，GRO22/23 仍适用）。内部可完整复制。后续 COW、空间索引、GPU Scene 按测量推进。Gneiss bridge 拥有 scene 关联、代理映射、同步恢复及资产需求。不再持有第二套完整渲染 Registry。Full Sync Snapshot 用于初始化/恢复，Render Snapshot 用于渲染消费。Geometry/Material 实际版本由 scene/snapshot/recording/submission 分阶段保活。降级时更新关联，旧版本自然退休。
 
-候选 API: rendering::scene::create/update/remove/apply/publish。publish 返回拥有型 snapshot。内部存储与 bridge 命名未冻结。批量失败、重建身份、发布顺序与容量按下表验收。
+[scene](../../../include/granit/rendering/scene.h) 用 `replace` 安装更高 Epoch 的完整基线，
+用 `apply` 原子提交下一批创建、更新和移除，最后用 `publish` 取得拥有型快照。
+发布槽满时已应用的进度仍然有效。释放旧读者后重试发布，不能重复应用同一批变化。
 
 ## GSC21–27 同步推进与快照背压
 

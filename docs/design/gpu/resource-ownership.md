@@ -66,9 +66,20 @@
 设备先销毁时，残留 Owner 仍能安全重置。同一 Owner 的操作由调用方串行化。
 这里验证的是记录寿命。真实后端还需在合法的销毁域执行清理，见下文 GRO28。
 
-## 语义与候选 API
+## 创建、借用与保活
 
-`buffer` 为唯一公开 Owner，`buffer_ref` 为非拥有身份，内部 record 保活 native resource。`empty()` 只表示本地空值。`device.contains(ref)` 为瞬时查询。实际操作原子验证并保活。候选 `device.create_buffer(desc) -> caors::result<buffer>`，`buffer.reset() noexcept`，`buffer.ref()`。不冻结编码位数。逻辑销毁拒绝旧 ref 新依赖，已有 view/bind group/recorded commands 继续有效。提交成功转移在途保活。失败所有权及实际 GPU 接纳边界遵守已确认 GSR10–14、17：仅原生提交前的本地校验失败保证保留命令，后端已消费则不得重提。后端拒绝仅在满足重试条件时允许重试。已接纳工作必须跟踪，接纳不明确进入安全故障处理。保活不冻结内容，不替代 barrier。内部引用可去重，具体实现待 benchmark。独立 lifetime control 仅研究，关闭与 release 竞争必须同步，不以 alive flag 代替。
+[设备接口](../../../include/granit/gpu/device.h)用 `device.request_buffer(desc)` 发起异步请求。
+宿主推进实例，`request.try_take()` 就绪且成功后移动取得唯一所有者 `buffer`。
+`buffer.ref()` 返回非拥有的 `buffer_ref`。`empty()` 只表示本地空值，`device.contains(ref)`
+是瞬时查询。实际操作仍需原子验证并保活。见[资源调用示例](resource-api.md)。
+
+`buffer.reset()` 撤销公开身份。旧引用不能建立新依赖，已建立的视图、绑定组和录制命令
+继续保活相应记录。接纳后由提交保活，保活不冻结内容，也不替代资源同步。
+按[提交回执](resource-api.md#调用方如何决定重试)判断能否重试。后端已消费的命令不能重提，
+接纳不明时进入安全故障处理。
+
+身份编码位数不属于公共契约。内部引用去重按测量决定。关闭与释放竞争必须同步，
+单独的存活标志不足以保护清理过程。
 
 ## A04.6 Asset Version 与 GPU Resource 的保活边界
 

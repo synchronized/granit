@@ -5,11 +5,12 @@
 
 [使用侧评审](../public-api.md) · [架构](../architecture.md) · [宿主责任](../integration/window-platform.md) · [安全回收](submission-retirement.md)
 
-## 已有决定与本轮建议
+## 设备创建与关闭入口
 
 v0.269 的 GAF15–23 已约定简单和高级两条路径、非阻塞初始化、初始化操作与可用
 Device 分离、稳定状态及显式排空。GWP 规定停帧后宿主仍推进，GSR 规定外部回调静默前
-保留上下文。原架构的「未决」章节保留了设备创建签名和关闭后残留句柄的选择。
+保留上下文。[设备头文件](../../../include/granit/gpu/device.h)定义请求和关闭快照，
+[资源所有权](resource-ownership.md)说明关闭后残留身份的限制。
 [公共 C++ 接口使用 Caors 类型](../caors-integration.md)已经确认。
 
 **宿主持有 Instance 到最后一轮推进。** 默认路径调用
@@ -20,7 +21,7 @@ Device 分离、稳定状态及显式排空。GWP 规定停帧后宿主仍推进
 
 | 调用方案 | 启动成本 | 请求丢弃后由谁推进 |
 |---|---|---|
-| 自由函数 `gpu::request_device()` | 少一次显式创建 | 若唯一入口随请求消失，需要证明所有后端都能独立完成清理，或再交给宿主一个对象 |
+| 未采用的自由函数 `gpu::request_device()` | 少一次显式创建 | 若唯一入口随请求消失，需要证明所有后端都能独立完成清理，或再交给宿主一个对象 |
 | 显式 Instance，默认跳过 Adapter | 多保存一个可复用对象 | 宿主继续推进同一 Instance，能在没有 Device 时判断是否可以退出 |
 
 当前使用第二种。首版不引入全局轮询函数、隐式后台线程或强制 Jobs 依赖。
@@ -200,8 +201,12 @@ start_compute(std::move(device));
 | 否 | 是 | 对应范围正常排空，可结束该范围 |
 | 是 | 是 | 清理已结束，向上层保留失败结果 |
 
-`blocked_on()` 建议至少区分外部回调、未归还借用、在途工作、呈现归还、亲和销毁。
-优先返回能指导下一步的阻塞对象和条件，不要求解析日志。已排空后不再报告阻塞。
+`blocked_on()` 返回当前一个阻塞原因，不能用于枚举所有未决工作。
+[关闭实现](../../../src/gpu/core/device.cpp)区分初始化 `initialization`、回调 `callback`、
+执行 `execution`、清理 `cleanup` 和安全证明 `safety`。出现 `recording`、`frame_lease` 或
+`mapping_lease` 时，检查未归还的录制、帧或映射。`none` 只表示没有报告具体阻塞原因，
+判断能否释放设施仍须检查 `drained()`。见[关闭测试](../../../tests/unit/gpu/mock/completion.inc)。
+
 `safety` 表示故障或接纳不明后仍缺少原生使用结束的证据。若已解除执行载荷，
 但回调仍可能访问记录，`callback` 表示继续等待该回调。没有证据时不能按超时释放。
 状态查询不驱动进度。设备局部关闭时宿主仍调用同一个 `instance.poll()`，
@@ -236,8 +241,9 @@ start_compute(std::move(device));
 
 [独立消费者](../../../tests/backends/common/lifecycle.cpp)展示可编译的两条路径。
 `queue.check(device, operation)` 校验设备归属、设备是否仍开放及通用队列支持的操作。
-它不提交工作。首版选择限制只包含 `max_buffer_size`。`blocked_on()` 当前能报告初始化、
-回调、在途执行、帧租约（`frame_lease`）、[录制归还](command-recording.md#039040-从录制到提交)、安全证明或清理等待。完整关闭仍按[验收矩阵](../diagnostics-testing.md)验证。
+它不提交工作。`device_limits` 只包含 `max_buffer_size`，窗口兼容性通过
+`device_desc::required_surfaces` 另行指定。阻塞原因见[关闭和设备丢失](#关闭和设备丢失)，
+覆盖要求见[验收矩阵](../diagnostics-testing.md)。
 
 每轮按轮转顺序最多处理 32 个子请求。录制归还另行检查。原生实例一次最多有一个创建线程，
 选择与创建之间允许取消。已经进入驱动的调用完成后再回收。浏览器使用单线程回调，

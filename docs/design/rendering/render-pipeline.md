@@ -458,7 +458,12 @@ if (result && result->ok()) {
 
 ## 172 标准 Forward PBR 配方
 
-按 GRP07–10、22–23、30、34–37，宿主在设备线程推进场景、阴影与后处理请求。
+[无窗口示例](../../../examples/headless/forward_rendering.cpp)使用标准入口。
+`forward_renderer` 共享配置，`forward_input::scene_view` 只借用到 `begin` 返回。
+每个视图独占 `forward_view_state`，宿主推进实例并用 `try_take(device)` 取得配方。
+更换设备、渲染器或原地修改几何内容前调用 `invalidate()`。见[多视图接入](../../guides/async.md#添加第二个视图)。
+
+需要自行准备各项特性时，按 GRP07–10、22–23、30、34–37，宿主在设备线程推进场景、阴影与后处理请求。
 准备完成后把同一视图的结果交给 [forward_recipe](../../../include/granit/standard/forward/forward.h)。
 场景通过 `opaque_request` 准备，可包含直接光照、IBL 和透明队列，天空用 `with_sky` 合成。
 配方自动登记该场景引用的阴影特性，使用原有黑板键和图访问声明。无需重复登记阴影。

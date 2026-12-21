@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: MIT -->
 <!-- Copyright (c) 2026 Granit contributors -->
 
-# Shader Tools 公共 API 草案
+# Shader Tools 公共 API 与接入边界
 
 **已提供源码分析、配对、计划、Program 联合编译与可选缓存。** 评审重点是独立应用能否直接构建一个 Program，
 以及 Gneiss 能否在导入时保存选择、在烘焙时按冻结的请求构建。今天可用的接口见
@@ -9,7 +9,7 @@
 
 依据为 v0.280 的 Shader Foundation §1–5、§8，Render 的「从源码到绘制的 C++ 边界」，
 Resource 的 AF04–06 和 Asset Pipeline 的 APC31、IBC06–07、41。沿用项目已选的
-Slang 前端和 Caors 类型。原设计规定数据交接，下面的文件切分、类型和函数名供评审。
+Slang 前端和 Caors 类型。下文区分已安装接口、候选能力和宿主侧接入示意。
 
 ## 调用方先看这里
 
@@ -25,26 +25,24 @@ Slang 前端和 Caors 类型。原设计规定数据交接，下面的文件切�
 适合编译小样例，但无法让调用方确定多个入口看到的是同一版依赖。
 宿主内部可以按条件和目标新建多个 Slang 会话，公共会话不暴露任何 Slang 句柄。
 
-## 候选头文件布局
+## 宿主公共头文件
 
-均位于 `include/granit/shader_tools/`，仍只链接 `granit::shader_tools`。
-每个头可单独包含。表中列出主要声明，框内只展开新增和变更部分。
+独立消费者链接 `granit::shader_tools`。从[可运行示例](../../../examples/shader_program/README.md)
+开始时包含 `artifact.h` 即可。下表列出[安装目标](../../../src/shader_tools/CMakeLists.txt)中的职责。
 
-| 文件 | 主要声明与依赖方向 |
+| 公共头 | 声明和使用边界 |
 |---|---|
-| `diagnostic.h` | `diagnostic`、错误阶段、依赖链与 Caors 结果 |
-| `source.h` | 读取器、模块、声明定位、源码清单，依赖诊断 |
-| `program.h` | 入口组合、选择来源、重导入证据，依赖源码和规则声明 |
-| `definition.h` | 逻辑规则、Feature 域与来源，不依赖源码发现 |
-| `variant.h` | 逻辑输入、规范键、投影和计划，依赖定义 |
-| `reflection.h` | 字段、资源、阶段接口、目标布局与核对，依赖基础声明 |
-| `artifact.h` | 目标代码、实际入口、布局、摘要与依赖，依赖反射和变体 |
-| `cache.h` | 可选宿主缓存，依赖制品。无全局缓存或磁盘格式 |
-| `compiler.h` | 会话、分析、解析、计划和编译请求，聚合上述调用所需声明 |
+| [source.h](../../../include/granit/shader_tools/source.h) | `diagnostic`、`build_error`、`build_result`、读取器、源码清单和 `build_session` |
+| [definition.h](../../../include/granit/shader_tools/definition.h) | 逻辑规则与 Feature 域，不依赖源码发现 |
+| [program.h](../../../include/granit/shader_tools/program.h) | 导入请求、配对来源、历史选择与解析后的 `shader_definition` |
+| [variant.h](../../../include/granit/shader_tools/variant.h) | 目标配置、变体投影、`program_request` 和 `program_plan` |
+| [reflection.h](../../../include/granit/shader_tools/reflection.h) | 物理布局、可移植接口与跨目标核对 |
+| [artifact.h](../../../include/granit/shader_tools/artifact.h) | 完整的 `program_artifact`、各目标阶段和 `encode_stage` |
+| [cache.h](../../../include/granit/shader_tools/cache.h) | 可选的线程私有 `program_cache`，不保活会话，不写磁盘 |
+| [compiler.h](../../../include/granit/shader_tools/compiler.h) | 聚合上述入口，另提供单入口 `compile_slang` 和 `slang_cache` |
 
-源码发现可以单独使用。逻辑定义不依赖目标反射。运行库、材质和 GPU 公共头不反向包含
-上述文件。构建时用现有 [宿主目标](../../../src/shader_tools/CMakeLists.txt) 的
-`FILE_SET` 安装，Slang、验证器和 SPIR-V 解析实现留在宿主。
+`source.h` 中部分返回类型只有前置声明。调用相应操作时需包含定义结果的头文件。
+Slang、验证器和 SPIR-V 解析实现留在宿主。
 
 ## 源码与 Program
 
@@ -255,28 +253,26 @@ Gneiss 按目标、Shader 身份、Program 键和规范变体键去重，保留�
   实际编码、目标配置、工具链版本和策略。条件分支新增依赖按实际构建记录，
   制品指纹再纳入这些依赖。缓存复用前逐项复核，包含可能改变解析结果的缺失文件。
   同一逻辑键不保证代码、布局或管线兼容。运行时不交付源码快照和构建会话。
-- 失败携带阶段、源位置、依赖链以及已知的 Program、入口和目标。声明消失、
-  读取失败、目标不支持、绑定冲突和验证器缺失要能定位到不同步骤。编译失败
-  不写成功缓存。批量调度、取消尚未开始的工作和旧快照的保活由调用方管理。
+- 会话失败通过 `build_error` 提供步骤 `where`、位置和消息 `detail`、条件 `condition`。
+  完整依赖链和独立的目标字段仍是设计目标。编译失败不写成功缓存。
+  批量调度、取消尚未开始的工作和旧快照保活由调用方管理。
 
-## 与现有接口对照及验收
+## 调用选择与验收
 
-| 当前实现 | 草案中的调整 | 首个独立消费验证 |
+| 任务 | 当前入口 | 证据 |
 |---|---|---|
-| `compile_slang` 一次接收单入口和整数宏 | 会话内部复用编译能力，分开分析与代码生成 | 纯库、未标注函数、条件入口、跨模块共享顶点 |
-| `program_definition` 只有键和离线消费信息 | 定义拥有经解析的阶段配对，关联现有规则 | 清缓存重导入不改键，新增入口不抢占，缺失旧入口拒绝 |
-| `validate_definition`、`project_variant` | 保留纯逻辑校验与投影，计划复用同一规则 | Detail 仅影响颜色，AlphaTest 同时影响深度与阴影 |
-| `compiled_shader` 固定返回两份代码 | 按请求目标和阶段取制品、实际入口及布局 | 单端成功、双端成功、第二目标失败无部分结果 |
-| `reflect_portable_pair` 由调用方传回译结果 | 保留底层检查，普通编译内部完成验证 | 同槽异型拒绝，两个真实后端验证像素和绑定 |
-| `slang_cache` 缓存单入口 | 先做会话内复用，跨会话缓存按实际输入重验 | 变更 import、条件、工具版本和缺失文件后重新生成 |
+| 自动配对无条件的 default Program | `build_session::compile_program` | [独立消费者](../../../examples/shader_program/main.cpp) |
+| 显式配对或重导入 | `analyze` 后 `resolve`，通过 `shader_definition::programs()` 读取选择 | [配对测试](../../../tests/shader_tools/discovery.inc) |
+| 按用途投影、指定目标并联合编译 | `plan` 后 `compile`，失败不返回部分制品 | [联合编译](../../../tests/shader_tools/artifacts.inc) |
+| 复用已验证的完整 Program | `program_cache::compile`，检查 `reused` | [缓存测试](../../../tests/shader_tools/program_cache.inc) |
+| 交付单个阶段 | `encode_stage` | [制品测试](../../../tests/shader_tools/artifacts.inc) |
 
 [会话原型](../../records/acceptance.md#shader-tools-会话原型)已验证单模块条件隔离、
 固定签名配对和工作线程重建。[计划验收](../../records/acceptance.md#shader-tools-构建计划)已覆盖单模块投影与目标集合。
 [缓存验收](../../records/acceptance.md#program-编译缓存)已覆盖跨模块依赖变动。
-后续还须验证真实 Sidecar 的重导入证据以及队列中嵌套视图的深拷贝。
+真实 Sidecar 的重导入和宿主队列深拷贝属于下游集成验收。
 
 [Program 缓存](shader.md#program-增量编译)已支持线程内复用。
 已验证独立消费者的[阶段制品交接](../../records/acceptance.md#阶段制品交接)。真实 Cooker 集成由 Gneiss 负责。
-每步先验证独立工具与 Cooker 两种调用，然后迁移现有调用方并删除已取代入口。
 后续变更按 [公共 API 验收](../public-api.md)
 和[实施计划](../../plans/implementation.md#slang-专题-v059)推进。

@@ -23,8 +23,8 @@ PRC14–20 要求测试围绕新契约，基准保留有价值的场景，示例
   使用 `git fetch origin archive/legacy` 后执行
   `git worktree add --detach ../granit-legacy 5416b6d2` 可独立查阅。
   需要维护时从归档另建分支，保持归档引用不变。
-- 新公共头和源码按 gpu、render_graph、rendering、standard、shader_tools、asset_tools、
-  integrations 组织。传输和回收归 gpu 内部，逻辑层次不决定物理库数量。
+- 新公共头和源码按 gpu、render_graph、rendering、standard、shader_tools、integrations 组织。
+  [目标目录](architecture.md#目标目录与实际依赖)中的 `asset_tools` 仅预留边界。传输和回收归 gpu 内部，逻辑层次不决定物理库数量。
 - 新 C++ 接口采用 .h 与 .cpp，公共头独立编译。按需提供领域聚合头。库内直接包含依赖。
   前置声明不消除架构依赖，不强制 PImpl。模板可内联、拆至安装的 detail 头或分离非模板实现。
 - 公共生成头按相同逻辑路径安装，纯私有头和后端配置不安装。构建配置不能代替运行时能力探测。
