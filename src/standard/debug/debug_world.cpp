@@ -3,6 +3,7 @@
 
 #include "../../rendering/draw_access.h"
 #include "../../rendering/vector_checks.h"
+#include "../program.h"
 #include <algorithm>
 #include <cmath>
 #include <granit/standard/debug/debug_draw.h>
@@ -183,7 +184,8 @@ material_result<debug_request> debug_request::begin(const gpu::device& d, gpu::s
   out.format = format;
   if (s->mesh.vertices.empty())
     return debug_request(std::move(s));
-  auto* fs = lib.find("canvas_solid");
+  auto pair = detail::standard_stages(lib, "canvas_world", "canvas_solid");
+  auto* fs = pair.fragment;
   auto* entry = fs ? fs->reflection.find("main", gpu::shader_stage::fragment) : nullptr;
   if (!entry || !entry->bindings.empty() || !entry->members.empty())
     return caors::unexpected{incompatible};
@@ -196,7 +198,7 @@ material_result<debug_request> debug_request::begin(const gpu::device& d, gpu::s
     if (s->pipelines[always])
       continue;
     auto req = detail::draw_access::prepare(
-        d, {}, lib, "canvas_world", "main", format,
+        d, {}, pair.vertex, "main", format,
         {always ? gpu::compare_mode::always : gpu::compare_mode::less_equal, false}, {}, *fs,
         *entry, {streams, attrs}, gpu::blend_mode::source_over);
     if (req.failed())

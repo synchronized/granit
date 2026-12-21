@@ -4,21 +4,37 @@
 #ifdef GRANIT_TEST_RELOAD_STAGES
 // 只有 CPU 制品和实例跨设备。每次重建重新准备并发布，旧快照保留到新候选就绪。
 struct reload_case {
-  gpu::shader_library original = gpu::shader_library::load_encoded(reload_stages::original).value();
-  gpu::shader_library updated = gpu::shader_library::load_encoded(reload_stages::updated).value();
-
-  static rd::material_template definition(const gpu::shader_library& lib, unsigned slot) {
+  static gpu::shader_program select(bool update) {
+    auto bytes = update ? std::as_bytes(std::span(reload_stages::updated)).subspan(0)
+                        : std::as_bytes(std::span(reload_stages::original)).subspan(0);
+    auto key = update ? std::as_bytes(std::span(reload_stages::updated_key)).subspan(0)
+                      : std::as_bytes(std::span(reload_stages::original_key)).subspan(0);
+    auto lib = gpu::shader_library::load_archive(bytes).value();
+    auto format = gpu::target_shader_format();
+    CHECK_STEP(!lib.find("fs") && !lib.find_program({"reload", "default", format}));
+    auto program = lib.find_program({"reload", "default", format, key});
+    CHECK_STEP(program && program->vertex && program->fragment);
+    auto other =
+        format == gpu::shader_format::spirv ? gpu::shader_format::wgsl : gpu::shader_format::spirv;
+    auto foreign = lib.find_program({"reload", "default", other, key});
+    CHECK_STEP(foreign);
     rd::parameter_desc fields[] = {{7, "color", "tint", caors::vec4{0, 1, 0, 1}}};
-    return rd::material_template::create({.family = slot ? "accent" : "base",
-                                          .library = lib,
-                                          .shader = "fs",
-                                          .entry = "fs",
-                                          .binding = 0,
-                                          .parameters = fields})
+    rd::material_template_desc desc{.family = "base", .parameters = fields};
+    CHECK_STEP(rd::material_template::create(foreign, desc).failed());
+    CHECK_STEP(rd::material_template::create({}, desc).failed());
+    desc.library = lib;
+    CHECK_STEP(rd::material_template::create(program, desc).failed());
+    return program;
+  }
+
+  static rd::material_template definition(bool update, unsigned slot) {
+    rd::parameter_desc fields[] = {{7, "color", "tint", caors::vec4{0, 1, 0, 1}}};
+    return rd::material_template::create(select(update),
+                                         {.family = slot ? "accent" : "base", .parameters = fields})
         .value();
   }
-  rd::material_instance instances[2]{rd::material_instance{definition(original, 0)},
-                                     rd::material_instance{definition(original, 1)}};
+  rd::material_instance instances[2]{rd::material_instance{definition(false, 0)},
+                                     rd::material_instance{definition(false, 1)}};
   std::optional<rd::prepared_material> pending[2];
   std::optional<rd::draw_pipeline_request> resolving;
   gpu::graphics_pipeline pipeline, previous;
@@ -149,9 +165,9 @@ struct reload_case {
         CHECK_STEP(instances[i].publish(d, std::move(*pending[i])).ok());
         pending[i].reset();
       }
-      auto& library = round ? updated : original;
       if (!round) {
-        auto* shader = library.find("fs", gpu::target_shader_format());
+        auto program = select(false);
+        auto* shader = program->fragment;
         CHECK_STEP(shader);
         auto* entry = shader->reflection.find("fs", gpu::shader_stage::fragment);
         CHECK_STEP(entry && entry->constants.size() == 1);
@@ -166,15 +182,14 @@ struct reload_case {
           value = *resolved;
           if (i == 2)
             value.id ^= 1u;
-          overrides[i] =
-              rd::draw_pipeline_request::begin(d, instances[0].current(d).value(), library, "vs",
-                                               "vs", gpu::texture_format::rgba8_unorm, {}, {}, {},
-                                               {{}, std::span(&value, 1)})
-                  .value();
+          overrides[i] = rd::draw_pipeline_request::begin(d, instances[0].current(d).value(),
+                                                          gpu::texture_format::rgba8_unorm, {}, {},
+                                                          {}, {{}, std::span(&value, 1)})
+                             .value();
         }
       }
-      resolving = rd::draw_pipeline_request::begin(d, instances[0].current(d).value(), library,
-                                                   "vs", "vs", gpu::texture_format::rgba8_unorm)
+      resolving = rd::draw_pipeline_request::begin(d, instances[0].current(d).value(),
+                                                   gpu::texture_format::rgba8_unorm)
                       .value();
     }
     bool waiting = false;
@@ -204,9 +219,9 @@ struct reload_case {
       pipeline = std::move(*result).value();
       resolving.reset();
       if (!round) {
-        auto invalid =
-            rd::draw_pipeline_request::begin(d, instances[0].current(d).value(), updated, "vs",
-                                             "missing", gpu::texture_format::rgba8_unorm);
+        auto invalid = rd::draw_pipeline_request::begin(d, instances[0].current(d).value(),
+                                                        granit_tests::library(), "mesh", "main",
+                                                        gpu::texture_format::rgba8_unorm);
         CHECK_STEP(invalid.failed());
       }
       auto views = publish(d);
@@ -243,7 +258,7 @@ struct reload_case {
       previous = std::move(pipeline);
       for (unsigned i = 0; i < 2; ++i) {
         auto active = instances[i].current(d).value();
-        auto migration = instances[i].migrate(definition(updated, i)).value();
+        auto migration = instances[i].migrate(definition(true, i)).value();
         CHECK_STEP(migration.applied && migration.retained.size() == 1);
         if (i)
           CHECK_STEP(instances[i].set(7, caors::vec4{1, 0, 1, 1}).ok());

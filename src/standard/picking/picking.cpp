@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Granit contributors
 
 #include "../../rendering/draw_access.h"
+#include "../program.h"
 #include <algorithm>
 #include <cmath>
 #include <granit/render_graph/graph.h>
@@ -117,7 +118,8 @@ pick_result<pick_request> pick_request::begin(const gpu::device& d, gpu::shader_
   auto batches = list.batches(UINT32_MAX);
   if (batches.failed() || packets.size() > UINT32_MAX)
     return caors::unexpected{invalid_parameter};
-  auto* fs = library.find("canvas_solid");
+  auto pair = detail::standard_stages(library, "pick_vertex", "canvas_solid");
+  auto* fs = pair.fragment;
   auto* entry = fs ? fs->reflection.find("main", gpu::shader_stage::fragment) : nullptr;
   caors::vec4 pixel{float(extent.width), float(extent.height),
                     float(extent.width) - 2.f * point.x - 1.f,
@@ -142,7 +144,7 @@ pick_result<pick_request> pick_request::begin(const gpu::device& d, gpu::shader_
       gpu::vertex_attribute attrs[7] = {{0, 0, pos->offset, gpu::vertex_format::float3}};
       for (unsigned i = 0; i < 6; ++i)
         attrs[i + 1] = {i + 1, 1, i * 16, gpu::vertex_format::float4};
-      auto req = detail::draw_access::prepare(d, {}, library, "pick_vertex", "main", format,
+      auto req = detail::draw_access::prepare(d, {}, pair.vertex, "main", format,
                                               {gpu::compare_mode::less, true}, {}, *fs, *entry,
                                               {streams, attrs});
       if (req.failed())

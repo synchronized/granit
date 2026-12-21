@@ -8,13 +8,19 @@
 
 ## 选择着色器
 
+完整程序库用 `shader_library::load_archive` 或 `load_parts` 加载。`has_programs()` 表示
+库含程序目录。`find_program(key)` 返回可复制的 `shader_program`。先检查 `if (program)`，
+再访问 `program->vertex`、`program->fragment` 或 `program->compute`，未参与的阶段为空。
+程序保留原库的不可变快照，可跨换库操作保存。长期持有单个程序也会保留整库的 CPU 数据。
+阶段指针和代码视图仅在对应快照存活时有效。见[程序库交付](shader-tools.md#程序库交付)。
+
 [制品库](../../include/granit/gpu/shader_library.h) 的 `find(name)` 只查询当前构建目标，
 同名但仅有异端制品时也返回空指针。诊断时用 `find(name, format)`。
 命中结果借用至最后一份库快照释放。使用设备接口时显式包含 `<granit/gpu/device.h>`。
 
 从 Slang 编译结果或可信的离线制品取得代码。公共 API 不接受手写原生着色器。
 同进程编译时，使用 `device.request_shader_module(entry.code_view())`。
-离线制品用 `shader_library::load_encoded` 加载，检查 `library.find(name)` 命中后，
+独立阶段用 `shader_library::load_encoded` 加载，检查 `library.find(name)` 命中后，
 调用 `device.request_shader_module(shader->code)`。两条路径都只借用输入到请求返回。
 运行库无需链接编译器。详见[制品交接](shader-tools.md#缓存与运行库交接)。
 

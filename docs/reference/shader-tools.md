@@ -94,10 +94,13 @@ if (file.failed()) return report(file.error());
 
 - 只交付 Vulkan 时指定 `spirv`。双端时同时传两种格式。所有程序都须包含请求目标。
   重复程序键、冲突别名、缺失目标均导致整批失败。`inspect_library` 可离线核对目录、引用及摘要。
-- 运行库调用 `gpu::shader_library::load_archive(file.value())`，或直接调用
-  `load_parts(archive.value().view())`。两种方式均独立持有结果，加载后可以释放输入。
+- 单文件用 `gpu::shader_library::load_archive(file.value())`。分块时由调用方准备
+  `std::vector<std::span<const std::byte>> views;`，传入
+  `gpu::shader_library::load_parts(archive.value().view(views))`。视图列表、目录和各块均须
+  保持有效至加载返回。外部容器也可直接传入 `{directory, blocks}`。
 - `find_program({shader, program, format, selection})` 精确查询。无 Feature 和入口泛型时
   可省略最后一项。其他情况由宿主保存 `selection_key(compiled)` 返回的字节供查询。
-  阶段别名可选，标准库可通过 `find("mesh")` 取当前平台顶点。未命中返回空指针。
+  命中后可直接交给[材质模板](rendering.md#程序与材质)，未命中返回空程序。
+  阶段别名可选，`find("mesh")` 返回当前平台顶点的借用指针，未命中返回空指针。
 - 仅加载可信编译链产物。目录检查不执行设备验证。旧版整库和旧 `standard.h` 需重新生成。
   文件格式及限制见[归档设计](../design/rendering/shader-library.md)。

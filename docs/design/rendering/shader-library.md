@@ -7,7 +7,7 @@
 使用入口见[宿主制品交接](../../reference/shader-tools.md)。
 
 依据为[着色器契约](shader.md) GSH19–31、38–40，联合设计 v0.280 的 LAF02–06、
-LAF10–19、APC31、IBC41，以及 Gneiss 的 Shader 与材质设计 `5。旧版依据为
+LAF10–19、APC31、IBC41，以及 Gneiss 的 Shader 与材质设计第 5 节。旧版依据为
 `archive/legacy` 的 ADR-006 和 `legacy/src/asset_formats/shader/shader_library.cpp`。
 旧库采用 `GRNSHLB` 加终止字节、schema 2。新版使用独立标识，拒绝旧库，升级时需重新构建。
 
@@ -39,7 +39,7 @@ Granit 不读取资产路径、不分配资产 GUID、不扫描场景、不维�
    目标裁剪按完整记录进行。未请求的验证辅助目标不随包交付。
 3. 保留可选的阶段别名表供现有 `find(name)` 使用。别名与格式必须唯一指向同一份完整
    阶段制品。多个 Program 可引用同一制品。冲突报错，不能以输入顺序覆盖或自动选首项。
-   业务变体走精确查询，查询缺失时返回空指针，不回退到其他变体或格式。
+   业务变体走精确查询，查询缺失时返回空程序，不回退到其他变体或格式。
 4. 载荷复用 [encode_stage](../../../include/granit/shader_tools/artifact.h) 的完整 GRSH v2。
    先按摘要分组，再比较字节。代码相同但布局、特化声明或反射不同的制品分别保留。
    不将编译器输出中的配对布局替换为另一端的物理反射。
@@ -90,17 +90,19 @@ if (file.failed()) return report(file.error());
 
 // 运行时。独立文件和分块输入二选一。
 auto library = gpu::shader_library::load_archive(file.value());
-auto split = gpu::shader_library::load_parts(archive.value().view());
+std::vector<std::span<const std::byte>> views;
+auto split = gpu::shader_library::load_parts(archive.value().view(views));
 if (library.failed()) return report(library.error());
 if (split.failed()) return report(split.error());
 auto* standard = library.value().find("mesh");
 auto selected = library.value().find_program(exact_key);
 ```
 
-- 工具返回自持有目录与载荷。其视图只从左值取得。`inspect` 使用相同协议校验器，
+- 工具返回自持有目录与载荷。调用方提供视图数组，数组与归档须保持有效至加载返回。`inspect` 使用相同协议校验器，
   输出程序键、阶段、入口、别名和载荷摘要。完整反射由 GPU 加载接口解码。没有设备时也能检查。CLI 只处理参数、文件和诊断。
 - GPU 的借用输入仅需活到加载返回。默认快照独立持有不可变数据，可在内部复用
-  `caors::shared_byte_buffer`。首版不承诺零拷贝。查询结果借用至最后一份库快照释放。
+  `caors::shared_byte_buffer`。首版不承诺零拷贝。`find_program` 通过共享控制块保留库快照。
+  程序副本共享同一条目录记录，避免库反向持有自身。阶段指针仍借用至最后一份快照释放。
   不强制把整个归档保活到模块退休。保留[现有单阶段加载](../../../include/granit/gpu/shader_library.h)。
 - 首次发布和热更新均先构建完整候选。宿主用实际交付目录核对冻结需求，
   再检查依赖、输入修订和发布资格。构建时缺失目标由工具诊断，查询失败由调用方结合请求键报告。

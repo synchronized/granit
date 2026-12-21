@@ -8,6 +8,7 @@
 #include <granit/gpu/shader/archive.h>
 #include <map>
 #include <tuple>
+#include <vector>
 
 namespace granit::detail::archive {
 namespace wire = shader_codec;
@@ -151,7 +152,8 @@ inline bool valid_payload(bytes b, std::uint32_t fmt, const stage_ref& ref) {
          in.u32() == ref.stage && in.text() == ref.entry && in.ok;
 }
 
-inline bool parse(const gpu::shader_library_parts& parts, std::vector<record>& records) {
+inline bool parse(const gpu::shader_library_parts& parts, std::vector<record>& records,
+                  std::vector<caors::sha256_digest>* digests = nullptr) {
   if (parts.directory.size() > max_directory || parts.directory.size() < 48)
     return false;
   auto body = parts.directory.first(parts.directory.size() - 32);
@@ -176,6 +178,8 @@ inline bool parse(const gpu::shader_library_parts& parts, std::vector<record>& r
                (std::ranges::equal(previous, hash) &&
                 std::ranges::lexicographical_compare(parts.payloads[i - 1], b))))
       return false;
+    if (digests)
+      std::ranges::copy(hash, digests->emplace_back().begin());
     previous = hash;
   }
   std::vector<bool> referenced(size);
@@ -215,7 +219,7 @@ inline bool parse(const gpu::shader_library_parts& parts, std::vector<record>& r
 }
 
 // 文件中的偏移必须紧邻，禁止填充、重叠、别名偏移和尾随字节。
-inline bool split(bytes file, gpu::shader_library_parts& parts) {
+inline bool split(bytes file, gpu::shader_library_parts& parts, std::vector<bytes>& payloads) {
   reader in{file};
   if (in.u32() != magic || in.u32() != version || in.u64() != file.size() ||
       in.u64() != header_size)
@@ -236,8 +240,9 @@ inline bool split(bytes file, gpu::shader_library_parts& parts) {
     dir.take(32);
     if (!in.ok || !dir.ok || !offsets.ok)
       return false;
-    parts.payloads.push_back(data);
+    payloads.push_back(data);
   }
+  parts.payloads = payloads;
   return in.done();
 }
 } // namespace granit::detail::archive

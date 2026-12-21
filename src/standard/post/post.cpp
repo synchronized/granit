@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Granit contributors
 
 #include "../../rendering/draw_access.h"
+#include "../program.h"
 #include <algorithm>
 #include <cmath>
 #include <granit/standard/post/post.h>
@@ -61,10 +62,11 @@ material_result<post_request> post_request::begin(const gpu::device& d, gpu::sha
   constexpr auto stage = gpu::shader_stage::fragment;
   constexpr gpu::binding_layout layout[] = {{0, gpu::binding_kind::texture_2d, stage},
                                             {1, gpu::binding_kind::uniform_buffer, stage, 16}};
-  auto* fs = library.find(shader);
+  auto pair = detail::standard_stages(library, "fullscreen", shader);
+  auto* fs = pair.fragment;
   auto* entry = fs ? fs->reflection.find("main", stage) : nullptr;
   if (!entry || entry->bindings.size() != 2 || entry->members.size() != 1 ||
-      !gpu::is_color_format(format) || !library.find("fullscreen") ||
+      !gpu::is_color_format(format) || !pair.vertex ||
       d.default_queue().check(d, gpu::queue_operation::graphics).failed())
     return caors::unexpected{material_issue::incompatible};
   for (auto field : layout) {
@@ -104,9 +106,10 @@ std::optional<material_result<post_filter>> post_request::try_take(const gpu::de
     if (layout->failed())
       return fail(material_issue::allocation_failed);
     s.result->layout = std::move(*layout).value();
-    auto* fs = s.library.find(s.result->shader);
+    auto pair = detail::standard_stages(s.library, "fullscreen", s.result->shader);
+    auto* fs = pair.fragment;
     auto request = detail::draw_access::prepare(
-        d, {}, s.library, "fullscreen", "main", s.result->format, {}, s.result->layout.ref(), *fs,
+        d, {}, pair.vertex, "main", s.result->format, {}, s.result->layout.ref(), *fs,
         *fs->reflection.find("main", gpu::shader_stage::fragment));
     if (request.failed())
       return fail(request.error());

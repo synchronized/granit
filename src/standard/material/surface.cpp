@@ -41,6 +41,15 @@ bool standard_surface::matches(const material_template& t) noexcept {
   }
   return true;
 }
+material_result<material_template> standard_surface::create(gpu::shader_program program) {
+  auto result = material_template::create(std::move(program),
+                                          {.family = "granit.standard_surface",
+                                           .parameters = surface_fields,
+                                           .alpha = alpha_parameters{base_color, surface_factors}});
+  if (result.ok() && !matches(result.value()))
+    return caors::unexpected{material_issue::incompatible};
+  return result;
+}
 material_result<material_template> standard_surface::create(gpu::shader_library library,
                                                             std::string_view shader,
                                                             std::string_view entry) {

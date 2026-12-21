@@ -49,8 +49,8 @@ struct alpha_parameters {
 /** 创建期间借用名称和声明，返回后可释放输入。binding 和 group 默认使用零号槽和组。 */
 struct material_template_desc {
   std::string_view family;
-  gpu::shader_library library;
-  std::string_view shader, entry;
+  gpu::shader_library library{};
+  std::string_view shader{}, entry{};
   std::uint32_t binding{};
   std::span<const parameter_desc> parameters;
   std::span<const resource_parameter_desc> resources{};
@@ -71,8 +71,13 @@ class material_template {
   friend class material_instance;
   friend class material;
   friend class prepared_material;
+  static material_result<material_template> create_impl(gpu::shader_program,
+                                                        material_template_desc);
 
 public:
+  /** 持有当前目标的完整图形程序。描述中的 library、shader、entry 须留空。 */
+  [[nodiscard]] static material_result<material_template> create(gpu::shader_program program,
+                                                                 material_template_desc desc);
   /** 深复制声明，仅映射指定组的一个 Uniform 块和采样资源。其余组由绘制方提供。 */
   [[nodiscard]] static material_result<material_template> create(material_template_desc desc);
   /** 按主模板的逻辑名称精确查询数值或资源 ID。未找到返回 invalid_parameter。 */
@@ -213,7 +218,12 @@ public:
   draw_pipeline_request(draw_pipeline_request&&) noexcept;
   draw_pipeline_request& operator=(draw_pipeline_request&&) noexcept;
   ~draw_pipeline_request();
-  /** 复制所需制品、布局和绑定快照，拒绝跨设备。
+  /** 直接使用材质模板保留的顶点与片元组合。独立阶段模板返回 incompatible。 */
+  [[nodiscard]] static material_result<draw_pipeline_request>
+  begin(const gpu::device&, material, gpu::texture_format, gpu::depth_state depth = {},
+        std::span<const gpu::bind_group_layout_ref> groups = {}, gpu::vertex_layout vertices = {},
+        gpu::graphics_specialization specialization = {});
+  /** 仅用于独立阶段模板，不能覆盖已绑定程序的顶点。复制所需制品、布局和绑定快照，拒绝跨设备。
    * groups 按组号提供完整布局，材质槽传入该快照的 layout()。省略时仅使用第零组材质。
    * 顶点布局、组数组和阶段特化值借用到返回。两阶段静态绑定冲突或超出设备额度时，
    * 在请求模块前返回 incompatible。最终布局和管线结果由 try_take 交付。

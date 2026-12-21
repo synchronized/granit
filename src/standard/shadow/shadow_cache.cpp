@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Granit contributors
 
 #include "../../rendering/draw_access.h"
+#include "../program.h"
 #include <algorithm>
 #include <granit/standard/forward/opaque.h>
 #include <string>
@@ -132,13 +133,16 @@ material_result<bool> shadow_cache::begin(const gpu::device& d, const shadow_pla
     }
   }
   // 比较完整绘制条件和不可变制品身份，不以场景局部序号或哈希判等。
-  auto matches = [&](std::string_view name) {
-    return state_->library.find(name) == next->library.find(name);
+  auto matches = [&] {
+    auto before = detail::standard_stages(state_->library, "mesh", "cast");
+    auto after = detail::standard_stages(next->library, "mesh", "cast");
+    return before.vertex && before.fragment && before.vertex == after.vertex &&
+           before.fragment == after.fragment;
   };
   if (state_ && state_->queue.check(d, gpu::queue_operation::graphics).ok() &&
       state_->images->rows == image.rows && state_->images->direction == image.direction &&
-      state_->images->source == image.source && state_->images->cone == image.cone &&
-      matches("mesh") && matches("cast") && std::ranges::equal(state_->lists, next->lists, same))
+      state_->images->source == image.source && state_->images->cone == image.cone && matches() &&
+      std::ranges::equal(state_->lists, next->lists, same))
     return state_->jobs.empty() &&
            std::ranges::all_of(state_->images->passes->layers,
                                [](auto& layer) { return layer.complete(); });

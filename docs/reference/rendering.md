@@ -49,6 +49,28 @@
 [draw_list::collect](../../include/granit/rendering/draw.h) 在设备线程检查归属。
 绘制列表不依赖原视图的寿命。重排后重新取得包与批次，不能继续使用原借用。
 
+## 程序与材质
+
+[程序库](gpu.md#选择着色器)按 Shader、Program、格式和选择字节精确匹配。
+以下示例中 `fields` 是与片元反射匹配的参数声明，`selection` 来自宿主的 `selection_key`。
+
+```cpp
+auto program = library.find_program({"material", "surface", gpu::target_shader_format(), selection});
+if (!program) return report_missing_program();
+auto layout = material_template::create(program, {.family = "surface", .parameters = fields});
+if (layout.failed()) return report(layout.error());
+material_instance instance(std::move(layout).value());
+```
+
+模板持有完整程序，入口取自反射。空程序、异端格式、计算或纯顶点程序均不能创建图形材质。
+使用这个重载时，描述中的 `library`、`shader` 和 `entry` 留空。发布实例得到 `material` 后，
+用 `draw_pipeline_request::begin(device, published, format)` 创建管线。可继续传入深度状态、
+组布局、顶点布局和特化值。标准颜色材质可用 `standard_surface::create(program)`。
+
+独立阶段库仍由 `material_template::create(desc)` 选片元，创建管线时显式传顶点库和入口。
+两种调用方式不能混用。带程序目录的库缺少组合时不会按别名拼装。标准效果按
+`standard` 下的 `顶点名_片元名` 查询对应程序。实际调用见[前向示例](../../examples/headless/forward_rendering.cpp)。
+
 ## 材质发布
 
 单控制线程编辑 `material_instance`，涉及 GPU 的操作在设备线程串行执行。

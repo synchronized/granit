@@ -57,7 +57,6 @@ struct Params { float4 tint; };
   out << "#define GRANIT_TEST_RELOAD_STAGES 1\nnamespace reload_stages {\n";
   for (auto& version : {old.artifact, next.artifact}) {
     std::string name = version == old.artifact ? "original" : "updated";
-    std::string rows;
     for (auto& target : version->targets) {
       for (auto& entry : target.entries) {
         const bool vertex = entry.source.execution == stage::vertex;
@@ -68,17 +67,20 @@ struct Params { float4 tint; };
         auto invalid_entry = entry;
         invalid_entry.constants.push_back(entry.constants.front());
         check(encode_stage(invalid_entry).failed(), "重复特化项被编码");
-        auto id = name + entry.emitted_name +
-                  (target.profile.format == shader_format::spirv ? "spv" : "wgsl");
-        out << "inline constexpr unsigned char " << id << "[] = {";
-        auto bytes = encode_stage(entry).value();
-        for (std::size_t i = 0; i < bytes.size(); ++i)
-          out << (i % 24 ? " " : "\n") << std::to_integer<unsigned>(bytes[i]) << ",";
-        out << "};\n";
-        rows += "{\"" + entry.emitted_name + "\", std::as_bytes(std::span(" + id + "))},\n";
       }
     }
-    out << "inline const granit::gpu::encoded_shader " << name << "[] = {\n" << rows << "};\n";
+    // 不发布阶段别名，只能按泛型选择键消费程序。
+    library_input input[] = {{"reload", *version}};
+    shader_format formats[] = {shader_format::spirv, shader_format::wgsl};
+    auto archive = build_library(input, formats).value();
+    auto emit = [&](const std::string& id, const auto& bytes) {
+      out << "inline constexpr unsigned char " << id << "[] = {";
+      for (std::size_t i = 0; i < bytes.size(); ++i)
+        out << (i % 24 ? " " : "\n") << std::to_integer<unsigned>(bytes[i]) << ",";
+      out << "};\n";
+    };
+    emit(name, encode_library(archive).value());
+    emit(name + "_key", selection_key(*version).value());
   }
   out << "}\n";
 }

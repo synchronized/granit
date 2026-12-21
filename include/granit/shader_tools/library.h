@@ -16,14 +16,16 @@ struct library_input {
 struct library_archive {
   std::vector<std::byte> directory;
   std::vector<std::vector<std::byte>> payloads;
-  /** 返回视图列表，修改、移动或销毁归档前有效。 */
-  [[nodiscard]] gpu::shader_library_parts view() const& {
-    gpu::shader_library_parts result{directory, {}};
+  /** 用调用方的暂存数组构造借用视图。使用期间不得修改、移动或销毁数组和归档。 */
+  [[nodiscard]] gpu::shader_library_parts
+  view(std::vector<std::span<const std::byte>>& storage) const& {
+    storage.clear();
+    storage.reserve(payloads.size());
     for (const auto& payload : payloads)
-      result.payloads.emplace_back(payload);
-    return result;
+      storage.emplace_back(payload);
+    return {directory, storage};
   }
-  gpu::shader_library_parts view() const&& = delete;
+  gpu::shader_library_parts view(std::vector<std::span<const std::byte>>&) const&& = delete;
 };
 /** 返回程序的规范选择字节，独立于目标及构建指纹，可用于精确查询。 */
 [[nodiscard]] caors::result<std::vector<std::byte>, diagnostic>

@@ -46,7 +46,8 @@ rd::object triangle(host& h, gpu::device& d, const gpu::shader_library& lib) {
   obj.levels = {{0, get(rd::mesh::create(d, parts, 1))}};
   obj.bounds = m::sphere{{0, 0, 0}, 1};
   using surface = rd::standard_surface;
-  rd::material_instance mat(get(surface::create(lib, "unlit")));
+  rd::material_instance mat(get(
+      surface::create(lib.find_program({"standard", "mesh_unlit", gpu::target_shader_format()}))));
   rd::parameter_edit edits[] = {{surface::base_color, caors::vec4{1, .2f, .05f, 1}},
                                 {surface::emission_metallic, caors::vec4{0, 0, 0, .2f}},
                                 {surface::surface_factors, caors::vec4{.5f, 1, 1, .5f}}};

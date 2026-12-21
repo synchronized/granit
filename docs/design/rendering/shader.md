@@ -61,7 +61,8 @@ WGSL 对照使用同一 `main` 入口和 1×1×1 工作组。此例只验证模�
 
 ## 从 Program 到运行库
 
-Granit 在宿主和运行时之间传递单个阶段的字节。Shader Tools 和 GPU SDK 各自构建，
+完整程序按[归档协议](shader-library.md)交付。材质通过精确键取得所属阶段组合。
+以下为独立阶段的交付路径。Shader Tools 和 GPU SDK 各自构建，
 双方无需链接对方。宿主从一次成功的 `session.compile` 或 `program_cache::compile`
 取得 Program，按交付目标选择 `target_artifact`，对每个未修改的 `entry_artifact` 调用
 [encode_stage](../../../include/granit/shader_tools/artifact.h)。
@@ -74,9 +75,7 @@ auto bytes = std::move(encoded).value();
 ```
 
 宿主自行选择存储方式。运行时从可信来源取回完整字节，指定逻辑名称。
-同一 Program 的不同阶段使用不同名称。同名的 SPIR-V 和 WGSL 可共存。
-[标准编译工具](../../../tools/shader_compiler/main.cpp)将字节嵌入构建目录的头文件，
-[查看器](../../../examples/model_viewer/viewer.h)直接加载整张表。
+独立阶段使用不同名称。同名的 SPIR-V 和 WGSL 可共存。
 
 ```cpp
 // 运行时只需 granit::gpu，fragment_bytes 在加载返回前保持有效。
@@ -498,7 +497,7 @@ if (digest.failed()) return report(digest.error());
 
 | 调用场景 | 现有接口边界 | 使用约束与验证 |
 |---|---|---|
-| 同一 Program 同时交付两端 | `build_session::plan` 选择入口和目标，`compile` 联合构建，`program_cache` 复用结果 | [宿主](shader-tools-api.md#两条使用路径)用 `encode_stage` 交付各阶段，设备侧用 `shader_library::load_encoded` 加载匹配目标 |
+| 同一 Program 同时交付两端 | `build_session::plan` 选择入口和目标，`compile` 联合构建，`program_cache` 复用结果 | [宿主](shader-tools-api.md#两条使用路径)用 `build_library` 保留阶段配对，设备侧用 `find_program` 精确选择 |
 | 编辑材质后撤销局部覆盖 | [数值覆盖](material.md#123126-从参数到-uniform)和[持续资源选择](material.md#持续资源选择)支持查询和清除 | 上层自行维护资产与局部覆盖的关联 |
 | 同时切换阈值和贴图 | `edit` 批量提交数值和资源，同族迁移按参数 ID 和类型保留资源 | [多个 Program 共用参数](material.md#多个-program-共用一份材质参数)，离线 Feature 按 Program 投影 |
 | 多视图分批 | `geometry_input::first` 指向顶点或索引，后端固定首实例为零 | 保持首实例为零。按每个视图的可见顺序打包对象表，绑定起点承担基址，着色器只用批内序号 |

@@ -3,6 +3,7 @@
 
 #include "../../rendering/draw_access.h"
 #include "../../rendering/vector_checks.h"
+#include "../program.h"
 #include <algorithm>
 #include <cmath>
 #include <granit/standard/canvas/canvas.h>
@@ -143,7 +144,9 @@ canvas_request::begin(const gpu::device& d, gpu::shader_library library, gpu::te
   for (bool image : {false, true}) {
     if (!(image ? sampled : solid))
       continue;
-    auto* shader = s->library.find(image ? "canvas_image" : "canvas_solid");
+    auto* shader = detail::standard_stages(s->library, "canvas_vertex",
+                                           image ? "canvas_image" : "canvas_solid")
+                       .fragment;
     auto* entry = shader ? shader->reflection.find("main", stage) : nullptr;
     if (!entry || entry->bindings.size() != (image ? 2u : 0u) || !entry->members.empty())
       return caors::unexpected{incompatible};
@@ -212,9 +215,11 @@ std::optional<material_result<canvas_layer>> canvas_request::try_take(const gpu:
       if (!std::ranges::any_of(s.list.batches_,
                                [&](auto& b) { return textured(b.state) == image; }))
         continue;
-      auto* fs = s.library.find(image ? "canvas_image" : "canvas_solid");
+      auto pair = detail::standard_stages(s.library, "canvas_vertex",
+                                          image ? "canvas_image" : "canvas_solid");
+      auto* fs = pair.fragment;
       auto req =
-          detail::draw_access::prepare(d, {}, s.library, "canvas_vertex", "main", out.format, {},
+          detail::draw_access::prepare(d, {}, pair.vertex, "main", out.format, {},
                                        image ? s.bindings.ref() : gpu::bind_group_layout_ref{}, *fs,
                                        *fs->reflection.find("main", gpu::shader_stage::fragment),
                                        {streams, attrs}, gpu::blend_mode::source_over);

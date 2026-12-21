@@ -37,6 +37,7 @@ std::size_t locate(std::span<const parameter_desc> params, parameter_id id) {
 struct material_template::data {
   std::string family;
   gpu::shader_library library;
+  gpu::shader_program program;
   const gpu::shader_artifact* artifact{};
   const gpu::reflected_entry* entry{};
   std::uint32_t binding{}, group{};
@@ -95,15 +96,32 @@ material_result<parameter_id> material_template::find_parameter(std::string_view
 }
 
 material_result<material_template> material_template::create(material_template_desc desc) {
+  if (desc.library.has_programs())
+    return caors::unexpected{invalid_definition};
+  return create_impl({}, std::move(desc));
+}
+material_result<material_template> material_template::create(gpu::shader_program program,
+                                                             material_template_desc desc) {
+  if (!program || !program->vertex || !program->fragment || desc.library || !desc.shader.empty() ||
+      !desc.entry.empty() || program->fragment->code.format() != gpu::target_shader_format())
+    return caors::unexpected{invalid_definition};
+  return create_impl(std::move(program), std::move(desc));
+}
+material_result<material_template> material_template::create_impl(gpu::shader_program program,
+                                                                  material_template_desc desc) {
   auto& [family, library, shader, entry, binding, parameters, resources, alpha, group] = desc;
   if (!valid_name(family) || parameters.empty())
     return caors::unexpected{invalid_definition};
   auto d = std::make_shared<data>();
   d->family = family;
   d->library = std::move(library);
-  d->artifact = d->library.find(shader);
+  d->program = std::move(program);
+  d->artifact = d->program ? d->program->fragment : d->library.find(shader);
   if (!d->artifact)
     return caors::unexpected{invalid_definition};
+  // GRSH 每阶段只编码一个实际入口，名称可能与源码入口不同。
+  if (d->program)
+    entry = d->artifact->reflection.entries().front().name;
   d->entry = d->artifact->reflection.find(entry, gpu::shader_stage::fragment);
   if (!d->entry || std::ranges::count(d->entry->members, group, &gpu::shader_member::group) !=
                        static_cast<std::ptrdiff_t>(parameters.size()))
@@ -720,28 +738,42 @@ draw_pipeline_request::draw_pipeline_request(draw_pipeline_request&&) noexcept =
 draw_pipeline_request& draw_pipeline_request::operator=(draw_pipeline_request&&) noexcept = default;
 draw_pipeline_request::~draw_pipeline_request() = default;
 material_result<draw_pipeline_request> draw_pipeline_request::begin(
+    const gpu::device& d, material m, gpu::texture_format format, gpu::depth_state depth,
+    std::span<const gpu::bind_group_layout_ref> groups, gpu::vertex_layout vertices,
+    gpu::graphics_specialization specialization) {
+  auto& fragment = *m.definition().data_;
+  if (!fragment.program ||
+      (groups.empty() ? fragment.group != 0
+                      : (fragment.group >= groups.size() || groups[fragment.group] != m.layout())))
+    return caors::unexpected{incompatible};
+  auto* vertex = fragment.program->vertex;
+  return detail::draw_access::prepare(d, m, vertex, vertex->reflection.entries().front().name,
+                                      format, depth, m.layout(), *fragment.artifact,
+                                      *fragment.entry, vertices, {}, groups, specialization);
+}
+material_result<draw_pipeline_request> draw_pipeline_request::begin(
     const gpu::device& d, material m, gpu::shader_library library, std::string_view vertex,
     std::string_view entry, gpu::texture_format format, gpu::depth_state depth,
     std::span<const gpu::bind_group_layout_ref> groups, gpu::vertex_layout vertices,
     gpu::graphics_specialization specialization) {
   auto& fragment = *m.definition().data_;
-  if (groups.empty() ? fragment.group != 0
-                     : (fragment.group >= groups.size() || groups[fragment.group] != m.layout()))
+  if (fragment.program || library.has_programs() ||
+      (groups.empty() ? fragment.group != 0
+                      : (fragment.group >= groups.size() || groups[fragment.group] != m.layout())))
     return caors::unexpected{incompatible};
-  return detail::draw_access::prepare(d, m, library, vertex, entry, format, depth, m.layout(),
+  return detail::draw_access::prepare(d, m, library.find(vertex), entry, format, depth, m.layout(),
                                       *fragment.artifact, *fragment.entry, vertices, {}, groups,
                                       specialization);
 }
 material_result<draw_pipeline_request> detail::draw_access::prepare(
-    const gpu::device& d, std::optional<material> m, const gpu::shader_library& library,
-    std::string_view vertex, std::string_view entry, gpu::texture_format format,
-    gpu::depth_state depth, gpu::bind_group_layout_ref layout, const gpu::shader_artifact& fragment,
+    const gpu::device& d, std::optional<material> m, const gpu::shader_artifact* shader,
+    std::string_view entry, gpu::texture_format format, gpu::depth_state depth,
+    gpu::bind_group_layout_ref layout, const gpu::shader_artifact& fragment,
     const gpu::reflected_entry& fs, gpu::vertex_layout vertices, gpu::blend_mode blend,
     std::span<const gpu::bind_group_layout_ref> groups,
     gpu::graphics_specialization specialization) {
   if (m && !d.contains(m->group()))
     return caors::unexpected{device_mismatch};
-  auto* shader = library.find(vertex);
   if (!shader ||
       (format == gpu::texture_format::none
            ? depth.compare == gpu::compare_mode::disabled || blend != gpu::blend_mode::replace

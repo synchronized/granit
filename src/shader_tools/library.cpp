@@ -192,14 +192,16 @@ caors::result<library_archive, diagnostic> build_library(std::span<const library
   out.append(hash.value());
   result.directory = std::move(out.data);
   std::vector<ar::record> checked;
-  if (!ar::parse(result.view(), checked))
+  std::vector<ar::bytes> views;
+  if (!ar::parse(result.view(views), checked))
     return fail({}, "重复程序键、冲突别名或无效阶段组合");
   return result;
 }
 
 caors::result<buffer, diagnostic> encode_library(const library_archive& archive) {
   std::vector<ar::record> records;
-  if (!ar::parse(archive.view(), records))
+  std::vector<ar::bytes> views;
+  if (!ar::parse(archive.view(views), records))
     return fail({}, "无效着色器库");
   writer out;
   std::uint64_t offset =
@@ -229,7 +231,9 @@ caors::result<std::vector<library_program_info>, diagnostic>
 inspect_library(std::span<const std::byte> file) {
   gpu::shader_library_parts parts;
   std::vector<ar::record> records;
-  if (!ar::split(file, parts) || !ar::parse(parts, records))
+  std::vector<ar::bytes> views;
+  std::vector<caors::sha256_digest> digests;
+  if (!ar::split(file, parts, views) || !ar::parse(parts, records, &digests))
     return fail({}, "着色器库格式或摘要错误，请重新构建");
   std::vector<library_program_info> result;
   for (const auto& r : records) {
@@ -243,11 +247,8 @@ inspect_library(std::span<const std::byte> file) {
       auto execution = ref.stage == wire::vertex     ? stage::vertex
                        : ref.stage == wire::fragment ? stage::fragment
                                                      : stage::compute;
-      auto hash = parts.directory.subspan(24 + 40ull * ref.id, 32);
-      caors::sha256_digest digest{};
-      std::ranges::copy(hash, digest.begin());
       item.stages.push_back(
-          {execution, std::string(ref.alias), std::string(ref.entry), ref.id, digest});
+          {execution, std::string(ref.alias), std::string(ref.entry), ref.id, digests[ref.id]});
     }
     result.push_back(std::move(item));
   }

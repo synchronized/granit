@@ -137,7 +137,7 @@ shader_format target_shader_format() noexcept { return detail::shader_target(); 
 namespace ar = granit::detail::archive;
 struct shader_library::storage {
   ar::buffer directory;
-  std::vector<std::pair<shader_program_key, shader_program>> programs;
+  std::vector<std::pair<shader_program_key, shader_program::stages>> programs;
   std::map<std::pair<std::string_view, shader_format>, shader_artifact> aliases;
   std::deque<std::string> names;
   std::deque<detail::module_source> sources;
@@ -178,7 +178,8 @@ shader_library::load_archive(std::span<const std::byte> file) noexcept {
   try {
 #endif
     shader_library_parts parts;
-    if (!ar::split(file, parts))
+    std::vector<ar::bytes> payloads;
+    if (!ar::split(file, parts, payloads))
       return caors::unexpected{caors::error{invalid}};
     return load_parts(parts);
 #if defined(__cpp_exceptions)
@@ -215,7 +216,7 @@ shader_library::load_parts(const shader_library_parts& parts) noexcept {
       data->items.push_back({{}, code.view(), artifact.reflection});
     }
     for (const auto& record : records) {
-      shader_program program;
+      shader_program::stages program;
       for (auto& ref : record.stages) {
         auto* item = &data->items[ref.id];
         if (!ref.alias.empty()) {
@@ -243,13 +244,18 @@ shader_library::load_parts(const shader_library_parts& parts) noexcept {
 #endif
 }
 
-const shader_program* shader_library::find_program(shader_program_key key) const noexcept {
+bool shader_library::has_programs() const noexcept { return data_ && !data_->programs.empty(); }
+
+shader_program shader_library::find_program(shader_program_key key) const noexcept {
   if (!data_)
-    return nullptr;
+    return {};
   auto& programs = data_->programs;
   auto it = std::lower_bound(programs.begin(), programs.end(), key,
                              [](const auto& item, auto k) { return ar::less(item.first, k); });
-  return it == programs.end() || ar::less(key, it->first) ? nullptr : &it->second;
+  if (it == programs.end() || ar::less(key, it->first))
+    return {};
+  // 共享已有控制块，目录在发布后不再移动。
+  return shader_program({data_, &it->second});
 }
 
 const shader_artifact* shader_library::find(std::string_view name,

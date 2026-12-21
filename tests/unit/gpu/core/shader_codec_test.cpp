@@ -86,14 +86,15 @@ TEST_CASE("单目标程序库校验文件、分块与精确查询", "[resource]"
   put(file, 40 + dir.size(), 8);
   file.insert(file.end(), payload.begin(), payload.end());
   auto loaded = shader_library::load_archive(file);
-  auto parts = shader_library::load_parts({dir, {payload}});
+  std::span<const std::byte> blocks[] = {payload};
+  auto parts = shader_library::load_parts({dir, blocks});
   REQUIRE(loaded.ok());
   REQUIRE(parts.ok());
   CHECK(shader_library::load_parts({dir, {}}).failed());
   dir.resize(dir.size() - 32);
   dir[id] = std::byte{1};
   seal(dir);
-  CHECK(shader_library::load_parts({dir, {payload}}).failed());
+  CHECK(shader_library::load_parts({dir, blocks}).failed());
   for (auto index : std::vector<std::size_t>{4, 8, 16, 24, 32, 32 + dir.size(), file.size() - 1}) {
     file[index] ^= std::byte{1};
     CHECK(shader_library::load_archive(file).failed());
@@ -104,8 +105,11 @@ TEST_CASE("单目标程序库校验文件、分块与精确查询", "[resource]"
   file.clear();
   dir.clear();
   payload.clear();
+  CHECK(loaded.value().has_programs());
+  auto retained = parts.value().find_program({"test", "task", shader_format::wgsl});
+  REQUIRE(retained);
   for (auto lib : {loaded.value(), parts.value()}) {
-    auto* program = lib.find_program({"test", "task", shader_format::wgsl});
+    auto program = lib.find_program({"test", "task", shader_format::wgsl});
     REQUIRE(program);
     REQUIRE(program->compute);
     CHECK_FALSE(program->vertex);
@@ -114,6 +118,11 @@ TEST_CASE("单目标程序库校验文件、分块与精确查询", "[resource]"
     CHECK_FALSE(lib.find_program({"test", "task", shader_format::spirv}));
     CHECK_FALSE(lib.find_program({"test", "task", shader_format::wgsl, hash}));
   }
+  parts.value() = {};
+  REQUIRE(retained->compute);
+  CHECK(retained->compute->reflection.find("main", shader_stage::compute));
+  CHECK(retained->compute->name == "alias");
+  CHECK(retained->compute->code.count() > 0);
 }
 
 TEST_CASE("编码着色器整批加载并持有输入", "[resource]") {

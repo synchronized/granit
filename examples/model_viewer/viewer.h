@@ -212,7 +212,8 @@ rd::object upload(host& h, gpu::device& d, const gpu::shader_library& lib,
     obj.world[i / 4][i % 4] = part.world[i];
   obj.bounds = caors::math::sphere{{0, 0, 0}, 1.4f};
   using schema = rd::standard_surface;
-  rd::material_instance mat(get(schema::create(lib, "unlit")));
+  rd::material_instance mat(get(
+      schema::create(lib.find_program({"standard", "mesh_unlit", gpu::target_shader_format()}))));
   check(mat.set(schema::base_color, part.color).ok());
   check(mat.set(schema::emission_metallic, caors::vec4{0, 0, 0, part.metallic}).ok());
   check(mat.set(schema::surface_factors, caors::vec4{part.roughness, 1, 1, .5f}).ok());

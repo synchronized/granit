@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Granit contributors
 
 #include "../../rendering/draw_access.h"
+#include "../program.h"
 #include <algorithm>
 #include <bit>
 #include <cmath>
@@ -99,6 +100,8 @@ struct opaque_request::lighting_job {
   gpu::shader_library library;
   const gpu::shader_artifact* shader;
   const gpu::reflected_entry* entry;
+  const gpu::shader_artifact* paired_vertex{};
+  const gpu::shader_artifact* blend_vertex{};
   const gpu::shader_artifact* blended{};
   const gpu::reflected_entry* blend_entry{};
   gpu::bind_group_layout_request layout_request;
@@ -169,7 +172,16 @@ opaque_request::start(const gpu::device& d, std::span<const opaque_item> items,
   }
   std::span<const gpu::binding_layout> bindings = layout;
 
-  auto* shader = library.find(fragment);
+  std::string_view vertex = sky ? "sky_vertex" : (items.empty() ? "mesh" : items.front().vertex);
+  auto pair = detail::standard_stages(library, vertex, fragment);
+  auto* shader = pair.fragment;
+  if (library.has_programs()) {
+    for (auto& item : items)
+      if (item.vertex != vertex ||
+          detail::standard_stages(item.library, vertex, fragment).vertex != pair.vertex)
+        return caors::unexpected{material_issue::incompatible};
+  } else if (std::ranges::any_of(items, [](auto& item) { return item.library.has_programs(); }))
+    return caors::unexpected{material_issue::incompatible};
   auto* info = shader ? shader->reflection.find(entry, fragment_stage) : nullptr;
   if (!info)
     return caors::unexpected{material_issue::incompatible};
@@ -224,11 +236,14 @@ opaque_request::start(const gpu::device& d, std::span<const opaque_item> items,
   if (lights && std::ranges::any_of(
                     items, [](auto& item) { return item.surface.alpha() == alpha_mode::blend; })) {
     auto& job = *out.lighting_;
-    job.blended = job.library.find(std::string(fragment) + "_blend");
+    auto blended = detail::standard_stages(job.library, vertex, std::string(fragment) + "_blend");
+    job.blend_vertex = blended.vertex;
+    job.blended = blended.fragment;
     job.blend_entry = job.blended ? job.blended->reflection.find(entry, fragment_stage) : nullptr;
     if (!job.blend_entry || !compatible(*job.blend_entry, bindings))
       return caors::unexpected{material_issue::incompatible};
   }
+  out.lighting_->paired_vertex = pair.vertex;
   for (auto& item : items) {
     out.lighting_->vertices.push_back(
         {item.library, std::string(item.vertex), std::string(item.entry)});
@@ -478,10 +493,13 @@ material_result<bool> opaque_request::prepare_lighting(const gpu::device& d) {
       }
       bool blend = job.lights && m && m->alpha() == alpha_mode::blend;
       auto request = detail::draw_access::prepare(
-          d, m, vs.library, vs.vertex, vs.entry, data_->format,
-          {gpu::compare_mode::less, !data_->sky && !blend}, job.layout.ref(),
-          blend ? *job.blended : *job.shader, blend ? *job.blend_entry : *job.entry,
-          {vs.streams, vs.fields}, blend ? gpu::blend_mode::source_over : gpu::blend_mode::replace);
+          d, m,
+          job.library.has_programs() ? (blend ? job.blend_vertex : job.paired_vertex)
+                                     : vs.library.find(vs.vertex),
+          vs.entry, data_->format, {gpu::compare_mode::less, !data_->sky && !blend},
+          job.layout.ref(), blend ? *job.blended : *job.shader,
+          blend ? *job.blend_entry : *job.entry, {vs.streams, vs.fields},
+          blend ? gpu::blend_mode::source_over : gpu::blend_mode::replace);
       if (request.failed())
         return caors::unexpected{request.error()};
       requests_.push_back(std::move(request).value());
