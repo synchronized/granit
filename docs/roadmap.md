@@ -5,14 +5,14 @@
 
 ## 当前阶段
 
-[v0.81.0](versions/v0.81.0.md) 推进模块边界整理与[着色器归档](design/rendering/shader-library.md)。
-当前重点是复核 Granit 交付证据，GRANIT-216 仍待签发。
+[v0.81.0](versions/v0.81.0.md) 已预发布，包含模块边界整理与[着色器归档](design/rendering/shader-library.md)。
+当前重点是补齐[基准数据与隔离消费证据](records/v0.81-audit.md)，GRANIT-216 仍待签发。
 待办见[实施计划](plans/implementation.md)，按编号查询[任务与前置](plans/task-catalog.md)。
 
 ## 已交付基线
 
 [v0.76.0](versions/v0.76.0.md) 已预发布。M3 跨平台呈现和 M7 单采样标准效果均有
-[阶段验收记录](records/acceptance.md)。[交接审计](records/v0.76-audit.md)列出仍需复核的范围。
+[阶段验收记录](records/acceptance.md)。[交接审计](records/v0.76-audit.md)记录当时的复核范围。
 [图诊断已复验](records/gpu-graph.md#115-与-118-图诊断复验)。[v0.77.0](versions/v0.77.0.md) 完成[公共 API 开发](records/public-api.md#公共-api-版本内验证)，
 从调用侧审计到标准前向渲染分阶段验证，与 Slang、诊断和 SDK 一次交付。
 [v0.77.1](versions/v0.77.1.md) 补齐发布包中的宿主编译器并增加解包构建验收。

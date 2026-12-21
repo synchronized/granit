@@ -10,7 +10,8 @@
 
 已知 GRANIT 编号时，先查 [v0.76.0 交接审计](v0.76-audit.md)的[逐项索引](v0.76-audit.md#逐项索引)定位原始基线，
 再按下表查复验。任务定义与前置见[任务目录](../plans/task-catalog.md)。
-[216 交接预审](delivery.md#216-交接预审)记录当时的核对范围，签发状态以[交付缺口](../plans/implementation.md#gneiss-交付缺口核对)为准。
+[v0.81.0 交接审计](v0.81-audit.md)汇总阶段矩阵和 SDK 复核结果，
+签发状态以[交付缺口](../plans/implementation.md#gneiss-交付缺口核对)为准。
 
 | 阶段 | 记录 | 常查项目 |
 |---|---|---|
