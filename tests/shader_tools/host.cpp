@@ -8,6 +8,7 @@
 #include <fstream>
 #include <future>
 #include <granit/shader_tools/compiler.h>
+#include <granit/shader_tools/library.h>
 #include <iomanip>
 #include <iostream>
 #include <map>

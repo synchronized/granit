@@ -269,7 +269,7 @@ void run(host& h, window_owner& window, const std::vector<viewer::part>& parts, 
   }
   auto opening = h.root.request_device({.required_surfaces = targets});
   auto d = h.wait([&] { return opening.try_take(); });
-  auto lib = get(gpu::shader_library::load_encoded(standard_shaders::stages));
+  auto lib = get(gpu::shader_library::load_archive(standard_shaders::archive()));
   std::vector<rd::object> objects;
   size_t triangles = 0;
   bool textures = false;

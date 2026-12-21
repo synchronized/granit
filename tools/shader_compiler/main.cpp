@@ -5,6 +5,7 @@
 #include <filesystem>
 #include <fstream>
 #include <granit/shader_tools/compiler.h>
+#include <granit/shader_tools/library.h>
 #include <iomanip>
 #include <iostream>
 #include <map>
@@ -23,8 +24,51 @@ std::string read(const fs::path& path) {
     throw std::runtime_error("无法读取着色器 " + path.string());
   return {std::istreambuf_iterator<char>(input), {}};
 }
+void embed(std::span<const std::byte> bytes, const fs::path& header) {
+  auto tmp = header;
+  tmp += ".tmp";
+  std::ofstream out(tmp, std::ios::binary);
+  out.exceptions(std::ios::badbit | std::ios::failbit);
+  out << "#pragma once\n#include <granit/gpu/shader_library.h>\n"
+         "namespace standard_shaders {\ninline constexpr unsigned char bytes[] = {\n";
+  unsigned column = 0;
+  for (auto b : bytes)
+    out << std::to_integer<unsigned>(b) << "," << (++column % 20 ? ' ' : '\n');
+  out << "\n};\ninline auto archive() noexcept { return std::as_bytes(std::span(bytes)); }\n}\n";
+  out.close();
+  fs::rename(tmp, header);
+}
+void inspect(std::span<const std::byte> bytes, const char* header) {
+  auto index = inspect_library(bytes);
+  if (index.failed())
+    throw std::runtime_error(index.error().message);
+  if (header)
+    return embed(bytes, header);
+  auto hex = [](auto& data) {
+    for (auto b : data)
+      std::cout << std::hex << std::setfill('0') << std::setw(2) << std::to_integer<unsigned>(b);
+    std::cout << std::dec;
+  };
+  for (auto& p : index.value()) {
+    std::cout << std::quoted(p.shader) << ' ' << std::quoted(p.program) << ' '
+              << (p.format == granit::gpu::shader_format::spirv ? "vulkan" : "webgpu") << " key=";
+    hex(p.selection);
+    std::cout << '\n';
+    for (auto& e : p.stages) {
+      std::cout << "  "
+                << (e.execution == stage::vertex     ? "vertex"
+                    : e.execution == stage::fragment ? "fragment"
+                                                     : "compute")
+                << ' ' << std::quoted(e.alias) << ' ' << std::quoted(e.entry) << " #" << e.payload
+                << " sha256=";
+      hex(e.digest);
+      std::cout << '\n';
+    }
+  }
+}
+enum class output_mode { archive, embedded, fixtures };
 void standard_programs(const fs::path& headers, const fs::path& output, validation_tools tools,
-                       bool dual) {
+                       std::string_view target, output_mode mode) {
   struct combination {
     std::string vertex, fragment;
   };
@@ -78,8 +122,14 @@ void standard_programs(const fs::path& headers, const fs::path& output, validati
   auto& session = opened.value();
   target_profile profiles[] = {{granit::gpu::shader_format::spirv, "portable"},
                                {granit::gpu::shader_format::wgsl, "portable"}};
-  auto targets = std::span(profiles).first(dual ? 2 : 1);
-  std::map<std::string, entry_artifact> generated;
+  auto targets = std::span(profiles).subspan(target == "webgpu" ? 1 : 0, target == "all" ? 2 : 1);
+  std::vector<granit::gpu::shader_format> formats;
+  for (auto& profile : targets)
+    formats.push_back(profile.format);
+  std::vector<program_artifact> artifacts;
+  artifacts.reserve(std::size(programs));
+  std::vector<library_input> records;
+  std::map<std::string, const entry_artifact*> generated;
   std::map<std::string, std::size_t> dependencies;
   for (auto& p : programs) {
     auto vs = p.vertex + ".slang", fs_name = p.fragment + ".slang";
@@ -102,53 +152,41 @@ void standard_programs(const fs::path& headers, const fs::path& output, validati
         {import_kind::initial, pairing_source::settings, selected, {}, {{}, {}, {}, {}, rules}});
     auto plan = session.plan(require(shader), {key, {}, targets});
     auto artifact = session.compile(require(plan));
-    auto& result = require(artifact);
+    auto& result = artifacts.emplace_back(std::move(require(artifact)));
+    records.push_back({"standard", result, p.vertex, p.fragment});
     dependencies.emplace(key, result.dependencies.size());
     check(result.targets.size() == targets.size(), "标准 Program 目标数量错误");
     for (auto& target_result : result.targets) {
       check(target_result.entries.size() == 2, "缺少标准阶段");
       for (auto& entry : target_result.entries) {
         check(entry.emitted_name == "main", "标准入口名变化");
+        if (mode != output_mode::fixtures)
+          continue;
         auto name = entry.source.execution == stage::vertex ? p.vertex : p.fragment;
         auto file =
             name +
             (target_result.profile.format == granit::gpu::shader_format::spirv ? ".spv" : ".wgsl");
-        auto [pos, added] = generated.try_emplace(file, std::move(entry));
-        if (!added && (pos->second.code() != entry.code() || pos->second.layout != entry.layout))
-          throw std::runtime_error(key + " 共享阶段不一致 " + file);
+        generated.try_emplace(file, &entry);
       }
     }
   }
+  auto archive = build_library(records, formats);
+  if (archive.failed())
+    throw std::runtime_error(archive.error().message);
+  auto file_bytes = encode_library(archive.value());
+  if (file_bytes.failed())
+    throw std::runtime_error(file_bytes.error().message);
   fs::create_directories(output);
-  // 同一制品供独立查看器与双端安装消费者使用，逻辑名称留在调用方表中。
-  auto header = output / "standard.h";
-  std::ofstream out(output / "standard.h.tmp", std::ios::binary);
-  out.exceptions(std::ios::badbit | std::ios::failbit);
-  out << "#pragma once\n#include <granit/gpu/shader_library.h>\n"
-         "namespace standard_shaders {\n";
-  for (auto& [file, entry] : generated) {
-    auto encoded = encode_stage(entry);
-    if (encoded.failed())
-      throw std::runtime_error(file + " " + encoded.error().message);
-    auto id = file;
-    std::ranges::replace(id, '.', '_');
-    out << "inline constexpr unsigned char " << id << "[] = {\n";
-    unsigned column = 0;
-    for (auto byte : encoded.value())
-      out << std::to_integer<unsigned>(byte) << "," << (++column % 20 ? ' ' : '\n');
-    out << "\n};\n";
-  }
-  out << "inline const granit::gpu::encoded_shader stages[] = {\n";
-  for (const auto& [file, entry] : generated) {
-    auto id = file;
-    std::ranges::replace(id, '.', '_');
-    out << "  {" << std::quoted(fs::path(file).stem().string()) << ", std::as_bytes(std::span("
-        << id << "))},\n";
-  }
-  out << "};\n}\n";
-  out.close();
-  fs::rename(output / "standard.h.tmp", header);
-  if (!dual)
+  std::ofstream binary(output / "standard.grshlib.tmp", std::ios::binary);
+  binary.exceptions(std::ios::badbit | std::ios::failbit);
+  binary.write(reinterpret_cast<const char*>(file_bytes.value().data()),
+               static_cast<std::streamsize>(file_bytes.value().size()));
+  binary.close();
+  fs::rename(output / "standard.grshlib.tmp", output / "standard.grshlib");
+  if (mode == output_mode::archive)
+    return;
+  embed(file_bytes.value(), output / "standard.h");
+  if (mode != output_mode::fixtures)
     return;
   std::ofstream manifest(output / "dependencies.txt");
   manifest.exceptions(std::ios::badbit | std::ios::failbit);
@@ -158,20 +196,37 @@ void standard_programs(const fs::path& headers, const fs::path& output, validati
   for (auto& [file, entry] : generated) {
     std::ofstream out(output / file, std::ios::binary);
     out.exceptions(std::ios::badbit | std::ios::failbit);
-    if (auto* words = std::get_if<std::vector<std::uint32_t>>(&entry.code()))
+    if (auto* words = std::get_if<std::vector<std::uint32_t>>(&entry->code()))
       out.write(reinterpret_cast<const char*>(words->data()),
                 static_cast<std::streamsize>(words->size() * 4));
     else
-      out << std::get<std::string>(entry.code());
+      out << std::get<std::string>(entry->code());
     out.close();
   }
 }
 } // namespace
 
 int main(int argc, char** argv) try {
-  check(argc == 4 || argc == 5,
-        "用法：granit_shader_compiler <include> <输出目录> <spirv-val> [Tint]");
-  standard_programs(argv[1], argv[2], {argv[3], argc == 5 ? argv[4] : ""}, argc == 5);
+  std::string_view command = argc > 1 ? argv[1] : "";
+  if (command == "inspect" || command == "embed") {
+    check(argc == (command == "inspect" ? 3 : 4), "inspect <文件> 或 embed <文件> <输出头>");
+    auto data = read(argv[2]);
+    inspect(std::as_bytes(std::span(data)), argc == 4 ? argv[3] : nullptr);
+  } else if (command == "build-library") {
+    check((argc == 7 || argc == 8) && std::string_view(argv[2]) == "--target",
+          "build-library --target vulkan|webgpu|all <include> <输出目录> <spirv-val> [Tint]");
+    std::string_view target = argv[3];
+    check(target == "vulkan" || ((target == "all" || target == "webgpu") && argc == 8),
+          "目标无效或缺少 Tint");
+    standard_programs(argv[4], argv[5], {argv[6], argc == 8 ? argv[7] : ""}, target,
+                      output_mode::archive);
+  } else {
+    check(argc == 4 || argc == 5,
+          "用法：granit_shader_compiler <include> <输出目录> <spirv-val> [Tint]");
+    standard_programs(argv[1], argv[2], {argv[3], argc == 5 ? argv[4] : ""},
+                      argc == 5 ? "all" : "vulkan",
+                      argc == 5 ? output_mode::fixtures : output_mode::embedded);
+  }
   return 0;
 } catch (const std::exception& error) {
   std::cerr << error.what() << '\n';

@@ -41,6 +41,6 @@ target_profile targets[] = {{shader_format::spirv, "portable"}};
 ## 4. 对照运行库的加载入口
 
 回看[前向示例](../../examples/headless/forward_rendering.cpp)里的
-`shader_library::load_encoded(standard_shaders::stages)`。它加载的是配套工具生成的标准库。
-本课程序没有写出文件，也不会替换 `standard.h`。要交付自己的制品，还需保存编码结果，
-指定逻辑名称并由运行库加载。见[缓存与运行库交接](../reference/shader-tools.md#缓存与运行库交接)。
+`shader_library::load_archive(standard_shaders::archive())`。它加载的是配套工具生成的标准库。
+本课程序没有写出文件，也不会替换 `standard.h`。要交付自己的制品，可用 `build_library` 组织编译结果，
+见[程序库交付](../reference/shader-tools.md#程序库交付)。

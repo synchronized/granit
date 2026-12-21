@@ -8,7 +8,7 @@
 保留宿主工具独立构建，不增加顶级模块。目标格式解释收敛到工具和对应后端。
 本页只涉及 Granit。当前发布接口仍见[着色器契约](rendering/shader.md)。
 
-整库交付另见[归档设计草案](rendering/shader-library.md)，实施顺序见[版本页](../versions/v0.81.0.md)。
+整库交付另见[归档设计](rendering/shader-library.md)，实施顺序见[版本页](../versions/v0.81.0.md)。
 
 ## 调查基线
 

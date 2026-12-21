@@ -16,6 +16,31 @@ def run(*args):
     subprocess.run(args, check=True)
 
 
+def check_library(compiler, headers, temp, validator, tint):
+    archive = Path(temp, "standard.grshlib")
+    embedded = Path(temp, "embedded.h")
+    run(compiler, "embed", archive, embedded)
+    if embedded.read_bytes() != Path(temp, "standard.h").read_bytes():
+        raise RuntimeError("嵌入头与文件不一致")
+
+    def programs(path):
+        index = subprocess.check_output([compiler, "inspect", path])
+        return [line for line in index.splitlines() if line.startswith(b'"standard" ')]
+
+    both = programs(archive)
+    if len(both) != 36:
+        raise RuntimeError("双目标程序数量错误")
+    for target in ("vulkan", "webgpu"):
+        out = Path(temp, target)
+        tools = [validator] if target == "vulkan" else [validator, tint]
+        run(compiler, "build-library", "--target", target, headers, out, *tools)
+        if set(out.iterdir()) != {out / "standard.grshlib"}:
+            raise RuntimeError("单目标构建写出额外文件")
+        entries = programs(out / "standard.grshlib")
+        if len(entries) != 18 or entries != [p for p in both if target.encode() in p]:
+            raise RuntimeError(f"{target} 裁剪结果错误")
+
+
 def locations(path):
     # spirv-val 已验证指令边界。只比较带 Location 的输入和输出，排除内建变量。
     data = path.read_bytes()
@@ -86,6 +111,8 @@ def main():
              "// clang-format off\nnamespace portable {\nnamespace gpu = granit::gpu;"]
     with tempfile.TemporaryDirectory() as temp:
         run(sys.argv[6], headers, temp, validator, tint)
+        if not args.output and not args.write:
+            check_library(sys.argv[6], headers, temp, validator, tint)
         reload_header = Path(temp, "reload.h")
         run(host, "--reload", validator, tint, reload_header)
         encoded = Path(temp, "standard.h").read_bytes() + b"\n" + reload_header.read_bytes()

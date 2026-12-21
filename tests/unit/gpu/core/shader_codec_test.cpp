@@ -46,6 +46,76 @@ void seal(std::vector<std::byte>& bytes) {
   bytes.insert(bytes.end(), digest.begin(), digest.end());
 }
 
+TEST_CASE("单目标程序库校验文件、分块与精确查询", "[resource]") {
+  auto payload = sample();
+  seal(payload);
+  std::vector<std::byte> dir, file;
+  auto put = [](auto& out, std::uint64_t n, unsigned width = 4) {
+    for (unsigned i = 0; i < width; ++i)
+      out.push_back(static_cast<std::byte>((n >> (8 * i)) & 255));
+  };
+  auto name = [&](std::string_view s) {
+    put(dir, s.size());
+    auto raw = std::as_bytes(std::span(s));
+    dir.insert(dir.end(), raw.begin(), raw.end());
+  };
+  put(dir, 0x44535247);
+  put(dir, 1);
+  put(dir, 1);
+  put(dir, 1);
+  put(dir, payload.size(), 8);
+  auto hash = caors::sha256(payload).value();
+  dir.insert(dir.end(), hash.begin(), hash.end());
+  name("test");
+  name("task");
+  put(dir, 2);
+  put(dir, 0);
+  put(dir, 1);
+  put(dir, 3);
+  auto id = dir.size();
+  put(dir, 0);
+  name("alias");
+  name("main");
+  seal(dir);
+  put(file, 0x4c535247);
+  put(file, 1);
+  put(file, 40 + dir.size() + payload.size(), 8);
+  put(file, 32, 8);
+  put(file, dir.size(), 8);
+  file.insert(file.end(), dir.begin(), dir.end());
+  put(file, 40 + dir.size(), 8);
+  file.insert(file.end(), payload.begin(), payload.end());
+  auto loaded = shader_library::load_archive(file);
+  auto parts = shader_library::load_parts({dir, {payload}});
+  REQUIRE(loaded.ok());
+  REQUIRE(parts.ok());
+  CHECK(shader_library::load_parts({dir, {}}).failed());
+  dir.resize(dir.size() - 32);
+  dir[id] = std::byte{1};
+  seal(dir);
+  CHECK(shader_library::load_parts({dir, {payload}}).failed());
+  for (auto index : std::vector<std::size_t>{4, 8, 16, 24, 32, 32 + dir.size(), file.size() - 1}) {
+    file[index] ^= std::byte{1};
+    CHECK(shader_library::load_archive(file).failed());
+    file[index] ^= std::byte{1};
+  }
+  file.pop_back();
+  CHECK(shader_library::load_archive(file).failed());
+  file.clear();
+  dir.clear();
+  payload.clear();
+  for (auto lib : {loaded.value(), parts.value()}) {
+    auto* program = lib.find_program({"test", "task", shader_format::wgsl});
+    REQUIRE(program);
+    REQUIRE(program->compute);
+    CHECK_FALSE(program->vertex);
+    REQUIRE(lib.find("alias", shader_format::wgsl));
+    CHECK(program->compute->code.data() == lib.find("alias", shader_format::wgsl)->code.data());
+    CHECK_FALSE(lib.find_program({"test", "task", shader_format::spirv}));
+    CHECK_FALSE(lib.find_program({"test", "task", shader_format::wgsl, hash}));
+  }
+}
+
 TEST_CASE("编码着色器整批加载并持有输入", "[resource]") {
   auto bytes = sample();
   seal(bytes);

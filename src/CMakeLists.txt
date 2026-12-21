@@ -5,6 +5,7 @@
 set(granit_shader_headers
   "${root}/include/granit/gpu/shader/stage.h"
   "${root}/include/granit/gpu/shader/format.h"
+  "${root}/include/granit/gpu/shader/archive.h"
   "${root}/include/granit/gpu/shader/binding.h"
   "${root}/include/granit/gpu/shader/reflection.h"
   "${root}/include/granit/gpu/shader/artifact.h")

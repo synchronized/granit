@@ -48,7 +48,13 @@ inline gpu::shader_library library() {
                                       portable::custom_artifact()};
 #ifdef GRANIT_TEST_ENCODED_HEADER
   // 整批解码两端制品。当前平台的代码必须与独立验证过的基准逐字节相同。
-  static const auto decoded = gpu::shader_library::load_encoded(standard_shaders::stages).value();
+  static const auto decoded = gpu::shader_library::load_archive(standard_shaders::archive()).value();
+  const auto format = gpu::target_shader_format();
+  const auto* program = decoded.find_program({"standard", "mesh_forward", format});
+  if (!program || !program->vertex || !program->fragment ||
+      program->vertex != decoded.find("mesh", format) ||
+      program->fragment != decoded.find("forward", format))
+    std::abort();
   for (auto& reference : artifacts) {
     if (reference.name == "triangle" || reference.name == "distant" || reference.name == "lit" ||
         reference.name == "custom")

@@ -5,7 +5,7 @@ if(NOT PROJECT_NAME STREQUAL "granit")
   message(FATAL_ERROR "请配置 Granit 根目录并启用 GRANIT_BUILD_SHADER_TOOLS")
 endif()
 
-add_library(granit_shader_tools STATIC artifact.cpp encode.cpp compiler.cpp cache.cpp program.cpp definition.cpp reflection.cpp)
+add_library(granit_shader_tools STATIC library.cpp artifact.cpp encode.cpp compiler.cpp cache.cpp program.cpp definition.cpp reflection.cpp)
 if(NOT GRANIT_BUILD_RUNTIME)
   target_sources(granit_shader_tools PUBLIC FILE_SET HEADERS BASE_DIRS "${root}/include"
     FILES ${granit_shader_headers})
@@ -23,6 +23,7 @@ target_sources(granit_shader_tools PUBLIC FILE_SET HEADERS BASE_DIRS "${root}/in
         "${root}/include/granit/shader_tools/reflection.h"
         "${root}/include/granit/shader_tools/cache.h"
         "${root}/include/granit/shader_tools/artifact.h"
+        "${root}/include/granit/shader_tools/library.h"
         "${root}/include/granit/shader_tools/source.h")
 target_link_libraries(granit_shader_tools PUBLIC caors::base caors::identity PRIVATE slang::slang)
 caors_target_warnings(granit_shader_tools LEVEL STRICT WARNINGS_AS_ERRORS ON)

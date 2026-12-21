@@ -288,9 +288,19 @@ cmake --install build/host --prefix build/host-sdk
 用 `python src/shader_tools/validate.py input.spv input.wgsl --tint <路径> --validator <路径>`
 独立验证两个目标。安装后脚本位置由 `GRANIT_VALIDATE_SCRIPT` 给出。
 [granit_shader_compiler](../../tools/shader_compiler/main.cpp) 是构建树中的标准着色器工具。
-参数依次为 SDK 的 include 目录、输出目录和 spirv-val 绝对路径，生成带反射的 Vulkan
-`standard.h`。追加 Tint 绝对路径时生成双端编码表，并输出 .spv、.wgsl 和各 Program 的依赖计数，
-供离线核对。
+显式构建只写出 `standard.grshlib`，可独立检查或生成嵌入头。
+
+```sh
+granit_shader_compiler build-library --target vulkan include out /path/to/spirv-val
+granit_shader_compiler build-library --target webgpu include web /path/to/spirv-val /path/to/tint
+granit_shader_compiler build-library --target all include dual /path/to/spirv-val /path/to/tint
+granit_shader_compiler inspect out/standard.grshlib
+granit_shader_compiler embed out/standard.grshlib out/standard.h
+```
+
+位置参数模式依次接收 SDK 的 include 目录、输出目录和 spirv-val 绝对路径，生成 Vulkan
+`standard.grshlib` 和 `standard.h`。追加 Tint 绝对路径时生成双端库，并额外输出
+.spv、.wgsl 和各 Program 的依赖计数，供离线核对。
 [查看器](../../examples/model_viewer/README.md)使用前一种模式。宿主静态库的安装导出不包含工具可执行文件。
 
 [双端检查](../../tests/shader_tools/portable.py)默认核对 `tests/support/shaders/portable.h`。
@@ -321,7 +331,7 @@ ctest --test-dir build/shader-consumer --output-on-failure
 `main` 由宿主显式指定阶段。多个组合共享同一入口时，只有代码和布局一致才打包一份。
 非标准的单入口回归样例继续使用 `compile_slang`。打包前独立复核实际交付文件的反射与槽位。
 
-独立资源构建目标写出双目标回归基准 `portable.h` 与[阶段制品](../design/rendering/shader.md#从-program-到运行库)
+独立资源构建目标写出双目标回归基准 `portable.h` 与[嵌入程序库](../reference/shader-tools.md#程序库交付)
 `standard.h`。指定后者时，`lifecycle` 整批解码并逐字节比对当前平台代码，使用解码结果绘制。
 以下以桌面共享库为例，
 把生成文件显式传给安装消费者。切换到 Web 时沿用同一份文件，改用目标工具链、

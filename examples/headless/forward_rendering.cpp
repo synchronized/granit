@@ -57,7 +57,7 @@ rd::object triangle(host& h, gpu::device& d, const gpu::shader_library& lib) {
 }
 
 void render(host& h, gpu::device& d) {
-  auto lib = get(gpu::shader_library::load_encoded(standard_shaders::stages));
+  auto lib = get(gpu::shader_library::load_archive(standard_shaders::archive()));
   rd::scene world(1);
   rd::object objects[] = {triangle(h, d, lib)};
   check(world.replace({1, 0}, objects).ok());

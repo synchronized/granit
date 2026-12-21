@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Granit contributors
 
+#include "decode.h"
 #include "../../formats/shader/codec.h"
 #include "backends/shader_payload.h"
 #include <algorithm>
@@ -41,7 +42,10 @@ struct reader {
   }
 };
 
-caors::result<shader_artifact> decode(encoded_shader shader, std::vector<std::uint32_t>& words) {
+}
+
+caors::result<shader_artifact> detail::decode_stage(encoded_shader shader,
+                                                    std::vector<std::uint32_t>& words) {
   auto fail = [] { return caors::unexpected{caors::error{invalid}}; };
   constexpr auto size = caors::sha256_digest{}.size();
   if (shader.bytes.size() <= size)
@@ -129,7 +133,6 @@ caors::result<shader_artifact> decode(encoded_shader shader, std::vector<std::ui
     return caors::unexpected{reflection.error()};
   return shader_artifact{shader.name, code, std::move(reflection).value()};
 }
-}
 
 caors::result<shader_library>
 shader_library::load_encoded(std::span<const encoded_shader> shaders) noexcept {
@@ -139,7 +142,7 @@ shader_library::load_encoded(std::span<const encoded_shader> shaders) noexcept {
     std::vector<std::vector<std::uint32_t>> words(shaders.size());
     std::vector<shader_artifact> artifacts;
     for (std::size_t i = 0; i < shaders.size(); ++i) {
-      auto item = decode(shaders[i], words[i]);
+      auto item = detail::decode_stage(shaders[i], words[i]);
       if (item.failed())
         return caors::unexpected{item.error()};
       artifacts.push_back(std::move(item).value());

@@ -76,3 +76,28 @@
 
 参见[配对测试](../../tests/shader_tools/discovery.inc)、
 [跨会话及编码测试](../../tests/shader_tools/artifacts.inc)和[缓存测试](../../tests/shader_tools/program_cache.inc)。
+
+## 程序库交付
+
+[宿主归档 API](../../include/granit/shader_tools/library.h) 接受 `portable` 编译结果。
+`library_input` 借用程序及名称至 `build_library` 返回。收集程序时先完成容器扩容，再建立引用。
+例如只交付 WebGPU，`compiled` 为已成功编译的 `program_artifact`。
+
+```cpp
+shader_tools::library_input inputs[] = {{"material", compiled}};
+gpu::shader_format formats[] = {gpu::shader_format::wgsl};
+auto archive = shader_tools::build_library(inputs, formats);
+if (archive.failed()) return report(archive.error());
+auto file = shader_tools::encode_library(archive.value());
+if (file.failed()) return report(file.error());
+```
+
+- 只交付 Vulkan 时指定 `spirv`。双端时同时传两种格式。所有程序都须包含请求目标。
+  重复程序键、冲突别名、缺失目标均导致整批失败。`inspect_library` 可离线核对目录、引用及摘要。
+- 运行库调用 `gpu::shader_library::load_archive(file.value())`，或直接调用
+  `load_parts(archive.value().view())`。两种方式均独立持有结果，加载后可以释放输入。
+- `find_program({shader, program, format, selection})` 精确查询。无 Feature 和入口泛型时
+  可省略最后一项。其他情况由宿主保存 `selection_key(compiled)` 返回的字节供查询。
+  阶段别名可选，标准库可通过 `find("mesh")` 取当前平台顶点。未命中返回空指针。
+- 仅加载可信编译链产物。目录检查不执行设备验证。旧版整库和旧 `standard.h` 需重新生成。
+  文件格式及限制见[归档设计](../design/rendering/shader-library.md)。

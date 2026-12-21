@@ -66,6 +66,7 @@ struct Out { float4 position : SV_Position; float2 uv : TEXCOORD0; };
     vertices.emplace(target.profile.format, encode(target.entries.at(0)));
   check(vertices.size() == 2, "缺少共享顶点目标");
   std::map<shader_format, std::vector<std::vector<std::byte>>> fragments;
+  std::vector<program_artifact> variants;
   for (unsigned value : {0u, 1u}) {
     feature_input input[] = {{guid, feature_source::material, value, "test"}};
     for (int n : {0, 1}) {
@@ -85,11 +86,64 @@ struct Out { float4 position : SV_Position; float2 uv : TEXCOORD0; };
         check(std::ranges::find(seen, bytes) == seen.end(), "不同片元变体意外合并");
         seen.push_back(std::move(bytes));
       }
+      variants.push_back(std::move(result));
     }
   }
+  std::vector<library_input> inputs{{"one", pick, "vs", "pick"}};
+  for (const auto& v : variants)
+    inputs.push_back({"one", v, "vs"});
+  shader_format formats[] = {shader_format::spirv, shader_format::wgsl};
+  auto full = build_library(inputs, formats);
+  check(full.ok() && full.value().payloads.size() == 12, "共享顶点去重");
+  auto file = encode_library(full.value());
+  check(file.ok(), "双目标库编码");
+  auto index = inspect_library(file.value());
+  check(index.ok() && index.value().size() == 10, "索引记录缺失");
+  for (const auto& v : variants) {
+    auto key = selection_key(v);
+    check(key.ok() && !key.value().empty() &&
+              std::ranges::count(index.value(), key.value(), &library_program_info::selection) == 2,
+          "变体键冲突");
+  }
+  std::reverse(formats, formats + 2);
+  std::reverse(variants.begin(), variants.end());
+  auto reversed = build_library(inputs, formats);
+  check(reversed.ok() && encode_library(reversed.value()).value() == file.value(),
+        "构建顺序影响库内容");
+  library_input separate[] = {{"one", pick, "vs", "pick"}, {"two", pick, "vs", "pick"}};
+  auto shared = build_library(separate, formats);
+  check(shared.ok() && shared.value().payloads.size() == 4,
+        "不同 Shader 的同名程序应保留且复用阶段");
+  auto shared_file = encode_library(shared.value());
+  check(shared_file.ok(), "跨 Shader 编码");
+  auto shared_index = inspect_library(shared_file.value());
+  check(shared_index.ok() && shared_index.value().size() == 4 &&
+            shared_index.value().front().shader == "one" &&
+            shared_index.value().back().shader == "two",
+        "跨 Shader 名称丢失");
+  check(build_library({}, formats).failed() && build_library(inputs, {}).failed(), "接受空库");
+  shader_format repeated[] = {shader_format::wgsl, shader_format::wgsl};
+  check(build_library(inputs, repeated).failed(), "接受重复目标");
+  inputs.push_back(inputs.front());
+  check(build_library(inputs, formats).failed(), "接受重复记录");
+  inputs.pop_back();
+  inputs.back().fragment = "pick";
+  check(build_library(inputs, formats).failed(), "接受冲突别名");
+  inputs.back().fragment = {};
+  full.value().payloads[0][0] ^= std::byte{1};
+  check(encode_library(full.value()).failed(), "接受损坏载荷");
+  file.value().pop_back();
+  check(inspect_library(file.value()).failed(), "接受截断文件");
   for (const auto& profile : both) {
     check(fragments.at(profile.format).size() == 4, "变体缺失");
+    auto trimmed = build_library(inputs, {&profile.format, 1});
+    check(trimmed.ok() && trimmed.value().payloads.size() == 6, "单目标库去重");
+    for (const auto& b : trimmed.value().payloads)
+      check(b[8] == (profile.format == shader_format::spirv ? std::byte{1} : std::byte{2}),
+            "夹带其他目标");
     auto single = build({"pick", {}, {&profile, 1}});
+    library_input only[]{{"one", single}};
+    check(build_library(only, formats).failed(), "缺失请求目标");
     check(single.targets.size() == 1 && single.targets.front().profile == profile,
           "单目标制品夹带验证目标");
   }
