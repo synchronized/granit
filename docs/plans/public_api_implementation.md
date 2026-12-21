@@ -5,7 +5,7 @@
 
 - 仓库：`synchronized/granit`
 - 基线：`main @ 7d6d30469f74af1e8463b655c45b335a709c0053`（2026-12-20 复核，已合入 Slang 验证特性）
-- 状态：已完成版本内实施，验收见 [v0.77.0](../versions/v0.77.0-acceptance.md)。[API-00 使用侧设计](../design/public-api.md#api-00-使用侧评审稿)与[基线结果](../records/public-api.md#api-00-使用侧基线)已整理，已选共享 Renderer 与独立视图状态，实施进度见[阶段记录](../records/public-api.md#公共-api-版本内验证)。
+- 状态：已完成版本内实施，验收见 [v0.77.0](../versions/v0.77.0.md#专项验收与限制)。[API-00 使用侧设计](../design/public-api.md#api-00-使用侧评审稿)与[基线结果](../records/public-api.md#api-00-使用侧基线)已整理，已选共享 Renderer 与独立视图状态，实施进度见[阶段记录](../records/public-api.md#公共-api-版本内验证)。
 - 用途：作为 Codex 在 Granit 仓库内分阶段实现、测试、迁移及提交评审的任务输入。本文中的新增名称和签名是候选，现有源码与经批准的设计契约优先。
 - 背景：Granit 是 Caors、Granit、Gneiss 三个项目的一环，也必须能够作为独立 C++ 图形和渲染库使用。
 

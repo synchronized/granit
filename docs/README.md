@@ -52,7 +52,6 @@
 - [设计索引](design/README.md)维护目标契约。[架构决策](decisions/README.md)记录已接受的取舍。
 - [路线图](roadmap.md)说明优先级。[实施计划](plans/implementation.md)列出活动事项。
 - [重建任务目录](plans/task-catalog.md)保留 M3–M9 编号与前置。
-- [v0.79.0 文档整理](plans/v0.79.0.md) · [版本说明](versions/v0.79.0.md) · [版本验收](versions/v0.79.0-acceptance.md)
 - [发布流程](guides/release.md) · [版本验收模板](templates/version-acceptance.md) · [变更记录](../CHANGELOG.md)
 
 ## 历史方案与验收证据
@@ -62,7 +61,7 @@
 
 | 版本 | 方案与核对记录 |
 |---|---|
-| v0.79.0 | [设计与源码核对](records/design-audit.md) |
+| v0.79.0 | [文档整理](plans/v0.79.0.md) · [设计与源码核对](records/design-audit.md) |
 | v0.78.0 | [测试体系计划](plans/v0.78.0.md) · [迁移基线](records/testing-baseline.md) |
 | v0.77.0 | [交付计划](plans/v0.77.0.md) · [使用侧评审](plans/public-api-review.md) · [实施提案](plans/public_api_implementation.md) |
 | v0.76.0 | [交接审计](records/v0.76-audit.md) |
