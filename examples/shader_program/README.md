@@ -6,7 +6,7 @@
 [宿主示例](main.cpp)内置两个 Slang 入口，无需窗口或 GPU。
 先按[宿主工具指南](../../docs/guides/build.md#宿主着色器工具)安装 GranitShaderTools 及匹配的 Caors。
 配置时指定 SDK 前缀和锁定的 Slang SDK，运行时传入两个可信验证器的路径。
-Windows 共享构建需保证匹配的 Caors DLL 可加载。
+Windows 构建会将 Slang DLL 和动态链接时使用的 Caors DLL 复制到示例程序目录。
 
 ```sh
 cmake -S examples/shader_program -B build/shader-example -G Ninja \

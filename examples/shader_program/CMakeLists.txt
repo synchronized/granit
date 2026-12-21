@@ -14,6 +14,15 @@ caors_detect_platform(PREFIX granit_platform)
 if(granit_platform_SYSTEM STREQUAL "Windows")
   add_custom_command(TARGET granit_shader_program POST_BUILD COMMAND "${CMAKE_COMMAND}" -E
     copy_if_different "$<TARGET_FILE:slang::slang>" "$<TARGET_FILE_DIR:granit_shader_program>")
+  set(runtime caors::caors)
+  if(TARGET caors_runtime::caors)
+    set(runtime caors_runtime::caors)
+  endif()
+  get_target_property(linkage ${runtime} TYPE)
+  if(linkage STREQUAL "SHARED_LIBRARY")
+    add_custom_command(TARGET granit_shader_program POST_BUILD COMMAND "${CMAKE_COMMAND}" -E
+      copy_if_different "$<TARGET_FILE:${runtime}>" "$<TARGET_FILE_DIR:granit_shader_program>")
+  endif()
 endif()
 
 if(BUILD_TESTING)
