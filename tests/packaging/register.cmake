@@ -23,6 +23,7 @@ add_test(NAME granit.dependencies.host COMMAND "${CMAKE_COMMAND}"
 get_property(modules GLOBAL PROPERTY CAORS_BUILD_MODULE_DIR)
 include("${root}/tests/packaging/sdk_build.cmake")
 add_test(NAME granit.gpu.packaging COMMAND "${CMAKE_COMMAND}"
+  "-Dhost_tools=${GRANIT_BUILD_SHADER_TOOLS}" "-Dslang_root=${GRANIT_SLANG_ROOT}"
   "-Dcache_root=${granit_cache_root}" "-Ddatadir=${CMAKE_INSTALL_DATADIR}"
   "-Dsdl3=${GRANIT_GPU_TEST_SDL3_DIR}"
   "-Dlive=${GRANIT_GPU_TEST_LIVE}" "-Dbinary=${CMAKE_BINARY_DIR}" "-Dsource=${CMAKE_SOURCE_DIR}"

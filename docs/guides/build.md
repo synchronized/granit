@@ -86,10 +86,10 @@ Windows 静态库使用 `windows-clang-static-debug`。Linux 可使用 `linux-cl
 | 源码入口 | 目标与开关 |
 |---|---|
 | 根目录独立配置 | 默认构建四个运行库。原生平台可加 `-DGRANIT_BUILD_SHADER_TOOLS=ON` 同时构建宿主工具 |
-| 父工程 `add_subdirectory` 引入根目录 | 复用父工程依赖，不自动注册 Granit 测试、示例或宿主工具 |
+| 父工程 `add_subdirectory` 引入根目录 | 复用父工程依赖。引入前可用普通变量设置下述两个组件开关，测试和示例保持关闭 |
 | [独立宿主工具](#宿主着色器工具) | `-DGRANIT_BUILD_RUNTIME=OFF -DGRANIT_BUILD_SHADER_TOOLS=ON`，构建宿主库和命令行编译器 |
 
-`GRANIT_BUILD_RUNTIME` 默认开启，示例依赖运行库。只构建宿主工具时不解析图形后端，
+`GRANIT_BUILD_RUNTIME` 默认开启，`GRANIT_BUILD_SHADER_TOOLS` 默认关闭，至少开启一个。示例依赖运行库。只构建宿主工具时不解析图形后端，
 也不注册运行库测试。交叉编译使用两个构建目录，宿主目录用本机编译器，目标目录关闭宿主工具。
 
 桌面根工程将可执行程序和 Windows 运行时 DLL 放在构建目录的 `bin/` 下。

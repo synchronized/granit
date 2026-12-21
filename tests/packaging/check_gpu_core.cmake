@@ -112,7 +112,7 @@ foreach(mode IN ITEMS installed parent)
     set(inputs "-DGranit_DIR=${prefix}/${libdir}/cmake/Granit"
       -DCMAKE_FIND_USE_PACKAGE_REGISTRY=OFF -DCMAKE_FIND_USE_SYSTEM_PACKAGE_REGISTRY=OFF)
   else()
-    set(inputs "-DCHECK_MATH=ON" "-DGPU_SOURCE=${parent_source}" "-DMODULES=${modules}")
+    set(inputs -DHOST_RUNTIME=ON -DHOST_TOOLS=OFF "-DCHECK_MATH=ON" "-DGPU_SOURCE=${parent_source}" "-DMODULES=${modules}")
   endif()
   run("${CMAKE_COMMAND}" -S "${client}" -B "${dir}" ${args} ${inputs})
   run("${CMAKE_COMMAND}" --build "${dir}" ${configuration})
@@ -131,6 +131,17 @@ foreach(mode IN ITEMS installed parent)
       -R "^gpu[.]lifecycle[.]surfaces$" --no-tests=error --output-on-failure)
   endif()
 endforeach()
+
+# 仅宿主工具已启用的原生配置需要 Slang，运行库与交叉编译验收保持离线独立。
+if(host_tools)
+  foreach(runtime IN ITEMS OFF ON)
+    set(dir "${work}/parent-tools-${runtime}")
+    run("${CMAKE_COMMAND}" -S "${fixture}" -B "${dir}" ${args}
+      "-DGPU_SOURCE=${parent_source}" "-DMODULES=${modules}" "-DGRANIT_SLANG_ROOT=${slang_root}"
+      "-DHOST_RUNTIME=${runtime}" -DHOST_TOOLS=ON)
+    run("${CMAKE_COMMAND}" --build "${dir}" ${configuration} --target granit_shader_compiler)
+  endforeach()
+endif()
 
 function(expect_failure name expected)
   execute_process(

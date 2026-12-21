@@ -5,20 +5,17 @@ cmake_minimum_required(VERSION 3.23)
 
 project(granit DESCRIPTION "Granit GPU and rendering" LANGUAGES CXX)
 
-# 作为子项目时沿用宿主配置，不自动启用测试或构建宿主工具。
+# CMP0077 保留父工程的普通变量，未指定时只构建运行库。
+option(GRANIT_BUILD_RUNTIME "构建目标平台运行库" ON)
+option(GRANIT_BUILD_SHADER_TOOLS "构建并安装宿主着色器工具库" OFF)
 if(PROJECT_IS_TOP_LEVEL)
   # 让源码依赖与宿主共享运行目录，多配置生成器会自动追加配置名。
   if(NOT EMSCRIPTEN AND NOT DEFINED CMAKE_RUNTIME_OUTPUT_DIRECTORY)
     set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
   endif()
   include(CTest)
-  option(GRANIT_BUILD_RUNTIME "构建目标平台运行库" ON)
-  option(GRANIT_BUILD_SHADER_TOOLS "构建并安装宿主着色器工具库" OFF)
   option(GRANIT_BUILD_EXAMPLES "构建桌面示例" OFF)
 else()
-  # 作为运行库子工程时不继承外层工程的宿主工具和示例开关。
-  set(GRANIT_BUILD_RUNTIME ON)
-  set(GRANIT_BUILD_SHADER_TOOLS OFF)
   set(GRANIT_BUILD_EXAMPLES OFF)
 endif()
 
