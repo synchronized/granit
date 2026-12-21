@@ -1,11 +1,15 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Granit contributors
 
-include(packaging/register.cmake)
 if(GRANIT_BUILD_SHADER_TOOLS)
   set(GRANIT_VALIDATE_SCRIPT "${root}/src/shader_tools/validate.py")
   add_subdirectory(shader_tools)
 endif()
+if(NOT GRANIT_BUILD_RUNTIME)
+  return()
+endif()
+
+include(packaging/register.cmake)
 if(NOT CMAKE_CROSSCOMPILING AND TARGET caors::profiling)
   add_executable(granit_profile_benchmark EXCLUDE_FROM_ALL "${root}/benchmarks/profiling/benchmark.cpp")
   target_link_libraries(granit_profile_benchmark PRIVATE granit::gpu caors::profiling)

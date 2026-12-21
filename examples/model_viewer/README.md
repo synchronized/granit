@@ -28,9 +28,10 @@ cmake --build --preset windows-clang-debug
 在仓库根目录执行，以下为 Ninja 单配置示例。
 
 ```sh
-cmake -S src/shader_tools -B build/host -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
+cmake -S . -B build/host -G Ninja -DCMAKE_BUILD_TYPE=Release \
+  -DGRANIT_BUILD_RUNTIME=OFF -DGRANIT_BUILD_SHADER_TOOLS=ON -DBUILD_TESTING=OFF
 cmake --build build/host --target granit_shader_compiler
-build/host/tools/shader_compiler/granit_shader_compiler /path/to/granit/include \
+build/host/bin/granit_shader_compiler /path/to/granit/include \
   build/generated "$(command -v spirv-val)"
 cmake -S examples/model_viewer -B build/viewer -G Ninja -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_PREFIX_PATH="/path/to/granit;/path/to/caors" \

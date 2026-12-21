@@ -149,11 +149,12 @@ jobs:
             -P cmake/toolchain/verify_shader_toolchain_manifest.cmake
           $validation = "$env:RUNNER_TEMP/shader-tools-validation"
           $env:VULKAN_SDK = $env:VULKAN_SDK_ROOT
-          cmake -S src/shader_tools -B $validation -G Ninja -DCMAKE_BUILD_TYPE=Release `
+          cmake -S . -B $validation -G Ninja -DCMAKE_BUILD_TYPE=Release `
+            -DGRANIT_BUILD_RUNTIME=OFF -DGRANIT_BUILD_SHADER_TOOLS=ON `
             -DBUILD_TESTING=ON -DGRANIT_SHADER_TOOLCHAIN_ROOT="$stage" `
             -DGRANIT_SHADER_TOOLCHAIN_POLICY=locked -DGRANIT_TINT_REVISION="$env:TINT_REVISION"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          cmake --build $validation --target host_contract
+          cmake --build $validation --target host_contract granit_shader_compiler
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           ctest --test-dir $validation --no-tests=error --output-on-failure
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
@@ -283,11 +284,12 @@ jobs:
           validation="$RUNNER_TEMP/shader-tools-validation"
           export VULKAN_SDK="$VULKAN_SDK_ROOT"
           export PATH="$VULKAN_SDK/bin:$PATH"
-          CC=clang CXX=clang++ cmake -S src/shader_tools -B "$validation" -G Ninja \
+          CC=clang CXX=clang++ cmake -S . -B "$validation" -G Ninja \
+            -DGRANIT_BUILD_RUNTIME=OFF -DGRANIT_BUILD_SHADER_TOOLS=ON \
             -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON \
             -DGRANIT_SHADER_TOOLCHAIN_ROOT="$stage" -DGRANIT_SHADER_TOOLCHAIN_POLICY=locked \
             -DGRANIT_TINT_REVISION="$TINT_REVISION"
-          cmake --build "$validation" --target host_contract
+          cmake --build "$validation" --target host_contract granit_shader_compiler
           ctest --test-dir "$validation" --no-tests=error --output-on-failure
           tar -C stage -czf "$name.tar.gz" "$name"
           sha256sum "$name.tar.gz" > "$name.tar.gz.sha256"

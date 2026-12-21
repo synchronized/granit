@@ -8,7 +8,8 @@
 
 ## Unreleased
 
-- **构建接入不兼容**。运行库包名从 `GranitGPU` 改为 `Granit`，取消 `src/gpu` 独立入口。
+- **构建接入不兼容**。运行库包名从 `GranitGPU` 改为 `Granit`，运行库和宿主工具
+  均从根目录配置。取消 `src/gpu` 和 `src/shader_tools` 独立入口。
   C++ 头文件和 `granit::*` 目标名保持不变。见[0.80.0 迁移指南](docs/guides/migrate-0.80.0.md)。
 - 移除旧版 Vulkan Runtime Bundle 脚本（`cmake/vulkan/`）和 `cmake/assets/embed_binary.cmake`。
   直接调用这些脚本的源码使用者可从 `v0.79.0` 取回。这些脚本未随 SDK 安装。

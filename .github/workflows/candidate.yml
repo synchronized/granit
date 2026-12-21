@@ -67,7 +67,8 @@ jobs:
         run: |
           echo "$SOURCE_SHA256  granit-source.tar.gz" | sha256sum -c -
           tar -xzf granit-source.tar.gz
-          cmake -S granit/src/shader_tools -B host -G Ninja \
+          cmake -S granit -B host -G Ninja \
+            -DGRANIT_BUILD_RUNTIME=OFF -DGRANIT_BUILD_SHADER_TOOLS=ON \
             -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
           cmake --build host --target granit_shader_compiler --parallel 2
 

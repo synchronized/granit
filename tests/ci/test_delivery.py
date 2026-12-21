@@ -48,10 +48,12 @@ class Scope(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertFalse(any(ci_scope.select([path], "auto").values()))
                 self.assertEqual(ci_scope.select([path, "CMakeLists.txt"], "auto"),
-                                 ci_scope.select([], "headers"))
+                                 ci_scope.select(["CMakeLists.txt"], "auto"))
         for path in ("include/granit/shader_tools/compiler.h", "cmake/dependencies/slang.cmake",
                      "cmake/toolchain/download_shader_toolchain.cmake", "cmake/granit_imgui.cmake",
-                     "cmake/dependencies/spirv.cmake"):
+                     "cmake/dependencies/spirv.cmake", "CMakeLists.txt", "src/CMakeLists.txt",
+                     "cmake/packaging/install.cmake", "cmake/dependencies/granit.cmake",
+                     "cmake/packaging/GranitShaderToolsConfig.cmake.in", "tests/CMakeLists.txt"):
             with self.subTest(path=path):
                 plan = ci_scope.select([path], "auto")
                 self.assertEqual({k for k, v in plan.items() if v}, ci_scope.FULL | {"desktop"})

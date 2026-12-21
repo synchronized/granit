@@ -139,8 +139,16 @@ endfunction()
 
 if(backend STREQUAL "WEBGPU")
   set(wrong VULKAN)
+  expect_failure(host_tools "GRANIT_BUILD_SHADER_TOOLS"
+    -DGRANIT_BUILD_RUNTIME=OFF -DGRANIT_BUILD_SHADER_TOOLS=ON)
 else()
   set(wrong WEBGPU)
+endif()
+if(backend STREQUAL "VULKAN")
+  expect_failure(no_targets "GRANIT_BUILD_SHADER_TOOLS"
+    -DGRANIT_BUILD_RUNTIME=OFF -DGRANIT_BUILD_SHADER_TOOLS=OFF)
+  expect_failure(examples_without_runtime "GRANIT_BUILD_RUNTIME=ON"
+    -DGRANIT_BUILD_RUNTIME=OFF -DGRANIT_BUILD_SHADER_TOOLS=ON -DGRANIT_BUILD_EXAMPLES=ON)
 endif()
 # 源码模块只有版本吻合后才允许加载。
 file(MAKE_DIRECTORY "${work}/wrong-version/cmake")

@@ -5,7 +5,8 @@
 
 - [库目录](../src/CMakeLists.txt)按依赖顺序加入各模块。模块声明各自的目标、头文件和安装集。
 - [安装导出](packaging/install.cmake)生成 [Granit 包](packaging/GranitConfig.cmake.in)。
-  [宿主库](../src/shader_tools/CMakeLists.txt)可独立配置，使用[单独的包](packaging/GranitShaderToolsConfig.cmake.in)。
+  [宿主库](../src/shader_tools/CMakeLists.txt)也从根工程配置，使用
+  [单独的包](packaging/GranitShaderToolsConfig.cmake.in)。
 - [工具](../tools/CMakeLists.txt)、[示例](../examples/CMakeLists.txt)和
   [测试](../tests/CMakeLists.txt)分别组织。安装消费检查见[测试注册](../tests/packaging/register.cmake)。
 - [dependencies/granit.cmake](dependencies/granit.cmake) 统一解析运行库和源码锁。

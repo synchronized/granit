@@ -58,7 +58,8 @@ cmake --install out --prefix sdk
 或使用支持自动下载的平台。交叉编译时单独使用本机工具链。
 
 ```sh
-cmake -S granit/src/shader_tools -B host -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
+cmake -S granit -B host -G Ninja -DCMAKE_BUILD_TYPE=Release \
+  -DGRANIT_BUILD_RUNTIME=OFF -DGRANIT_BUILD_SHADER_TOOLS=ON -DBUILD_TESTING=OFF
 cmake --build host --target granit_shader_compiler
 ```
 
@@ -80,11 +81,16 @@ Windows 静态库使用 `windows-clang-static-debug`。Linux 可使用 `linux-cl
 根 preset 写入 `build/<preset>`，配置、构建和测试使用同名 preset。
 [构建模块索引](../../cmake/README.md)说明各入口如何复用依赖和安装导出。
 
+库和命令行工具统一从仓库根目录配置。独立构建时至少开启一个库开关。
+
 | 源码入口 | 目标与开关 |
 |---|---|
 | 根目录独立配置 | 默认构建四个运行库。原生平台可加 `-DGRANIT_BUILD_SHADER_TOOLS=ON` 同时构建宿主工具 |
 | 父工程 `add_subdirectory` 引入根目录 | 复用父工程依赖，不自动注册 Granit 测试、示例或宿主工具 |
-| [独立宿主工具](#宿主着色器工具) | 构建 `granit::shader_tools` 与命令行编译器。交叉编译目标运行库时单独用宿主工具链配置 |
+| [独立宿主工具](#宿主着色器工具) | `-DGRANIT_BUILD_RUNTIME=OFF -DGRANIT_BUILD_SHADER_TOOLS=ON`，构建宿主库和命令行编译器 |
+
+`GRANIT_BUILD_RUNTIME` 默认开启，示例依赖运行库。只构建宿主工具时不解析图形后端，
+也不注册运行库测试。交叉编译使用两个构建目录，宿主目录用本机编译器，目标目录关闭宿主工具。
 
 桌面根工程将可执行程序和 Windows 运行时 DLL 放在构建目录的 `bin/` 下。
 多配置生成器使用 `bin/<配置名>/`。显式指定的 `CMAKE_RUNTIME_OUTPUT_DIRECTORY`
@@ -98,7 +104,7 @@ Windows 静态库使用 `windows-clang-static-debug`。Linux 可使用 `linux-cl
 只编译 GPU 时，从根目录配置后运行 `cmake --build build/gpu --target granit_gpu`。
 安装整个 SDK 前仍需构建全部运行库。旧入口见[0.80.0 迁移指南](migrate-0.80.0.md)。
 
-根目录和 `src/shader_tools` 共用[依赖入口](../../cmake/dependencies/granit.cmake)。
+根目录按所选目标初始化[依赖入口](../../cmake/dependencies/granit.cmake)。
 最外层加载 CaorsBuild 0.1.2，配置缓存并锁定源码。可用 `CaorsBuild_DIR` 指定已安装的工具；
 未提供时按 SHA256 校验并解包。下面用空缓存联网配置，再用同一缓存离线独立构建。
 
@@ -266,7 +272,8 @@ SDK 采用 Apache-2.0 WITH LLVM-exception 许可。
 下例的 `package` 为 Tint 工具包根目录。
 
 ```sh
-cmake -S src/shader_tools -B build/host -G Ninja -DCMAKE_BUILD_TYPE=Release \
+cmake -S . -B build/host -G Ninja -DCMAKE_BUILD_TYPE=Release \
+  -DGRANIT_BUILD_RUNTIME=OFF -DGRANIT_BUILD_SHADER_TOOLS=ON \
   "-DCMAKE_PREFIX_PATH=$PWD/build/caors-sdk" "-DGRANIT_SHADER_TOOLCHAIN_ROOT=$package" \
   -DGRANIT_SHADER_TOOLCHAIN_POLICY=locked \
   "-DGRANIT_TINT_REVISION=$(python -c 'import json,sys;print(json.load(open(sys.argv[1]))["tint_revision"])' "$package/shader-toolchain.json")"
