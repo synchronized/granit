@@ -5,6 +5,9 @@
 #include "library.h"
 #ifdef GRANIT_TEST_ENCODED_HEADER
 #include GRANIT_TEST_ENCODED_HEADER
+#ifndef GRANIT_TEST_RELOAD_STAGES
+#error "独立验收需要包含重载制品的 standard.h，请运行 granit_test_assets"
+#endif
 #include <cstdlib>
 #include <cstring>
 #endif
