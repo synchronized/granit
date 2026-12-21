@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Granit contributors
 
+#include <algorithm>
 #include <caors/base/sha256.h>
 #include <catch2/catch_test_macros.hpp>
 #include <granit/gpu/shader_library.h>
@@ -86,6 +87,7 @@ TEST_CASE("单目标程序库校验文件、分块与精确查询", "[resource]"
   put(dir, 1);
   put(dir, 1);
   put(dir, payload.size(), 8);
+  auto hash_offset = dir.size();
   auto hash = caors::sha256(payload).value();
   dir.insert(dir.end(), hash.begin(), hash.end());
   name("test");
@@ -113,6 +115,16 @@ TEST_CASE("单目标程序库校验文件、分块与精确查询", "[resource]"
   REQUIRE(loaded.ok());
   REQUIRE(parts.ok());
   CHECK(shader_library::load_parts({dir, {}}).failed());
+  // 分块和目录摘要均正确，只有 GRSH 自身的摘要损坏。
+  auto corrupt = payload;
+  corrupt.back() ^= std::byte{1};
+  auto outer = caors::sha256(corrupt).value();
+  auto updated = dir;
+  updated.resize(updated.size() - 32);
+  std::copy(outer.begin(), outer.end(), updated.data() + hash_offset);
+  seal(updated);
+  std::span<const std::byte> bad_blocks[] = {corrupt};
+  CHECK(shader_library::load_parts({updated, bad_blocks}).failed());
   dir.resize(dir.size() - 32);
   dir[id] = std::byte{1};
   seal(dir);
@@ -170,6 +182,25 @@ TEST_CASE("编码着色器整批加载并持有输入", "[resource]") {
   CHECK(std::string_view(static_cast<const char*>(item->code.data()),
                          static_cast<std::size_t>(item->code.count())) ==
         "@compute @workgroup_size(1) fn main() {}");
+}
+
+TEST_CASE("反射按资源种类检查最小字节数并拒绝未知枚举", "[resource]") {
+  shader_binding b{0, 0, binding_kind::uniform_buffer, shader_stage::vertex, 16};
+  reflected_entry entry{"main", shader_stage::vertex, std::span(&b, 1), {}, {}};
+  auto valid = [&] { return shader_reflection::create(std::span(&entry, 1)).ok(); };
+  for (auto kind : {binding_kind::uniform_buffer, binding_kind::read_only_storage,
+                    binding_kind::storage_buffer}) {
+    b.kind = kind;
+    CHECK(valid());
+  }
+  for (auto kind : {binding_kind::texture_2d, binding_kind::sampler}) {
+    b.kind = kind;
+    CHECK_FALSE(valid());
+  }
+  b.min_size = 0;
+  CHECK(valid());
+  b.kind = static_cast<binding_kind>(255);
+  CHECK_FALSE(valid());
 }
 
 TEST_CASE("GRSH v2 绑定编号独立于公共枚举并拒绝高位截断", "[resource]") {

@@ -4,6 +4,7 @@
 #include "../../formats/shader/archive.h"
 #include "backends/device_backend.h"
 #include "decode.h"
+#include "interface.h"
 #include "module_source.h"
 #include <algorithm>
 #include <bit>
@@ -18,8 +19,7 @@ namespace {
 bool valid_name(std::string_view name) { return !name.empty() && name.find(char{}) == name.npos; }
 bool valid_entry(const reflected_entry& entry) {
   if (!valid_name(entry.name) ||
-      (entry.stage != shader_stage::vertex && entry.stage != shader_stage::fragment &&
-       entry.stage != shader_stage::compute))
+      std::ranges::find(detail::stages, entry.stage) == detail::stages.end())
     return false;
   if (entry.constants.size() > 65536 ||
       (entry.stage == shader_stage::compute && !entry.constants.empty()))
@@ -34,8 +34,8 @@ bool valid_entry(const reflected_entry& entry) {
   }
   for (std::size_t i = 0; i < entry.bindings.size(); ++i) {
     auto& b = entry.bindings[i];
-    if (b.visibility != entry.stage || b.kind > binding_kind::sampler ||
-        (b.kind >= binding_kind::texture_2d && b.min_size))
+    if (b.visibility != entry.stage || !detail::valid_binding(b.kind) ||
+        (!detail::buffer_binding(b.kind) && b.min_size))
       return false;
     for (auto& prior : entry.bindings.first(i))
       if (prior.group == b.group && prior.binding == b.binding)
@@ -45,7 +45,7 @@ bool valid_entry(const reflected_entry& entry) {
     auto& m = entry.members[i];
     auto binding = std::ranges::find_if(
         entry.bindings, [&](auto& b) { return b.group == m.group && b.binding == m.binding; });
-    if (binding == entry.bindings.end() || binding->kind >= binding_kind::texture_2d ||
+    if (binding == entry.bindings.end() || !detail::buffer_binding(binding->kind) ||
         !valid_name(m.name) || !m.size || !std::has_single_bit(m.alignment) ||
         m.offset % m.alignment || m.offset > binding->min_size ||
         m.size > binding->min_size - m.offset)
@@ -210,7 +210,9 @@ shader_library::load_parts(const shader_library_parts& parts) noexcept {
     data->items.reserve(parts.payloads.size());
     for (auto bytes : parts.payloads) {
       detail::decode_storage scratch;
-      auto item = detail::decode_stage({{}, bytes}, scratch);
+      // parse 已校验目录中的分块摘要和 GRSH 自身的摘要。
+      auto body = bytes.first(bytes.size() - ar::wire::digest_size);
+      auto item = detail::decode_stage_body({{}, body}, scratch);
       if (item.failed())
         return caors::unexpected{item.error()};
       auto& artifact = item.value();
@@ -233,8 +235,10 @@ shader_library::load_parts(const shader_library_parts& parts) noexcept {
           program.vertex = item;
         else if (ref.stage == shader_stage::fragment)
           program.fragment = item;
-        else
+        else if (ref.stage == shader_stage::compute)
           program.compute = item;
+        else
+          return fail();
       }
       data->programs.emplace_back(record.key, program);
     }

@@ -10,23 +10,7 @@ namespace ar = granit::detail::archive;
 namespace wire = ar::wire;
 using ar::buffer;
 using gpu::shader_format;
-struct writer {
-  buffer data;
-  void u32(std::uint32_t value) {
-    for (unsigned i = 0; i < 4; ++i)
-      data.push_back(static_cast<std::byte>((value >> (8 * i)) & 255));
-  }
-  void u64(std::uint64_t value) {
-    u32(static_cast<std::uint32_t>(value));
-    u32(static_cast<std::uint32_t>(value >> 32));
-  }
-  void append(ar::bytes b) { data.insert(data.end(), b.begin(), b.end()); }
-  void blob(ar::bytes b) {
-    u32(static_cast<std::uint32_t>(b.size()));
-    append(b);
-  }
-  void text(std::string_view s) { blob(std::as_bytes(std::span(s))); }
-};
+using wire::writer;
 auto fail(std::string_view location, std::string message) {
   return caors::unexpected{diagnostic{std::string(location), std::move(message)}};
 }
@@ -58,7 +42,7 @@ bool arguments(writer& out, const target_artifact& target) {
 }
 caors::result<buffer, diagnostic> selection_key(const program_artifact& program) {
   auto& key = program.key;
-  if (program.targets.empty() || program.targets.size() > 2 ||
+  if (program.targets.empty() || program.targets.size() > wire::formats.values.size() ||
       key.features.size() > ar::max_key / 20)
     return fail(key.program, "目标或变体维度数量无效");
   writer out;
@@ -73,15 +57,19 @@ caors::result<buffer, diagnostic> selection_key(const program_artifact& program)
   }
   writer args;
   bool used = arguments(args, program.targets.front());
+  std::array<bool, wire::formats.values.size()> seen{};
   for (const auto& target : program.targets) {
+    auto id = wire::formats.encode(target.profile.format);
+    if (!id || seen[id - 1])
+      return fail(key.program, "未知或重复的制品目标");
+    seen[id - 1] = true;
     if (target.entries.empty() || target.entries.size() > 2 || target.profile.profile != "portable")
       return fail(key.program, "需要完整的 portable 入口组合");
     if (&target != &program.targets.front()) {
       writer other;
       arguments(other, target);
-      if (other.data != args.data ||
-          target.profile.format == program.targets.front().profile.format)
-        return fail(key.program, "目标重复或阶段实参不一致");
+      if (other.data != args.data)
+        return fail(key.program, "阶段实参不一致");
     }
   }
   if (!used && key.features.empty())
@@ -94,11 +82,12 @@ caors::result<buffer, diagnostic> selection_key(const program_artifact& program)
 
 caors::result<library_archive, diagnostic> build_library(std::span<const library_input> inputs,
                                                          std::span<const shader_format> targets) {
-  if (inputs.empty() || targets.empty() || targets.size() > 2 ||
-      inputs.size() > ar::max_records / targets.size() ||
-      (targets.size() == 2 && targets[0] == targets[1]) ||
-      std::ranges::any_of(targets, [](auto f) { return !wire::formats.encode(f); }))
-    return fail({}, "需要非空程序列表和不重复的有效目标");
+  if (inputs.empty() || targets.empty() || targets.size() > wire::formats.values.size() ||
+      inputs.size() > ar::max_records / targets.size())
+    return fail({}, "程序或目标数量无效");
+  for (auto format : targets)
+    if (!wire::formats.encode(format) || std::ranges::count(targets, format) != 1)
+      return fail({}, "未知或重复的制品目标");
   std::vector<buffer> keys;
   keys.reserve(inputs.size());
   std::vector<ar::record> records;
@@ -117,13 +106,24 @@ caors::result<library_archive, diagnostic> build_library(std::span<const library
       auto it = std::ranges::find_if(program.targets,
                                      [&](auto& t) { return t.profile.format == format; });
       if (it == program.targets.end())
-        return fail(name, format == shader_format::spirv ? "缺少 SPIR-V" : "缺少 WGSL");
+        return fail(name, "缺少请求的目标制品");
       ar::record r{{input.shader, name, format, keys.back()}, {}};
       for (auto& entry : it->entries) {
         auto s = entry.source.execution;
-        auto alias = s == stage::vertex     ? input.vertex
-                     : s == stage::fragment ? input.fragment
-                                            : input.compute;
+        std::string_view alias;
+        switch (s) {
+        case stage::vertex:
+          alias = input.vertex;
+          break;
+        case stage::fragment:
+          alias = input.fragment;
+          break;
+        case stage::compute:
+          alias = input.compute;
+          break;
+        default:
+          return fail(name, "未知制品阶段");
+        }
         if (!ar::text_ok(alias) || !ar::text_ok(entry.emitted_name) ||
             entry.code_view().format() != format)
           return fail(name, "阶段别名、入口或载荷格式无效");

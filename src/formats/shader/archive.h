@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Granit contributors
 
 #pragma once
+#include "binary.h"
 #include "codec.h"
 #include <algorithm>
 #include <caors/base/sha256.h>
@@ -12,8 +13,8 @@
 
 namespace granit::detail::archive {
 namespace wire = shader_codec;
-using bytes = std::span<const std::byte>;
-using buffer = std::vector<std::byte>;
+using wire::buffer;
+using wire::bytes;
 using format = gpu::shader_format;
 constexpr std::uint32_t magic = 0x4c535247; // GRSL
 constexpr std::uint32_t version = 1;
@@ -58,45 +59,16 @@ inline bool text_ok(std::string_view s) {
   return !left;
 }
 
-struct reader {
-  bytes rest;
-  bool ok = true;
-  bytes take(std::uint64_t n) {
-    if (n > rest.size()) {
-      ok = false;
-      return {};
-    }
-    auto part = rest.first(static_cast<std::size_t>(n));
-    rest = rest.subspan(part.size());
-    return part;
-  }
-  std::uint32_t u32() {
-    auto part = take(4);
-    std::uint32_t value = 0;
-    for (std::size_t i = 0; i < part.size(); ++i)
-      value |= std::to_integer<std::uint32_t>(part[i]) << (8 * i);
-    return value;
-  }
-  std::uint64_t u64() {
-    auto lo = u32();
-    return lo | (std::uint64_t{u32()} << 32);
-  }
+struct reader : wire::reader {
+  using wire::reader::reader;
   std::string_view text() {
-    auto data = take(u32());
-    if (data.empty())
-      return {};
-    std::string_view s(reinterpret_cast<const char*>(data.data()), data.size());
+    auto s = raw_text();
     if (!text_ok(s))
       ok = false;
     return s;
   }
-  bool done() const { return ok && rest.empty(); }
 };
 
-inline bool matches(bytes body, bytes digest) {
-  auto actual = caors::sha256(body);
-  return actual.ok() && std::ranges::equal(actual.value(), digest);
-}
 inline bool less(gpu::shader_program_key a, gpu::shader_program_key b) {
   auto x = std::tie(a.shader, a.program, a.format), y = std::tie(b.shader, b.program, b.format);
   return x != y ? x < y : std::ranges::lexicographical_compare(a.selection, b.selection);
@@ -158,7 +130,7 @@ inline bool parse(const gpu::shader_library_parts& parts, std::vector<record>& r
   if (parts.directory.size() > max_directory || parts.directory.size() < 48)
     return false;
   auto body = parts.directory.first(parts.directory.size() - 32);
-  if (!matches(body, parts.directory.last(32)))
+  if (!wire::valid_digest(parts.directory))
     return false;
   reader in{body};
   if (in.u32() != directory_magic || in.u32() != version)
@@ -173,7 +145,7 @@ inline bool parse(const gpu::shader_library_parts& parts, std::vector<record>& r
     if (in.u64() != b.size() || b.size() < 52)
       return false;
     auto hash = in.take(32);
-    if (!matches(b, hash) || !matches(b.first(b.size() - 32), b.last(32)))
+    if (!wire::matches(b, hash) || !wire::valid_digest(b))
       return false;
     if (i && !(std::ranges::lexicographical_compare(previous, hash) ||
                (std::ranges::equal(previous, hash) &&

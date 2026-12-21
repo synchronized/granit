@@ -76,6 +76,17 @@ shader_tools ──────────────────────�
 - 私有 GRSH v2 协议继续服务缓存、跨进程与跨平台交付。它与 C++ 内存布局分别演进。
   宿主和设备同进程时可通过公开视图传递已验证载荷，避免为转换类型而序列化。
 
+### 新增目标时的职责分工
+
+- 宿主的[目标表](../../src/shader_tools/targets/target.h)决定 Slang 槽位、输出提取、
+  目标验证与载荷编码。编译计划拒绝未知或重复目标。配对检查按格式寻找同源 SPIR-V，
+  仅为验证生成的制品不参与交付。CLI 单独维护用户可见的名称、扩展名和工具要求。
+- [二进制读写](../../src/formats/shader/binary.h)统一小端字段、长度前缀和摘要校验。
+  独立 GRSH 由加载入口验证内部摘要。GRSL 解析器验证目录、分块及其内部 GRSH 摘要，
+  随后只将正文交给阶段解码器。归档别名可空，阶段入口名必填。
+- GPU 格式实现只依赖 CPU。新设备若复用已有制品格式，可直接复用对应的载荷解码器。
+  [绑定分类](../../src/gpu/shader/interface.h)按资源用途映射预算索引，拒绝未知枚举值。
+
 ## 公共类型与存储
 
 | GPU 公共契约 | 工具如何使用 | 必须保留的语义 |
@@ -151,6 +162,7 @@ include/granit/shader_tools/
   variant.h           变体选择和构建计划
 src/
   formats/shader/
+    binary.h          小端读写和摘要校验
     codec.h           GRSH 文件协议与稳定编号
     archive.h         GRSL 目录与分块协议
     spirv_storage.h   仅 Vulkan 和宿主反射实现使用
@@ -158,6 +170,7 @@ src/
   gpu/shader/
     decode.cpp        GRSH 封装与反射解码
     library.cpp       制品库加载与查询
+    interface.h       阶段集合与绑定分类
     module_source.cpp 模块快照与缓存比较
     backend.cpp       按制品格式分派
     spirv.cpp         SPIR-V 载荷、结构检查与存储
@@ -165,14 +178,21 @@ src/
   gpu/backends/
     vulkan/shader.cpp Vulkan 模块与反射
     webgpu/shader.cpp WebGPU 模块与异步诊断
-  shader_tools/       源码、编译、物理反射、配对校验和编码
+  shader_tools/
+    compiler.cpp       Slang 会话和编译流程
+    artifact.cpp       反射、跨目标校验与制品摘要
+    encode.cpp         GRSH 通用字段编码
+    library.cpp        GRSL 打包与检查
+    targets/
+      target.h         目标描述和槽位表
+      target.cpp       目标查询、验证进程与文件写入
+      spirv.cpp        SPIR-V 提取、验证与编码
+      wgsl.cpp         WGSL 提取、Tint 回译验证与编码
 ```
 
-当前 [device.h](../../include/granit/gpu/device.h) 有 1719 行。
-[shader_library.h](../../include/granit/gpu/shader_library.h) 直接包含它。
-先移出无设备依赖的声明，保留设备身份和请求模板。逐项核对公开对象尺寸、
-`resource_params`、导出签名和按字计算的调用方。改变 DLL 传参布局前另行评审。
-旧入口迁移和诊断示例应与实际实现一起更新。
+[shader_library.h](../../include/granit/gpu/shader_library.h) 只依赖制品、反射及基础类型。
+设备身份和请求模板留在 [device.h](../../include/granit/gpu/device.h)。
+改变 DLL 传参布局前另行评审。
 
 ### 私有访问的处理
 

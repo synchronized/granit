@@ -18,6 +18,35 @@ void check(bool ok, const char* message) {
   if (!ok)
     throw std::runtime_error(message);
 }
+using granit::gpu::shader_format;
+struct cli_target {
+  shader_format format;
+  const char* name;
+  const char* extension;
+  bool needs_tint;
+};
+constexpr cli_target supported[] = {{shader_format::spirv, "vulkan", ".spv", false},
+                                    {shader_format::wgsl, "webgpu", ".wgsl", true}};
+
+const cli_target& describe(shader_format format) {
+  for (auto& item : supported)
+    if (item.format == format)
+      return item;
+  throw std::runtime_error("未知目标格式");
+}
+
+const char* stage_name(stage value) {
+  switch (value) {
+  case stage::vertex:
+    return "vertex";
+  case stage::fragment:
+    return "fragment";
+  case stage::compute:
+    return "compute";
+  }
+  throw std::runtime_error("未知程序阶段");
+}
+
 std::string read(const fs::path& path) {
   std::ifstream input(path, std::ios::binary);
   if (!input.good())
@@ -51,16 +80,12 @@ void inspect(std::span<const std::byte> bytes, const char* header) {
   };
   for (auto& p : index.value()) {
     std::cout << std::quoted(p.shader) << ' ' << std::quoted(p.program) << ' '
-              << (p.format == granit::gpu::shader_format::spirv ? "vulkan" : "webgpu") << " key=";
+              << describe(p.format).name << " key=";
     hex(p.selection);
     std::cout << '\n';
     for (auto& e : p.stages) {
-      std::cout << "  "
-                << (e.execution == stage::vertex     ? "vertex"
-                    : e.execution == stage::fragment ? "fragment"
-                                                     : "compute")
-                << ' ' << std::quoted(e.alias) << ' ' << std::quoted(e.entry) << " #" << e.payload
-                << " sha256=";
+      std::cout << "  " << stage_name(e.execution) << ' ' << std::quoted(e.alias) << ' '
+                << std::quoted(e.entry) << " #" << e.payload << " sha256=";
       hex(e.digest);
       std::cout << '\n';
     }
@@ -69,6 +94,16 @@ void inspect(std::span<const std::byte> bytes, const char* header) {
 enum class output_mode { archive, embedded, fixtures };
 void standard_programs(const fs::path& headers, const fs::path& output, validation_tools tools,
                        std::string_view target, output_mode mode) {
+  std::vector<target_profile> targets;
+  std::vector<shader_format> formats;
+  for (auto& item : supported) {
+    if (target != "all" && target != item.name)
+      continue;
+    check(!item.needs_tint || !tools.tint.empty(), "缺少 Tint");
+    targets.push_back({item.format, "portable"});
+    formats.push_back(item.format);
+  }
+  check(!targets.empty(), "目标无效");
   struct combination {
     std::string vertex, fragment;
   };
@@ -120,12 +155,6 @@ void standard_programs(const fs::path& headers, const fs::path& output, validati
                           tools);
   check(opened.ok(), "标准着色器会话");
   auto& session = opened.value();
-  target_profile profiles[] = {{granit::gpu::shader_format::spirv, "portable"},
-                               {granit::gpu::shader_format::wgsl, "portable"}};
-  auto targets = std::span(profiles).subspan(target == "webgpu" ? 1 : 0, target == "all" ? 2 : 1);
-  std::vector<granit::gpu::shader_format> formats;
-  for (auto& profile : targets)
-    formats.push_back(profile.format);
   std::vector<program_artifact> artifacts;
   artifacts.reserve(std::size(programs));
   std::vector<library_input> records;
@@ -163,9 +192,7 @@ void standard_programs(const fs::path& headers, const fs::path& output, validati
         if (mode != output_mode::fixtures)
           continue;
         auto name = entry.source.execution == stage::vertex ? p.vertex : p.fragment;
-        auto file =
-            name +
-            (target_result.profile.format == granit::gpu::shader_format::spirv ? ".spv" : ".wgsl");
+        auto file = name + describe(target_result.profile.format).extension;
         generated.try_emplace(file, &entry);
       }
     }
@@ -196,11 +223,13 @@ void standard_programs(const fs::path& headers, const fs::path& output, validati
   for (auto& [file, entry] : generated) {
     std::ofstream out(output / file, std::ios::binary);
     out.exceptions(std::ios::badbit | std::ios::failbit);
-    if (auto* words = std::get_if<std::vector<std::uint32_t>>(&entry->code()))
-      out.write(reinterpret_cast<const char*>(words->data()),
-                static_cast<std::streamsize>(words->size() * 4));
-    else
-      out << std::get<std::string>(entry->code());
+    std::visit(
+        [&](const auto& data) {
+          auto bytes = std::as_bytes(std::span(data));
+          out.write(reinterpret_cast<const char*>(bytes.data()),
+                    static_cast<std::streamsize>(bytes.size()));
+        },
+        entry->code());
     out.close();
   }
 }
@@ -216,8 +245,6 @@ int main(int argc, char** argv) try {
     check((argc == 7 || argc == 8) && std::string_view(argv[2]) == "--target",
           "build-library --target vulkan|webgpu|all <include> <输出目录> <spirv-val> [Tint]");
     std::string_view target = argv[3];
-    check(target == "vulkan" || ((target == "all" || target == "webgpu") && argc == 8),
-          "目标无效或缺少 Tint");
     standard_programs(argv[4], argv[5], {argv[6], argc == 8 ? argv[7] : ""}, target,
                       output_mode::archive);
   } else {

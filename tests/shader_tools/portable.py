@@ -30,6 +30,14 @@ def check_library(compiler, headers, temp, validator, tint):
     both = programs(archive)
     if len(both) != 36:
         raise RuntimeError("双目标程序数量错误")
+    for target in ("unknown", "webgpu"):
+        out = Path(temp, "rejected", target)
+        result = subprocess.run(
+            [compiler, "build-library", "--target", target, headers, out, validator],
+            capture_output=True,
+        )
+        if result.returncode != 1 or (out / "standard.grshlib").exists():
+            raise RuntimeError(f"未拒绝未知目标或缺少 Tint 的请求 {target}")
     for target in ("vulkan", "webgpu"):
         out = Path(temp, target)
         tools = [validator] if target == "vulkan" else [validator, tint]

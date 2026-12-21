@@ -3,6 +3,7 @@
 
 #include "pipeline/bindings.h"
 #include "pipeline/pipeline_cache.h"
+#include "shader/interface.h"
 #include <algorithm>
 #include <bit>
 #include <functional>
@@ -30,25 +31,11 @@ namespace {
 using enum binding_kind;
 using caors::errc;
 constexpr auto invalid = errc::invalid_argument;
-constexpr shader_stage stages[] = {shader_stage::vertex, shader_stage::fragment,
-                                   shader_stage::compute};
-bool visible(shader_stage_flags stage) {
-  constexpr auto known = shader_stage::vertex | shader_stage::fragment | shader_stage::compute;
-  const auto bits = static_cast<unsigned>(stage);
-  return bits && !(bits & ~static_cast<unsigned>(known));
-}
-unsigned category(binding_kind kind) {
-  if (kind == uniform_buffer)
-    return 0;
-  if (kind == read_only_storage || kind == storage_buffer)
-    return 1;
-  return kind == texture_2d ? 2 : 3;
-}
 // 分别累计每阶段、整条管线和动态绑定数量。同一布局占用多个组时分别计入。
 struct budget {
   std::uint32_t total[4]{}, dynamic[2]{}, stage[std::size(stages)][4]{}, all[std::size(stages)]{};
   errc add(const binding_limits& caps, const binding_layout& field) {
-    if (field.kind > binding_kind::sampler || !visible(field.visibility))
+    if (!valid_binding(field.kind) || !visible(field.visibility))
       return invalid;
     auto index = category(field.kind);
     if (index >= 2 && (field.min_size || field.dynamic))
@@ -74,7 +61,7 @@ struct budget {
 bool matches(const binding_limits& caps, const binding_layout& field, const binding& value,
              const resource_record& obj) {
   auto index = category(field.kind);
-  if (index >= 2 && (value.offset || value.size))
+  if (!valid_binding(field.kind) || (index >= 2 && (value.offset || value.size)))
     return false;
   if (index == 3)
     return valid_sample(obj, request_stage::sampler);
@@ -109,10 +96,10 @@ caors::errc check_shader_bindings(const binding_limits& caps,
       auto same = [&](const shader_binding& other) {
         return b.group == other.group && b.binding == other.binding;
       };
-      if (b.visibility != entry.stage || b.kind > binding_kind::sampler ||
+      if (b.visibility != entry.stage || !valid_binding(b.kind) ||
           std::ranges::any_of(entry.bindings.first(j), same))
         return invalid;
-      if (b.group >= caps.groups || (compute ? b.group != 0 || category(b.kind) >= 2
+      if (b.group >= caps.groups || (compute ? b.group != 0 || !buffer_binding(b.kind)
                                              : b.group >= caps.pipeline.max_bind_groups ||
                                                    b.kind == binding_kind::storage_buffer))
         return errc::unsupported;
@@ -146,7 +133,7 @@ bool compatible(const binding_data& data, const shader_binding& req) {
       continue;
     if (field.kind != req.kind || (field.visibility | req.visibility) != field.visibility)
       return false;
-    return req.min_size == 0 || (category(req.kind) < 2 && field.min_size >= req.min_size);
+    return req.min_size == 0 || (buffer_binding(req.kind) && field.min_size >= req.min_size);
   }
   return false;
 }
@@ -292,7 +279,7 @@ caors::errc prepare_bindings(native_task& task, resources& table,
       for (auto& field : group->bindings->fields) {
         if (field.dynamic && !caps.pipeline.dynamic_offsets)
           return errc::unsupported;
-        if (graphics ? field.kind == binding_kind::storage_buffer : category(field.kind) >= 2)
+        if (graphics ? field.kind == binding_kind::storage_buffer : !buffer_binding(field.kind))
           return errc::unsupported;
       }
     }

@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Granit contributors
 
 #include "input_hash.h"
+#include "targets/target.h"
 #include <algorithm>
 #include <deque>
 #include <granit/shader_tools/compiler.h>
@@ -233,15 +234,14 @@ build_result<program_plan> build_session::plan(const shader_definition& shader,
     return reject("会话失效、跨线程或重入");
   if (!shader.data_ || shader.data_->snapshot_revision != snapshot_->revision)
     return reject("定义失效或快照修订不符");
-  if (request.targets.empty() || request.targets.size() > 2)
-    return reject("需要一个或两个目标");
+  if (request.targets.empty() || request.targets.size() > detail::targets.size())
+    return reject("目标数量无效");
   program_plan result;
   for (auto& profile : request.targets) {
-    if ((profile.format != gpu::shader_format::spirv &&
-         profile.format != gpu::shader_format::wgsl) ||
-        profile.profile != "portable")
+    if (!detail::find_target(profile.format) || profile.profile != "portable")
       return reject("未知目标或能力配置");
-    if (!result.targets_.empty() && result.targets_.front().format == profile.format)
+    if (std::ranges::find(result.targets_, profile.format, &target_profile::format) !=
+        result.targets_.end())
       return reject("重复目标");
     result.targets_.push_back(profile);
   }

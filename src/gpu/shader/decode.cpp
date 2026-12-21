@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Granit contributors
 
 #include "decode.h"
+#include "../../formats/shader/binary.h"
 #include "../../formats/shader/codec.h"
 #include "backend.h"
 #include <algorithm>
@@ -15,88 +16,66 @@ namespace {
 namespace wire = granit::detail::shader_codec;
 constexpr auto invalid = caors::errc::invalid_argument;
 
-struct reader {
-  std::span<const std::byte> bytes;
-  bool ok = true;
-
-  std::uint32_t number() {
-    if (bytes.size() < 4) {
-      ok = false;
-      return 0;
-    }
-    std::uint32_t value = 0;
-    for (unsigned i = 0; i < 4; ++i)
-      value |= std::to_integer<std::uint32_t>(bytes[i]) << (8 * i);
-    bytes = bytes.subspan(4);
-    return value;
-  }
+struct reader : wire::reader {
+  using wire::reader::reader;
   std::string_view text() {
-    auto length = number();
-    if (!length || length > bytes.size()) {
+    auto value = raw_text();
+    if (value.empty())
       ok = false;
-      return {};
-    }
-    std::string_view value(reinterpret_cast<const char*>(bytes.data()), length);
-    bytes = bytes.subspan(length);
     return value;
   }
 };
 
 }
 
-caors::result<shader_artifact> detail::decode_stage(encoded_shader shader,
-                                                    decode_storage& scratch) {
+caors::result<shader_artifact> detail::decode_stage_body(encoded_shader shader,
+                                                         decode_storage& scratch) {
   auto fail = [] { return caors::unexpected{caors::error{invalid}}; };
-  constexpr auto size = caors::sha256_digest{}.size();
-  if (shader.bytes.size() <= size)
+  reader in{shader.bytes};
+  if (in.u32() != wire::magic || in.u32() != wire::version)
     return fail();
-  reader in{shader.bytes.first(shader.bytes.size() - size)};
-  auto digest = caors::sha256(in.bytes);
-  if (digest.failed() || !std::ranges::equal(digest.value(), shader.bytes.last(size)) ||
-      in.number() != wire::magic || in.number() != wire::version)
-    return fail();
-  auto format = wire::formats.decode(in.number());
-  auto stage = wire::stages.decode(in.number());
+  auto format = wire::formats.decode(in.u32());
+  auto stage = wire::stages.decode(in.u32());
   if (!format || !stage)
     return fail();
   auto name = in.text();
-  auto resources = in.number();
-  if (!in.ok || resources > in.bytes.size() / 20)
+  auto resources = in.u32();
+  if (!in.ok || resources > in.rest.size() / 20)
     return fail();
   std::vector<shader_binding> bindings;
   std::vector<shader_member> members;
   for (std::uint32_t i = 0; i < resources; ++i) {
-    auto group = in.number();
-    auto binding = in.number();
-    auto kind = wire::bindings.decode(in.number());
+    auto group = in.u32();
+    auto binding = in.u32();
+    auto kind = wire::bindings.decode(in.u32());
     if (!kind)
       return fail();
-    bindings.push_back({group, binding, *kind, *stage, in.number()});
-    auto fields = in.number();
-    if (!in.ok || group >= 4 || fields > in.bytes.size() / 25)
+    bindings.push_back({group, binding, *kind, *stage, in.u32()});
+    auto fields = in.u32();
+    if (!in.ok || group >= 4 || fields > in.rest.size() / 25)
       return fail();
     for (std::uint32_t j = 0; j < fields; ++j) {
-      members.push_back({in.text(), group, binding, in.number(), in.number(), in.number(),
-                         in.number(), in.number()});
+      members.push_back(
+          {in.text(), group, binding, in.u32(), in.u32(), in.u32(), in.u32(), in.u32()});
       if (!in.ok)
         return fail();
     }
   }
-  auto count = in.number();
-  if (!in.ok || count > 65536 || count > in.bytes.size() / 17)
+  auto count = in.u32();
+  if (!in.ok || count > 65536 || count > in.rest.size() / 17)
     return fail();
   std::vector<reflected_constant> constants;
   for (std::uint32_t i = 0; i < count; ++i) {
     auto parameter = in.text();
-    auto id = in.number();
-    if (in.number() != wire::int32)
+    auto id = in.u32();
+    if (in.u32() != wire::int32)
       return fail();
-    constants.push_back({parameter, id, std::bit_cast<std::int32_t>(in.number())});
+    constants.push_back({parameter, id, std::bit_cast<std::int32_t>(in.u32())});
   }
-  auto length = in.number();
-  if (!in.ok || !length || length != in.bytes.size())
+  auto length = in.u32();
+  if (!in.ok || !length || length != in.rest.size())
     return fail();
-  auto code = detail::decode_payload(*format, in.bytes, scratch);
+  auto code = detail::decode_payload(*format, in.rest, scratch);
   if (!code.data())
     return fail();
   reflected_entry entry{name, *stage, bindings, members, constants};
@@ -114,7 +93,11 @@ shader_library::load_encoded(std::span<const encoded_shader> shaders) noexcept {
     std::vector<detail::decode_storage> scratch(shaders.size());
     std::vector<shader_artifact> artifacts;
     for (std::size_t i = 0; i < shaders.size(); ++i) {
-      auto item = detail::decode_stage(shaders[i], scratch[i]);
+      auto stage = shaders[i];
+      if (!wire::valid_digest(stage.bytes))
+        return caors::unexpected{caors::error{invalid}};
+      stage.bytes = stage.bytes.first(stage.bytes.size() - wire::digest_size);
+      auto item = detail::decode_stage_body(stage, scratch[i]);
       if (item.failed())
         return caors::unexpected{item.error()};
       artifacts.push_back(std::move(item).value());

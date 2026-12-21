@@ -4,6 +4,7 @@
 #include "artifact.h"
 #include "input_hash.h"
 #include "macro.h"
+#include "targets/target.h"
 #include <algorithm>
 #include <cstring>
 #include <granit/shader_tools/compiler.h>
@@ -15,10 +16,6 @@
 namespace granit::shader_tools {
 namespace {
 using Slang::ComPtr;
-
-// Slang 会话内的目标槽位独立于公共格式值和 GRSH 文件编号。
-constexpr int spirv_slot = 0;
-constexpr int wgsl_slot = 1;
 
 struct activity_guard {
   bool& flag;
@@ -156,17 +153,20 @@ caors::result<T, diagnostic> with_module(module_input input, const include_resol
   if (!global && SLANG_FAILED(slang::createGlobalSession(global.writeRef())))
     return fail("无法创建 Slang 编译器");
   sources files(resolve);
-  slang::TargetDesc targets[2];
-  targets[spirv_slot].format = SLANG_SPIRV;
-  targets[spirv_slot].profile = global->findProfile("spirv_1_3");
-  targets[wgsl_slot].format = SLANG_WGSL;
+  std::array<slang::TargetDesc, detail::targets.size()> targets{};
+  for (std::size_t i = 0; i < targets.size(); ++i) {
+    auto& target = *detail::targets[i];
+    targets[i].format = target.slang_format;
+    if (target.profile)
+      targets[i].profile = global->findProfile(target.profile);
+  }
   using option = slang::CompilerOptionName;
   using kind = slang::CompilerOptionValueKind;
   slang::CompilerOptionEntry options[] = {{option::VulkanUseEntryPointName, {kind::Int, 1}},
                                           {option::WarningsAsErrors, {kind::String, 0, 0, "all"}}};
   slang::SessionDesc config;
   config.fileSystem = &files;
-  config.targets = targets;
+  config.targets = targets.data();
   config.targetCount = std::size(targets);
   config.compilerOptionEntries = options;
   config.compilerOptionEntryCount = std::size(options);
@@ -214,7 +214,10 @@ caors::result<compiled_shader, diagnostic> compile_slang(compile_input input,
                                                                log.writeRef())) ||
             SLANG_FAILED(program->link(linked.writeRef(), log.writeRef())))
           return error();
-        for (int index : {spirv_slot, wgsl_slot}) {
+        // 此便捷入口固定交付一对 SPIR-V 和 WGSL。
+        const auto spirv_slot = detail::target_slot(detail::spirv_target);
+        const auto wgsl_slot = detail::target_slot(detail::wgsl_target);
+        for (auto index : {spirv_slot, wgsl_slot}) {
           auto* layout = linked->getLayout(index, log.writeRef());
           if (!layout || layout->getEntryPointCount() != 1)
             return error();
@@ -228,14 +231,13 @@ caors::result<compiled_shader, diagnostic> compile_slang(compile_input input,
             files.failed)
           return error();
         compiled_shader output;
-        output.wgsl = text(web);
-        if (!binary || binary->getBufferSize() < 20 || binary->getBufferSize() % 4 ||
-            output.wgsl.empty())
+        entry_artifact::payload payload;
+        if (!binary || !web || !detail::spirv_target.extract(*binary.get(), payload))
           return fail("双目标输出无效");
-        output.spirv.resize(binary->getBufferSize() / 4);
-        std::memcpy(output.spirv.data(), binary->getBufferPointer(), binary->getBufferSize());
-        if (output.spirv.front() != 0x07230203u)
-          return fail("目标格式错误");
+        output.spirv = std::get<std::vector<std::uint32_t>>(std::move(payload));
+        if (!detail::wgsl_target.extract(*web.get(), payload))
+          return fail("双目标输出无效");
+        output.wgsl = std::get<std::string>(std::move(payload));
         output.includes = std::move(files.files);
         return output;
       });
@@ -335,7 +337,8 @@ caors::result<void, diagnostic> discover(module_input input, const include_resol
         auto record = [&](slang::IEntryPoint* point,
                           const entry_request* request) -> caors::result<void, diagnostic> {
           auto* fn = point->getFunctionReflection();
-          auto* layout = point->getLayout(spirv_slot, log.writeRef());
+          auto* layout =
+              point->getLayout(detail::target_slot(detail::spirv_target), log.writeRef());
           if (!fn || !fn->getName() || !layout || layout->getEntryPointCount() != 1)
             return error();
           stage execution;
@@ -603,7 +606,10 @@ build_result<program_artifact> build_session::compile_impl(const program_plan& p
         program_artifact result;
         result.key = plan.key();
         for (auto& profile : profiles) {
-          auto index = profile.format == gpu::shader_format::spirv ? spirv_slot : wgsl_slot;
+          auto* target = detail::find_target(profile.format);
+          if (!target)
+            return caors::unexpected{diagnostic{plan.key().program, "未知编译目标"}};
+          auto index = detail::target_slot(*target);
           auto* layout = linked->getLayout(index, log.writeRef());
           if (!layout || layout->getEntryPointCount() != points.size())
             return error();
@@ -656,15 +662,9 @@ build_result<program_artifact> build_session::compile_impl(const program_plan& p
               entry.constants.push_back({param->getName(), static_cast<std::uint32_t>(id), value});
             }
             std::ranges::sort(entry.constants, {}, &specialization_constant::name);
-            if (profile.format == gpu::shader_format::wgsl)
-              entry.code_ = text(code);
-            else {
-              if (code->getBufferSize() % 4)
-                return caors::unexpected{diagnostic{e.function, "SPIR-V 未对齐"}};
-              auto& words = std::get<std::vector<std::uint32_t>>(entry.code_);
-              words.resize(code->getBufferSize() / 4);
-              std::memcpy(words.data(), code->getBufferPointer(), code->getBufferSize());
-            }
+            if (!target->extract(*code.get(), entry.code_))
+              return caors::unexpected{
+                  diagnostic{e.function, std::string(target->name) + " 输出无效"}};
           }
         }
         return result;
