@@ -15,4 +15,5 @@
 - [dependencies/catch2.cmake](dependencies/catch2.cmake) 仅在新架构测试中加载。
   解析优先级与缓存约定见[第三方依赖与缓存](../docs/guides/third-party-dependencies.md)。
 - `granit_version.cmake` 保存最近发布的 SDK 版本。
-- `toolchain/` 管理宿主着色器工具链，`assets/` 和 `vulkan/` 保留独立打包工具。
+- `toolchain/` 管理宿主着色器工具链。打包 Tint 时使用
+  [许可证收集脚本](assets/collect_license_bundle.cmake)。
