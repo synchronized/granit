@@ -19,9 +19,11 @@
    父工程统一选择 Caors 0.19.1 或同一小版本的更新补丁，重编宿主和插件，动态部署时共用一份运行库。
 2. 将渲染层的 `float2/3/4` 数组别名改为 `caors::vec2/3/4`，检查数组专属操作。
    顶点格式和着色器字节布局保持原契约。
-3. 用配套的[宿主着色器工具](#宿主着色器工具)从 Slang 重建 v2 阶段制品，
-   同步更新嵌入的头文件、缓存和独立资源。不要直接修改旧制品的版本号。
-4. 材质模板创建改用 [material_template_desc](../reference/rendering.md#材质发布)。
+3. 用配套的[宿主着色器工具](#宿主着色器工具)从 Slang 重建阶段制品和程序库，
+   含矩阵的阶段使用 v3，其他阶段使用 v2。同步更新嵌入的头文件、缓存和独立资源。
+   不要直接修改旧制品的版本号。
+4. 先按[0.81.0 迁移说明](../versions/v0.81.0.md#接入与升级)为旧参数分配稳定 GUID。
+   材质模板创建改用 [material_template_desc](../reference/rendering.md#材质发布)。
    保留显式发布时机，或使用 `try_publish` 在候选就绪时发布。
 5. 自定义裁剪将原 `view` 改成 `visibility`，调试绘制的同名枚举改成 `debug_visibility`。
    需要[通用视图](../reference/rendering.md#相机与视图)时引入 `<granit/rendering/view.h>`，
@@ -358,9 +360,27 @@ cmake --build build/asset-client
 ctest --test-dir build/asset-client --output-on-failure
 ```
 
-使用本版生成的 `standard.h` 时，常规真实设备测试还应依次输出
-`pipeline-specialization-ok`、`scene-reload-ok`、
-`shader-update-ok`、`device-rebuild-ok` 和 `gpu-live-ok`。见[双视图验收](../records/slang.md#着色器更新和设备重建)。
+激活 Emscripten SDK，确认 `EMSDK` 指向其根目录。Web 构建使用新的构建目录。
+用以下参数替换桌面示例中的共享开关与安装前缀，
+保留两项测试资源路径。将 `web_gpu` 和 `web_caors` 设为对应的 Web SDK 前缀。
+仅指定 `CMAKE_PREFIX_PATH` 时，交叉工具链可能把搜索限制在系统根目录。
 
-未指定制品时沿用仓库样例。指定文件不存在时配置失败。修改 Slang 或从 v1 升级到 v2 阶段制品时，
+```sh
+cmake -S tests/packaging/gpu -B build/web-asset-client -G Ninja \
+  "-DCMAKE_TOOLCHAIN_FILE=$EMSDK/upstream/emscripten/cmake/Modules/Platform/Emscripten.cmake" \
+  -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF \
+  "-DGranit_DIR=$web_gpu/lib/cmake/Granit" "-Dcaors_DIR=$web_caors/lib/cmake/caors" \
+  "-DGRANIT_TEST_SHADER_DIR=$PWD/build/shader-consumer/assets" \
+  "-DGRANIT_TEST_ENCODED_HEADER=$PWD/build/shader-consumer/assets/standard.h"
+cmake --build build/web-asset-client
+```
+
+用本机 HTTP 服务打开输出目录的 `lifecycle.html?surfaces`。
+`standard.h` 必须来自测试目标，单独嵌入标准库的生产头缺少重载样本。
+常规真实设备测试还应依次输出
+`pipeline-specialization-ok`、`scene-reload-ok`、
+`shader-update-ok`、`material-rebind-ok`、`device-rebuild-ok` 和 `gpu-live-ok`。
+见[双视图验收](../records/slang.md#着色器更新和设备重建)。
+
+未指定制品时沿用仓库样例。指定文件不存在时配置失败。修改 Slang 或升级制品格式时，
 使用匹配版本的宿主工具重新执行资源构建目标并重新构建消费者。

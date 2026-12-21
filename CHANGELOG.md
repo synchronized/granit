@@ -8,9 +8,19 @@
 
 ## Unreleased
 
+## 0.81.0 - 待发布
+
+- **接入不兼容**。材质参数 ID 改为调用方提供的非空 GUID。窗口来源改用静态工厂，
+  着色器格式、绑定类型和阶段统一为 GPU 公共类型。请按[迁移说明](docs/versions/v0.81.0.md#接入与升级)
+  更新调用方，并一起重编宿主、插件和运行库。
+- 增加 GRSL v1 程序库、单目标裁剪和分块加载。材质可直接持有完整程序。
+  唯一的 default 程序可在重新验证通过后切换自动和显式配对。
+- 材质支持数值与采样资源同批设置或清除，设备重建后按参数身份重新关联。
+  支持 3×3、4×4 浮点方阵及其定长数组。含矩阵的阶段使用 GRSH v3，其他阶段仍用 v2。
+- 父工程可选择仅运行库、仅宿主工具或同时构建，复用已加载的 CaorsBuild 和 Caors。
+
 - Caors Core 升至 [0.19.1](https://github.com/synchronized/caors-core/releases/tag/v0.19.1)。
   父工程最低版本同步上调至 0.19.1，离线构建需更新源码缓存。CaorsBuild 仍为 0.1.2。
-
 - GPU 增加 [`shader_code::from_native`](docs/reference/gpu.md#接入原生目标代码)，
   可直接借用已验证的 SPIR-V 字序列或 WGSL 文本。
 
