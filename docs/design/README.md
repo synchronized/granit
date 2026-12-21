@@ -34,6 +34,7 @@ GAF、GRO 等编号表达目标约束，不能据此推断所有路径都已实�
 | [帧与呈现](gpu/frame-presentation.md) | GFP |
 | [M3 呈现公共 API](gpu/presentation-api.md) | 050–062 调用方式与 [063 验收范围](../records/gpu-graph.md#063-跨平台呈现与关闭) |
 | [着色器基础与语言](rendering/shader.md) | GSH / GSL |
+| [Shader Library 归档与交付草案](rendering/shader-library.md) | GSH19–31、38–40 |
 | [Shader Tools 公共 API 与接入边界](rendering/shader-tools-api.md) | 086–090 的宿主调用路径 |
 | [渲染图](rendering/render-graph.md) | GRG |
 | [材质系统](rendering/material.md) | GMS |

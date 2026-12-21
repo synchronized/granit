@@ -5,6 +5,7 @@
 
 ## 当前阶段
 
+[v0.81.0](versions/v0.81.0.md) 推进模块边界整理与[着色器归档](design/rendering/shader-library.md)。
 当前重点是复核 Granit 交付证据，GRANIT-216 仍待签发。
 待办见[实施计划](plans/implementation.md)，按编号查询[任务与前置](plans/task-catalog.md)。
 

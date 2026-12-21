@@ -35,7 +35,8 @@ Slang 前端和 Caors 类型。下文区分已安装接口、候选能力和宿�
 | [source.h](../../../include/granit/shader_tools/source.h) | `diagnostic`、`build_error`、`build_result`、读取器、源码清单和 `build_session` |
 | [definition.h](../../../include/granit/shader_tools/definition.h) | 逻辑规则与 Feature 域，不依赖源码发现 |
 | [program.h](../../../include/granit/shader_tools/program.h) | 导入请求、配对来源、历史选择与解析后的 `shader_definition` |
-| [variant.h](../../../include/granit/shader_tools/variant.h) | 目标配置、变体投影、`program_request` 和 `program_plan` |
+| [target.h](../../../include/granit/shader_tools/target.h) | 编译目标配置 |
+| [variant.h](../../../include/granit/shader_tools/variant.h) | 变体投影、`program_request` 和 `program_plan` |
 | [reflection.h](../../../include/granit/shader_tools/reflection.h) | 物理布局、可移植接口与跨目标核对 |
 | [artifact.h](../../../include/granit/shader_tools/artifact.h) | 完整的 `program_artifact`、各目标阶段和 `encode_stage` |
 | [cache.h](../../../include/granit/shader_tools/cache.h) | 可选的线程私有 `program_cache`，不保活会话，不写磁盘 |

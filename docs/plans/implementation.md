@@ -5,6 +5,8 @@
 
 [路线图](../roadmap.md) · [任务与前置](task-catalog.md) · [阶段证据](../records/acceptance.md)
 
+当前版本的归档设计、实现顺序和出口见 [v0.81.0 实施计划](../versions/v0.81.0.md#实施计划)。
+
 ## Gneiss 交付缺口核对
 
 **GRANIT-216 仍待签发。** 本节只跟踪 Granit 的交付责任。
