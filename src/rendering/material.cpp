@@ -10,6 +10,7 @@
 #include <deque>
 #include <granit/rendering/material.h>
 #include <string>
+#include <utility>
 
 namespace granit::rendering {
 namespace {
@@ -62,9 +63,10 @@ bool matches_layout(const gpu::shader_member& f, const parameter_value& value) {
   return std::visit(
       [&]<class T>(const T& x) {
         if constexpr (matrix_array<T>)
-          return f.matrix.dimension == T::value_type::length() && f.stride && f.count == x.size();
+          return std::cmp_equal(f.matrix.dimension, T::value_type::length()) && f.stride &&
+                 f.count == x.size();
         else if constexpr (matrix_value<T>)
-          return f.matrix.dimension == T::length() && !f.stride && f.count == 1;
+          return std::cmp_equal(f.matrix.dimension, T::length()) && !f.stride && f.count == 1;
         else {
           constexpr auto align = sizeof(T) == 12 ? 16u : sizeof(T);
           return !f.matrix.dimension && f.count == 1 && f.size == sizeof(T) &&
