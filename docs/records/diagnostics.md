@@ -5,6 +5,26 @@
 
 [阶段索引](acceptance.md) · 以下为各次验证当时的环境和结果。当前操作见[验证指南](../guides/ci.md)。
 
+## 007 生产诊断
+
+2026-12-21 至 22 日，在 [v0.82.0 交接审计](v0.82-audit.md)后的开发分支复验
+[默认路由](../reference/gpu.md#后端诊断日志)。结果仅覆盖本地源码。
+
+- [生产提交状态机](../../tests/unit/gpu/mock/completion.inc)配合可控执行记录，
+  验证拒绝后重试、完成失败和跨设备接纳不明的身份。未配置、路由关闭、宿主释放路由、
+  单槽缓冲满时，业务错误仍可读，安全证明和回调分步到达后只退休一次。
+- Windows Clang 23.1.7 Vulkan 共享 Release 26/26，静态 Debug 复跑 27/27，含压力测试。
+  首轮静态安装消费者 `gpu.lifecycle.surfaces` 在 `phase=24` 推进超时，
+  压力测试因依赖失败未运行。原限时单独连跑三次通过，耗时 5.23、1.23、1.91 秒。
+  超时原因未确认。补充跨设备测试后复验诊断组。
+- [错误着色器探针](../../tests/backends/internal/shader_fault.cpp)在 Vulkan 和 Chrome WebGPU
+  均收到一条带设备和操作身份的 `invalid_shader`，相邻有效请求成功。
+  Emscripten Release 的[推进探针](../../tests/backends/common/progress.cpp)在 Chrome
+  通过正常、先关闭和先推进三种情形。后两种注入丢失通知，分别检查一次设备丢失和一次提交失败，
+  并验证安全退休与排空。未触发物理设备故障。
+
+Linux 和同轮 SDK 矩阵留待[候选复验](../plans/implementation.md#gneiss-交付缺口核对)。
+
 ## M9 诊断、分发与最终验收 · GDT/GAC
 
 211–216 的安装、退役与交接证据见[交付记录](delivery.md)。

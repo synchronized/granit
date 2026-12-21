@@ -110,6 +110,21 @@ shader_module_request submit(device& gpu, std::span<const std::uint32_t> words,
 即使已出现故障也要排空，结束后单独检查 `error()`。`format_fault(storage)` 返回的文本
 借用调用方缓冲区，无首错或空间不足时返回空视图。见[关闭测试](../../tests/unit/gpu/mock/completion.inc)。
 
+## 后端诊断日志
+
+宿主可通过 `<caors/diagnostics/log_route.h>` 的 `caors::set_default_log_route` 设置默认路由，
+自行持有路由及管理关闭。Granit 使用 `granit.gpu` 频道和同名类别，按 error 级别同步投递。
+未安装路由时无需额外配置。以请求、提交结果和 `close_status()` 判断业务状态。
+
+- `source` 标识原因。`device_lost` 表示设备首次报告丢失，`submission_lost` 表示受影响的提交。
+  `submission_rejected` 和 `admission_unknown` 分别表示后端明确拒绝和无法确认接纳。
+  本地参数检查、容量不足、取消等结果不保证产生记录。
+- `context.trace` 标识本次设备或适配器请求所属的诊断域，`context.span` 是域内操作号。
+  重试使用新号。两者仅供当前运行库内关联，不作为持久 ID、完成点或提交序号。
+- 接收端在发起请求、提交或推进的宿主线程上同步执行。回调应快速返回，禁止重入设备操作
+  或等待当前推进完成。需异步消费时可使用 `caors::log_buffer` 并由宿主排空。
+  路由关闭、到期或缓冲已满时允许丢日志。宿主卸载接收端代码前须确认路由关闭且回调已结束。
+
 ## 阶段特化
 
 假设库中逻辑名和片元入口都叫 `fs`，且管线描述已绑定对应模块及布局。

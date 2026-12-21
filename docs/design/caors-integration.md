@@ -51,9 +51,9 @@ GPU Core 私有链接 `caors::platform` 和 `caors::containers`。静态包通�
   支持注入 `caors::memory_resource`。Granit 负责并发访问和在途资源保活。
   [暂存空间](../../src/gpu/memory/staging.h)的对齐、预算和回收取决于 GPU 提交进度，
   通用 CPU 分配器不能单独决定何时复用。
-- **诊断**。[模拟后端](../../tests/unit/gpu/mock/mock_backend.h)通过
-  [诊断适配](../../src/gpu/diagnostics/diagnostics.h)验证 Caors 日志。生产路径尚未接入该日志接口，
-  未完成排空就销毁实例的警告仍写入标准错误。接入前需明确日志接收方的有效期和调用线程。
+- **诊断**。生产路径通过[诊断适配](../../src/gpu/diagnostics/diagnostics.h)使用 Caors 默认路由，
+  每次写入解析并保活当前路由。宿主负责接收端与回调生命周期，见[后端诊断日志](../reference/gpu.md#后端诊断日志)。
+  未完成排空就销毁实例的警告仍写入标准错误。
 
 ## 上游交接基线
 

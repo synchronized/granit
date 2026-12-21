@@ -3,6 +3,7 @@
 
 #include "../../support/drive.h"
 #include "command/timeline.h"
+#include <caors/diagnostics/log_route.h>
 #include <caors/platform/detection.h>
 #include <cstdio>
 #include <string_view>
@@ -46,7 +47,20 @@ struct tracked final : detail::execution {
     ++events.retired;
   }
 };
+struct loss_log final : caors::log_sink {
+  unsigned count{}, submissions{};
+  void write(const caors::log_record& entry) override {
+    if (entry.channel != "granit.gpu" || !entry.context.trace || !entry.context.span)
+      return;
+    if (entry.source == "device_lost")
+      ++count;
+    if (entry.source == "submission_lost")
+      ++submissions;
+  }
+};
 struct host {
+  std::shared_ptr<loss_log> logs = std::make_shared<loss_log>();
+  std::shared_ptr<caors::log_route> route = std::make_shared<caors::log_route>(logs);
   trace events;
   instance root = create_instance().value();
   device_request opening = root.request_device();
@@ -106,6 +120,9 @@ struct host {
       return -1;
     if (events.retired != 1 || events.destroyed != 1 || !gpu->close_status().drained())
       return 9;
+    if (!route->close() || logs->count != unsigned(inject) || logs->submissions != unsigned(inject))
+      return 10;
+    caors::set_default_log_route({});
     std::puts("retired-and-drained");
     auto done = observed->status();
     if (!done || done->failed() != inject || root.close_status().error().failed() != inject ||
@@ -123,6 +140,7 @@ struct host {
 }
 int main(int argc, char** argv) {
   static host app;
+  caors::set_default_log_route(app.route);
   app.inject = argc > 2;
   app.close_first = app.inject && std::string_view(argv[2]) == "close-first";
 #if CAORS_PLATFORM_WEB

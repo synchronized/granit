@@ -4,6 +4,7 @@
 #pragma once
 #include "backends/device_backend.h"
 #include "command/submission.h"
+#include "diagnostics/diagnostics.h"
 #include <array>
 #include <memory>
 
@@ -57,11 +58,12 @@ struct receipt {
 
 struct timeline {
   static receipt submit(const queue&, batch&) noexcept;
-  receipt admit(native_task&, batch&) noexcept;
+  receipt admit(native_task&, batch&, operation_id) noexcept;
   bool poll(bool failed) noexcept;
 
   struct slot {
     batch work;
+    operation_id operation{};
     bool retired{};
     bool streaming{};
     evidence current{};

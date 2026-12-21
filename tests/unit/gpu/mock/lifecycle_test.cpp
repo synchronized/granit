@@ -5,6 +5,8 @@
 #include "command/recording.h"
 #include "command/timeline.h"
 #include "pipeline/pipeline_cache.h"
+#include <caors/diagnostics/log_buffer.h>
+#include <caors/diagnostics/log_route.h>
 #include <caors/execution/manual_executor.h>
 #include <granit/gpu/shader_library.h>
 #include <granit/gpu/surface_source.h>

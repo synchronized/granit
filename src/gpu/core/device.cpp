@@ -148,7 +148,17 @@ struct state {
   close_fault first{};
   bool lost{};
 
+  // 设备节点持有代内计数，请求节点复制发起时的身份。仅由宿主线程推进。
+  operation_id diagnostic{};
+  operation_id next_operation() noexcept {
+    if (diagnostic.operation == UINT64_MAX)
+      return {};
+    return {diagnostic.device, ++diagnostic.operation};
+  }
+
   void report(close_fault reason, caors::errc code = caors::errc::backend_failure) noexcept {
+    const bool new_loss = reason == close_fault::device_lost && !lost;
+    const bool new_failure = reason == close_fault::backend_failure && first == close_fault::none;
     if (first == close_fault::none) {
       fault = code;
       first = reason;
@@ -156,6 +166,10 @@ struct state {
     lost |= reason == close_fault::device_lost;
     if (root)
       root->report(reason, code);
+    if (task && (new_loss || new_failure))
+      backend_error{next_operation(),
+                    new_loss ? backend_failure::device_lost : backend_failure::device_failure}
+          .emit();
   }
   device_desc desc{};
   device_limits enabled{};
@@ -395,6 +409,11 @@ void pump_resources(state& device) noexcept {
                        native.issue,
                        native.line,
                        native.column};
+        if (delivery != caors::errc::success && delivery != caors::errc::cancelled)
+          backend_error{op->diagnostic, native.issue == request_issue::invalid_shader
+                                            ? backend_failure::invalid_shader
+                                            : backend_failure::resource_failed}
+              .emit();
         op->stop();
       }
       op->creating.reset();
@@ -432,6 +451,8 @@ bool step(state& item) noexcept {
     } else if (item.failure.reason.ok()) {
       item.failure = {info.code, info.stage, item.desc.required_limits.max_buffer_size,
                       info.limits.max_buffer_size, info.issue};
+      if (info.code != caors::errc::cancelled)
+        backend_error{item.next_operation(), backend_failure::initialization_failed}.emit();
     }
     item.stop();
   }
@@ -775,6 +796,8 @@ link link::start(device_desc desc, bool adapter_only) const noexcept {
     delete item;
     return out;
   }
+  static std::atomic<std::uint64_t> last_device{};
+  item->diagnostic.device = next_serial(last_device);
   item->root = root;
   item->desc = desc;
   for (auto* s : item->dependencies)
@@ -808,6 +831,7 @@ link link::allocate(request_stage kind, const resource_params& params,
     return out;
   std::shared_ptr<resource_record> parent;
   auto code = caors::errc::success;
+  op->diagnostic = ptr_->next_operation();
   if (params.use > pipeline_use::warmup) {
     op->failure = {caors::errc::invalid_argument, kind};
     return link(op.release());
@@ -831,6 +855,7 @@ link link::allocate(request_stage kind, const resource_params& params,
     }
     if (!valid_module(shader)) {
       op->failure = {caors::errc::invalid_argument, kind, 0, 0, request_issue::invalid_shader};
+      backend_error{op->diagnostic, backend_failure::invalid_shader}.emit();
       return link(op.release());
     }
   } else if (kind == request_stage::buffer)
@@ -1449,12 +1474,18 @@ receipt timeline::submit(const queue& target, batch& command) noexcept {
     node->line->domain = next_serial(last_domain);
     node->line->capacity = node->desc.submission_capacity;
   }
-  auto receipt = node->line->admit(*node->task, command);
+  const auto operation = node->next_operation();
+  auto receipt = node->line->admit(*node->task, command, operation);
   if (receipt.decision.status == admission::indeterminate) {
     node->report(receipt.decision.device_lost ? close_fault::device_lost
                                               : close_fault::admission_unknown);
     node->stop();
     node->blocker = close_blocker::safety;
+    backend_error{operation, receipt.decision.device_lost ? backend_failure::submission_lost
+                                                          : backend_failure::admission_unknown}
+        .emit();
+  } else if (receipt.issue == submit_issue::backend_failure) {
+    backend_error{operation, backend_failure::rejected}.emit();
   }
   return receipt;
 }
