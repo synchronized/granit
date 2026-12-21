@@ -19,6 +19,7 @@ if(NOT PROJECT_IS_TOP_LEVEL)
   set(granit_catch_range VERSION_RANGE "3.15.0...<4.0")
 endif()
 granit_configure_build()
+caors_detect_platform(PREFIX granit_platform)
 
 include("${CMAKE_CURRENT_LIST_DIR}/catalog.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/spirv.cmake")

@@ -20,7 +20,7 @@ function(granit_configure_gpu_test target)
   target_include_directories(${target} PRIVATE "${root}/include" "${generated}" "${root}/src/gpu")
   target_link_libraries(${target} PRIVATE granit_test_catch2_with_main
     caors::core caors::containers caors::platform)
-  if(gpu_target_SYSTEM STREQUAL "Windows" AND caors_linkage STREQUAL "SHARED_LIBRARY")
+  if(granit_platform_SYSTEM STREQUAL "Windows" AND caors_linkage STREQUAL "SHARED_LIBRARY")
     add_custom_command(TARGET ${target} POST_BUILD COMMAND "${CMAKE_COMMAND}" -E
       copy_if_different "$<TARGET_FILE:${granit_caors_runtime}>" "$<TARGET_FILE_DIR:${target}>")
   endif()
@@ -61,7 +61,7 @@ if(linkage STREQUAL "STATIC")
   target_link_libraries(granit_gpu_progress PRIVATE granit::gpu caors::platform)
   target_include_directories(granit_gpu_progress PRIVATE "${root}/src/gpu")
   caors_target_warnings(granit_gpu_progress LEVEL STRICT WARNINGS_AS_ERRORS ON)
-  if(gpu_target_SYSTEM STREQUAL "Emscripten")
+  if(granit_platform_SYSTEM STREQUAL "Emscripten")
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
       "${root}/tests/backends/common/lifecycle.html")
     file(READ "${root}/tests/backends/common/lifecycle.html" page)

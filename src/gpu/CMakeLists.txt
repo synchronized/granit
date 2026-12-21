@@ -9,27 +9,27 @@ if(PROJECT_IS_TOP_LEVEL)
 endif()
 include("../../cmake/dependencies/granit.cmake")
 
-caors_detect_platform(PREFIX gpu_target)
 caors_detect_compiler(PREFIX gpu_cxx LANGUAGE CXX)
-if(gpu_target_SYSTEM STREQUAL "Emscripten")
+if(granit_platform_SYSTEM STREQUAL "Emscripten")
   set(backend WEBGPU)
   set(gpu_os web)
-elseif(gpu_target_SYSTEM STREQUAL "Windows")
+elseif(granit_platform_SYSTEM STREQUAL "Windows")
   set(backend VULKAN)
   set(gpu_os windows)
-elseif(gpu_target_SYSTEM STREQUAL "Linux")
+elseif(granit_platform_SYSTEM STREQUAL "Linux")
   set(gpu_os linux_os)
   set(backend VULKAN)
 else()
-  message(FATAL_ERROR "GPU Core 暂不支持目标平台 ${gpu_target_SYSTEM}")
+  message(FATAL_ERROR "GPU Core 暂不支持目标平台 ${granit_platform_SYSTEM}")
 endif()
 if(DEFINED GRANIT_GPU_BACKEND AND NOT GRANIT_GPU_BACKEND STREQUAL "AUTO"
     AND NOT GRANIT_GPU_BACKEND STREQUAL backend)
   message(FATAL_ERROR
-    "GRANIT_GPU_BACKEND=${GRANIT_GPU_BACKEND} 与 ${gpu_target_SYSTEM} 不匹配，需要 ${backend}")
+    "GRANIT_GPU_BACKEND=${GRANIT_GPU_BACKEND} 与 ${granit_platform_SYSTEM} 不匹配，需要 ${backend}")
 endif()
 caors_resolve_linkage(OUT_VAR linkage REQUEST AUTO)
-message(STATUS "Granit GPU: ${gpu_target_SYSTEM} / ${gpu_target_ARCH} / ${backend} / ${linkage}")
+message(STATUS
+  "Granit GPU: ${granit_platform_SYSTEM} / ${granit_platform_ARCH} / ${backend} / ${linkage}")
 message(STATUS "Granit CXX: ${gpu_cxx_ID} ${gpu_cxx_VERSION} / ${gpu_cxx_FRONTEND_VARIANT}")
 
 if(linkage STREQUAL "SHARED" AND caors_linkage STREQUAL "STATIC_LIBRARY")
@@ -53,7 +53,7 @@ set(gpu_common_sources
   "${CMAKE_CURRENT_SOURCE_DIR}/command/recording.cpp"
 )
 add_library(granit_gpu ${linkage} core/runtime.cpp ${gpu_common_sources})
-if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND linkage STREQUAL "SHARED")
+if(granit_platform_SYSTEM STREQUAL "Linux" AND linkage STREQUAL "SHARED")
   # 主程序的 RUNPATH 不传递给间接依赖。部署时从本库所在目录查找 Caors。
   set_property(TARGET granit_gpu APPEND PROPERTY INSTALL_RPATH "$ORIGIN")
 endif()

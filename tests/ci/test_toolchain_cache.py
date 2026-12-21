@@ -13,6 +13,28 @@ import zipfile
 
 
 class ToolchainCache(unittest.TestCase):
+    def test_host_selection(self):
+        tools = Path(__file__).resolve().parents[2] / "cmake/toolchain"
+        lock = tools / "GranitShaderToolchainLock.cmake"
+        with tempfile.TemporaryDirectory() as tmp:
+            script = Path(tmp) / "host.cmake"
+            # 同一份锁文件既供独立脚本使用，也供交叉编译工程使用。
+            script.write_text("""
+set(CMAKE_HOST_SYSTEM_NAME Linux)
+include("${LOCK}")
+message(STATUS "standalone=${GRANIT_SHADER_TOOLCHAIN_ARCHIVE_NAME}")
+function(caors_detect_platform key prefix)
+  set(${prefix}_SYSTEM Emscripten PARENT_SCOPE)
+  set(${prefix}_HOST_SYSTEM Windows PARENT_SCOPE)
+endfunction()
+include("${LOCK}")
+message(STATUS "project=${GRANIT_SHADER_TOOLCHAIN_ARCHIVE_NAME}")
+""", encoding="utf8")
+            result = subprocess.run(["cmake", f"-DLOCK={lock.as_posix()}", "-P", str(script)],
+                                    capture_output=True, check=True, text=True)
+            self.assertRegex(result.stdout, r"standalone=.*-linux-x64[.]tar[.]gz")
+            self.assertRegex(result.stdout, r"project=.*-windows-x64[.]zip")
+
     def test_offline_archive(self):
         tools = Path(__file__).resolve().parents[2] / "cmake/toolchain"
         with tempfile.TemporaryDirectory() as tmp:

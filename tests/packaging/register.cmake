@@ -10,7 +10,8 @@ if(backend STREQUAL "VULKAN")
   endif()
 endif()
 set(GRANIT_GPU_TEST_SDL3_DIR "" CACHE PATH "额外验证 Win32 SDL3 宿主的 SDL3Config.cmake 目录")
-if(GRANIT_GPU_TEST_SDL3_DIR AND NOT (gpu_target_SYSTEM STREQUAL "Windows" AND GRANIT_GPU_TEST_LIVE))
+if(GRANIT_GPU_TEST_SDL3_DIR
+    AND NOT (granit_platform_SYSTEM STREQUAL "Windows" AND GRANIT_GPU_TEST_LIVE))
   message(FATAL_ERROR "SDL3 窗口测试需要 Windows 和 GRANIT_GPU_TEST_LIVE=ON")
 endif()
 add_subdirectory("${root}/tests" contract-tests)
@@ -34,7 +35,7 @@ add_test(NAME granit.gpu.packaging COMMAND "${CMAKE_COMMAND}"
   "-Dmodules=${modules}" "-Dsdk_binary=${granit_caors_binary}" "-Dbackend=${backend}"
   -P "${root}/tests/packaging/check_gpu_core.cmake")
 set_tests_properties(granit.dependencies.host granit.gpu.packaging PROPERTIES LABELS packaging)
-if(GRANIT_GPU_TEST_LIVE AND NOT EMSCRIPTEN)
+if(GRANIT_GPU_TEST_LIVE AND NOT granit_platform_SYSTEM STREQUAL "Emscripten")
   # 压力只依赖已安装的消费者。单独选择 stress 时 CTest 先准备这次的安装树。
   set_tests_properties(granit.gpu.packaging PROPERTIES FIXTURES_SETUP installed_gpu)
   add_test(NAME granit.gpu.stress COMMAND "${CMAKE_CTEST_COMMAND}"

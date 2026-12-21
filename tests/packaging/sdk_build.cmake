@@ -22,17 +22,17 @@ function(granit_sdk_build)
     string(APPEND pins ",\n    \"${dep}\": "
       "{\"version\":\"${pin_VERSION}\", \"sha256\":\"${pin_SHA256}\"}")
   endforeach()
-  set(arch "${gpu_target_ARCH}")
+  set(arch "${granit_platform_ARCH}")
   set(abi "itanium-elf")
-  if(WIN32)
+  if(granit_platform_SYSTEM STREQUAL "Windows")
     set(abi "msvc")
-  elseif(EMSCRIPTEN)
+  elseif(granit_platform_SYSTEM STREQUAL "Emscripten")
     set(abi "emscripten")
     math(EXPR bits "${CMAKE_SIZEOF_VOID_P} * 8")
     set(arch "wasm${bits}")
   endif()
   string(CONFIGURE [=[{
-  "version":"@GRANIT_PROJECT_VERSION@", "system":"@gpu_target_SYSTEM@", "arch":"@arch@",
+  "version":"@GRANIT_PROJECT_VERSION@", "system":"@granit_platform_SYSTEM@", "arch":"@arch@",
   "compiler":"@gpu_cxx_ID@", "compiler_version":"@gpu_cxx_VERSION@",
   "generator":"@CMAKE_GENERATOR@", "abi":"@abi@",
   "pointer_bytes":@CMAKE_SIZEOF_VOID_P@, "backend":"@backend@", "linkage":"@linkage@",

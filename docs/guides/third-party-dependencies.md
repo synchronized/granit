@@ -38,6 +38,15 @@ WebGPU 使用 Emscripten Port。预编译宿主工具包保留独立验证流程
 `GRANIT_DEPENDENCY_CATCH2` 支持 auto、system、download。旧 SDK 的 commit 目录不能当作
 Caors 的 SHA256 完成凭证。只共享校验后的源码，各项目独立编译。
 
+### 平台选择
+
+源码配置加载 CaorsBuild 后，使用 `caors_detect_platform` 的 `SYSTEM` 和 `ARCH`
+选择 GPU 后端和 SDK 目标，使用 `HOST_SYSTEM` 和 `HOST_ARCH` 选择宿主工具。
+例如 Windows 构建 WebGPU 时，目标为 Emscripten，宿主工具仍使用 Windows 包。
+编译器标识和前端由 `caors_detect_compiler` 提供。SDL 的 Clang 兼容处理还需检查
+`CMAKE_C_SIMULATE_ID`。工具加载前、独立脚本和未加载 CaorsBuild 的安装包消费者
+可直接读取 CMake 平台变量，无需额外引入构建依赖。
+
 ### 宿主工具缓存
 
 父工程须在引入 Granit 前加载 CaorsBuild 0.1.1。已加载 0.1.0 时配置会失败，
