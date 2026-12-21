@@ -3,9 +3,31 @@
 
 # 分阶段验收记录
 
-按专题查找当时的提交、环境、结果和缺口。旧版命令与路径只用于复原历史条件。
-当前工作见[实施计划](../plans/implementation.md)，发布结果见[版本与验收](../versions/README.md)。
-以下标题保留原有页内链接，点击标题进入对应记录。
+这里记录各次验证的提交、环境、结果和限制。历史命令仅供复现，当下操作见[验证指南](../guides/ci.md)。
+查待办用[活动清单](../plans/implementation.md)，查发布结果用[版本索引](../versions/README.md)。
+
+## 按任务查证据
+
+已知 GRANIT 编号时，先查 [v0.76.0 交接审计](v0.76-audit.md)的[逐项索引](v0.76-audit.md#逐项索引)定位原始基线，
+再按下表查复验。任务定义与前置见[任务目录](../plans/task-catalog.md)。
+[216 交接预审](delivery.md#216-交接预审)记录当时的核对范围，签发状态以[交付缺口](../plans/implementation.md#gneiss-交付缺口核对)为准。
+
+| 阶段 | 记录 | 常查项目 |
+|---|---|---|
+| M0–M2 | [设备与无窗口绘制](device.md) | [025 设备生命周期](device.md#023025-m1-验收) · [048 绘制与计算](device.md#048-无窗口验收) |
+| M3–M5 | [呈现、传输与渲染图](gpu-graph.md) | [063 窗口关闭](gpu-graph.md#063-跨平台呈现与关闭) · [094 便携路径](gpu-graph.md#094-便携路径复验) · [115、118 图诊断](gpu-graph.md#115-与-118-图诊断复验) |
+| M6–M8 | [场景、标准效果与独立消费者](rendering.md) | [174 效果与窗口](rendering.md#174-标准效果与窗口组合) · [独立消费者](rendering.md#m8-独立消费者--gsigscgrp) |
+| M9 | [诊断与回归](diagnostics.md) · [安装与交接](delivery.md) | [203 故障报告](diagnostics.md#203-无日志故障报告) · [213 父工程消费](delivery.md#213-源码包父工程试验) |
+
+## 按专题查证据
+
+- 公共接口见[调用与异步等待](public-api.md)。对照设计与实现时查 [v0.79.0 设计审计](design-audit.md)。
+- Slang 从[专题范围](slang.md#slang-专题-v059-范围索引)查编号，按需追溯[材质早期实验](material.md)、
+  [编译与制品交接](shader-tools.md)和[渲染联调](slang.md)。
+- GPU 采集、Tracy 和原生时间线探针见[性能分析专题](gpu-profiling.md)。
+- 测试重组前的用例分布见[迁移基线](testing-baseline.md)，迁移结果见 [v0.78.0 专项验收](../versions/v0.78.0.md#专项验收与限制)。
+
+以下保留历史章节锚点，点击标题直接进入对应记录。
 
 ## [公共 API 与异步等待](public-api.md)
 
@@ -22,6 +44,8 @@
 ### [API-00 使用侧基线](public-api.md#api-00-使用侧基线)
 
 ## [Slang 与渲染接口联调](slang.md)
+
+### [Slang 专题 v0.59 范围索引](slang.md#slang-专题-v059-范围索引)
 
 ### [Slang 专题本地收口](slang.md#slang-专题本地收口)
 
@@ -184,6 +208,8 @@
 ### [207–210 原生模块基准](diagnostics.md#207210-原生模块基准)
 
 ## [安装、退役与交接预审](delivery.md)
+
+### [M9 交付与分发](delivery.md#m9-交付与分发)
 
 ### [211–213 安装与部署](delivery.md#211213-安装与部署)
 

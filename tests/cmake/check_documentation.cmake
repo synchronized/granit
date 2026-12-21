@@ -195,7 +195,7 @@ function(granit_check_document_index directory index_file prefix)
   file(GLOB granit_indexed_docs LIST_DIRECTORIES FALSE "${directory}/*.md")
   foreach(granit_indexed_doc IN LISTS granit_indexed_docs)
     get_filename_component(granit_indexed_name "${granit_indexed_doc}" NAME)
-    if(granit_indexed_name STREQUAL "README.md")
+    if(granit_indexed_name STREQUAL "README.md" OR granit_indexed_doc STREQUAL index_file)
       continue()
     endif()
     set(granit_expected_target "${prefix}${granit_indexed_name}")
@@ -204,7 +204,7 @@ function(granit_check_document_index directory index_file prefix)
       file(RELATIVE_PATH granit_unindexed_relative "${granit_docs_root}" "${granit_indexed_doc}")
       set_property(
         GLOBAL APPEND PROPERTY GRANIT_DOCUMENTATION_INDEX_ERRORS
-        "${granit_unindexed_relative}: 未加入对应 README 索引"
+        "${granit_unindexed_relative}: 未加入对应分类索引"
       )
     endif()
   endforeach()
@@ -212,13 +212,20 @@ endfunction()
 
 
 set_property(GLOBAL PROPERTY GRANIT_DOCUMENTATION_INDEX_ERRORS "")
-foreach(category IN ITEMS guides reference concepts tutorials plans plans/archive records templates)
+foreach(category IN ITEMS guides reference concepts tutorials plans plans/archive templates)
   granit_check_document_index(
     "${granit_docs_root}/docs/${category}"
     "${granit_docs_root}/docs/README.md"
     "${category}/"
   )
 endforeach()
+set(granit_records_index "${granit_docs_root}/docs/records/acceptance.md")
+granit_check_document_index("${granit_docs_root}/docs/records" "${granit_records_index}" "")
+file(READ "${granit_docs_root}/docs/README.md" granit_docs_index)
+string(FIND "${granit_docs_index}" "](records/acceptance.md)" granit_records_link)
+if(granit_records_link EQUAL -1)
+  list(APPEND granit_docs_errors "docs/README.md: 缺少验收记录索引入口")
+endif()
 granit_check_document_index(
   "${granit_docs_root}/docs/decisions" "${granit_docs_root}/docs/decisions/README.md" ""
 )
