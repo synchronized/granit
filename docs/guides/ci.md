@@ -54,10 +54,11 @@ Windows 和 Web 作业复用 [caors-ci v0.1.0](https://github.com/synchronized/c
 | 普通实现和测试 | Linux Clang 共享构建与单元测试，GPU 共用代码追加 Web |
 | WebGPU 后端 | Emscripten 完整单配置 |
 | 公共头、依赖、安装和主要 CI 脚本 | Linux Clang 动静态、Windows MSVC 共享和 Emscripten 安装消费 |
-| 示例、Shader Tools、ImGui、性能探针 | Linux 共享完整测试及桌面检查 |
+| 示例源码与测试、Shader Tools、ImGui、性能探针 | Linux 共享完整测试及桌面检查 |
 | 后端共用场景、图像回归、压力 | 跨平台消费及桌面检查 |
 | 未归类路径 | Linux 共享和 Emscripten 完整单配置 |
 
+仅修改 `examples/<名称>/README.md` 时按文档检查，混合改动仍合并源码检查范围。
 手动 `headers` 走跨平台消费，`core` 走 Linux 共享完整配置。纯文档无需另外派发
 Documentation。含 Shader Tools 的变更还需按[宿主工具指南](build.md#宿主着色器工具)
 独立验收，普通运行库构建不启用该目标。PR 作业默认检出临时合并提交。

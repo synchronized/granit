@@ -8,6 +8,16 @@
 
 ## Unreleased
 
+## 0.79.0 - 2026-12-21
+
+- 新增[六篇教程](docs/README.md#教程)与[五组公共 API 参考](docs/README.md#公共-api-参考)，
+  覆盖设备退出、资源寿命、渲染图执行、视图状态和 Slang 制品交接。
+- 查看器说明移至[示例目录](examples/model_viewer/README.md)。原无窗口指南拆为
+  [无窗口示例](examples/headless/README.md)、[着色器示例](examples/shader_program/README.md)
+  和[异步推进指南](docs/guides/async.md)。
+- [活动清单](docs/plans/implementation.md)与[历史验收](docs/records/acceptance.md)分开查询。
+  公共 API、运行库实现、依赖版本和分发方式保持不变。
+
 ## 0.78.0 - 2026-12-20
 
 - 按模块选择 CTest 单元测试，分别报告呈现、读回、材质和标准效果。

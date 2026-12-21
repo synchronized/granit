@@ -88,8 +88,8 @@ endforeach()
 if(granit_project_version)
   granit_require_document_text(
     "README.md"
-    "最新发布版本：${granit_project_version}"
-    "与项目版本一致的最新发布版本"
+    "当前源码版本：${granit_project_version}"
+    "与项目版本一致的源码标记"
   )
   granit_require_document_text(
     "README.md"
