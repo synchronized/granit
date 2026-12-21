@@ -63,6 +63,7 @@ def broken_presets(text, presets):
 class Documentation(unittest.TestCase):
     def test_repository(self):
         paths = [ROOT / name for name in ("README.md", "DOCUMENTATION_GUIDE.md", "CHANGELOG.md")]
+        paths.append(ROOT / "cmake/README.md")
         paths.extend((ROOT / "docs").rglob("*.md"))
         paths.extend((ROOT / "examples").glob("*/README.md"))
         files = {p: p.read_text(encoding="utf8") for p in paths}

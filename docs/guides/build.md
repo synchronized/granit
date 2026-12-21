@@ -76,10 +76,16 @@ Windows 静态库使用 `windows-clang-static-debug`。Linux 可使用 `linux-cl
 
 ## 选择源码入口
 
-根目录和根 preset 默认构建 C++20 渲染库，提供 `granit::gpu`、`granit::render_graph`、
-`granit::rendering` 和 `granit::standard`。根 preset 写入 `build/<preset>`。父工程引入根目录时不建立测试目标。
-[GPU Core](../../src/gpu/CMakeLists.txt) 仍可独立配置。原生平台可加
-`-DGRANIT_BUILD_SHADER_TOOLS=ON` 同时构建宿主工具，交叉编译时请单独准备宿主工具。
+四个运行库目标及安装组件见[组件与公共入口](../reference/modules.md)。
+根 preset 写入 `build/<preset>`，配置、构建和测试使用同名 preset。
+[构建模块索引](../../cmake/README.md)说明各入口如何复用依赖和安装导出。
+
+| 源码入口 | 目标与开关 |
+|---|---|
+| 根目录独立配置 | 默认构建四个运行库。原生平台可加 `-DGRANIT_BUILD_SHADER_TOOLS=ON` 同时构建宿主工具 |
+| [独立 GPU 工程](../../src/gpu/CMakeLists.txt) | 同一组运行库与安装导出。根工程的示例、宿主工具开关不在此入口生效 |
+| 父工程 `add_subdirectory` 引入根目录或 GPU | 复用父工程依赖，不自动注册 Granit 测试、示例或宿主工具 |
+| [独立宿主工具](#宿主着色器工具) | 构建 `granit::shader_tools` 与命令行编译器。交叉编译目标运行库时单独用宿主工具链配置 |
 
 桌面根工程将可执行程序和 Windows 运行时 DLL 放在构建目录的 `bin/` 下。
 多配置生成器使用 `bin/<配置名>/`。显式指定的 `CMAKE_RUNTIME_OUTPUT_DIRECTORY`
@@ -91,7 +97,7 @@ Windows 静态库使用 `windows-clang-static-debug`。Linux 可使用 `linux-cl
 ## 构建 GPU Core
 
 根目录、`src/gpu` 和 `src/shader_tools` 共用[依赖入口](../../cmake/dependencies/granit.cmake)。
-最外层加载 CaorsBuild 0.1.0，配置缓存并锁定源码。可用 `CaorsBuild_DIR` 指定已安装的工具；
+最外层加载 CaorsBuild 0.1.1，配置缓存并锁定源码。可用 `CaorsBuild_DIR` 指定已安装的工具；
 未提供时按 SHA256 校验并解包。下面用空缓存联网配置，再用同一缓存离线独立构建。
 
 ```sh
@@ -245,7 +251,7 @@ target_link_libraries(app PRIVATE granit::standard)
 [Shader Tools](../../src/shader_tools/CMakeLists.txt) 是独立宿主静态库。
 宿主使用 Caors 的 `base`、`identity` 组件与 CaorsBuild。Slang SDK 锁定为
 2026.24.1，Windows 和 Linux x86_64 可按[锁定摘要](../../cmake/dependencies/slang.cmake)
-下载到 CaorsBuild 缓存。离线时复用缓存，或用 `GRANIT_SLANG_ROOT` 指定解包根目录。
+下载到 CaorsBuild 缓存。离线升级见[宿主工具缓存](third-party-dependencies.md#宿主工具缓存)。
 SDK 采用 Apache-2.0 WITH LLVM-exception 许可。
 构建测试还需要 Python 3、`spirv-val` 和 Tint。
 `GRANIT_SHADER_TOOLCHAIN_MODE=download` 从 `GRANIT_SHADER_TOOLCHAIN_CACHE_DIR`

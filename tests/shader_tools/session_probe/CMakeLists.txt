@@ -4,7 +4,7 @@
 cmake_minimum_required(VERSION 3.23)
 project(granit_session_probe LANGUAGES CXX)
 enable_testing()
-find_package(CaorsBuild 0.1.0 EXACT CONFIG REQUIRED)
+find_package(CaorsBuild 0.1.1 EXACT CONFIG REQUIRED)
 find_package(GranitShaderTools CONFIG REQUIRED)
 find_package(Threads REQUIRED)
 add_executable(session_probe probe.cpp)

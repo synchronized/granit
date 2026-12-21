@@ -5,7 +5,7 @@
 
 ## 依赖来源
 
-[CaorsBuild v0.1.0](https://github.com/synchronized/caors-build/tree/v0.1.0)
+[CaorsBuild v0.1.1](https://github.com/synchronized/caors-build/tree/v0.1.1)
 为 MIT 许可的 CMake 工具，独立于 Caors 运行库版本，不增加链接依赖。
 使用方式见[构建指南](build.md#选择源码入口)。
 [Caors 0.19.0](https://github.com/synchronized/caors-core/releases/tag/v0.19.0)
@@ -37,6 +37,18 @@ WebGPU 使用 Emscripten Port。预编译宿主工具包保留独立验证流程
 `CAORS_BUILD_OFFLINE=ON` 禁止下载源码，`GRANIT_DEPENDENCY_POLICY` 和
 `GRANIT_DEPENDENCY_CATCH2` 支持 auto、system、download。旧 SDK 的 commit 目录不能当作
 Caors 的 SHA256 完成凭证。只共享校验后的源码，各项目独立编译。
+
+### 宿主工具缓存
+
+父工程须在引入 Granit 前加载 CaorsBuild 0.1.1。已加载 0.1.0 时配置会失败，
+请更新宿主工具或 `CaorsBuild_DIR`，用新构建目录重配。离线自举需要缓存根下的
+`archives/caors-build-<摘要>.tar.gz`，摘要见[自举脚本](../../cmake/dependencies/caors_build.cmake)。
+
+[Slang SDK](../../cmake/dependencies/slang.cmake) 使用 `caors_cache_source(LAYOUT AS_IS)`
+保留 ZIP 顶层布局。已有 `archives/slang-sdk-<摘要>.zip` 可直接离线复用，
+解包到 `unpacked/slang-sdk/<摘要>`。若仅保留旧解包目录，可将 `GRANIT_SLANG_ROOT`
+指向该目录。宿主已有 `slang::slang` 时直接复用。运行库构建不引入 Slang。
+Tint 使用独立的[工具包清单校验](build.md#宿主着色器工具)。
 
 ### 可选宿主目标
 

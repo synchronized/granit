@@ -11,6 +11,7 @@ set(
   granit_docs_files
   "${granit_docs_root}/README.md"
   "${granit_docs_root}/DOCUMENTATION_GUIDE.md"
+  "${granit_docs_root}/cmake/README.md"
   "${granit_docs_root}/CHANGELOG.md"
 )
 file(GLOB_RECURSE granit_docs_tree LIST_DIRECTORIES FALSE "${granit_docs_root}/docs/*.md")
