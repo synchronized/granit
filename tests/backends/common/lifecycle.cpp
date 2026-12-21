@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Granit contributors
 
 #include "../../support/drive.h"
+#include <granit/gpu/backends/shader_input.h>
 #ifdef CAORS_PROFILE_TRACY
 #include <caors/profiling/profiling.h>
 #endif
@@ -528,17 +529,17 @@ struct session {
       moved.reset();
       CHECK_STEP(!first->contains(id));
 #ifdef __EMSCRIPTEN__
-      auto wrong = gpu::shader_code::validated_spirv(compute_words);
+      auto wrong = gpu::shader_input::validated_spirv(compute_words);
       invalid_module =
-          first->request_shader_module(gpu::shader_code::wgsl("@compute fn broken( {"));
+          first->request_shader_module(gpu::shader_input::wgsl("@compute fn broken( {"));
       std::string temporary(compute_text);
-      valid_module = first->request_shader_module(gpu::shader_code::wgsl(temporary));
+      valid_module = first->request_shader_module(gpu::shader_input::wgsl(temporary));
 #else
-      auto wrong = gpu::shader_code::wgsl(compute_text);
+      auto wrong = gpu::shader_input::wgsl(compute_text);
       auto truncated = std::span(compute_words).first(6);
-      invalid_module = first->request_shader_module(gpu::shader_code::validated_spirv(truncated));
+      invalid_module = first->request_shader_module(gpu::shader_input::validated_spirv(truncated));
       auto temporary = std::to_array(compute_words);
-      valid_module = first->request_shader_module(gpu::shader_code::validated_spirv(temporary));
+      valid_module = first->request_shader_module(gpu::shader_input::validated_spirv(temporary));
 #endif
       auto mismatch = first->request_shader_module(wrong).try_take();
       CHECK_STEP(mismatch && mismatch->failed());
@@ -568,10 +569,10 @@ struct session {
       module.reset();
       CHECK_STEP(!first->contains(id));
 #ifdef __EMSCRIPTEN__
-      auto cancelled = first->request_shader_module(gpu::shader_code::wgsl(compute_text));
+      auto cancelled = first->request_shader_module(gpu::shader_input::wgsl(compute_text));
 #else
       auto cancelled =
-          first->request_shader_module(gpu::shader_code::validated_spirv(compute_words));
+          first->request_shader_module(gpu::shader_input::validated_spirv(compute_words));
 #endif
       cancelled.cancel();
       CHECK_STEP(cancelled.try_take()->failed());

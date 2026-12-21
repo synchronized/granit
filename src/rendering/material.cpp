@@ -101,7 +101,7 @@ material_result<material_template> material_template::create(material_template_d
   auto d = std::make_shared<data>();
   d->family = family;
   d->library = std::move(library);
-  d->artifact = d->library.find(shader, gpu::target_shader_format());
+  d->artifact = d->library.find(shader);
   if (!d->artifact)
     return caors::unexpected{invalid_definition};
   d->entry = d->artifact->reflection.find(entry, gpu::shader_stage::fragment);
@@ -741,7 +741,7 @@ material_result<draw_pipeline_request> detail::draw_access::prepare(
     gpu::graphics_specialization specialization) {
   if (m && !d.contains(m->group()))
     return caors::unexpected{device_mismatch};
-  auto* shader = library.find(vertex, gpu::target_shader_format());
+  auto* shader = library.find(vertex);
   if (!shader ||
       (format == gpu::texture_format::none
            ? depth.compare == gpu::compare_mode::disabled || blend != gpu::blend_mode::replace

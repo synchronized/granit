@@ -4,6 +4,7 @@
 #include "pipeline.h"
 #include "../../../spirv_storage.h"
 #include <algorithm>
+#include <granit/gpu/backends/shader_input.h>
 #include <spirv_reflect.h>
 
 namespace granit::gpu::detail {
@@ -23,7 +24,7 @@ struct module_allocation final : native_resource {
   }
 };
 }
-shader_format shader_target() noexcept { return shader_format::spirv; }
+shader_format shader_target() noexcept { return shader_input::spirv_format; }
 native_resource* create_shader(native_task& task, shader_code code) noexcept {
   auto* out = new (std::nothrow) module_allocation(task);
   if (!out)

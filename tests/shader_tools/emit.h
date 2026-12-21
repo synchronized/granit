@@ -43,8 +43,8 @@ inline void emit(std::ostream& out, std::string_view name,
     return;
   out << "inline gpu::shader_artifact " << name
       << "_artifact(std::string_view label = " << std::quoted(name) << ") {\n"
-      << "#ifdef __EMSCRIPTEN__\n  auto code = gpu::shader_code::wgsl(" << name << "_text);\n"
-      << "#else\n  auto code = gpu::shader_code::validated_spirv(" << name << "_words);\n#endif\n"
+      << "#ifdef __EMSCRIPTEN__\n  auto code = gpu::shader_input::wgsl(" << name << "_text);\n"
+      << "#else\n  auto code = gpu::shader_input::validated_spirv(" << name << "_words);\n#endif\n"
       << "  return {label, code, gpu::shader_reflection::create(" << name
       << "_entries).value()};\n}\n";
 }

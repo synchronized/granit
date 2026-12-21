@@ -5,6 +5,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <cmath>
 #include <cstring>
+#include <granit/gpu/backends/shader_input.h>
 #include <granit/rendering/material.h>
 #include <granit/standard/material/surface.h>
 
@@ -19,8 +20,8 @@ TEST_CASE("标准材质按逻辑名称识别并拒绝物理错位", "[standard_m
     gpu::reflected_entry entries[] = {{"main", stage, bindings, fields}};
     auto info = gpu::shader_reflection::create(entries).value();
     gpu::shader_artifact artifacts[] = {
-        {"f", gpu::shader_code::wgsl(portable::custom_text), info},
-        {"f", gpu::shader_code::validated_spirv(portable::custom_words), info}};
+        {"f", gpu::shader_input::wgsl(portable::custom_text), info},
+        {"f", gpu::shader_input::validated_spirv(portable::custom_words), info}};
     return standard_surface::create(gpu::shader_library::load(artifacts).value(), "f");
   };
   auto schema = make().value();

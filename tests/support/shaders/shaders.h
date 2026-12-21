@@ -53,7 +53,7 @@ inline gpu::shader_library library() {
         reference.name == "custom")
       continue;
     auto* item = decoded.find(reference.name, gpu::target_shader_format());
-    const auto unit = reference.code.format() == gpu::shader_format::spirv ? 4u : 1u;
+    const auto unit = reference.code.format() == gpu::shader_input::spirv_format ? 4u : 1u;
     if (!item || item->code.count() != reference.code.count() ||
         std::memcmp(item->code.data(), reference.code.data(),
                     static_cast<std::size_t>(reference.code.count()) * unit) != 0)

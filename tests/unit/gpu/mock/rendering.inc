@@ -183,11 +183,11 @@ TEST_CASE("材质重发布按实际程序、附件和深度状态复用管线", 
     reflected_entry vertex[] = {{"main", shader_stage::vertex}};
     auto layout = shader_reflection::create(fragment).value();
     shader_artifact code[] = {
-        {"vs", shader_code::validated_spirv(portable::fullscreen_words),
+        {"vs", shader_input::validated_spirv(portable::fullscreen_words),
          shader_reflection::create(vertex).value()},
-        {"color", shader_code::validated_spirv(portable::mask_color_words), layout},
-        {"shadow", shader_code::validated_spirv(portable::mask_shadow_words), layout},
-        {"depth", shader_code::validated_spirv(portable::mask_depth_words),
+        {"color", shader_input::validated_spirv(portable::mask_color_words), layout},
+        {"shadow", shader_input::validated_spirv(portable::mask_shadow_words), layout},
+        {"depth", shader_input::validated_spirv(portable::mask_depth_words),
          shader_reflection::create(portable::mask_depth_entries).value()}};
     auto lib = shader_library::load(code).value();
     auto make = [&](std::string_view name) {
@@ -329,7 +329,7 @@ TEST_CASE("材质独立持有采样资源，混合修改失败回滚，最后一
                                  {0, 2, binding_kind::sampler, shader_stage::fragment}};
     shader_member members[] = {{"tint", 0, 0, 0, 16, 16}};
     reflected_entry entries[] = {{"main", shader_stage::fragment, bindings, members}};
-    shader_artifact code[] = {{"sample", shader_code::validated_spirv(portable::sample_words),
+    shader_artifact code[] = {{"sample", shader_input::validated_spirv(portable::sample_words),
                                shader_reflection::create(entries).value()}};
     rd::parameter_desc fields[] = {{1, "color", "tint", caors::vec4{1, 0, 0, 1}}};
     rd::resource_parameter_desc resources[] = {{101, "image", binding_kind::texture_2d, {1}},
@@ -522,7 +522,7 @@ TEST_CASE("材质失败和迟到候选不撤回有效快照，设备预算按实
     shader_binding bindings[] = {{0, 0, binding_kind::uniform_buffer, shader_stage::fragment, 16}};
     shader_member members[] = {{"tint", 0, 0, 0, 16, 16}};
     reflected_entry entries[] = {{"main", shader_stage::fragment, bindings, members}};
-    shader_artifact code[] = {{"sample", shader_code::validated_spirv(portable::sample_words),
+    shader_artifact code[] = {{"sample", shader_input::validated_spirv(portable::sample_words),
                                shader_reflection::create(entries).value()}};
     rd::parameter_desc fields[] = {{1, "color", "tint", caors::vec4{1, 0, 0, 1}}};
     auto definition = rd::material_template::create({.family = "a",

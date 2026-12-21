@@ -3,6 +3,7 @@
 
 #pragma once
 #include <cstdint>
+#include <granit/gpu/backends/shader_input.h>
 #include <granit/gpu/shader_library.h>
 
 // 由 tests/shader_tools/portable.py 生成。只在宿主机更新。
@@ -10099,9 +10100,9 @@ inline constexpr gpu::reflected_entry triangle_entries[] = {
   {"main", gpu::shader_stage::vertex}};
 inline gpu::shader_artifact triangle_artifact(std::string_view label = "triangle") {
 #ifdef __EMSCRIPTEN__
-  auto code = gpu::shader_code::wgsl(triangle_text);
+  auto code = gpu::shader_input::wgsl(triangle_text);
 #else
-  auto code = gpu::shader_code::validated_spirv(triangle_words);
+  auto code = gpu::shader_input::validated_spirv(triangle_words);
 #endif
   return {label, code, gpu::shader_reflection::create(triangle_entries).value()};
 }
@@ -10109,9 +10110,9 @@ inline constexpr gpu::reflected_entry mesh_entries[] = {
   {"main", gpu::shader_stage::vertex}};
 inline gpu::shader_artifact mesh_artifact(std::string_view label = "mesh") {
 #ifdef __EMSCRIPTEN__
-  auto code = gpu::shader_code::wgsl(mesh_text);
+  auto code = gpu::shader_input::wgsl(mesh_text);
 #else
-  auto code = gpu::shader_code::validated_spirv(mesh_words);
+  auto code = gpu::shader_input::validated_spirv(mesh_words);
 #endif
   return {label, code, gpu::shader_reflection::create(mesh_entries).value()};
 }
@@ -10129,9 +10130,9 @@ inline constexpr gpu::reflected_entry forward_entries[] = {
   {"main", gpu::shader_stage::fragment, forward_bindings, forward_members}};
 inline gpu::shader_artifact forward_artifact(std::string_view label = "forward") {
 #ifdef __EMSCRIPTEN__
-  auto code = gpu::shader_code::wgsl(forward_text);
+  auto code = gpu::shader_input::wgsl(forward_text);
 #else
-  auto code = gpu::shader_code::validated_spirv(forward_words);
+  auto code = gpu::shader_input::validated_spirv(forward_words);
 #endif
   return {label, code, gpu::shader_reflection::create(forward_entries).value()};
 }
@@ -10139,9 +10140,9 @@ inline constexpr gpu::reflected_entry pick_vertex_entries[] = {
   {"main", gpu::shader_stage::vertex}};
 inline gpu::shader_artifact pick_vertex_artifact(std::string_view label = "pick_vertex") {
 #ifdef __EMSCRIPTEN__
-  auto code = gpu::shader_code::wgsl(pick_vertex_text);
+  auto code = gpu::shader_input::wgsl(pick_vertex_text);
 #else
-  auto code = gpu::shader_code::validated_spirv(pick_vertex_words);
+  auto code = gpu::shader_input::validated_spirv(pick_vertex_words);
 #endif
   return {label, code, gpu::shader_reflection::create(pick_vertex_entries).value()};
 }
@@ -10149,9 +10150,9 @@ inline constexpr gpu::reflected_entry canvas_world_entries[] = {
   {"main", gpu::shader_stage::vertex}};
 inline gpu::shader_artifact canvas_world_artifact(std::string_view label = "canvas_world") {
 #ifdef __EMSCRIPTEN__
-  auto code = gpu::shader_code::wgsl(canvas_world_text);
+  auto code = gpu::shader_input::wgsl(canvas_world_text);
 #else
-  auto code = gpu::shader_code::validated_spirv(canvas_world_words);
+  auto code = gpu::shader_input::validated_spirv(canvas_world_words);
 #endif
   return {label, code, gpu::shader_reflection::create(canvas_world_entries).value()};
 }
@@ -10159,9 +10160,9 @@ inline constexpr gpu::reflected_entry canvas_vertex_entries[] = {
   {"main", gpu::shader_stage::vertex}};
 inline gpu::shader_artifact canvas_vertex_artifact(std::string_view label = "canvas_vertex") {
 #ifdef __EMSCRIPTEN__
-  auto code = gpu::shader_code::wgsl(canvas_vertex_text);
+  auto code = gpu::shader_input::wgsl(canvas_vertex_text);
 #else
-  auto code = gpu::shader_code::validated_spirv(canvas_vertex_words);
+  auto code = gpu::shader_input::validated_spirv(canvas_vertex_words);
 #endif
   return {label, code, gpu::shader_reflection::create(canvas_vertex_entries).value()};
 }
@@ -10173,9 +10174,9 @@ inline constexpr gpu::reflected_entry canvas_image_entries[] = {
   {"main", gpu::shader_stage::fragment, canvas_image_bindings}};
 inline gpu::shader_artifact canvas_image_artifact(std::string_view label = "canvas_image") {
 #ifdef __EMSCRIPTEN__
-  auto code = gpu::shader_code::wgsl(canvas_image_text);
+  auto code = gpu::shader_input::wgsl(canvas_image_text);
 #else
-  auto code = gpu::shader_code::validated_spirv(canvas_image_words);
+  auto code = gpu::shader_input::validated_spirv(canvas_image_words);
 #endif
   return {label, code, gpu::shader_reflection::create(canvas_image_entries).value()};
 }
@@ -10183,9 +10184,9 @@ inline constexpr gpu::reflected_entry canvas_solid_entries[] = {
   {"main", gpu::shader_stage::fragment}};
 inline gpu::shader_artifact canvas_solid_artifact(std::string_view label = "canvas_solid") {
 #ifdef __EMSCRIPTEN__
-  auto code = gpu::shader_code::wgsl(canvas_solid_text);
+  auto code = gpu::shader_input::wgsl(canvas_solid_text);
 #else
-  auto code = gpu::shader_code::validated_spirv(canvas_solid_words);
+  auto code = gpu::shader_input::validated_spirv(canvas_solid_words);
 #endif
   return {label, code, gpu::shader_reflection::create(canvas_solid_entries).value()};
 }
@@ -10193,9 +10194,9 @@ inline constexpr gpu::reflected_entry fullscreen_entries[] = {
   {"main", gpu::shader_stage::vertex}};
 inline gpu::shader_artifact fullscreen_artifact(std::string_view label = "fullscreen") {
 #ifdef __EMSCRIPTEN__
-  auto code = gpu::shader_code::wgsl(fullscreen_text);
+  auto code = gpu::shader_input::wgsl(fullscreen_text);
 #else
-  auto code = gpu::shader_code::validated_spirv(fullscreen_words);
+  auto code = gpu::shader_input::validated_spirv(fullscreen_words);
 #endif
   return {label, code, gpu::shader_reflection::create(fullscreen_entries).value()};
 }
@@ -10210,9 +10211,9 @@ inline constexpr gpu::reflected_entry fxaa_entries[] = {
   {"main", gpu::shader_stage::fragment, fxaa_bindings, fxaa_members}};
 inline gpu::shader_artifact fxaa_artifact(std::string_view label = "fxaa") {
 #ifdef __EMSCRIPTEN__
-  auto code = gpu::shader_code::wgsl(fxaa_text);
+  auto code = gpu::shader_input::wgsl(fxaa_text);
 #else
-  auto code = gpu::shader_code::validated_spirv(fxaa_words);
+  auto code = gpu::shader_input::validated_spirv(fxaa_words);
 #endif
   return {label, code, gpu::shader_reflection::create(fxaa_entries).value()};
 }
@@ -10227,9 +10228,9 @@ inline constexpr gpu::reflected_entry encode_srgb_entries[] = {
   {"main", gpu::shader_stage::fragment, encode_srgb_bindings, encode_srgb_members}};
 inline gpu::shader_artifact encode_srgb_artifact(std::string_view label = "encode_srgb") {
 #ifdef __EMSCRIPTEN__
-  auto code = gpu::shader_code::wgsl(encode_srgb_text);
+  auto code = gpu::shader_input::wgsl(encode_srgb_text);
 #else
-  auto code = gpu::shader_code::validated_spirv(encode_srgb_words);
+  auto code = gpu::shader_input::validated_spirv(encode_srgb_words);
 #endif
   return {label, code, gpu::shader_reflection::create(encode_srgb_entries).value()};
 }
@@ -10244,9 +10245,9 @@ inline constexpr gpu::reflected_entry filmic_entries[] = {
   {"main", gpu::shader_stage::fragment, filmic_bindings, filmic_members}};
 inline gpu::shader_artifact filmic_artifact(std::string_view label = "filmic") {
 #ifdef __EMSCRIPTEN__
-  auto code = gpu::shader_code::wgsl(filmic_text);
+  auto code = gpu::shader_input::wgsl(filmic_text);
 #else
-  auto code = gpu::shader_code::validated_spirv(filmic_words);
+  auto code = gpu::shader_input::validated_spirv(filmic_words);
 #endif
   return {label, code, gpu::shader_reflection::create(filmic_entries).value()};
 }
@@ -10264,9 +10265,9 @@ inline constexpr gpu::reflected_entry forward_blend_entries[] = {
   {"main", gpu::shader_stage::fragment, forward_blend_bindings, forward_blend_members}};
 inline gpu::shader_artifact forward_blend_artifact(std::string_view label = "forward_blend") {
 #ifdef __EMSCRIPTEN__
-  auto code = gpu::shader_code::wgsl(forward_blend_text);
+  auto code = gpu::shader_input::wgsl(forward_blend_text);
 #else
-  auto code = gpu::shader_code::validated_spirv(forward_blend_words);
+  auto code = gpu::shader_input::validated_spirv(forward_blend_words);
 #endif
   return {label, code, gpu::shader_reflection::create(forward_blend_entries).value()};
 }
@@ -10290,9 +10291,9 @@ inline constexpr gpu::reflected_entry shadowed_blend_entries[] = {
   {"main", gpu::shader_stage::fragment, shadowed_blend_bindings, shadowed_blend_members}};
 inline gpu::shader_artifact shadowed_blend_artifact(std::string_view label = "shadowed_blend") {
 #ifdef __EMSCRIPTEN__
-  auto code = gpu::shader_code::wgsl(shadowed_blend_text);
+  auto code = gpu::shader_input::wgsl(shadowed_blend_text);
 #else
-  auto code = gpu::shader_code::validated_spirv(shadowed_blend_words);
+  auto code = gpu::shader_input::validated_spirv(shadowed_blend_words);
 #endif
   return {label, code, gpu::shader_reflection::create(shadowed_blend_entries).value()};
 }
@@ -10313,9 +10314,9 @@ inline constexpr gpu::reflected_entry ibl_blend_entries[] = {
   {"main", gpu::shader_stage::fragment, ibl_blend_bindings, ibl_blend_members}};
 inline gpu::shader_artifact ibl_blend_artifact(std::string_view label = "ibl_blend") {
 #ifdef __EMSCRIPTEN__
-  auto code = gpu::shader_code::wgsl(ibl_blend_text);
+  auto code = gpu::shader_input::wgsl(ibl_blend_text);
 #else
-  auto code = gpu::shader_code::validated_spirv(ibl_blend_words);
+  auto code = gpu::shader_input::validated_spirv(ibl_blend_words);
 #endif
   return {label, code, gpu::shader_reflection::create(ibl_blend_entries).value()};
 }
@@ -10342,9 +10343,9 @@ inline constexpr gpu::reflected_entry shadow_ibl_blend_entries[] = {
   {"main", gpu::shader_stage::fragment, shadow_ibl_blend_bindings, shadow_ibl_blend_members}};
 inline gpu::shader_artifact shadow_ibl_blend_artifact(std::string_view label = "shadow_ibl_blend") {
 #ifdef __EMSCRIPTEN__
-  auto code = gpu::shader_code::wgsl(shadow_ibl_blend_text);
+  auto code = gpu::shader_input::wgsl(shadow_ibl_blend_text);
 #else
-  auto code = gpu::shader_code::validated_spirv(shadow_ibl_blend_words);
+  auto code = gpu::shader_input::validated_spirv(shadow_ibl_blend_words);
 #endif
   return {label, code, gpu::shader_reflection::create(shadow_ibl_blend_entries).value()};
 }
@@ -10352,9 +10353,9 @@ inline constexpr gpu::reflected_entry cast_entries[] = {
   {"main", gpu::shader_stage::fragment}};
 inline gpu::shader_artifact cast_artifact(std::string_view label = "cast") {
 #ifdef __EMSCRIPTEN__
-  auto code = gpu::shader_code::wgsl(cast_text);
+  auto code = gpu::shader_input::wgsl(cast_text);
 #else
-  auto code = gpu::shader_code::validated_spirv(cast_words);
+  auto code = gpu::shader_input::validated_spirv(cast_words);
 #endif
   return {label, code, gpu::shader_reflection::create(cast_entries).value()};
 }
@@ -10362,9 +10363,9 @@ inline constexpr gpu::reflected_entry sky_vertex_entries[] = {
   {"main", gpu::shader_stage::vertex}};
 inline gpu::shader_artifact sky_vertex_artifact(std::string_view label = "sky_vertex") {
 #ifdef __EMSCRIPTEN__
-  auto code = gpu::shader_code::wgsl(sky_vertex_text);
+  auto code = gpu::shader_input::wgsl(sky_vertex_text);
 #else
-  auto code = gpu::shader_code::validated_spirv(sky_vertex_words);
+  auto code = gpu::shader_input::validated_spirv(sky_vertex_words);
 #endif
   return {label, code, gpu::shader_reflection::create(sky_vertex_entries).value()};
 }
@@ -10379,9 +10380,9 @@ inline constexpr gpu::reflected_entry sky_entries[] = {
   {"main", gpu::shader_stage::fragment, sky_bindings, sky_members}};
 inline gpu::shader_artifact sky_artifact(std::string_view label = "sky") {
 #ifdef __EMSCRIPTEN__
-  auto code = gpu::shader_code::wgsl(sky_text);
+  auto code = gpu::shader_input::wgsl(sky_text);
 #else
-  auto code = gpu::shader_code::validated_spirv(sky_words);
+  auto code = gpu::shader_input::validated_spirv(sky_words);
 #endif
   return {label, code, gpu::shader_reflection::create(sky_entries).value()};
 }
@@ -10402,9 +10403,9 @@ inline constexpr gpu::reflected_entry ibl_entries[] = {
   {"main", gpu::shader_stage::fragment, ibl_bindings, ibl_members}};
 inline gpu::shader_artifact ibl_artifact(std::string_view label = "ibl") {
 #ifdef __EMSCRIPTEN__
-  auto code = gpu::shader_code::wgsl(ibl_text);
+  auto code = gpu::shader_input::wgsl(ibl_text);
 #else
-  auto code = gpu::shader_code::validated_spirv(ibl_words);
+  auto code = gpu::shader_input::validated_spirv(ibl_words);
 #endif
   return {label, code, gpu::shader_reflection::create(ibl_entries).value()};
 }
@@ -10431,9 +10432,9 @@ inline constexpr gpu::reflected_entry shadow_ibl_entries[] = {
   {"main", gpu::shader_stage::fragment, shadow_ibl_bindings, shadow_ibl_members}};
 inline gpu::shader_artifact shadow_ibl_artifact(std::string_view label = "shadow_ibl") {
 #ifdef __EMSCRIPTEN__
-  auto code = gpu::shader_code::wgsl(shadow_ibl_text);
+  auto code = gpu::shader_input::wgsl(shadow_ibl_text);
 #else
-  auto code = gpu::shader_code::validated_spirv(shadow_ibl_words);
+  auto code = gpu::shader_input::validated_spirv(shadow_ibl_words);
 #endif
   return {label, code, gpu::shader_reflection::create(shadow_ibl_entries).value()};
 }
@@ -10457,9 +10458,9 @@ inline constexpr gpu::reflected_entry shadowed_entries[] = {
   {"main", gpu::shader_stage::fragment, shadowed_bindings, shadowed_members}};
 inline gpu::shader_artifact shadowed_artifact(std::string_view label = "shadowed") {
 #ifdef __EMSCRIPTEN__
-  auto code = gpu::shader_code::wgsl(shadowed_text);
+  auto code = gpu::shader_input::wgsl(shadowed_text);
 #else
-  auto code = gpu::shader_code::validated_spirv(shadowed_words);
+  auto code = gpu::shader_input::validated_spirv(shadowed_words);
 #endif
   return {label, code, gpu::shader_reflection::create(shadowed_entries).value()};
 }
@@ -10467,9 +10468,9 @@ inline constexpr gpu::reflected_entry distant_entries[] = {
   {"main", gpu::shader_stage::vertex}};
 inline gpu::shader_artifact distant_artifact(std::string_view label = "distant") {
 #ifdef __EMSCRIPTEN__
-  auto code = gpu::shader_code::wgsl(distant_text);
+  auto code = gpu::shader_input::wgsl(distant_text);
 #else
-  auto code = gpu::shader_code::validated_spirv(distant_words);
+  auto code = gpu::shader_input::validated_spirv(distant_words);
 #endif
   return {label, code, gpu::shader_reflection::create(distant_entries).value()};
 }
@@ -10485,9 +10486,9 @@ inline constexpr gpu::reflected_entry sample_entries[] = {
   {"main", gpu::shader_stage::fragment, sample_bindings, sample_members}};
 inline gpu::shader_artifact sample_artifact(std::string_view label = "sample") {
 #ifdef __EMSCRIPTEN__
-  auto code = gpu::shader_code::wgsl(sample_text);
+  auto code = gpu::shader_input::wgsl(sample_text);
 #else
-  auto code = gpu::shader_code::validated_spirv(sample_words);
+  auto code = gpu::shader_input::validated_spirv(sample_words);
 #endif
   return {label, code, gpu::shader_reflection::create(sample_entries).value()};
 }
@@ -10504,9 +10505,9 @@ inline constexpr gpu::reflected_entry sample_moved_entries[] = {
   {"main", gpu::shader_stage::fragment, sample_moved_bindings, sample_moved_members}};
 inline gpu::shader_artifact sample_moved_artifact(std::string_view label = "sample_moved") {
 #ifdef __EMSCRIPTEN__
-  auto code = gpu::shader_code::wgsl(sample_moved_text);
+  auto code = gpu::shader_input::wgsl(sample_moved_text);
 #else
-  auto code = gpu::shader_code::validated_spirv(sample_moved_words);
+  auto code = gpu::shader_input::validated_spirv(sample_moved_words);
 #endif
   return {label, code, gpu::shader_reflection::create(sample_moved_entries).value()};
 }
@@ -10522,9 +10523,9 @@ inline constexpr gpu::reflected_entry mask_color_entries[] = {
   {"main", gpu::shader_stage::fragment, mask_color_bindings, mask_color_members}};
 inline gpu::shader_artifact mask_color_artifact(std::string_view label = "mask_color") {
 #ifdef __EMSCRIPTEN__
-  auto code = gpu::shader_code::wgsl(mask_color_text);
+  auto code = gpu::shader_input::wgsl(mask_color_text);
 #else
-  auto code = gpu::shader_code::validated_spirv(mask_color_words);
+  auto code = gpu::shader_input::validated_spirv(mask_color_words);
 #endif
   return {label, code, gpu::shader_reflection::create(mask_color_entries).value()};
 }
@@ -10540,9 +10541,9 @@ inline constexpr gpu::reflected_entry mask_depth_entries[] = {
   {"main", gpu::shader_stage::fragment, mask_depth_bindings, mask_depth_members}};
 inline gpu::shader_artifact mask_depth_artifact(std::string_view label = "mask_depth") {
 #ifdef __EMSCRIPTEN__
-  auto code = gpu::shader_code::wgsl(mask_depth_text);
+  auto code = gpu::shader_input::wgsl(mask_depth_text);
 #else
-  auto code = gpu::shader_code::validated_spirv(mask_depth_words);
+  auto code = gpu::shader_input::validated_spirv(mask_depth_words);
 #endif
   return {label, code, gpu::shader_reflection::create(mask_depth_entries).value()};
 }
@@ -10558,9 +10559,9 @@ inline constexpr gpu::reflected_entry mask_shadow_entries[] = {
   {"main", gpu::shader_stage::fragment, mask_shadow_bindings, mask_shadow_members}};
 inline gpu::shader_artifact mask_shadow_artifact(std::string_view label = "mask_shadow") {
 #ifdef __EMSCRIPTEN__
-  auto code = gpu::shader_code::wgsl(mask_shadow_text);
+  auto code = gpu::shader_input::wgsl(mask_shadow_text);
 #else
-  auto code = gpu::shader_code::validated_spirv(mask_shadow_words);
+  auto code = gpu::shader_input::validated_spirv(mask_shadow_words);
 #endif
   return {label, code, gpu::shader_reflection::create(mask_shadow_entries).value()};
 }
@@ -10574,9 +10575,9 @@ inline constexpr gpu::reflected_entry mask_probe_entries[] = {
   {"main", gpu::shader_stage::fragment, mask_probe_bindings, mask_probe_members}};
 inline gpu::shader_artifact mask_probe_artifact(std::string_view label = "mask_probe") {
 #ifdef __EMSCRIPTEN__
-  auto code = gpu::shader_code::wgsl(mask_probe_text);
+  auto code = gpu::shader_input::wgsl(mask_probe_text);
 #else
-  auto code = gpu::shader_code::validated_spirv(mask_probe_words);
+  auto code = gpu::shader_input::validated_spirv(mask_probe_words);
 #endif
   return {label, code, gpu::shader_reflection::create(mask_probe_entries).value()};
 }
@@ -10592,9 +10593,9 @@ inline constexpr gpu::reflected_entry unlit_entries[] = {
   {"main", gpu::shader_stage::fragment, unlit_bindings, unlit_members}};
 inline gpu::shader_artifact unlit_artifact(std::string_view label = "unlit") {
 #ifdef __EMSCRIPTEN__
-  auto code = gpu::shader_code::wgsl(unlit_text);
+  auto code = gpu::shader_input::wgsl(unlit_text);
 #else
-  auto code = gpu::shader_code::validated_spirv(unlit_words);
+  auto code = gpu::shader_input::validated_spirv(unlit_words);
 #endif
   return {label, code, gpu::shader_reflection::create(unlit_entries).value()};
 }
@@ -10612,9 +10613,9 @@ inline constexpr gpu::reflected_entry lit_entries[] = {
   {"main", gpu::shader_stage::fragment, lit_bindings, lit_members}};
 inline gpu::shader_artifact lit_artifact(std::string_view label = "lit") {
 #ifdef __EMSCRIPTEN__
-  auto code = gpu::shader_code::wgsl(lit_text);
+  auto code = gpu::shader_input::wgsl(lit_text);
 #else
-  auto code = gpu::shader_code::validated_spirv(lit_words);
+  auto code = gpu::shader_input::validated_spirv(lit_words);
 #endif
   return {label, code, gpu::shader_reflection::create(lit_entries).value()};
 }
@@ -10630,9 +10631,9 @@ inline constexpr gpu::reflected_entry custom_entries[] = {
   {"main", gpu::shader_stage::fragment, custom_bindings, custom_members}};
 inline gpu::shader_artifact custom_artifact(std::string_view label = "custom") {
 #ifdef __EMSCRIPTEN__
-  auto code = gpu::shader_code::wgsl(custom_text);
+  auto code = gpu::shader_input::wgsl(custom_text);
 #else
-  auto code = gpu::shader_code::validated_spirv(custom_words);
+  auto code = gpu::shader_input::validated_spirv(custom_words);
 #endif
   return {label, code, gpu::shader_reflection::create(custom_entries).value()};
 }
@@ -10640,9 +10641,9 @@ inline constexpr gpu::reflected_entry empty_entries[] = {
   {"main", gpu::shader_stage::compute}};
 inline gpu::shader_artifact empty_artifact(std::string_view label = "empty") {
 #ifdef __EMSCRIPTEN__
-  auto code = gpu::shader_code::wgsl(empty_text);
+  auto code = gpu::shader_input::wgsl(empty_text);
 #else
-  auto code = gpu::shader_code::validated_spirv(empty_words);
+  auto code = gpu::shader_input::validated_spirv(empty_words);
 #endif
   return {label, code, gpu::shader_reflection::create(empty_entries).value()};
 }
@@ -10656,9 +10657,9 @@ inline constexpr gpu::reflected_entry dynamic_entries[] = {
   {"main", gpu::shader_stage::compute, dynamic_bindings, dynamic_members}};
 inline gpu::shader_artifact dynamic_artifact(std::string_view label = "dynamic") {
 #ifdef __EMSCRIPTEN__
-  auto code = gpu::shader_code::wgsl(dynamic_text);
+  auto code = gpu::shader_input::wgsl(dynamic_text);
 #else
-  auto code = gpu::shader_code::validated_spirv(dynamic_words);
+  auto code = gpu::shader_input::validated_spirv(dynamic_words);
 #endif
   return {label, code, gpu::shader_reflection::create(dynamic_entries).value()};
 }

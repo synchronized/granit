@@ -44,7 +44,7 @@ bool standard_surface::matches(const material_template& t) noexcept {
 material_result<material_template> standard_surface::create(gpu::shader_library library,
                                                             std::string_view shader,
                                                             std::string_view entry) {
-  auto* artifact = library.find(shader, gpu::target_shader_format());
+  auto* artifact = library.find(shader);
   if (!artifact)
     return caors::unexpected{material_issue::invalid_definition};
   auto* info = artifact->reflection.find(entry, gpu::shader_stage::fragment);

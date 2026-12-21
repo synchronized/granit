@@ -58,7 +58,13 @@ def classify(paths):
             checks.update(("static", "webgpu"))
         if path.startswith(("benchmarks/", "tests/profiling/")):
             checks.add("desktop")
-        if path == "src/shader_codec.h":
+        if path == "src/resource_shape.h":
+            checks.update(("native", "webgpu"))
+        if path == "src/spirv_storage.h":
+            checks.add("desktop")
+        if path in ("src/shader_codec.h", "include/granit/gpu/backends/shader_input.h") or (
+            path.startswith("include/granit/gpu/shader/")
+        ):
             checks.update(FULL)
             checks.add("desktop")
         if path.startswith(("tests/backends/common/", "tests/regression/", "tests/stress/",

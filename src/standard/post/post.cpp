@@ -61,10 +61,10 @@ material_result<post_request> post_request::begin(const gpu::device& d, gpu::sha
   constexpr auto stage = gpu::shader_stage::fragment;
   constexpr gpu::binding_layout layout[] = {{0, gpu::binding_kind::texture_2d, stage},
                                             {1, gpu::binding_kind::uniform_buffer, stage, 16}};
-  auto* fs = library.find(shader, gpu::target_shader_format());
+  auto* fs = library.find(shader);
   auto* entry = fs ? fs->reflection.find("main", stage) : nullptr;
   if (!entry || entry->bindings.size() != 2 || entry->members.size() != 1 ||
-      !gpu::is_color_format(format) || !library.find("fullscreen", gpu::target_shader_format()) ||
+      !gpu::is_color_format(format) || !library.find("fullscreen") ||
       d.default_queue().check(d, gpu::queue_operation::graphics).failed())
     return caors::unexpected{material_issue::incompatible};
   for (auto field : layout) {
@@ -104,7 +104,7 @@ std::optional<material_result<post_filter>> post_request::try_take(const gpu::de
     if (layout->failed())
       return fail(material_issue::allocation_failed);
     s.result->layout = std::move(*layout).value();
-    auto* fs = s.library.find(s.result->shader, gpu::target_shader_format());
+    auto* fs = s.library.find(s.result->shader);
     auto request = detail::draw_access::prepare(
         d, {}, s.library, "fullscreen", "main", s.result->format, {}, s.result->layout.ref(), *fs,
         *fs->reflection.find("main", gpu::shader_stage::fragment));

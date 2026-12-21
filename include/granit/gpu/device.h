@@ -9,6 +9,8 @@
 #include <chrono>
 #include <granit/gpu/export.h>
 #include <granit/gpu/options.h>
+#include <granit/gpu/shader/artifact.h>
+#include <granit/gpu/shader/binding.h>
 
 #include <cstdint>
 #include <optional>
@@ -192,29 +194,6 @@ struct sampler_desc {
   address_mode address_u{}, address_v{}, address_w{};
   compare_mode compare{};
 };
-enum class shader_format : std::uint8_t { spirv, wgsl };
-/** 仅借用输入到 request_shader_module 返回。模块不选择入口或阶段。 */
-class shader_code {
-public:
-  /** 输入须为经过验证且符合目标设备功能的 SPIR-V，长度按 32 位字计。 */
-  static constexpr shader_code validated_spirv(std::span<const std::uint32_t> words) noexcept {
-    return {shader_format::spirv, words.data(), words.size()};
-  }
-  /** UTF-8 文本，无需终止符。 */
-  static constexpr shader_code wgsl(std::string_view text) noexcept {
-    return {shader_format::wgsl, text.data(), text.size()};
-  }
-  [[nodiscard]] constexpr shader_format format() const noexcept { return format_; }
-  [[nodiscard]] constexpr const void* data() const noexcept { return data_; }
-  [[nodiscard]] constexpr std::uint64_t count() const noexcept { return count_; }
-
-private:
-  constexpr shader_code(shader_format f, const void* data, std::uint64_t count) noexcept
-      : format_(f), data_(data), count_(count) {}
-  shader_format format_;
-  const void* data_;
-  std::uint64_t count_;
-};
 enum class request_stage : std::uint8_t {
   instance,
   adapter,
@@ -364,12 +343,6 @@ struct geometry_input {
 };
 /** 直通或预乘源颜色叠加到预乘目标。 */
 enum class blend_mode : std::uint8_t { replace, source_over, premultiplied_over };
-/** 目标入口的显式数字 ID 和有符号 32 位特化值。ID 须在 0 到 65535 之间。 */
-struct pipeline_constant {
-  std::uint32_t id{};
-  std::int32_t value{};
-  friend bool operator==(pipeline_constant, pipeline_constant) noexcept = default;
-};
 /** 数组借用至请求返回。阶段内 ID 唯一，省略项沿用默认值。
  * 调用方保证声明为 i32，值合法，且不改变资源接口、数据布局或阶段接口。 */
 struct graphics_specialization {
@@ -386,10 +359,6 @@ struct graphics_pipeline_desc {
   blend_mode blend{};
   graphics_specialization specialization{};
 };
-enum class shader_stage : std::uint8_t { vertex = 1, fragment = 2, compute = 4 };
-constexpr shader_stage operator|(shader_stage a, shader_stage b) noexcept {
-  return static_cast<shader_stage>(static_cast<unsigned>(a) | static_cast<unsigned>(b));
-}
 /** 当前逻辑设备可用的绑定范围和偏移对齐，大小均以字节计。 */
 struct binding_limits {
   std::uint32_t max_groups{};
@@ -410,13 +379,6 @@ struct pipeline_limits {
   std::uint32_t max_workgroups[3]{};
   /** 是否可显式合并和导出驱动快照。 */
   bool driver_cache{};
-};
-enum class binding_kind : std::uint8_t {
-  uniform_buffer,
-  read_only_storage,
-  storage_buffer,
-  texture_2d,
-  sampler
 };
 /** 单个绑定。仅缓冲区接受最小字节数和动态偏移。 */
 struct binding_layout {
@@ -443,14 +405,6 @@ private:
   detail::resource_id id_;
   request_stage type_;
 };
-/** 显式着色器接口需求。组号对应管线布局数组下标。 */
-struct shader_binding {
-  std::uint32_t group{};
-  std::uint32_t binding{};
-  binding_kind kind{};
-  shader_stage visibility{};
-  std::uint64_t min_size{};
-};
 /** 预热走同一创建路径。取值后持有管线以驻留，仅预热驱动时释放。 */
 enum class pipeline_use : std::uint8_t { normal, warmup };
 /** 补充通用错误码，区分需要重新选择、重新创建实例和修正调用顺序的情况。 */
@@ -473,7 +427,7 @@ struct request_error {
   std::uint64_t required{};
   std::uint64_t available{};
   request_issue issue{};
-  /** WGSL 首个编译错误的位置，零表示后端未提供。 */
+  /** 目标代码首个编译错误的位置，零表示后端未提供。 */
   std::uint64_t line{}, column{};
 };
 enum class queue_operation : std::uint8_t { graphics, compute, transfer };
@@ -684,7 +638,7 @@ struct resource_params {
   resource_id parent{};
   texture_view_desc view{};
   sampler_desc sampling{};
-  shader_code shader = shader_code::wgsl({});
+  shader_code shader{};
   const binding_layout* fields{};
   const binding* entries{};
   const bind_group_layout_ref* groups{};

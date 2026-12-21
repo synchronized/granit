@@ -6,6 +6,18 @@
 链接 `granit::gpu`，使用 [device.h](../../include/granit/gpu/device.h) 中的 `granit::gpu`。
 由创建实例的宿主线程推进设备。首次运行见[设备教程](../tutorials/device.md)。
 
+## 选择着色器
+
+[制品库](../../include/granit/gpu/shader_library.h) 的 `find(name)` 只查询当前构建目标，
+同名但仅有异端制品时也返回空指针。诊断时用 `find(name, format)`。
+命中结果借用至最后一份库快照释放。使用设备接口时显式包含 `<granit/gpu/device.h>`。
+
+手动提供目标代码时，包含[后端适配头](../../include/granit/gpu/backends/shader_input.h)。
+将原来的 `shader_code::validated_spirv` 和 `shader_code::wgsl` 改用
+`shader_input::validated_spirv` 和 `shader_input::wgsl`。显式标识分别为
+`shader_input::spirv_format` 和 `shader_input::wgsl_format`。载荷的 `count()` 分别按
+32 位字和 UTF-8 字节计。请求返回后可以释放输入。不要把原生格式标识当成文件编号。
+
 ## 请求与借用
 
 - `create_instance()` 建立本地入口。默认用 `instance.request_device()`，需要先选择时用
@@ -64,6 +76,7 @@
 未找到目标、入口或常量时返回空，未发起请求。否则调用方保存请求并检查 `try_take()`。
 
 ```cpp
+#include <granit/gpu/device.h>
 #include <granit/gpu/shader_library.h>
 #include <optional>
 #include <span>
@@ -73,7 +86,7 @@ namespace gpu = granit::gpu;
 std::optional<gpu::graphics_pipeline_request>
 request_specialized(const gpu::device& device, const gpu::shader_library& library,
                     gpu::graphics_pipeline_desc desc) {
-  auto* shader = library.find("fs", gpu::target_shader_format());
+  auto* shader = library.find("fs");
   if (!shader) return std::nullopt;
   auto* entry = shader->reflection.find("fs", gpu::shader_stage::fragment);
   if (!entry) return std::nullopt;

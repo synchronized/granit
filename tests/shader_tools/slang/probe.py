@@ -154,12 +154,12 @@ def main():
     check("leaf.slang" in error and "Missing program selection" in error, error)
     lines = ["#pragma once", "#ifdef __EMSCRIPTEN__"]
     for key, _, text in cases:
-        lines.append(f'constexpr auto {key} = gpu::shader_code::wgsl(R"wg({text})wg");')
+        lines.append(f'constexpr auto {key} = gpu::shader_input::wgsl(R"wg({text})wg");')
     lines.append("#else")
     for key, words, _ in cases:
         lines.append(f'constexpr std::uint32_t {key}_data[] = {{' +
                      ",".join(map(str, words)) + "};")
-        lines.append(f'constexpr auto {key} = gpu::shader_code::validated_spirv({key}_data);')
+        lines.append(f'constexpr auto {key} = gpu::shader_input::validated_spirv({key}_data);')
     lines.extend(["#endif", "const gpu::shader_code modules[] = {",
                   ",".join(key for key, _, _ in cases), "};"])
     for entry in ("meshVS", "shadeFS"):

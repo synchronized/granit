@@ -1,7 +1,18 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Granit contributors
 
+template <class T>
+concept borrows_temporary_code = requires(T entry) { std::move(entry).code_view(); };
+template <class T>
+concept borrows_temporary_name = requires(T item) { std::move(item).view(); };
+static_assert(!borrows_temporary_code<entry_artifact>);
+static_assert(!borrows_temporary_name<specialization_constant>);
+
 void portable_budget_contract() {
+  specialization_constant parameter{"sample_count", 3, 8};
+  auto view = parameter.view();
+  check(view.name.data() == parameter.name.data() && view.id == 3 && view.default_value == 8,
+        "特化项视图必须借用原名并保留编号和默认值");
   portable_interface layout{"main", stage::fragment, {}, {}};
   for (auto [kind, limit] :
        {std::pair{resource_kind::uniform, 12u}, std::pair{resource_kind::texture_2d, 16u},
@@ -103,6 +114,18 @@ struct Out {float4 position:SV_Position; float2 uv:TEXCOORD0;};
   auto& result = linked.value();
   for (const auto& output : result.targets) {
     for (auto entry : output.entries) {
+      auto code = entry.code_view();
+      using granit::gpu::shader_input;
+      if (auto* words = std::get_if<0>(&entry.code))
+        check(code.format() == shader_input::spirv_format && code.data() == words->data() &&
+                  code.count() == words->size(),
+              "字序列视图不匹配");
+      else {
+        auto& text = std::get<1>(entry.code);
+        check(code.format() == shader_input::wgsl_format && code.data() == text.data() &&
+                  code.count() == text.size(),
+              "文本视图不匹配");
+      }
       auto encoded = encode_stage(entry);
       check(encoded.ok() && encode_stage(entry).value() == encoded.value(), "阶段编码不确定");
       entry.emitted_name.clear();

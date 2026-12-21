@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Granit contributors
 
 #include "../../shader_codec.h"
+#include "backends/shader_payload.h"
 #include <algorithm>
 #include <bit>
 #include <caors/base/sha256.h>
@@ -119,18 +120,8 @@ caors::result<shader_artifact> decode(encoded_shader shader, std::vector<std::ui
   auto length = in.number();
   if (!in.ok || !length || length != in.bytes.size())
     return fail();
-  shader_code code = shader_code::wgsl({});
-  if (format == wire::spirv) {
-    // 输入可来自任意字节偏移，不能直接借用为对齐的字数组。
-    if (length % 4)
-      return fail();
-    words.reserve(length / 4);
-    while (!in.bytes.empty())
-      words.push_back(in.number());
-    code = shader_code::validated_spirv(words);
-  } else if (format == wire::wgsl) {
-    code = shader_code::wgsl({reinterpret_cast<const char*>(in.bytes.data()), length});
-  } else
+  auto code = detail::decode_payload(format, in.bytes, words);
+  if (!code.data())
     return fail();
   reflected_entry entry{name, stage, bindings, members, constants};
   auto reflection = shader_reflection::create(std::span(&entry, 1));

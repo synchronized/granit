@@ -6,6 +6,10 @@ if(NOT PROJECT_NAME STREQUAL "granit")
 endif()
 
 add_library(granit_shader_tools STATIC artifact.cpp encode.cpp compiler.cpp cache.cpp program.cpp definition.cpp reflection.cpp)
+if(NOT GRANIT_BUILD_RUNTIME)
+  target_sources(granit_shader_tools PUBLIC FILE_SET HEADERS BASE_DIRS "${root}/include"
+    FILES ${granit_shader_headers})
+endif()
 granit_use_spirv(granit_shader_tools GranitShaderTools)
 add_library(granit::shader_tools ALIAS granit_shader_tools)
 target_compile_features(granit_shader_tools PUBLIC cxx_std_20)

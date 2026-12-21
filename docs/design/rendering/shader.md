@@ -26,7 +26,8 @@
 入口与阶段由后续 Pipeline 指定。示例分两次宿主事件执行。
 
 ```cpp
-auto code = gpu::shader_code::wgsl("@compute @workgroup_size(1) fn main() {}");
+// 显式包含 <granit/gpu/backends/shader_input.h>
+auto code = gpu::shader_input::wgsl("@compute @workgroup_size(1) fn main() {}");
 auto pending = device.request_shader_module(code);
 ```
 
@@ -38,10 +39,10 @@ if (result->failed()) return report(result->error());
 auto module = std::move(*result).value();
 ```
 
-原生端使用 `gpu::shader_code::validated_spirv(words)`。
+原生端使用 `gpu::shader_input::validated_spirv(words)`。
 [Vulkan 要求有效的 SPIR-V](https://docs.vulkan.org/refpages/latest/refpages/source/VkShaderModuleCreateInfo.html)。
 完整语义及设备功能适配由制品生产者保证，外部输入应先用与目标匹配的工具验证。
-Core 检查头部、指令边界和必要结构。原生后端私有编入 SPIRV-Reflect 1.4.350.0，
+后端适配层检查头部、指令边界和必要结构。原生后端私有编入 SPIRV-Reflect 1.4.350.0，
 在模块创建时保留入口反射供[管线校验](../gpu/binding-pipeline.md#从入口创建管线)使用。
 从源码构建原生后端需要 C 编译器。安装消费者无需反射头或编译工具链。
 反射无法解析时返回 `unsupported`，不代替完整验证。浏览器等待编译信息与错误作用域。
@@ -81,7 +82,7 @@ namespace gpu = granit::gpu;
 gpu::encoded_shader inputs[] = {{"surface", fragment_bytes}};
 auto library = gpu::shader_library::load_encoded(inputs);
 if (library.failed()) return report(library.error());
-auto* fragment = library.value().find("surface", gpu::target_shader_format());
+auto* fragment = library.value().find("surface");
 if (!fragment) return report_missing_target();
 ```
 
@@ -114,7 +115,7 @@ gpu::reflected_entry entries[] = {{"main", gpu::shader_stage::compute, bindings,
 auto reflection = gpu::shader_reflection::create(entries).value();
 gpu::shader_artifact artifacts[] = {{"scale", code, reflection}};
 auto library = gpu::shader_library::load(artifacts).value();
-auto* item = library.find("scale", gpu::target_shader_format());
+auto* item = library.find("scale");
 if (!item) return;
 auto* entry = item->reflection.find("main", gpu::shader_stage::compute);
 if (!entry) return;

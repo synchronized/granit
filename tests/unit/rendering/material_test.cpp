@@ -5,6 +5,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <cmath>
 #include <cstring>
+#include <granit/gpu/backends/shader_input.h>
 #include <granit/rendering/material.h>
 
 namespace granit::rendering {
@@ -17,8 +18,8 @@ gpu::shader_library fixture(std::uint64_t offset = 16) {
   gpu::reflected_entry entries[] = {{"main", gpu::shader_stage::fragment, bindings, fields}};
   auto info = gpu::shader_reflection::create(entries).value();
   gpu::shader_artifact artifacts[] = {
-      {"f", gpu::shader_code::wgsl(portable::sample_text), info},
-      {"f", gpu::shader_code::validated_spirv(portable::sample_words), info}};
+      {"f", gpu::shader_input::wgsl(portable::sample_text), info},
+      {"f", gpu::shader_input::validated_spirv(portable::sample_words), info}};
   return gpu::shader_library::load(artifacts).value();
 }
 }
@@ -71,8 +72,8 @@ TEST_CASE("材质仅映射指定组，同名成员和同号资源不能跨组补
   gpu::reflected_entry entries[] = {{"main", fs, slots, members}};
   auto info = gpu::shader_reflection::create(entries).value();
   gpu::shader_artifact code[] = {
-      {"f", gpu::shader_code::wgsl(portable::sample_text), info},
-      {"f", gpu::shader_code::validated_spirv(portable::sample_words), info}};
+      {"f", gpu::shader_input::wgsl(portable::sample_text), info},
+      {"f", gpu::shader_input::validated_spirv(portable::sample_words), info}};
   auto library = gpu::shader_library::load(code).value();
   parameter_desc values[] = {{1, "color", "color", caors::vec4{1, 0, 0, 1}}};
   resource_parameter_desc resources[] = {{2, "filter", kind::sampler, {1}}};
@@ -117,8 +118,8 @@ TEST_CASE("Caors 向量按反射偏移写入，紧凑 vec3 不改变 Uniform 对
   auto make = [&] {
     auto info = gpu::shader_reflection::create(entries).value();
     gpu::shader_artifact artifacts[] = {
-        {"f", gpu::shader_code::wgsl(portable::sample_text), info},
-        {"f", gpu::shader_code::validated_spirv(portable::sample_words), info}};
+        {"f", gpu::shader_input::wgsl(portable::sample_text), info},
+        {"f", gpu::shader_input::validated_spirv(portable::sample_words), info}};
     return material_template::create({.family = "surface",
                                       .library = gpu::shader_library::load(artifacts).value(),
                                       .shader = "f",
@@ -155,8 +156,8 @@ TEST_CASE("资源参数映射验证命名、类型和完整覆盖，允许一源
   gpu::reflected_entry entries[] = {{"main", stage, bindings, members}};
   auto reflection = gpu::shader_reflection::create(entries).value();
   gpu::shader_artifact artifacts[] = {
-      {"f", gpu::shader_code::wgsl(portable::sample_text), reflection},
-      {"f", gpu::shader_code::validated_spirv(portable::sample_words), reflection}};
+      {"f", gpu::shader_input::wgsl(portable::sample_text), reflection},
+      {"f", gpu::shader_input::validated_spirv(portable::sample_words), reflection}};
   auto library = gpu::shader_library::load(artifacts).value();
   parameter_desc fields[] = {{1, "color", "tint", caors::vec4{}}};
   std::string name = "diffuse";
@@ -218,8 +219,8 @@ TEST_CASE("多用途布局读取主模板的参数子集、默认值和覆盖", 
   gpu::reflected_entry entries[] = {{"main", gpu::shader_stage::fragment, slots, members}};
   auto info = gpu::shader_reflection::create(entries).value();
   gpu::shader_artifact code[] = {
-      {"depth", gpu::shader_code::wgsl(portable::sample_text), info},
-      {"depth", gpu::shader_code::validated_spirv(portable::sample_words), info}};
+      {"depth", gpu::shader_input::wgsl(portable::sample_text), info},
+      {"depth", gpu::shader_input::validated_spirv(portable::sample_words), info}};
   auto library = gpu::shader_library::load(code).value();
   parameter_desc subset[] = {{4, "threshold", "limit", 0.1f}};
   auto make = [&](std::string_view family) {

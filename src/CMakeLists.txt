@@ -1,6 +1,13 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Granit contributors
 
+# 两个包使用同一套 GPU 值类型，宿主独立安装时无需配置设备目标。
+set(granit_shader_headers
+  "${root}/include/granit/gpu/shader/stage.h"
+  "${root}/include/granit/gpu/shader/binding.h"
+  "${root}/include/granit/gpu/shader/reflection.h"
+  "${root}/include/granit/gpu/shader/artifact.h"
+  "${root}/include/granit/gpu/backends/shader_input.h")
 if(GRANIT_BUILD_RUNTIME)
   add_subdirectory(gpu)
   add_subdirectory(render_graph)

@@ -36,7 +36,13 @@ class Scope(unittest.TestCase):
         self.assertEqual(jobs("examples/model_viewer/tests/main.cpp"), {"native", "desktop"})
         self.assertIn("desktop", jobs("tools/CMakeLists.txt"))
         self.assertEqual(jobs("tools/shader_compiler/main.cpp"), {"native", "desktop", "webgpu"})
-        self.assertEqual(jobs("src/shader_codec.h"), ci_scope.FULL | {"desktop"})
+        for path in ("src/shader_codec.h", "include/granit/gpu/shader/binding.h",
+                     "include/granit/gpu/backends/shader_input.h"):
+            self.assertEqual(jobs(path), ci_scope.FULL | {"desktop"})
+        self.assertEqual(jobs("src/spirv_storage.h"), {"native", "desktop"})
+        self.assertEqual(jobs("src/resource_shape.h"), {"native", "webgpu"})
+        self.assertEqual(jobs("src/resource_shape.h", "src/spirv_storage.h"),
+                         {"native", "desktop", "webgpu"})
         self.assertEqual(jobs("tests/support/shaders/portable.h"), ci_scope.FULL)
         self.assertEqual(jobs("cmake/granit_version.cmake"), ci_scope.FULL)
         self.assertEqual(jobs("include/api.h", "docs/api.md"), ci_scope.FULL)

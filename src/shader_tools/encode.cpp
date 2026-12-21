@@ -97,7 +97,7 @@ caors::result<std::vector<std::byte>, diagnostic> encode_stage(const entry_artif
     return fail();
   out.number(static_cast<std::uint32_t>(entry.constants.size()));
   for (std::size_t i = 0; i < entry.constants.size(); ++i) {
-    auto& c = entry.constants[i];
+    auto c = entry.constants[i].view();
     if (c.id > 65535 || !out.text(c.name))
       return fail();
     for (std::size_t j = 0; j < i; ++j)

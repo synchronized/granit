@@ -171,23 +171,6 @@ std::uint64_t layout_hash(const resource_record& layout) noexcept {
   return hash;
 }
 
-module_source::module_source(shader_code code) {
-  auto count = static_cast<std::size_t>(code.count());
-  if (code.format() == shader_format::spirv) {
-    auto* first = static_cast<const std::uint32_t*>(code.data());
-    words.assign(first, first + count);
-    count *= sizeof(std::uint32_t);
-  } else {
-    text = caors::shared_byte_buffer::copy({static_cast<const std::byte*>(code.data()), count});
-  }
-  hash = std::hash<std::string_view>{}({static_cast<const char*>(code.data()), count});
-}
-
-bool module_source::operator==(const module_source& other) const noexcept {
-  return hash == other.hash && words == other.words &&
-         std::ranges::equal(text.view(), other.text.view());
-}
-
 namespace {
 std::uint64_t pipeline_hash(const resource_record& record) {
   auto& deps = record.bindings->dependencies;

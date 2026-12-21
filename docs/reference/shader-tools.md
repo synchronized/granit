@@ -45,5 +45,11 @@
 只接受可信工具生成的制品，摘要校验不能证明来源。`find` 未命中返回空指针，
 命中结果借用至最后一份库快照释放。
 
+同一进程同时使用 GPU 时，可在成功编译后选取当前目标的
+[entry_artifact](../../include/granit/shader_tools/artifact.h)，直接调用
+`device.request_shader_module(entry.code_view())`。只借用代码到请求返回，创建模块无需编码。
+`specialization_constant::view()` 借用名称。两个视图均要求原对象保持有效且未被修改，
+不能从临时对象取得。宿主工具包自带必需的 GPU 值类型头，调用设备仍需链接 `granit::gpu`。
+
 参见[配对测试](../../tests/shader_tools/discovery.inc)、
 [跨会话及编码测试](../../tests/shader_tools/artifacts.inc)和[缓存测试](../../tests/shader_tools/program_cache.inc)。

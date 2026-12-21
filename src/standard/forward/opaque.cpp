@@ -169,7 +169,7 @@ opaque_request::start(const gpu::device& d, std::span<const opaque_item> items,
   }
   std::span<const gpu::binding_layout> bindings = layout;
 
-  auto* shader = library.find(fragment, gpu::target_shader_format());
+  auto* shader = library.find(fragment);
   auto* info = shader ? shader->reflection.find(entry, fragment_stage) : nullptr;
   if (!info)
     return caors::unexpected{material_issue::incompatible};
@@ -224,7 +224,7 @@ opaque_request::start(const gpu::device& d, std::span<const opaque_item> items,
   if (lights && std::ranges::any_of(
                     items, [](auto& item) { return item.surface.alpha() == alpha_mode::blend; })) {
     auto& job = *out.lighting_;
-    job.blended = job.library.find(std::string(fragment) + "_blend", gpu::target_shader_format());
+    job.blended = job.library.find(std::string(fragment) + "_blend");
     job.blend_entry = job.blended ? job.blended->reflection.find(entry, fragment_stage) : nullptr;
     if (!job.blend_entry || !compatible(*job.blend_entry, bindings))
       return caors::unexpected{material_issue::incompatible};

@@ -3,6 +3,7 @@
 
 #pragma once
 #include <caors/math/types.h>
+#include <granit/gpu/device.h>
 #include <granit/gpu/shader_library.h>
 #include <variant>
 #include <vector>

@@ -81,7 +81,7 @@ def main():
     if args.encoded_output and args.encoded_output.resolve() == fixture.resolve():
         parser.error("编码制品不能覆盖源码基准")
     parts = ["// SPDX-License-Identifier: MIT\n// Copyright (c) 2026 Granit contributors",
-             "#pragma once\n#include <cstdint>\n#include <granit/gpu/shader_library.h>",
+             "#pragma once\n#include <cstdint>\n#include <granit/gpu/backends/shader_input.h>\n#include <granit/gpu/shader_library.h>",
              "// 由 tests/shader_tools/portable.py 生成。只在宿主机更新。\n"
              "// clang-format off\nnamespace portable {\nnamespace gpu = granit::gpu;"]
     with tempfile.TemporaryDirectory() as temp:

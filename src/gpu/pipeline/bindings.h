@@ -30,12 +30,7 @@ struct dynamic_slot {
 bool valid_module(shader_code) noexcept;
 struct module_source {
   explicit module_source(shader_code);
-  shader_code view() const noexcept {
-    if (!words.empty())
-      return shader_code::validated_spirv(words);
-    auto bytes = text.view();
-    return shader_code::wgsl({reinterpret_cast<const char*>(bytes.data()), bytes.size()});
-  }
+  shader_code view() const noexcept;
   std::vector<std::uint32_t> words;
   caors::shared_byte_buffer text;
   std::size_t hash{};

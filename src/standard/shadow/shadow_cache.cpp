@@ -133,8 +133,7 @@ material_result<bool> shadow_cache::begin(const gpu::device& d, const shadow_pla
   }
   // 比较完整绘制条件和不可变制品身份，不以场景局部序号或哈希判等。
   auto matches = [&](std::string_view name) {
-    auto target = gpu::target_shader_format();
-    return state_->library.find(name, target) == next->library.find(name, target);
+    return state_->library.find(name) == next->library.find(name);
   };
   if (state_ && state_->queue.check(d, gpu::queue_operation::graphics).ok() &&
       state_->images->rows == image.rows && state_->images->direction == image.direction &&

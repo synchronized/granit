@@ -2,6 +2,8 @@
 // Copyright (c) 2026 Granit contributors
 
 #pragma once
+#include <granit/gpu/backends/shader_input.h>
+#include <granit/gpu/shader/reflection.h>
 #include <granit/shader_tools/reflection.h>
 #include <granit/shader_tools/variant.h>
 #include <variant>
@@ -12,6 +14,9 @@ struct specialization_constant {
   std::string name;
   std::uint32_t id{};
   std::int32_t default_value{};
+  /** 名称借用至原对象修改或销毁。 */
+  [[nodiscard]] gpu::reflected_constant view() const& noexcept { return {name, id, default_value}; }
+  gpu::reflected_constant view() const&& = delete;
   bool operator==(const specialization_constant&) const = default;
 };
 /** 单阶段实际入口、代码和该目标的物理反射。 */
@@ -24,6 +29,15 @@ struct entry_artifact {
   std::optional<portable_interface> paired_layout{};
   /** 按声明名排序。WGSL 使用原始目标的元数据，回译可能丢失特化项。 */
   std::vector<specialization_constant> constants{};
+  /** 仅供已验证的目标制品使用。载荷借用至原对象修改或销毁，不包含反射。 */
+  [[nodiscard]] gpu::shader_code code_view() const& noexcept {
+    if (auto* words = std::get_if<0>(&code))
+      return gpu::shader_input::validated_spirv(*words);
+    if (auto* text = std::get_if<1>(&code))
+      return gpu::shader_input::wgsl(*text);
+    return {};
+  }
+  gpu::shader_code code_view() const&& = delete;
 };
 /** 将未修改的成功编译入口编码为独立运行时制品。输入只借用至返回。
  * 仅携带目标代码、实际入口及 GPU 所需布局。逻辑名称与交付策略由调用方指定。 */

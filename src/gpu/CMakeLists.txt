@@ -33,6 +33,7 @@ option(GRANIT_ENABLE_GPU_DEBUG_LABELS "原生调试标记与对象名称" ON)
 option(GRANIT_ENABLE_GPU_PROFILING "按需采集 GPU 时间戳" ON)
 configure_file(options.h.in "${generated}/granit/gpu/options.h")
 set(gpu_common_sources
+  "${CMAKE_CURRENT_SOURCE_DIR}/backends/shader_payload.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/core/device.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/diagnostics/fault.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/command/timeline.cpp"
@@ -73,7 +74,7 @@ generate_export_header(granit_gpu
 )
 target_sources(granit_gpu PUBLIC FILE_SET HEADERS
   BASE_DIRS "${root}/include" "${generated}"
-  FILES "${generated}/granit/gpu/options.h"
+  FILES ${granit_shader_headers} "${generated}/granit/gpu/options.h"
     "${root}/include/granit/integrations/caors/gpu_async.h"
     "${root}/include/granit/integrations/sdl3/gpu_surface.h"
     "${root}/include/granit/gpu/surface_source.h"

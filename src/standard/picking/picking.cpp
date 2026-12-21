@@ -117,7 +117,7 @@ pick_result<pick_request> pick_request::begin(const gpu::device& d, gpu::shader_
   auto batches = list.batches(UINT32_MAX);
   if (batches.failed() || packets.size() > UINT32_MAX)
     return caors::unexpected{invalid_parameter};
-  auto* fs = library.find("canvas_solid", gpu::target_shader_format());
+  auto* fs = library.find("canvas_solid");
   auto* entry = fs ? fs->reflection.find("main", gpu::shader_stage::fragment) : nullptr;
   caors::vec4 pixel{float(extent.width), float(extent.height),
                     float(extent.width) - 2.f * point.x - 1.f,

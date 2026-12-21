@@ -183,7 +183,7 @@ material_result<debug_request> debug_request::begin(const gpu::device& d, gpu::s
   out.format = format;
   if (s->mesh.vertices.empty())
     return debug_request(std::move(s));
-  auto* fs = lib.find("canvas_solid", gpu::target_shader_format());
+  auto* fs = lib.find("canvas_solid");
   auto* entry = fs ? fs->reflection.find("main", gpu::shader_stage::fragment) : nullptr;
   if (!entry || !entry->bindings.empty() || !entry->members.empty())
     return caors::unexpected{incompatible};
