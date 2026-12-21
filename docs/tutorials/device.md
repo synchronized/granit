@@ -63,5 +63,5 @@ auto tick = [&](bool quit) {
 - 提前退出时第一次调用就传 `true`。即使没有取得设备，也要继续推进到排空。
   退出后才能释放宿主事件源。
 
-接下来按[异步推进指南](../guides/async.md)处理在途工作和失败结果。另见[设备接口](../../include/granit/gpu/device.h)
-与[架构和寿命](../concepts/architecture.md)。
+下一步[上传一个整数并读回](buffer.md)。接入实际事件循环时，按[异步推进指南](../guides/async.md)
+处理在途工作和失败结果。另见[设备接口](../../include/granit/gpu/device.h)与[架构和寿命](../concepts/architecture.md)。
