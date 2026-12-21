@@ -18,6 +18,7 @@ target_sources(granit_gpu PRIVATE
   "${CMAKE_CURRENT_LIST_DIR}/resources.cpp"
   "${CMAKE_CURRENT_LIST_DIR}/swapchain.cpp"
   "${CMAKE_CURRENT_LIST_DIR}/bindings.cpp"
+  "${CMAKE_CURRENT_LIST_DIR}/shader.cpp"
   "${CMAKE_CURRENT_LIST_DIR}/pipeline.cpp"
   "${CMAKE_CURRENT_LIST_DIR}/driver_cache.cpp"
   "${CMAKE_CURRENT_LIST_DIR}/command.cpp"

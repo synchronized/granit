@@ -33,13 +33,16 @@ option(GRANIT_ENABLE_GPU_DEBUG_LABELS "原生调试标记与对象名称" ON)
 option(GRANIT_ENABLE_GPU_PROFILING "按需采集 GPU 时间戳" ON)
 configure_file(options.h.in "${generated}/granit/gpu/options.h")
 set(gpu_common_sources
-  "${CMAKE_CURRENT_SOURCE_DIR}/backends/shader_payload.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/core/device.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/diagnostics/fault.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/command/timeline.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/pipeline/bindings.cpp"
-  "${CMAKE_CURRENT_SOURCE_DIR}/pipeline/shader_library.cpp"
-  "${CMAKE_CURRENT_SOURCE_DIR}/pipeline/decode.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/shader/backend.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/shader/decode.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/shader/library.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/shader/module_source.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/shader/spirv.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/shader/wgsl.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/command/recording.cpp"
 )
 add_library(granit_gpu ${linkage} core/runtime.cpp ${gpu_common_sources})

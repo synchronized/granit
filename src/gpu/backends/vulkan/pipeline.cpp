@@ -3,57 +3,11 @@
 
 #include "pipeline.h"
 #include "../../../formats/shader/spirv_storage.h"
+#include "shader.h"
 #include <algorithm>
-#include <spirv_reflect.h>
 
 namespace granit::gpu::detail {
 
-namespace {
-struct module_allocation final : native_resource {
-  native_task& task;
-  VkShaderModule handle{};
-  SpvReflectShaderModule reflection{};
-  bool reflected{};
-  explicit module_allocation(native_task& owner) : task(owner) {}
-  ~module_allocation() override {
-    if (reflected)
-      spvReflectDestroyShaderModule(&reflection);
-    if (handle)
-      task.functions.vkDestroyShaderModule(task.device, handle, nullptr);
-  }
-};
-}
-shader_format shader_target() noexcept { return shader_format::spirv; }
-native_resource* create_shader(native_task& task, shader_code code) noexcept {
-  auto* out = new (std::nothrow) module_allocation(task);
-  if (!out)
-    return nullptr;
-  VkShaderModuleCreateInfo info{};
-  info.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
-  info.codeSize = static_cast<std::size_t>(code.count()) * sizeof(std::uint32_t);
-  info.pCode = static_cast<const std::uint32_t*>(code.data());
-  auto reflection = spvReflectCreateShaderModule2(SPV_REFLECT_MODULE_FLAG_NO_COPY, info.codeSize,
-                                                  info.pCode, &out->reflection);
-  if (reflection != SPV_REFLECT_RESULT_SUCCESS) {
-    out->code = reflection == SPV_REFLECT_RESULT_ERROR_ALLOC_FAILED ? caors::errc::out_of_memory
-                                                                    : caors::errc::unsupported;
-    return out;
-  }
-  out->reflected = true;
-  if (!task.draw_parameters) {
-    for (std::uint32_t i = 0; i < out->reflection.capability_count; ++i) {
-      if (out->reflection.capabilities[i].value == SpvCapabilityDrawParameters) {
-        out->code = caors::errc::unsupported;
-        return out;
-      }
-    }
-  }
-  VkShaderModule module{};
-  auto result = task.functions.vkCreateShaderModule(task.device, &info, nullptr, &module);
-  if (result == VK_SUCCESS)
-    out->handle = module;
-  return finish(out, result);
-}
 namespace {
 bool check_binding(const SpvReflectDescriptorBinding& b, const binding_data& layout,
                    shader_stage stage) {

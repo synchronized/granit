@@ -40,8 +40,8 @@ GPU 反向包含工具或渲染层，也未发现工具包含设备头。
    [编码器](../../src/shader_tools/encode.cpp)选用适用的配对布局或物理布局，
    将阶段、目标、反射及代码写入 [GRSH v2](../../src/formats/shader/codec.h)。
    文件编号独立于 C++ 枚举。基线版的工具阶段按顺序编号，GPU 阶段还用作可见性位掩码。
-2. [解码器](../../src/gpu/pipeline/decode.cpp)读取阶段文件。
-   [制品库](../../src/gpu/pipeline/shader_library.cpp)复制名称和代码，保留不可变反射快照。
+2. [解码器](../../src/gpu/shader/decode.cpp)读取阶段文件。
+   [制品库](../../src/gpu/shader/library.cpp)复制名称和代码，保留不可变反射快照。
    同名不同格式可共存，重复名称与格式组合整批拒绝。此时无需设备，允许检查另一目标。
 3. [设备请求](../../src/gpu/core/device.cpp)先比较后端目标，再检查代码结构。
    格式不匹配为 `wrong_shader_target`，结构非法为 `invalid_shader`。
@@ -125,7 +125,10 @@ if (shader) {
   返回空指针。显式目标查询用于诊断。两种查询命中同一条目时返回同一地址，
   借用至最后一份库快照释放。迁移取成员函数地址的消费者时显式选择重载。
 - 工具侧完整验证。GPU 通用层检查封装、长度、摘要、布局和制品格式是否匹配。
-  后端负责目标内容检查、对齐、字节序和原生模块创建。不得将未对齐字节直接转为字指针。
+  [格式分派](../../src/gpu/shader/backend.cpp)按制品格式选择 CPU 实现。
+  SPIR-V 按小端读取到对齐的字存储，WGSL 按字节读取并拒绝内嵌空字符。
+  模块快照按格式持有代码，缓存命中还须比较格式和完整内容。
+  设备后端只创建当前目标的原生模块并处理驱动诊断。
   目标不匹配优先返回 `wrong_shader_target`，当前目标结构错误返回 `invalid_shader`。
 - 多目标库需要保留另一端数据。将文件编号和载荷规则集中到私有制品适配代码，
   两种纯 CPU 结构检查器可随库编译，不引入另一端原生 SDK。不得等到首次绘制才拒绝
@@ -149,10 +152,19 @@ include/granit/shader_tools/
 src/
   formats/shader/
     codec.h           GRSH 文件协议与稳定编号
+    archive.h         GRSL 目录与分块协议
     spirv_storage.h   仅 Vulkan 和宿主反射实现使用
   gpu/core/resource_shape.h  GPU 与图共用的描述约束
-  gpu/pipeline/       结构解码、通用存储、库查询
-  gpu/backends/       格式适配、目标选择和原生模块操作
+  gpu/shader/
+    decode.cpp        GRSH 封装与反射解码
+    library.cpp       制品库加载与查询
+    module_source.cpp 模块快照与缓存比较
+    backend.cpp       按制品格式分派
+    spirv.cpp         SPIR-V 载荷、结构检查与存储
+    wgsl.cpp          WGSL 载荷、结构检查与存储
+  gpu/backends/
+    vulkan/shader.cpp Vulkan 模块与反射
+    webgpu/shader.cpp WebGPU 模块与异步诊断
   shader_tools/       源码、编译、物理反射、配对校验和编码
 ```
 

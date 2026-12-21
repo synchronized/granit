@@ -266,6 +266,15 @@ TEST_CASE("编码着色器拒绝截断、未知版本和长度越界", "[resourc
     seal(bad);
     CHECK(rejected(bad));
   }
+  // 摘要和长度都合法，任何目标的载荷损坏都必须使整批加载失败。
+  auto binary = sample();
+  binary[8] = std::byte{1}; // 将文本标记为 SPIR-V，缺少有效模块头。
+  seal(binary);
+  CHECK(rejected(binary));
+  auto text = sample();
+  text.back() = std::byte{0};
+  seal(text);
+  CHECK(rejected(text));
   auto trailing = sample();
   trailing.push_back(std::byte{0});
   seal(trailing);

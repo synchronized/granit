@@ -8,6 +8,7 @@
 #include "memory/buffer_validation.h"
 #include "pipeline/pipeline_cache.h"
 #include "resource_shape.h"
+#include "shader/backend.h"
 #include <algorithm>
 #include <atomic>
 #include <bit>

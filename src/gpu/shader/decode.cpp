@@ -3,7 +3,7 @@
 
 #include "decode.h"
 #include "../../formats/shader/codec.h"
-#include "backends/shader_payload.h"
+#include "backend.h"
 #include <algorithm>
 #include <bit>
 #include <caors/base/sha256.h>
@@ -45,7 +45,7 @@ struct reader {
 }
 
 caors::result<shader_artifact> detail::decode_stage(encoded_shader shader,
-                                                    std::vector<std::uint32_t>& words) {
+                                                    decode_storage& scratch) {
   auto fail = [] { return caors::unexpected{caors::error{invalid}}; };
   constexpr auto size = caors::sha256_digest{}.size();
   if (shader.bytes.size() <= size)
@@ -96,7 +96,7 @@ caors::result<shader_artifact> detail::decode_stage(encoded_shader shader,
   auto length = in.number();
   if (!in.ok || !length || length != in.bytes.size())
     return fail();
-  auto code = detail::decode_payload(*format, in.bytes, words);
+  auto code = detail::decode_payload(*format, in.bytes, scratch);
   if (!code.data())
     return fail();
   reflected_entry entry{name, *stage, bindings, members, constants};
@@ -111,10 +111,10 @@ shader_library::load_encoded(std::span<const encoded_shader> shaders) noexcept {
 #if defined(__cpp_exceptions)
   try {
 #endif
-    std::vector<std::vector<std::uint32_t>> words(shaders.size());
+    std::vector<detail::decode_storage> scratch(shaders.size());
     std::vector<shader_artifact> artifacts;
     for (std::size_t i = 0; i < shaders.size(); ++i) {
-      auto item = detail::decode_stage(shaders[i], words[i]);
+      auto item = detail::decode_stage(shaders[i], scratch[i]);
       if (item.failed())
         return caors::unexpected{item.error()};
       artifacts.push_back(std::move(item).value());

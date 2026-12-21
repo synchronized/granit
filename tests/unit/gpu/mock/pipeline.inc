@@ -298,6 +298,24 @@ TEST_CASE("预热按项限额，普通请求和驻留命中共享同一次后端
   CHECK(root.close_status().drained());
 }
 
+TEST_CASE("模块快照独立持有载荷，哈希碰撞时仍区分格式", "[pipeline]") {
+  // 用完全相同的字节隔离存储行为，不提交给设备。
+  std::array<std::uint32_t, 1> words{0x41414141u};
+  std::string text = "AAAA";
+  impl::module_source binary(shader_code::from_native<shader_format::spirv>(words));
+  impl::module_source source(shader_code::from_native<shader_format::wgsl>(text));
+  words[0] = 0;
+  text[0] = 'B';
+  source.hash = binary.hash;
+  CHECK_FALSE(binary == source);
+  REQUIRE(binary.view().format() == shader_format::spirv);
+  REQUIRE(binary.view().count() == 1);
+  CHECK(*static_cast<const std::uint32_t*>(binary.view().data()) == 0x41414141u);
+  REQUIRE(source.view().format() == shader_format::wgsl);
+  REQUIRE(source.view().count() == 4);
+  CHECK(std::string_view(static_cast<const char*>(source.view().data()), 4) == "AAAA");
+}
+
 TEST_CASE("管线索引碰撞仍需比较模块原文与固定状态", "[pipeline]") {
   impl::pipeline_cache cache;
   auto layout = std::make_shared<impl::resource_record>();

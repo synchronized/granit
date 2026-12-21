@@ -2,12 +2,16 @@
 // Copyright (c) 2026 Granit contributors
 
 #include "../../formats/shader/archive.h"
+#include "backends/device_backend.h"
 #include "decode.h"
-#include "pipeline/bindings.h"
+#include "module_source.h"
 #include <algorithm>
 #include <bit>
 #include <deque>
 #include <granit/gpu/shader_library.h>
+#include <map>
+#include <string>
+#include <vector>
 
 namespace granit::gpu {
 namespace {
@@ -205,8 +209,8 @@ shader_library::load_parts(const shader_library_parts& parts) noexcept {
       return fail();
     data->items.reserve(parts.payloads.size());
     for (auto bytes : parts.payloads) {
-      std::vector<std::uint32_t> words;
-      auto item = detail::decode_stage({{}, bytes}, words);
+      detail::decode_storage scratch;
+      auto item = detail::decode_stage({{}, bytes}, scratch);
       if (item.failed())
         return caors::unexpected{item.error()};
       auto& artifact = item.value();

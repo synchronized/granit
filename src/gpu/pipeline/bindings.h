@@ -4,6 +4,7 @@
 #pragma once
 #include "backends/device_backend.h"
 #include "core/resource_table.h"
+#include "shader/module_source.h"
 #include <array>
 #include <atomic>
 #include <string>
@@ -26,15 +27,6 @@ using retained = std::shared_ptr<resource_record>;
 struct dynamic_slot {
   std::size_t index;
   std::uint64_t alignment, maximum;
-};
-bool valid_module(shader_code) noexcept;
-struct module_source {
-  explicit module_source(shader_code);
-  shader_code view() const noexcept;
-  std::vector<std::uint32_t> words;
-  caors::shared_byte_buffer text;
-  std::size_t hash{};
-  bool operator==(const module_source&) const noexcept;
 };
 struct pipeline_state {
   std::string entry, fragment;

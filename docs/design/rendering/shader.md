@@ -44,7 +44,7 @@ auto module = std::move(*result).value();
 GPU 层允许从[原生目标代码](../../reference/gpu.md#接入原生目标代码)构造借用视图。
 [Vulkan 要求有效的 SPIR-V](https://docs.vulkan.org/refpages/latest/refpages/source/VkShaderModuleCreateInfo.html)。
 完整语义及设备功能适配由制品生产者保证，外部输入应先用与目标匹配的工具验证。
-后端适配层检查头部、指令边界和必要结构。原生后端私有编入 SPIRV-Reflect 1.4.350.0，
+GPU 的 SPIR-V 格式实现检查头部、指令边界和必要结构。原生后端私有编入 SPIRV-Reflect 1.4.350.0，
 在模块创建时保留入口反射供[管线校验](../gpu/binding-pipeline.md#从入口创建管线)使用。
 从源码构建原生后端需要 C 编译器。安装消费者无需反射头或编译工具链。
 反射无法解析时返回 `unsupported`，不代替完整验证。浏览器等待编译信息与错误作用域。
