@@ -32,7 +32,7 @@ file(LOCK "${destination_absolute}/.shader-toolchain.lock"
 if(EXISTS "${toolchain_root}")
   execute_process(
     COMMAND "${CMAKE_COMMAND}" -DSTAGE=${toolchain_root} -DMANIFEST=${manifest} -P "${verifier}"
-    RESULT_VARIABLE existing_result
+    RESULT_VARIABLE existing_result ENCODING UTF-8
   )
   if(NOT existing_result EQUAL 0)
     message(FATAL_ERROR "已有 Shader 工具链目录未通过完整性校验：${toolchain_root}")
@@ -73,7 +73,7 @@ set(extracted_toolchain_root "${extract_root}/${package_name}")
 execute_process(
   COMMAND "${CMAKE_COMMAND}" -DSTAGE=${extracted_toolchain_root}
           -DMANIFEST=${extracted_toolchain_root}/shader-toolchain.json -P "${verifier}"
-  RESULT_VARIABLE verify_result
+  RESULT_VARIABLE verify_result ENCODING UTF-8
 )
 if(NOT verify_result EQUAL 0)
   message(FATAL_ERROR "下载的 Shader 工具链未通过包内完整性校验")

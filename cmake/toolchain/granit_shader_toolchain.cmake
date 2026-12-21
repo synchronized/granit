@@ -55,8 +55,16 @@ function(granit_find_shader_toolchain)
     message(STATUS "Granit Shader Toolchain: 已禁用")
     return()
   endif()
-  if(GRANIT_SHADER_TOOLCHAIN_MODE STREQUAL "download" AND NOT GRANIT_SHADER_TOOLCHAIN_ROOT)
-    set(result_file "${CMAKE_BINARY_DIR}/granit-shader-toolchain-root.txt")
+  # 自动下载的根目录也会写入缓存。再次配置仍须校验，显式指定的其他目录由宿主管理。
+  set(result_file "${CMAKE_BINARY_DIR}/granit-shader-toolchain-root.txt")
+  set(managed_root "${GRANIT_MANAGED_SHADER_TOOLCHAIN_ROOT}")
+  # 旧构建目录只记录了下载脚本的输出文件。
+  if(NOT managed_root AND EXISTS "${result_file}")
+    file(READ "${result_file}" managed_root)
+  endif()
+  if((GRANIT_SHADER_TOOLCHAIN_MODE STREQUAL "download" AND NOT GRANIT_SHADER_TOOLCHAIN_ROOT)
+      OR (GRANIT_SHADER_TOOLCHAIN_MODE MATCHES "^(auto|download)$" AND managed_root
+          AND GRANIT_SHADER_TOOLCHAIN_ROOT STREQUAL managed_root))
     set(cache_args)
     foreach(key IN ITEMS CAORS_BUILD_OFFLINE GRANIT_DEPENDENCY_OFFLINE
         FETCHCONTENT_FULLY_DISCONNECTED CAORS_BUILD_LOCK_TIMEOUT)
@@ -69,12 +77,14 @@ function(granit_find_shader_toolchain)
         "${CMAKE_COMMAND}" "-DDESTINATION=${GRANIT_SHADER_TOOLCHAIN_CACHE_DIR}"
         ${cache_args} "-DRESULT_FILE=${result_file}" -P
         "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/download_shader_toolchain.cmake"
-      RESULT_VARIABLE download_result
+      RESULT_VARIABLE download_result ENCODING UTF-8
     )
     if(NOT download_result EQUAL 0 OR NOT EXISTS "${result_file}")
       message(FATAL_ERROR "无法获取锁定的 Granit Shader Toolchain")
     endif()
     file(READ "${result_file}" downloaded_root)
+    set(GRANIT_MANAGED_SHADER_TOOLCHAIN_ROOT "${downloaded_root}" CACHE INTERNAL
+        "由下载脚本管理的 Tint 目录")
     set(GRANIT_SHADER_TOOLCHAIN_ROOT "${downloaded_root}" CACHE PATH
         "包含 bin/tint 的 Granit Shader 工具链根目录" FORCE)
     set(GRANIT_TINT_EXECUTABLE "" CACHE FILEPATH "Tint 可执行文件" FORCE)

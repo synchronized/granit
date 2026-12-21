@@ -75,5 +75,25 @@ message(STATUS "project=${GRANIT_SHADER_TOOLCHAIN_ARCHIVE_NAME}")
             self.assertEqual(result.returncode, 0, result.stderr)
             installed = root / "toolchains/shader-toolchain/sample/bin/tint"
             self.assertEqual(installed.read_bytes(), tool)
+            # 同一构建目录再次配置时，自动下载路径仍应经过清单校验。
+            shutil.copyfile(tools / "granit_shader_toolchain.cmake",
+                            root / "granit_shader_toolchain.cmake")
+            (root / "CMakeLists.txt").write_text("""
+cmake_minimum_required(VERSION 3.23)
+project(cache_probe NONE)
+include(granit_shader_toolchain.cmake)
+set(CMAKE_EXECUTABLE_SUFFIX "")
+granit_find_shader_toolchain()
+""", encoding="utf8")
+            configure = ["cmake", "-S", ".", "-B", "build", "-DCAORS_BUILD_OFFLINE=ON",
+                         "-DGRANIT_SHADER_TOOLCHAIN_MODE=download",
+                         f"-DGRANIT_SHADER_TOOLCHAIN_CACHE_DIR={root.as_posix()}"]
+            subprocess.run(configure, cwd=root, capture_output=True, check=True)
+            (root / "build/granit-shader-toolchain-root.txt").unlink()
             installed.write_bytes(b"mock")
+            for mode in ("download", "auto"):
+                repeat = subprocess.run(configure + [f"-DGRANIT_SHADER_TOOLCHAIN_MODE={mode}"],
+                                        cwd=root, capture_output=True)
+                self.assertNotEqual(repeat.returncode, 0)
+                self.assertIn("工具包文件摘要不匹配".encode(), repeat.stderr)
             self.assertNotEqual(run().returncode, 0)

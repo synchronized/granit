@@ -257,7 +257,9 @@ SDK 采用 Apache-2.0 WITH LLVM-exception 许可。
 `GRANIT_SHADER_TOOLCHAIN_MODE=download` 从 `GRANIT_SHADER_TOOLCHAIN_CACHE_DIR`
 （默认构建目录下的 `toolchains`）取得锁定的 Tint。设置 `CAORS_BUILD_OFFLINE=ON` 时，
 可复用已校验目录或从 `archives/shader-toolchain/` 中匹配摘要的归档恢复。
-锁等待秒数使用 `CAORS_BUILD_LOCK_TIMEOUT`，默认 300。损坏的缓存会报错并保留。
+`download` 和 `auto` 复用自动下载的目录时，每次配置均复核包内清单。
+显式指定的其他工具目录由宿主管理。锁等待秒数使用 `CAORS_BUILD_LOCK_TIMEOUT`，
+默认 300。损坏的缓存会报错并保留。
 
 下例的 `package` 为 Tint 工具包根目录。
 
