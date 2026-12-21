@@ -5,13 +5,13 @@
 
 - 仓库：`synchronized/granit`
 - 基线：`main @ 7d6d30469f74af1e8463b655c45b335a709c0053`（2026-12-20 复核，已合入 Slang 验证特性）
-- 状态：已完成版本内实施，验收见 [v0.77.0](../versions/v0.77.0-acceptance.md)。[API-00 使用侧设计](../design/public-api.md#api-00-使用侧评审稿)与[基线结果](../records/acceptance.md#api-00-使用侧基线)已整理，已选共享 Renderer 与独立视图状态，实施进度见[阶段记录](../records/acceptance.md#公共-api-版本内验证)。
+- 状态：已完成版本内实施，验收见 [v0.77.0](../versions/v0.77.0-acceptance.md)。[API-00 使用侧设计](../design/public-api.md#api-00-使用侧评审稿)与[基线结果](../records/public-api.md#api-00-使用侧基线)已整理，已选共享 Renderer 与独立视图状态，实施进度见[阶段记录](../records/public-api.md#公共-api-版本内验证)。
 - 用途：作为 Codex 在 Granit 仓库内分阶段实现、测试、迁移及提交评审的任务输入。本文中的新增名称和签名是候选，现有源码与经批准的设计契约优先。
 - 背景：Granit 是 Caors、Granit、Gneiss 三个项目的一环，也必须能够作为独立 C++ 图形和渲染库使用。
 
 [已有公共 API 使用侧评审](public-api-review.md) · [公共 API 评审方法](../design/public-api.md) · [正式实施任务](implementation.md)
 
-> 本文是面向独立使用体验的后续候选实施方案，不替代上述评审与现有契约。关于保留现有入口的建议仅适用于本候选方案的渐进评审；项目 0.x 默认不承诺 API/ABI 稳定，是否保留被取代的接口由维护者按仓库规范确认。
+> 下文保留 v0.77.0 评审时的候选方案与实施顺序。当前调用方式见[公共 API 参考](../README.md#公共-api-参考)。
 
 ## 单版本开发顺序
 
@@ -374,7 +374,7 @@ indeterminate: 不盲重试、保留故障并进入正确关闭处理
 ### API-07：异步适配与独立交付（P1 文档/包装，P3 可选运行时适配）
 
 Gneiss 为目标宿主，独立应用保留直接推进。按[接口契约](../design/public-api.md#api-07-可选协程适配)
-和[验收记录](../records/acceptance.md#api-07-协程观察)区分可行性与正式交付。
+和[验收记录](../records/public-api.md#api-07-协程观察)区分可行性与正式交付。
 
 - 07a 已核对 Caors 0.18.0 的 scope、唯一结果、执行器许可和 Jobs 的 CPU 边界。
 - 07b 已按[推进指南](../guides/async.md#在事件循环中推进异步操作)核对各操作的

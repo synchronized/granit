@@ -71,7 +71,7 @@
 
 [双窗口消费者](../../../tests/backends/common/windows.inc)和
 [模拟后端](../../../tests/unit/gpu/mock/presentation.inc)分别覆盖宿主操作和可控故障。
-核对最小化、旧图像、重配、取消和关闭时，按[平台记录](../../records/acceptance.md#063-跨平台呈现与关闭)
+核对最小化、旧图像、重配、取消和关闭时，按[平台记录](../../records/gpu-graph.md#063-跨平台呈现与关闭)
 区分实机、软件驱动和注入结果。
 
 ## GFP11–25、35–38 失败与消费

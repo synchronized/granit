@@ -4,13 +4,13 @@
 # Granit 公共 API 使用侧评审
 
 [组件与链接方式](../reference/modules.md) · [评审方法](../design/public-api.md) ·
-[实施任务](implementation.md) · [编译核对](../records/acceptance.md#公共头与命名基线)
+[实施任务](implementation.md) · [编译核对](../records/slang.md#公共头与命名基线)
 
 P0–P7 使用侧走读已完成。各节区分现状、评审建议和未验证路径。
-[原始走读](../records/acceptance.md#通用渲染到跨模块消费)与[材质编辑验收](../records/acceptance.md#材质数值批量编辑)分别记录。
+[原始走读](../records/slang.md#通用渲染到跨模块消费)与[材质编辑验收](../records/slang.md#材质数值批量编辑)分别记录。
 这里只评审 Granit 独立使用路径。宿主负责窗口、事件循环、资产来源和发布策略。
-[Slang 入口泛型](../records/acceptance.md#宿主入口泛型特化)和
-[设备重建](../records/acceptance.md#着色器更新和设备重建)已在后续专题单独验证。
+[Slang 入口泛型](../records/slang.md#宿主入口泛型特化)和
+[设备重建](../records/slang.md#着色器更新和设备重建)已在后续专题单独验证。
 
 ## 如何判定差异
 
@@ -47,7 +47,7 @@ P0–P7 使用侧走读已完成。各节区分现状、评审建议和未验证
 
 **P1 结论**　保留现有四个对象与分层错误。启动时处理声明和录制错误，跨帧保留
 `execution`，提交回执决定是否允许重试。将等待和失败分开后，调用方无需访问内部状态。
-[编译与回读验证](../records/acceptance.md#渲染图使用侧评审)通过。窗口接纳后只重试呈现，
+[编译与回读验证](../records/slang.md#渲染图使用侧评审)通过。窗口接纳后只重试呈现，
 容量拒绝和接纳不明的处理已走读，未在本轮真实设备上强制触发这两种故障。
 
 ### P2 通用渲染数据
@@ -56,7 +56,7 @@ P0–P7 使用侧走读已完成。各节区分现状、评审建议和未验证
 |---|---|---|
 | `geometry.h`、`draw.h` | 交付缓冲区，建网格并生成绘制包 | `adopt` 转移所有权后，调用方何时能释放网格、流和实例数据。核对[几何与批次](../design/rendering/render-scene.md)的失败和跨设备路径。 |
 | `scene.h` | 更新对象、发布快照、两个视图消费 | 分开处理同步点、快照容量和过期对象。视图关闭时终止[驻留需求反馈](../design/integration/streaming.md)，资源加载由宿主决定。见[场景测试](../../tests/unit/rendering/scene_test.cpp)。 |
-| `material.h` | 编辑、准备、发布、迁移 | 核对数值批量失败、撤回晚到候选、清除最后一项设备资源后换设备。保留已验的[跨 Program 映射](../records/acceptance.md#跨-program-材质映射与管线复用)，单独复审 [edit 与当前快照](../../tests/regression/rendering/material_case.h)。 |
+| `material.h` | 编辑、准备、发布、迁移 | 核对数值批量失败、撤回晚到候选、清除最后一项设备资源后换设备。保留已验的[跨 Program 映射](../records/shader-tools.md#跨-program-材质映射与管线复用)，单独复审 [edit 与当前快照](../../tests/regression/rendering/material_case.h)。 |
 
 **P2 结论**　已调整材质数值编辑。保留几何、场景和绘制列表的分工。
 

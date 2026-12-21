@@ -11,11 +11,11 @@
 
 [v0.76.0](versions/v0.76.0.md) 已预发布。M3 跨平台呈现和 M7 单采样标准效果均有
 [阶段验收记录](records/acceptance.md)。[交接审计](records/v0.76-audit.md)列出仍需复核的范围。
-[图诊断已复验](records/acceptance.md#115-与-118-图诊断复验)。[v0.77.0](versions/v0.77.0.md) 完成[公共 API 开发](plans/public_api_implementation.md#单版本开发顺序)，
+[图诊断已复验](records/gpu-graph.md#115-与-118-图诊断复验)。[v0.77.0](versions/v0.77.0.md) 完成[公共 API 开发](plans/public_api_implementation.md#单版本开发顺序)，
 从调用侧审计到标准前向渲染分阶段验证，与 Slang、诊断和 SDK 一次交付。
 [v0.77.1](versions/v0.77.1.md) 补齐发布包中的宿主编译器并增加解包构建验收。
 [v0.78.0](versions/v0.78.0.md) 按模块组织测试，补齐桌面验证并分离压力场景。
-任务和前置见[实施计划](plans/implementation.md)。
+待办见[实施计划](plans/implementation.md)，按编号查询[任务与前置](plans/task-catalog.md)。
 
 ## 阶段与出口
 
@@ -29,5 +29,5 @@
 | M5 | 118 验证依赖排序、非法访问、回滚和复用 | 定义与编译可提前，不依赖具体材质。 |
 | M6 | 148 验证旧快照、版本发布、慢视图及历史失效 | 使用构造输入，无需标准材质或外部资产系统。 |
 | M7 | 174 核对标准 Forward PBR、Unlit、Canvas 及各项输出 | 151、167 可独立验证。Forward+ 留后续，Deferred 可选。 |
-| M8 | 185 汇总五类独立消费者 | 180 在 048 后即可验证，181 按工具产物推进，其余按末列进入。 |
+| M8 | 185 汇总五类独立消费者 | 180 在 048 后即可验证，181 按工具产物推进，其余按任务目录中的前置进入。 |
 | M9 | 216 追溯完整契约、目标矩阵、回归、性能、退役与分发证据 | 诊断与测试随功能落地，最终按相同候选版本复核。 |

@@ -14,7 +14,7 @@
 ## API-00 使用侧评审稿
 
 [单版本计划](../plans/public_api_implementation.md#单版本开发顺序) ·
-[实测基线](../records/acceptance.md#api-00-使用侧基线) · [组件与链接](../reference/modules.md)
+[实测基线](../records/public-api.md#api-00-使用侧基线) · [组件与链接](../reference/modules.md)
 
 三个程序见[无窗口示例](../../examples/headless/README.md)。以下片段只展示关键调用。
 独立示例只使用公共入口，故障注入和像素断言留在 tests。
@@ -322,7 +322,7 @@ Window、Surface、Frame、SDL3、Jobs 或后端 SDK。调用方可以在每次�
 最容易误用的是[队列暂忙](gpu/presentation-api.md#共享队列暂忙)。提交前保留命令，
 提交后只保留图像和完成点。两者都可能返回 Caors `pending`，调用方还需检查操作回执。
 [延迟清理测试](../../tests/unit/gpu/mock/presentation.inc)分别从这两个位置恢复，并核对后端调用次数。
-各平台验证范围见 [M3 实施清单](../records/acceptance.md#m3-帧与呈现--gfpgwp)。
+各平台验证范围见 [M3 实施清单](../records/gpu-graph.md#m3-帧与呈现--gfpgwp)。
 
 ## 每项公共能力如何评审
 

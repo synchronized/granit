@@ -30,7 +30,7 @@ GAF、GRO 等编号表达目标约束，不能据此推断所有路径都已实�
 | [内存、上传与回读](gpu/memory-transfer.md) · [传输公共 API](gpu/transfer-api.md) | GMT |
 | [绑定与管线对象](gpu/binding-pipeline.md) | GBP |
 | [帧与呈现](gpu/frame-presentation.md) | GFP |
-| [M3 呈现公共 API](gpu/presentation-api.md) | 050–062 调用方式与 [063 验收范围](../records/acceptance.md#063-跨平台呈现与关闭) |
+| [M3 呈现公共 API](gpu/presentation-api.md) | 050–062 调用方式与 [063 验收范围](../records/gpu-graph.md#063-跨平台呈现与关闭) |
 | [着色器基础与语言](rendering/shader.md) | GSH / GSL |
 | [Shader Tools 公共 API 与接入边界](rendering/shader-tools-api.md) | 086–090 的宿主调用路径 |
 | [渲染图](rendering/render-graph.md) | GRG |

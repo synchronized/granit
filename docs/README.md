@@ -50,27 +50,27 @@
 
 - [开发指南](guides/development.md) · [验证与 CI](guides/ci.md) · [文档规范](../DOCUMENTATION_GUIDE.md)
 - [设计索引](design/README.md)维护目标契约。[架构决策](decisions/README.md)记录已接受的取舍。
-- [路线图](roadmap.md)说明优先级。[实施计划](plans/implementation.md)记录任务与前置条件。
+- [路线图](roadmap.md)说明优先级。[实施计划](plans/implementation.md)列出活动事项。
+- [重建任务目录](plans/task-catalog.md)保留 M3–M9 编号与前置。
 - [v0.79.0 文档整理](plans/v0.79.0.md)列出本轮范围与检查方法。
 - [发布流程](guides/release.md) · [版本验收模板](templates/version-acceptance.md) · [变更记录](../CHANGELOG.md)
 
 ## 历史方案与验收证据
 
-查找当前用法请先看上面的接入指南。以下材料记录各阶段的目标、环境和验证边界。
+按版本查[版本页与验收](versions/README.md)。按任务查[分阶段记录](records/acceptance.md)
+或时间跨度较长的[性能分析专题](records/gpu-profiling.md)。
 
-- [公共 API 使用侧评审](plans/public-api-review.md)列出各模块的调用任务、设计差异和验收问题。
-- [公共 API 易用性实施提案](plans/public_api_implementation.md)列出版本内开发批次与验收条件。
-- [v0.78.0 测试与 CI](versions/v0.78.0.md) · [验收记录](versions/v0.78.0-acceptance.md)
-- [设计与源码核对](records/design-audit.md)记录 v0.79.0 文档专项的审查范围。
-- [测试迁移对照基线](records/testing-baseline.md)
-- [v0.78.0 测试体系整理计划](plans/v0.78.0.md)
-- [v0.77.1 宿主工具打包修复](versions/v0.77.1.md) · [验收记录](versions/v0.77.1-acceptance.md)
-- [v0.77.0 接入说明](versions/v0.77.0.md) · [验收记录](versions/v0.77.0-acceptance.md)
-- [v0.77.0 交付计划](plans/v0.77.0.md)汇总公共 API、图诊断和 SDK 验收范围。
-- [CI 与发布优化方案](plans/release-ci.md)比较候选快进和合并后验收，列出启用条件。
-- [验收记录](records/acceptance.md)列出实际环境、结果和缺口。
-- [v0.76.0 交接审计](records/v0.76-audit.md)核对 v0.269 任务、公共入口和发布附件。
-- [GPU 性能分析验收](records/gpu-profiling.md)包含跨后端测试、曲线基准和时间线探针。
-- [版本与验收](versions/README.md)
+| 版本 | 方案与核对记录 |
+|---|---|
+| v0.79.0 | [设计与源码核对](records/design-audit.md) |
+| v0.78.0 | [测试体系计划](plans/v0.78.0.md) · [迁移基线](records/testing-baseline.md) |
+| v0.77.0 | [交付计划](plans/v0.77.0.md) · [使用侧评审](plans/public-api-review.md) · [实施提案](plans/public_api_implementation.md) |
+| v0.76.0 | [交接审计](records/v0.76-audit.md) |
+
+[CI 与发布优化方案](plans/release-ci.md)保留流程调整前的触发情况。按专题查看历史验证结果。
+
+- [公共 API 与异步等待](records/public-api.md) · [Slang 与渲染接口联调](records/slang.md) · [着色器工具与制品交接](records/shader-tools.md)
+- [材质迁移与 Slang 早期实验](records/material.md) · [交接初查、设备与无窗口绘制](records/device.md) · [呈现、传输与渲染图](records/gpu-graph.md)
+- [场景、标准效果与独立消费者](records/rendering.md) · [诊断、回归与基准](records/diagnostics.md) · [安装、退役与交接预审](records/delivery.md)
 
 使用 0.74.1 及更早版本 SDK 时请查阅[历史版本文档](https://github.com/synchronized/granit/blob/5416b6d21e10ec63f9804a3400130942998dc426/legacy/docs/README.md)。

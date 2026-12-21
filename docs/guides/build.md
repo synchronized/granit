@@ -198,7 +198,7 @@ target_link_libraries(app PRIVATE granit::standard)
 包含 `<granit/gpu/device.h>`，仅链接 `granit::gpu` 即可使用公开的 Caors 结果类型。
 [调用流程](../design/gpu/device-api.md)说明事件推进和退出责任。
 [消费者源码](../../tests/backends/common/lifecycle.cpp)同时用于父工程和迁移安装检查。
-正常的真实设备路径需要动态渲染（Vulkan）和计算支持，覆盖[离屏绘制与计算](../records/acceptance.md#048-无窗口验收)。
+正常的真实设备路径需要动态渲染（Vulkan）和计算支持，覆盖[离屏绘制与计算](../records/device.md#048-无窗口验收)。
 启动退出和丢失注入路径单独检查清理，不执行完整的内容比较。
 
 - Vulkan 构建可用 `ctest --test-dir build/gpu -R "granit.gpu.(vulkan.retirement|lifecycle)$" --output-on-failure`
@@ -317,7 +317,7 @@ ctest --test-dir build/asset-client --output-on-failure
 
 使用本版生成的 `standard.h` 时，常规真实设备测试还应依次输出
 `pipeline-specialization-ok`、`scene-reload-ok`、
-`shader-update-ok`、`device-rebuild-ok` 和 `gpu-live-ok`。见[双视图验收](../records/acceptance.md#着色器更新和设备重建)。
+`shader-update-ok`、`device-rebuild-ok` 和 `gpu-live-ok`。见[双视图验收](../records/slang.md#着色器更新和设备重建)。
 
 未指定制品时沿用仓库样例。指定文件不存在时配置失败。修改 Slang 或从 v1 升级到 v2 阶段制品时，
 使用匹配版本的宿主工具重新执行资源构建目标并重新构建消费者。

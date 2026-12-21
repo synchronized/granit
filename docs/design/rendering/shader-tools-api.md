@@ -267,12 +267,12 @@ Gneiss 按目标、Shader 身份、Program 键和规范变体键去重，保留�
 | 复用已验证的完整 Program | `program_cache::compile`，检查 `reused` | [缓存测试](../../../tests/shader_tools/program_cache.inc) |
 | 交付单个阶段 | `encode_stage` | [制品测试](../../../tests/shader_tools/artifacts.inc) |
 
-[会话原型](../../records/acceptance.md#shader-tools-会话原型)已验证单模块条件隔离、
-固定签名配对和工作线程重建。[计划验收](../../records/acceptance.md#shader-tools-构建计划)已覆盖单模块投影与目标集合。
-[缓存验收](../../records/acceptance.md#program-编译缓存)已覆盖跨模块依赖变动。
+[会话原型](../../records/shader-tools.md#shader-tools-会话原型)已验证单模块条件隔离、
+固定签名配对和工作线程重建。[计划验收](../../records/shader-tools.md#shader-tools-构建计划)已覆盖单模块投影与目标集合。
+[缓存验收](../../records/shader-tools.md#program-编译缓存)已覆盖跨模块依赖变动。
 真实 Sidecar 的重导入和宿主队列深拷贝属于下游集成验收。
 
 [Program 缓存](shader.md#program-增量编译)已支持线程内复用。
-已验证独立消费者的[阶段制品交接](../../records/acceptance.md#阶段制品交接)。真实 Cooker 集成由 Gneiss 负责。
+已验证独立消费者的[阶段制品交接](../../records/shader-tools.md#阶段制品交接)。真实 Cooker 集成由 Gneiss 负责。
 后续变更按 [公共 API 验收](../public-api.md)
 和[实施计划](../../plans/implementation.md#slang-专题-v059)推进。
