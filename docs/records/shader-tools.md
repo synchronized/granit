@@ -5,6 +5,29 @@
 
 [阶段索引](acceptance.md) · 以下为各次验证当时的环境和结果。当前操作见[验证指南](../guides/ci.md)。
 
+## GRSL v1 单目标交付
+
+2026-12-21，Windows Clang，开发提交 `e1dbf6aa`。以下为分阶段本地证据，
+运行库矩阵在最后的 CLI 输出拆分、查看器副产物声明和宿主测试补充前执行，
+这些变更未改变运行库。最终工具与查看器分别复验。未执行 Linux、远端 CI 或发布验收。
+
+- 关闭运行库独立安装工具，宿主消费者 4/4，静态 Caors 下独立 Shader Program 示例 1/1。
+  [宿主契约](../../tests/shader_tools/archive_inputs.inc)覆盖共享阶段、变体实参、跨 Shader
+  同名程序、顺序无关、别名冲突与裁剪。[命令行检查](../../tests/shader_tools/portable.py)
+  比较嵌入头与重新嵌入的文件，核对两端程序集合。
+- [显式构建](../guides/build.md#宿主着色器工具)的标准库实测如下。字节数取决于工具链和源码。
+  Vulkan 为 18 条记录、22 份载荷、171396 字节，WebGPU 为 18 条、22 份、103648 字节，
+  双目标为 36 条、44 份、274964 字节。
+- 独立安装探针使用 4 个 surface 变体和一个 pick 程序，对两个单目标库分别走单文件和分块
+  加载，释放输入后 20 次查询均匹配原片元代码，缺失目标未回退。探针为本地实验。
+  [固定样本](../../tests/unit/gpu/core/shader_codec_test.cpp)另测重新封装摘要后的错误引用。
+- Windows Release 共享 25/25、Debug 静态 26/26、Emscripten Release 23/23，
+  Chrome 常规回归 10/10。另用同一份双目标嵌入头构建安装消费者，Windows Vulkan 8/8，
+  Chrome WebGPU 生命周期 7/7，覆盖像素、热更新和设备重建。Web 独立消费时将
+  `CMAKE_FIND_ROOT_PATH_MODE_PACKAGE` 设为 `BOTH` 以定位本地安装的目标 SDK。
+- Vulkan 单目标嵌入头通过查看器 5/5、无窗口示例 3/3。未独立在浏览器加载单目标文件。
+  `inspect` 校验目录、引用与摘要，完整反射由运行库解码。旧版归档须重新构建。
+
 ## 归档输入与分块原型
 
 2026-12-21，Windows Clang，基于 `4dcccb61`，宿主改动见 `0edc613b`。
