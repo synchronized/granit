@@ -11,7 +11,7 @@ namespace granit::gpu::detail {
 // 任务由实例持有至后端确认回调已结束。只有宿主线程访问这一层。
 struct native_task;
 unsigned supported_sources() noexcept;
-caors::errc bind_target(surface_target&, std::string_view) noexcept;
+caors::errc bind_target(surface_target&) noexcept;
 void unbind_target(surface_target&) noexcept;
 caors::result<surface_caps> inspect_target(native_task&, const surface_target&) noexcept;
 struct native_resource {

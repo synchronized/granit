@@ -542,7 +542,7 @@ link link::attach(const surface_source& input) const noexcept {
   link out;
   if (!ptr_ || !ptr_->is_root || ptr_->closing)
     return out;
-  if (!(ptr_->kinds & bit(input.kind_))) {
+  if (!(ptr_->kinds & bit(input.kind()))) {
     out.immediate_ = caors::errc::unsupported;
     return out;
   }
@@ -551,8 +551,8 @@ link link::attach(const surface_source& input) const noexcept {
     out.immediate_ = caors::errc::out_of_memory;
     return out;
   }
-  item->source = {input.kind_, input.host_, input.window_, input.id_};
-  out.immediate_ = bind_target(item->source, input.text_);
+  item->source = {input};
+  out.immediate_ = bind_target(item->source);
   if (out.immediate_ != caors::errc::success) {
     delete item;
     return out;

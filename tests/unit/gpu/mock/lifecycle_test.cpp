@@ -188,12 +188,12 @@ native_chain* configure_target(native_task& owner, const surface_target&,
 }
 bool presentation_busy(native_task& task) noexcept { return task.busy; }
 unsigned supported_sources() noexcept { return bit(surface_kind::canvas); }
-caors::errc bind_target(surface_target&, std::string_view name) noexcept {
-  return name.empty() ? caors::errc::invalid_argument : caors::errc::success;
+caors::errc bind_target(surface_target& t) noexcept {
+  return t.selector().empty() ? caors::errc::invalid_argument : caors::errc::success;
 }
 void unbind_target(surface_target&) noexcept {}
 caors::result<surface_caps> inspect_target(native_task&, const surface_target& t) noexcept {
-  if (t.id)
+  if (t.canvas_key)
     return caors::unexpected{caors::error{caors::errc::unsupported}};
   return caps_builder::make(true, false, false, false);
 }
@@ -223,17 +223,40 @@ using granit::gpu::detail::latest;
 using granit::gpu::detail::live;
 
 static_assert(!std::is_copy_constructible_v<surface>);
+static_assert(std::is_trivially_copyable_v<surface_source>);
+static_assert(!std::is_default_constructible_v<surface_source>);
+
+TEST_CASE("窗口来源复制与切换保留对应平台数据", "[lifecycle]") {
+  int host{}, window{};
+  detail::surface_target target{surface_source::win32(&host, &window)};
+  REQUIRE(target.source.kind() == surface_kind::win32);
+  CHECK(target.win32().instance == &host);
+  CHECK(target.win32().window == &window);
+  target.source = surface_source::xcb(&host, 0xffffffffu);
+  REQUIRE(target.source.kind() == surface_kind::xcb);
+  CHECK(target.xcb().connection == &host);
+  CHECK(target.xcb().window == 0xffffffffu);
+  target.source = surface_source::wayland(&host, &window);
+  REQUIRE(target.source.kind() == surface_kind::wayland);
+  CHECK(target.wayland().display == &host);
+  CHECK(target.wayland().surface == &window);
+  target.source = surface_source::canvas("#left");
+  auto copy = target;
+  REQUIRE(copy.source.kind() == surface_kind::canvas);
+  CHECK(copy.selector() == "#left");
+}
+
 TEST_CASE("来源声明、跨实例引用与异步选取期间的窗口排空", "[lifecycle]") {
   auto headless = create_instance().value();
-  CHECK(headless.create_surface(from_canvas("#left")).failed());
+  CHECK(headless.create_surface(surface_source::canvas("#left")).failed());
   surface_kind wrong[] = {surface_kind::win32};
   CHECK(create_instance({wrong}).failed());
   surface_kind kinds[] = {surface_kind::canvas};
   auto root = create_instance({kinds}).value();
   kinds[0] = surface_kind::win32;
-  CHECK(root.create_surface(from_canvas("")).failed());
-  auto left = root.create_surface(from_canvas("#left")).value();
-  auto right = root.create_surface(from_canvas("#right")).value();
+  CHECK(root.create_surface(surface_source::canvas("")).failed());
+  auto left = root.create_surface(surface_source::canvas("#left")).value();
+  auto right = root.create_surface(surface_source::canvas("#right")).value();
   surface_ref refs[] = {left.ref(), right.ref()};
   CHECK(headless.request_device({.required_surfaces = refs}).try_take()->failed());
   auto opening = root.request_adapter({.required_surfaces = refs});

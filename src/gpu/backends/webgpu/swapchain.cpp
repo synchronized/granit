@@ -45,27 +45,30 @@ EM_JS(void, drop_canvas, (unsigned key), {
 });
 // clang-format on
 unsigned supported_sources() noexcept { return bit(surface_kind::canvas); }
-caors::errc bind_target(surface_target& t, std::string_view text) noexcept {
-  t.id = static_cast<unsigned>(reinterpret_cast<std::uintptr_t>(&t));
+caors::errc bind_target(surface_target& t) noexcept {
+  if (t.source.kind() != surface_kind::canvas)
+    return caors::errc::unsupported;
+  auto text = t.selector();
+  t.canvas_key = static_cast<unsigned>(reinterpret_cast<std::uintptr_t>(&t));
   if (text.empty() || text.find(char{}) != text.npos ||
-      !hold_canvas(t.id, text.data(), text.size()))
+      !hold_canvas(t.canvas_key, text.data(), text.size()))
     return caors::errc::invalid_argument;
   auto* selector = new (std::nothrow) char[text.size() + 1];
   if (!selector) {
-    drop_canvas(t.id);
+    drop_canvas(t.canvas_key);
     return caors::errc::out_of_memory;
   }
   std::memcpy(selector, text.data(), text.size());
   selector[text.size()] = 0;
-  t.host = selector;
+  t.source = surface_source::canvas({selector, text.size()});
   return caors::errc::success;
 }
 void unbind_target(surface_target& t) noexcept {
-  delete[] static_cast<char*>(t.host);
-  drop_canvas(t.id);
+  delete[] t.selector().data();
+  drop_canvas(t.canvas_key);
 }
 caors::result<surface_caps> inspect_target(native_task&, const surface_target& t) noexcept {
-  auto format = inspect_canvas(t.id);
+  auto format = inspect_canvas(t.canvas_key);
   if (format <= 0)
     return caors::unexpected{
         caors::error{format ? caors::errc::unsupported : caors::errc::invalid_argument}};
@@ -123,11 +126,11 @@ native_chain* configure_target(native_task& task, const surface_target& t,
   auto* out = new (std::nothrow) canvas_chain;
   if (!out)
     return nullptr;
-  out->key = t.id;
+  out->key = t.canvas_key;
   out->actual = desc;
   auto caps = inspect_target(task, t);
-  auto* selector = static_cast<const char*>(t.host);
-  if (!caps.ok() || !same_canvas(t.id, selector) || !supports(caps.value(), desc)) {
+  auto* selector = t.selector().data();
+  if (!caps.ok() || !same_canvas(t.canvas_key, selector) || !supports(caps.value(), desc)) {
     out->code = caors::errc::unsupported;
     return out;
   }
@@ -142,7 +145,7 @@ native_chain* configure_target(native_task& task, const surface_target& t,
   }
   WGPUEmscriptenSurfaceSourceCanvasHTMLSelector canvas{};
   canvas.chain.sType = WGPUSType_EmscriptenSurfaceSourceCanvasHTMLSelector;
-  canvas.selector = {selector, std::strlen(selector)};
+  canvas.selector = {selector, t.selector().size()};
   auto source = WGPU_SURFACE_DESCRIPTOR_INIT;
   source.nextInChain = &canvas.chain;
   auto config = WGPU_SURFACE_CONFIGURATION_INIT;

@@ -209,7 +209,7 @@ struct session {
 #endif
     opening = root.request_device(desc);
 #ifdef __EMSCRIPTEN__
-    incompatible.emplace(root.create_surface(gpu::from_canvas("#occupied")).value());
+    incompatible.emplace(root.create_surface(gpu::surface_source::canvas("#occupied")).value());
     refs[1] = incompatible->ref();
     incompatible_request = root.request_adapter({.required_surfaces = refs});
 #endif

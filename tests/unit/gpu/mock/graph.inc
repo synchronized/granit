@@ -272,10 +272,10 @@ TEST_CASE("图提交拒绝尺寸不匹配和已取消的窗口图像，拒绝后
       REQUIRE(ready->ok());
       return std::move(*ready).value();
     };
-    auto window = root.create_surface(from_canvas("#target")).value();
+    auto window = root.create_surface(surface_source::canvas("#target")).value();
     auto caps = d.query_surface(window.ref()).value();
     auto desc = caps.recommend({32, 16}).value();
-    auto other = root.create_surface(from_canvas("#other")).value();
+    auto other = root.create_surface(surface_source::canvas("#other")).value();
     auto mismatch = take(d.request_swapchain(other.ref(), desc));
     auto chain = take(d.request_swapchain(window.ref(), caps.recommend({64, 32}).value()));
     constexpr binding_layout fields[] = {

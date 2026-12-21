@@ -26,20 +26,21 @@
 成功后保持原生窗口及其属性有效到对应 Surface 排空，再由宿主销毁窗口。
 
 适配头读取 Win32、Wayland 或 Emscripten 属性。X11 宿主用 Xlib-xcb 取得连接，
-直接使用下表的 `from_xcb`。未知驱动返回 `unsupported`。直接使用来源工厂无需 SDL3。
+直接使用下表的 `surface_source::xcb`。未知驱动返回 `unsupported`。直接使用来源工厂无需 SDL3。
 
 ### 050–052 来源与选择
 
 包含 [`<granit/gpu/surface_source.h>`](../../../include/granit/gpu/surface_source.h)，
 它同时引入[设备入口](../../../include/granit/gpu/device.h)，不引入平台 SDK。
 下例以 `namespace gpu = granit::gpu;` 为前提。平台句柄由宿主提供。
+用 `source.kind()` 查询来源种类。原生指针以 `void*` 传入，宿主须保证类型和参数顺序正确。
 
 | 平台 | 来源工厂 | 绑定与探测条件 |
 |---|---|---|
-| Windows | `from_win32(module, window)` | 同进程的有效 HWND 和所属模块，宿主继续处理窗口消息 |
-| Linux XCB | `from_xcb(connection, id)` | 构建时可见 XCB 头，宿主保证连接和窗口编号有效 |
-| Linux Wayland | `from_wayland(display, window)` | 宿主保证连接和表面匹配并持续有效 |
-| 浏览器 | `from_canvas(selector)` | 选择已连接的 Canvas。探测会请求 WebGPU 上下文，已有不兼容上下文时失败 |
+| Windows | `surface_source::win32(module, window)` | 同进程的有效 HWND 和所属模块，宿主继续处理窗口消息 |
+| Linux XCB | `surface_source::xcb(connection, id)` | 构建时可见 XCB 头，宿主保证连接和窗口编号有效 |
+| Linux Wayland | `surface_source::wayland(display, window)` | 宿主保证连接和表面匹配并持续有效 |
+| 浏览器 | `surface_source::canvas(selector)` | 选择已连接的 Canvas。探测会请求 WebGPU 上下文，已有不兼容上下文时失败 |
 
 `create_surface` 建立实例内的逻辑身份。Vulkan 在选择和查询时临时创建原生表面，
 检查同一图形与计算队列族对所有目标的支持、交换链扩展和颜色附件能力。
@@ -66,9 +67,9 @@ gpu::surface_kind kinds[]{gpu::surface_kind::canvas};
 auto created = gpu::create_instance({.presentation_sources = kinds});
 if (created.failed()) return report(created.error());
 auto instance = std::move(created).value();
-auto left = instance.create_surface(gpu::from_canvas("#left"));
+auto left = instance.create_surface(gpu::surface_source::canvas("#left"));
 if (left.failed()) return drain_and_report(std::move(instance), left.error());
-auto right = instance.create_surface(gpu::from_canvas("#right"));
+auto right = instance.create_surface(gpu::surface_source::canvas("#right"));
 if (right.failed())
   return drain_and_report(std::move(instance), std::move(left).value(), right.error());
 gpu::surface_ref targets[]{left.value().ref(), right.value().ref()};

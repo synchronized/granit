@@ -24,17 +24,33 @@ unsigned supported_sources() noexcept {
 #endif
   return mask;
 }
-caors::errc bind_target(surface_target& t, std::string_view) noexcept {
-  if (!t.host || (t.kind == surface_kind::xcb ? !t.id : !t.window))
-    return caors::errc::invalid_argument;
+caors::errc bind_target(surface_target& t) noexcept {
+  switch (t.source.kind()) {
 #ifdef VK_USE_PLATFORM_WIN32_KHR
-  DWORD owner{};
-  auto hwnd = static_cast<HWND>(t.window);
-  if (!GetWindowThreadProcessId(hwnd, &owner) || owner != GetCurrentProcessId() ||
-      reinterpret_cast<void*>(GetWindowLongPtrW(hwnd, GWLP_HINSTANCE)) != t.host)
-    return caors::errc::invalid_argument;
+  case surface_kind::win32: {
+    auto [instance, window] = t.win32();
+    DWORD owner{};
+    auto hwnd = static_cast<HWND>(window);
+    if (!instance || !hwnd || !GetWindowThreadProcessId(hwnd, &owner) ||
+        owner != GetCurrentProcessId() ||
+        reinterpret_cast<void*>(GetWindowLongPtrW(hwnd, GWLP_HINSTANCE)) != instance)
+      return caors::errc::invalid_argument;
+    return caors::errc::success;
+  }
 #endif
-  return caors::errc::success;
+#ifdef VK_USE_PLATFORM_XCB_KHR
+  case surface_kind::xcb:
+    return t.xcb().connection && t.xcb().window ? caors::errc::success
+                                                : caors::errc::invalid_argument;
+#endif
+#ifdef VK_USE_PLATFORM_WAYLAND_KHR
+  case surface_kind::wayland:
+    return t.wayland().display && t.wayland().surface ? caors::errc::success
+                                                      : caors::errc::invalid_argument;
+#endif
+  default:
+    return caors::errc::unsupported;
+  }
 }
 void unbind_target(surface_target&) noexcept {}
 caors::result<surface_caps> probe(selection& gpu, const surface_target& t, probe_surface* keep,

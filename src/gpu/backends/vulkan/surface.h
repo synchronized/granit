@@ -26,16 +26,16 @@ struct probe_surface {
     auto& api = gpu.functions;
     if (!api.vkDestroySurfaceKHR)
       return false;
-    switch (t.kind) {
+    switch (t.source.kind()) {
 #ifdef VK_USE_PLATFORM_WIN32_KHR
     case surface_kind::win32: {
       auto source = t;
-      if (bind_target(source, {}) != caors::errc::success)
+      if (bind_target(source) != caors::errc::success)
         return false;
       VkWin32SurfaceCreateInfoKHR info{};
       info.sType = VK_STRUCTURE_TYPE_WIN32_SURFACE_CREATE_INFO_KHR;
-      info.hinstance = static_cast<HINSTANCE>(t.host);
-      info.hwnd = static_cast<HWND>(t.window);
+      info.hinstance = static_cast<HINSTANCE>(t.win32().instance);
+      info.hwnd = static_cast<HWND>(t.win32().window);
       return create(api.vkCreateWin32SurfaceKHR, info);
     }
 #endif
@@ -43,8 +43,8 @@ struct probe_surface {
     case surface_kind::xcb: {
       VkXcbSurfaceCreateInfoKHR info{};
       info.sType = VK_STRUCTURE_TYPE_XCB_SURFACE_CREATE_INFO_KHR;
-      info.connection = static_cast<xcb_connection_t*>(t.host);
-      info.window = t.id;
+      info.connection = static_cast<xcb_connection_t*>(t.xcb().connection);
+      info.window = t.xcb().window;
       return create(api.vkCreateXcbSurfaceKHR, info);
     }
 #endif
@@ -52,8 +52,8 @@ struct probe_surface {
     case surface_kind::wayland: {
       VkWaylandSurfaceCreateInfoKHR info{};
       info.sType = VK_STRUCTURE_TYPE_WAYLAND_SURFACE_CREATE_INFO_KHR;
-      info.display = static_cast<wl_display*>(t.host);
-      info.surface = static_cast<wl_surface*>(t.window);
+      info.display = static_cast<wl_display*>(t.wayland().display);
+      info.surface = static_cast<wl_surface*>(t.wayland().surface);
       return create(api.vkCreateWaylandSurfaceKHR, info);
     }
 #endif

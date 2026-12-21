@@ -3,7 +3,7 @@
 
 #pragma once
 
-#include <granit/gpu/device.h>
+#include <granit/gpu/surface_source.h>
 
 namespace granit::gpu::detail {
 inline bool supports(const surface_caps& caps, swapchain_desc desc) noexcept {
@@ -22,10 +22,14 @@ struct caps_builder {
   }
 };
 struct surface_target {
-  surface_kind kind{};
-  void* host{};
-  void* window{};
-  std::uint32_t id{};
+  surface_source source = surface_source::canvas({});
+  // WebGPU 绑定后由原目标持有选择器副本，设备选取期间的快照只借用它。
+  std::uint32_t canvas_key{};
+
+  auto win32() const noexcept { return source.win32_; }
+  auto xcb() const noexcept { return source.xcb_; }
+  auto wayland() const noexcept { return source.wayland_; }
+  std::string_view selector() const noexcept { return source.canvas_.selector; }
 };
 struct presentation {
   unsigned kinds{};

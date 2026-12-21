@@ -35,15 +35,14 @@ namespace granit::integration::sdl3 {
   auto get = [props](const char* key) { return SDL_GetPointerProperty(props, key, nullptr); };
   switch (kind.value()) {
   case gpu::surface_kind::win32:
-    return owner.create_surface(
-        gpu::from_win32(static_cast<HINSTANCE__*>(get(SDL_PROP_WINDOW_WIN32_INSTANCE_POINTER)),
-                        static_cast<HWND__*>(get(SDL_PROP_WINDOW_WIN32_HWND_POINTER))));
+    return owner.create_surface(gpu::surface_source::win32(
+        get(SDL_PROP_WINDOW_WIN32_INSTANCE_POINTER), get(SDL_PROP_WINDOW_WIN32_HWND_POINTER)));
   case gpu::surface_kind::wayland:
     return owner.create_surface(
-        gpu::from_wayland(static_cast<wl_display*>(get(SDL_PROP_WINDOW_WAYLAND_DISPLAY_POINTER)),
-                          static_cast<wl_surface*>(get(SDL_PROP_WINDOW_WAYLAND_SURFACE_POINTER))));
+        gpu::surface_source::wayland(get(SDL_PROP_WINDOW_WAYLAND_DISPLAY_POINTER),
+                                     get(SDL_PROP_WINDOW_WAYLAND_SURFACE_POINTER)));
   case gpu::surface_kind::canvas:
-    return owner.create_surface(gpu::from_canvas(
+    return owner.create_surface(gpu::surface_source::canvas(
         SDL_GetStringProperty(props, SDL_PROP_WINDOW_EMSCRIPTEN_CANVAS_ID_STRING, "")));
   default:
     return caors::unexpected{caors::error{caors::errc::unsupported}};

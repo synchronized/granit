@@ -149,7 +149,7 @@ TEST_CASE("交换链重配失败不恢复旧配置，取消和关闭解除窗口
   surface_kind kinds[] = {surface_kind::canvas};
   auto root = create_instance({kinds}).value();
   auto d = open_ready(root);
-  auto window = root.create_surface(from_canvas("#stage")).value();
+  auto window = root.create_surface(surface_source::canvas("#stage")).value();
   auto desc = d.query_surface(window.ref()).value().recommend({64, 32}).value();
   auto cancelled = d.request_swapchain(window.ref(), desc);
   root.poll();
@@ -184,8 +184,8 @@ TEST_CASE("双窗口共用帧槽，快速窗口呈现后仍需等待慢提交", 
   surface_kind kinds[] = {surface_kind::canvas};
   auto root = create_instance({kinds}).value();
   auto d = open_ready(root);
-  auto a = root.create_surface(from_canvas("#left")).value();
-  auto b = root.create_surface(from_canvas("#right")).value();
+  auto a = root.create_surface(surface_source::canvas("#left")).value();
+  auto b = root.create_surface(surface_source::canvas("#right")).value();
   auto desc = d.query_surface(a.ref()).value().recommend({64, 32}).value();
   auto left = d.request_swapchain(a.ref(), desc);
   auto right = d.request_swapchain(b.ref(), desc);
@@ -227,8 +227,8 @@ TEST_CASE("左窗延迟退休时右窗仅重试未完成的操作", "[presentati
     surface_kind kinds[] = {surface_kind::canvas};
     auto root = create_instance({kinds}).value();
     auto d = open_ready(root);
-    auto a = root.create_surface(from_canvas("#left")).value();
-    auto b = root.create_surface(from_canvas("#right")).value();
+    auto a = root.create_surface(surface_source::canvas("#left")).value();
+    auto b = root.create_surface(surface_source::canvas("#right")).value();
     auto desc = d.query_surface(a.ref()).value().recommend({64, 32}).value();
     auto left = d.request_swapchain(a.ref(), desc);
     auto right = d.request_swapchain(b.ref(), desc);
@@ -289,7 +289,7 @@ TEST_CASE("退休中发现设备丢失应立即传播，其他使用仍须等到
   surface_kind kinds[] = {surface_kind::canvas};
   auto root = create_instance({kinds}).value();
   auto d = open_ready(root);
-  auto target = root.create_surface(from_canvas("#retire")).value();
+  auto target = root.create_surface(surface_source::canvas("#retire")).value();
   auto desc = d.query_surface(target.ref()).value().recommend({64, 32}).value();
   auto opening = d.request_swapchain(target.ref(), desc);
   root.poll();
@@ -313,8 +313,8 @@ TEST_CASE("取得资格绑定目标和一次提交，未释放录制阻止退休
   surface_kind kinds[] = {surface_kind::canvas};
   auto root = create_instance({kinds}).value();
   auto d = open_ready(root);
-  auto a = root.create_surface(from_canvas("#left")).value();
-  auto b = root.create_surface(from_canvas("#right")).value();
+  auto a = root.create_surface(surface_source::canvas("#left")).value();
+  auto b = root.create_surface(surface_source::canvas("#right")).value();
   auto desc = d.query_surface(a.ref()).value().recommend({64, 32}).value();
   auto left = d.request_swapchain(a.ref(), desc);
   auto right = d.request_swapchain(b.ref(), desc);

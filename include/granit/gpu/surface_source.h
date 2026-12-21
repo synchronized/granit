@@ -5,43 +5,66 @@
 
 #include <granit/gpu/device.h>
 
-struct HWND__;
-struct HINSTANCE__;
-struct xcb_connection_t;
-struct wl_display;
-struct wl_surface;
-
 namespace granit::gpu {
-/** 借用宿主句柄。窗口和连接须保持有效到 Surface 排空。 */
+namespace detail {
+struct surface_target;
+}
+
+/** 借用宿主句柄。窗口和连接须保持有效到 Surface 排空，创建时检查参数。 */
 class surface_source {
-  friend class detail::link;
-  friend surface_source from_win32(HINSTANCE__*, HWND__*) noexcept;
-  friend surface_source from_xcb(xcb_connection_t*, std::uint32_t) noexcept;
-  friend surface_source from_wayland(wl_display*, wl_surface*) noexcept;
-  friend surface_source from_canvas(std::string_view) noexcept;
-  surface_source(surface_kind k, void* host, void* window, std::uint32_t id,
-                 std::string_view text) noexcept
-      : kind_(k), host_(host), window_(window), id_(id), text_(text) {}
+public:
+  /** 同进程 Win32 模块 HINSTANCE 和窗口 HWND。 */
+  [[nodiscard]] static constexpr surface_source win32(void* instance, void* window) noexcept {
+    return surface_source(win32_source{instance, window});
+  }
+  /** XCB 连接与非零窗口编号。 */
+  [[nodiscard]] static constexpr surface_source xcb(void* connection,
+                                                    std::uint32_t window) noexcept {
+    return surface_source(xcb_source{connection, window});
+  }
+  /** 同一 Wayland 连接上的 wl_display 和 wl_surface。 */
+  [[nodiscard]] static constexpr surface_source wayland(void* display, void* surface) noexcept {
+    return surface_source(wayland_source{display, surface});
+  }
+  /** CSS 选择器借用至 create_surface 返回。 */
+  [[nodiscard]] static constexpr surface_source canvas(std::string_view selector) noexcept {
+    return surface_source(canvas_source{selector});
+  }
+  /** 返回创建实例时应声明的来源种类。 */
+  [[nodiscard]] constexpr surface_kind kind() const noexcept { return kind_; }
+
+private:
+  friend struct detail::surface_target;
+  struct win32_source {
+    void* instance;
+    void* window;
+  };
+  struct xcb_source {
+    void* connection;
+    std::uint32_t window;
+  };
+  struct wayland_source {
+    void* display;
+    void* surface;
+  };
+  struct canvas_source {
+    std::string_view selector;
+  };
+
+  explicit constexpr surface_source(win32_source s) noexcept
+      : kind_(surface_kind::win32), win32_(s) {}
+  explicit constexpr surface_source(xcb_source s) noexcept : kind_(surface_kind::xcb), xcb_(s) {}
+  explicit constexpr surface_source(wayland_source s) noexcept
+      : kind_(surface_kind::wayland), wayland_(s) {}
+  explicit constexpr surface_source(canvas_source s) noexcept
+      : kind_(surface_kind::canvas), canvas_(s) {}
+
   surface_kind kind_;
-  void* host_;
-  void* window_;
-  std::uint32_t id_;
-  std::string_view text_;
+  union {
+    win32_source win32_;
+    xcb_source xcb_;
+    wayland_source wayland_;
+    canvas_source canvas_;
+  };
 };
-/** 同进程 Win32 模块和窗口。 */
-inline surface_source from_win32(HINSTANCE__* module, HWND__* window) noexcept {
-  return {surface_kind::win32, module, window, 0, {}};
-}
-/** XCB 连接与非零窗口编号。 */
-inline surface_source from_xcb(xcb_connection_t* connection, std::uint32_t window) noexcept {
-  return {surface_kind::xcb, connection, nullptr, window, {}};
-}
-/** 同一 Wayland 连接上的显示与表面。 */
-inline surface_source from_wayland(wl_display* display, wl_surface* window) noexcept {
-  return {surface_kind::wayland, display, window, 0, {}};
-}
-/** CSS 选择器借用至 create_surface 返回。 */
-inline surface_source from_canvas(std::string_view selector) noexcept {
-  return {surface_kind::canvas, nullptr, nullptr, 0, selector};
-}
 } // namespace granit::gpu

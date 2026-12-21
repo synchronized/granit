@@ -41,14 +41,14 @@ struct window_pair {
     auto b = sdl::create_surface(root, windows[1]);
 #else
     auto module = GetModuleHandleW(nullptr);
-    CHECK_STEP(root.create_surface(gpu::from_win32(module, nullptr)).failed());
+    CHECK_STEP(root.create_surface(gpu::surface_source::win32(module, nullptr)).failed());
     for (auto& handle : windows) {
       handle = CreateWindowExW(0, L"STATIC", L"Granit", WS_OVERLAPPEDWINDOW, 0, 0, 160, 120,
                                nullptr, nullptr, module, nullptr);
       CHECK_STEP(handle);
     }
-    auto a = root.create_surface(gpu::from_win32(module, windows[0]));
-    auto b = root.create_surface(gpu::from_win32(module, windows[1]));
+    auto a = root.create_surface(gpu::surface_source::win32(module, windows[0]));
+    auto b = root.create_surface(gpu::surface_source::win32(module, windows[1]));
 #endif
 #elif defined(GPU_TEST_XCB)
     int screen{};
@@ -60,7 +60,7 @@ struct window_pair {
       xcb_screen_next(&it);
     CHECK_STEP(it.rem && it.data);
     const auto& display = *it.data;
-    CHECK_STEP(root.create_surface(gpu::from_xcb(host, XCB_NONE)).failed());
+    CHECK_STEP(root.create_surface(gpu::surface_source::xcb(host, XCB_NONE)).failed());
     for (auto& handle : windows) {
       handle = xcb_generate_id(host);
       checked(xcb_create_window_checked(host, XCB_COPY_FROM_PARENT, handle, display.root, 0, 0, 160,
@@ -68,14 +68,17 @@ struct window_pair {
                                         0, nullptr));
       checked(xcb_map_window_checked(host, handle));
     }
-    CHECK_STEP(root.create_surface(gpu::from_xcb(nullptr, windows[0])).failed());
-    auto a = root.create_surface(gpu::from_xcb(host, windows[0]));
-    auto b = root.create_surface(gpu::from_xcb(host, windows[1]));
+    CHECK_STEP(root.create_surface(gpu::surface_source::xcb(nullptr, windows[0])).failed());
+    auto a = root.create_surface(gpu::surface_source::xcb(host, windows[0]));
+    auto b = root.create_surface(gpu::surface_source::xcb(host, windows[1]));
 #elif defined(__EMSCRIPTEN__)
-    CHECK_STEP(root.create_surface(gpu::from_canvas("#missing")).failed());
-    CHECK_STEP(root.create_surface(gpu::from_canvas("[")).failed());
-    auto a = root.create_surface(gpu::from_canvas("#left"));
-    auto b = root.create_surface(gpu::from_canvas("#right"));
+    CHECK_STEP(root.create_surface(gpu::surface_source::canvas("#missing")).failed());
+    CHECK_STEP(root.create_surface(gpu::surface_source::canvas("[")).failed());
+    char selector[] = "#left";
+    auto a = root.create_surface(gpu::surface_source::canvas(selector));
+    // 创建返回后即允许宿主复用选择器缓冲区，后续配置仍须命中原画布。
+    selector[1] = 'x';
+    auto b = root.create_surface(gpu::surface_source::canvas("#right"));
 #else
     (void)root;
 #endif
