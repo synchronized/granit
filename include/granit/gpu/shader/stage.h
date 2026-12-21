@@ -14,6 +14,10 @@ public:
   constexpr shader_stage_flags() noexcept = default;
   constexpr shader_stage_flags(shader_stage stage) noexcept
       : bits_(static_cast<std::uint8_t>(stage)) {}
+  /** 判断绑定是否对指定阶段可见。 */
+  [[nodiscard]] constexpr bool contains(shader_stage stage) const noexcept {
+    return (bits_ & static_cast<std::uint8_t>(stage)) != 0;
+  }
   constexpr explicit operator unsigned() const noexcept { return bits_; }
   constexpr bool operator==(const shader_stage_flags&) const noexcept = default;
   friend constexpr shader_stage_flags operator|(shader_stage_flags a,

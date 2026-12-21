@@ -2,7 +2,6 @@
 // Copyright (c) 2026 Granit contributors
 
 #include "pipeline.h"
-#include "../../../formats/shader/shader_access.h"
 #include "../../../formats/shader/spirv_storage.h"
 #include <algorithm>
 #include <spirv_reflect.h>
@@ -24,7 +23,7 @@ struct module_allocation final : native_resource {
   }
 };
 }
-shader_format shader_target() noexcept { return shader_access::spirv_format; }
+shader_format shader_target() noexcept { return shader_format::spirv; }
 native_resource* create_shader(native_task& task, shader_code code) noexcept {
   auto* out = new (std::nothrow) module_allocation(task);
   if (!out)

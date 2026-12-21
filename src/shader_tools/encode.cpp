@@ -31,16 +31,16 @@ caors::result<std::vector<std::byte>, diagnostic> encode_stage(const entry_artif
     return caors::unexpected{diagnostic{entry.emitted_name, "无效的运行时阶段制品"}};
   };
   const auto& layout = entry.paired_layout ? *entry.paired_layout : entry.layout;
-  const auto* words = std::get_if<0>(&entry.code());
-  if (layout.entry != entry.emitted_name || layout.target != entry.source.execution ||
-      entry.layout.entry != layout.entry || entry.layout.target != layout.target ||
+  const auto* words = std::get_if<std::vector<std::uint32_t>>(&entry.code());
+  if (layout.entry != entry.emitted_name || layout.execution != entry.source.execution ||
+      entry.layout.entry != layout.entry || entry.layout.execution != layout.execution ||
       layout.resources.size() > UINT32_MAX || (words && entry.paired_layout))
     return fail();
   writer out;
   out.number(wire::magic);
   out.number(wire::version);
   out.number(words ? wire::spirv : wire::wgsl);
-  switch (layout.target) {
+  switch (layout.execution) {
   case stage::vertex:
     out.number(wire::vertex);
     break;
@@ -62,19 +62,19 @@ caors::result<std::vector<std::byte>, diagnostic> encode_stage(const entry_artif
     out.number(r.group);
     out.number(r.binding);
     switch (r.kind) {
-    case resource_kind::uniform:
+    case gpu::binding_kind::uniform_buffer:
       out.number(wire::uniform);
       break;
-    case resource_kind::texture_2d:
+    case gpu::binding_kind::texture_2d:
       out.number(wire::texture);
       break;
-    case resource_kind::sampler:
+    case gpu::binding_kind::sampler:
       out.number(wire::sampler);
       break;
-    case resource_kind::storage:
+    case gpu::binding_kind::storage_buffer:
       out.number(wire::storage);
       break;
-    case resource_kind::read_only_storage:
+    case gpu::binding_kind::read_only_storage:
       out.number(wire::read_only);
       break;
     default:
@@ -93,7 +93,7 @@ caors::result<std::vector<std::byte>, diagnostic> encode_stage(const entry_artif
     }
   }
   if (entry.constants.size() > 65536 ||
-      (layout.target == stage::compute && !entry.constants.empty()))
+      (layout.execution == stage::compute && !entry.constants.empty()))
     return fail();
   out.number(static_cast<std::uint32_t>(entry.constants.size()));
   for (std::size_t i = 0; i < entry.constants.size(); ++i) {
@@ -113,7 +113,7 @@ caors::result<std::vector<std::byte>, diagnostic> encode_stage(const entry_artif
     out.number(static_cast<std::uint32_t>(words->size() * 4));
     for (auto word : *words)
       out.number(word);
-  } else if (auto* text = std::get_if<1>(&entry.code()); !text || !out.text(*text))
+  } else if (auto* text = std::get_if<std::string>(&entry.code()); !text || !out.text(*text))
     return fail();
   auto digest = caors::sha256(out.bytes);
   if (digest.failed())

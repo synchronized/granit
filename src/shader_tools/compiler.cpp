@@ -16,6 +16,10 @@ namespace granit::shader_tools {
 namespace {
 using Slang::ComPtr;
 
+// Slang 会话内的目标槽位独立于公共格式值和 GRSH 文件编号。
+constexpr int spirv_slot = 0;
+constexpr int wgsl_slot = 1;
+
 struct activity_guard {
   bool& flag;
   explicit activity_guard(bool& value) : flag(value) { flag = true; }
@@ -153,9 +157,9 @@ caors::result<T, diagnostic> with_module(module_input input, const include_resol
     return fail("无法创建 Slang 编译器");
   sources files(resolve);
   slang::TargetDesc targets[2];
-  targets[0].format = SLANG_SPIRV;
-  targets[0].profile = global->findProfile("spirv_1_3");
-  targets[1].format = SLANG_WGSL;
+  targets[spirv_slot].format = SLANG_SPIRV;
+  targets[spirv_slot].profile = global->findProfile("spirv_1_3");
+  targets[wgsl_slot].format = SLANG_WGSL;
   using option = slang::CompilerOptionName;
   using kind = slang::CompilerOptionValueKind;
   slang::CompilerOptionEntry options[] = {{option::VulkanUseEntryPointName, {kind::Int, 1}},
@@ -163,7 +167,7 @@ caors::result<T, diagnostic> with_module(module_input input, const include_resol
   slang::SessionDesc config;
   config.fileSystem = &files;
   config.targets = targets;
-  config.targetCount = 2;
+  config.targetCount = std::size(targets);
   config.compilerOptionEntries = options;
   config.compilerOptionEntryCount = std::size(options);
   config.preprocessorMacros = macros.data();
@@ -192,7 +196,7 @@ caors::result<compiled_shader, diagnostic> compile_slang(compile_input input,
   if (!logical(input.path) || !detail::valid_macro(input.entry) || input.source.empty() ||
       input.source.find('\0') != input.source.npos)
     return fail("无效 Slang 输入或入口");
-  auto stage_id = native_stage(input.target);
+  auto stage_id = native_stage(input.execution);
   if (stage_id == SLANG_STAGE_NONE)
     return fail("未知阶段");
   return with_module<compiled_shader>(
@@ -210,7 +214,7 @@ caors::result<compiled_shader, diagnostic> compile_slang(compile_input input,
                                                                log.writeRef())) ||
             SLANG_FAILED(program->link(linked.writeRef(), log.writeRef())))
           return error();
-        for (int index : {0, 1}) {
+        for (int index : {spirv_slot, wgsl_slot}) {
           auto* layout = linked->getLayout(index, log.writeRef());
           if (!layout || layout->getEntryPointCount() != 1)
             return error();
@@ -218,8 +222,9 @@ caors::result<compiled_shader, diagnostic> compile_slang(compile_input input,
             return fail("入口声明阶段与请求不一致");
         }
         ComPtr<slang::IBlob> binary, web;
-        if (SLANG_FAILED(linked->getEntryPointCode(0, 0, binary.writeRef(), log.writeRef())) ||
-            SLANG_FAILED(linked->getEntryPointCode(0, 1, web.writeRef(), log.writeRef())) ||
+        if (SLANG_FAILED(
+                linked->getEntryPointCode(0, spirv_slot, binary.writeRef(), log.writeRef())) ||
+            SLANG_FAILED(linked->getEntryPointCode(0, wgsl_slot, web.writeRef(), log.writeRef())) ||
             files.failed)
           return error();
         compiled_shader output;
@@ -330,7 +335,7 @@ caors::result<void, diagnostic> discover(module_input input, const include_resol
         auto record = [&](slang::IEntryPoint* point,
                           const entry_request* request) -> caors::result<void, diagnostic> {
           auto* fn = point->getFunctionReflection();
-          auto* layout = point->getLayout(0, log.writeRef());
+          auto* layout = point->getLayout(spirv_slot, log.writeRef());
           if (!fn || !fn->getName() || !layout || layout->getEntryPointCount() != 1)
             return error();
           stage execution;
@@ -510,10 +515,10 @@ build_result<program_artifact> build_session::compile_impl(const program_plan& p
   // Tint 可能将不同类型的等长 Uniform 都打包成 uint4 数组。双阶段 WGSL
   // 额外生成同源 SPIR-V 核对字段，验证后丢弃，不计入请求目标或制品摘要。
   auto profiles = plan.targets_;
-  bool witness =
-      profiles.size() == 1 && profiles[0].format == target::wgsl && plan.entries_.size() == 2;
+  bool witness = profiles.size() == 1 && profiles[0].format == gpu::shader_format::wgsl &&
+                 plan.entries_.size() == 2;
   if (witness)
-    profiles.insert(profiles.begin(), target_profile{target::spirv, "portable"});
+    profiles.insert(profiles.begin(), target_profile{gpu::shader_format::spirv, "portable"});
   auto output = with_module<program_artifact>(
       {root, *source, plan.variant_.macros}, read,
       [&](slang::IModule* first, slang::ISession* session, ComPtr<slang::IBlob>& log,
@@ -598,7 +603,7 @@ build_result<program_artifact> build_session::compile_impl(const program_plan& p
         program_artifact result;
         result.key = plan.key();
         for (auto& profile : profiles) {
-          auto index = profile.format == target::spirv ? 0 : 1;
+          auto index = profile.format == gpu::shader_format::spirv ? spirv_slot : wgsl_slot;
           auto* layout = linked->getLayout(index, log.writeRef());
           if (!layout || layout->getEntryPointCount() != points.size())
             return error();
@@ -650,12 +655,12 @@ build_result<program_artifact> build_session::compile_impl(const program_plan& p
               entry.constants.push_back({param->getName(), static_cast<std::uint32_t>(id), value});
             }
             std::ranges::sort(entry.constants, {}, &specialization_constant::name);
-            if (profile.format == target::wgsl)
+            if (profile.format == gpu::shader_format::wgsl)
               entry.code_ = text(code);
             else {
               if (code->getBufferSize() % 4)
                 return caors::unexpected{diagnostic{e.function, "SPIR-V 未对齐"}};
-              auto& words = std::get<0>(entry.code_);
+              auto& words = std::get<std::vector<std::uint32_t>>(entry.code_);
               words.resize(code->getBufferSize() / 4);
               std::memcpy(words.data(), code->getBufferPointer(), code->getBufferSize());
             }
@@ -690,8 +695,9 @@ build_result<program_build_result> program_cache::compile(build_session& session
   activity_guard busy(active_);
 
   const auto& tools = session.tools_;
-  const bool web = std::ranges::any_of(
-      plan.targets(), [](const auto& profile) { return profile.format == target::wgsl; });
+  const bool web = std::ranges::any_of(plan.targets(), [](const auto& profile) {
+    return profile.format == gpu::shader_format::wgsl;
+  });
   auto found = std::ranges::find_if(entries_, [&](const entry& e) {
     return e.plan == plan.fingerprint() && e.artifact->key == plan.key() &&
            e.tools.spirv_val == tools.spirv_val && (!web || e.tools.tint == tools.tint) &&

@@ -81,9 +81,9 @@ void cache_contract() {
   parent = *nested;
   calls = 0;
   check(build().value().build->shader.includes.size() == 1 && calls == 1, "仍读取已移除的间接依赖");
-  input.target = stage::compute;
+  input.execution = stage::compute;
   check(build().failed(), "不同阶段错误命中");
-  input.target = stage::fragment;
+  input.execution = stage::fragment;
   input.path = "b.slang";
   auto second = build().value();
   check(!second.reused, "不同路径错误命中");

@@ -31,7 +31,7 @@
 把 `targets` 的声明临时改成下面这一行，重新构建并直接运行程序。
 
 ```cpp
-target_profile targets[] = {{target::spirv, "portable"}};
+target_profile targets[] = {{shader_format::spirv, "portable"}};
 ```
 
 这次应只有两行 SPIR-V 输出。恢复原声明并重新构建，再运行

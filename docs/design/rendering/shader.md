@@ -300,8 +300,8 @@ namespace st = granit::shader_tools;
 st::build_result<st::program_plan> plan_surface(
     st::build_session& session, const st::shader_definition& shader,
     std::span<const st::feature_input> values) {
-  st::target_profile targets[] = {{st::target::spirv, "portable"},
-                                  {st::target::wgsl, "portable"}};
+  st::target_profile targets[] = {{granit::gpu::shader_format::spirv, "portable"},
+                                  {granit::gpu::shader_format::wgsl, "portable"}};
   return session.plan(shader, {"surface", values, targets});
 }
 ```

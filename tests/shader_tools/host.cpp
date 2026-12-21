@@ -16,10 +16,16 @@
 
 namespace {
 using namespace granit::shader_tools;
+using granit::gpu::binding_kind;
+using granit::gpu::shader_format;
 static_assert(std::is_same_v<stage, granit::gpu::shader_stage>);
+static_assert(std::is_same_v<decltype(target_profile::format), granit::gpu::shader_format>);
+static_assert(std::is_same_v<decltype(resource_layout::kind), granit::gpu::binding_kind>);
 constexpr auto graphics = stage::vertex | stage::fragment;
 static_assert(!std::is_convertible_v<decltype(graphics), stage>);
-static_assert(static_cast<unsigned>(graphics | stage::compute) == 7);
+static_assert(graphics.contains(stage::vertex) && graphics.contains(stage::fragment));
+static_assert(!graphics.contains(stage::compute));
+static_assert((graphics | stage::compute).contains(stage::compute));
 namespace fs = std::filesystem;
 void check(bool ok, const char* message) {
   if (!ok)
@@ -59,7 +65,7 @@ int main(int argc, char** argv) try {
       if (entry == "meshVS") {
         auto& objects = info.resources[1];
         check(objects.group == 3 && objects.binding == 0 && objects.min_size == 80 &&
-                  objects.kind == resource_kind::read_only_storage && objects.fields.empty(),
+                  objects.kind == binding_kind::read_only_storage && objects.fields.empty(),
               "只读对象表布局错误");
       }
       emit(out, entry, info, true);

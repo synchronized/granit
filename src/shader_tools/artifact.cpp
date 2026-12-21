@@ -23,9 +23,9 @@ extern char** environ;
 
 namespace granit::shader_tools {
 gpu::shader_code entry_artifact::code_view() const& noexcept {
-  if (auto* words = std::get_if<0>(&code_); words && !words->empty())
+  if (auto* words = std::get_if<std::vector<std::uint32_t>>(&code_); words && !words->empty())
     return gpu::detail::shader_access::validated_spirv(*words);
-  if (auto* text = std::get_if<1>(&code_); text && !text->empty())
+  if (auto* text = std::get_if<std::string>(&code_); text && !text->empty())
     return gpu::detail::shader_access::wgsl(*text);
   return {};
 }
@@ -286,7 +286,7 @@ build_result<void> validate_artifact(program_artifact& artifact, const validatio
     return fail({}, "制品摘要失败");
   locations native_outputs, native_inputs;
   for (auto& output : artifact.targets) {
-    bool native = output.profile.format == target::spirv;
+    bool native = output.profile.format == gpu::shader_format::spirv;
     input_hash hash;
     if (!hash.text("granit.target.v2") ||
         !hash.number(static_cast<unsigned>(output.profile.format)) ||
@@ -318,12 +318,12 @@ build_result<void> validate_artifact(program_artifact& artifact, const validatio
       if (!hash.stage(entry.source.execution))
         return fail(where, "阶段摘要失败");
       if (native) {
-        words = std::get<0>(entry.code());
+        words = std::get<std::vector<std::uint32_t>>(entry.code());
         if (!write(spv, std::as_bytes(words)) || !hash.number(words.size()) ||
             !hash.hash.update(std::as_bytes(words)).ok())
           return fail(where, "SPIR-V 写入或摘要失败");
       } else {
-        auto& text = std::get<1>(entry.code());
+        auto& text = std::get<std::string>(entry.code());
         if (!write(wgsl, std::as_bytes(std::span(text))) || !hash.text(text))
           return fail(where, "WGSL 写入或摘要失败");
         if (!run({tools.tint, "-f", "spirv", "-o", spv, wgsl}))
@@ -356,7 +356,7 @@ build_result<void> validate_artifact(program_artifact& artifact, const validatio
           return shared;
       }
       std::string reason = "阶段、顶点位置或接口类型不支持";
-      if (entry.layout.target != execution ||
+      if (entry.layout.execution != execution ||
           !inspect(words, execution, execution == stage::vertex ? outputs : inputs,
                    native ? &entry.constants : nullptr, reason))
         return fail(where, std::move(reason));
@@ -367,8 +367,9 @@ build_result<void> validate_artifact(program_artifact& artifact, const validatio
               return a.name == b.name && a.default_value == b.default_value;
             }))
           return fail(where, "双目标特化项声明或默认值不一致");
-        auto pair =
-            reflect_portable_pair(std::get<0>(artifact.targets.front().entries[i].code()), words);
+        auto pair = reflect_portable_pair(
+            std::get<std::vector<std::uint32_t>>(artifact.targets.front().entries[i].code()),
+            words);
         if (pair.failed())
           return fail(where, pair.error().location + " " + pair.error().message);
         entry.paired_layout = std::move(pair.value());

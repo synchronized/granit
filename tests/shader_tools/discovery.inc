@@ -164,16 +164,18 @@ void planning() {
       throw std::runtime_error(shader.error().detail.message);
     return std::move(shader.value());
   };
-  target_profile both[] = {{target::wgsl, "portable"}, {target::spirv, "portable"}};
-  target_profile duplicate[] = {both[0], both[0]}, invalid[] = {{target::spirv, "unknown"}};
+  target_profile both[] = {{shader_format::wgsl, "portable"}, {shader_format::spirv, "portable"}};
+  target_profile duplicate[] = {both[0], both[0]}, invalid[] = {{shader_format::spirv, "unknown"}};
   feature_input detail[] = {{guid, feature_source::material, 1, "material"}};
   auto session = open(1);
   auto shader = resolve(session);
+  target_profile unknown[] = {{shader_format::invalid, "portable"}};
+  check(session.plan(shader, {"surface", detail, unknown}).failed(), "接受了无效格式");
   auto initial = session.plan(shader, {"surface", detail, both});
   if (initial.failed())
     throw std::runtime_error(initial.error().detail.message);
   auto plan = std::move(initial.value());
-  check(session.owns(plan) && plan.targets()[0].format == target::spirv &&
+  check(session.owns(plan) && plan.targets()[0].format == shader_format::spirv &&
             plan.key().features.size() == 1 && plan.key().features[0].value == 1,
         "目标规范化与投影");
   std::ranges::reverse(both);

@@ -131,7 +131,8 @@ st::build_result<st::program_artifact> build_triangle(
   st::import_request first{st::import_kind::initial, st::pairing_source::automatic, {}, {}, {}};
   auto shader = session.value().resolve(catalog.value(), first);
   if (shader.failed()) return caors::unexpected{shader.error()};
-  st::target_profile both[] = {{st::target::spirv, "portable"}, {st::target::wgsl, "portable"}};
+  st::target_profile both[] = {{granit::gpu::shader_format::spirv, "portable"},
+                               {granit::gpu::shader_format::wgsl, "portable"}};
   auto plan = session.value().plan(shader.value(), {"default", {}, both});
   if (plan.failed()) return caors::unexpected{plan.error()};
   return session.value().compile(plan.value());
@@ -139,14 +140,15 @@ st::build_result<st::program_artifact> build_triangle(
 
 // 返回值借用 artifact。按格式和阶段查找，不依赖两个数组的排列顺序。
 const st::entry_artifact* lookup(const st::program_artifact& artifact,
-                                 st::target format, st::stage execution) {
+                                 granit::gpu::shader_format format, st::stage execution) {
   for (const auto& output : artifact.targets)
     if (output.profile.format == format)
       for (const auto& entry : output.entries)
         if (entry.source.execution == execution) return &entry;
   return nullptr;
 }
-const st::entry_artifact* lookup(const st::program_artifact&&, st::target, st::stage) = delete;
+const st::entry_artifact* lookup(const st::program_artifact&&,
+                                 granit::gpu::shader_format, st::stage) = delete;
 ```
 
 Gneiss 先将 `vs_main` 与 `fs_surface`、`fs_id` 配成 `surface` 和 `picking`。

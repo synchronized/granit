@@ -2,10 +2,10 @@
 // Copyright (c) 2026 Granit contributors
 
 #pragma once
+#include <granit/gpu/shader/binding.h>
 #include <granit/shader_tools/source.h>
 
 namespace granit::shader_tools {
-enum class resource_kind { uniform, texture_2d, sampler, storage, read_only_storage };
 /** 物理字段类型。逻辑参数身份和类型转换由材质定义决定。 */
 enum class scalar_kind { float32, int32, uint32 };
 /** size 为整个字段的字节数。count 为零表示计算 Storage 运行时数组，此时 size 为步长。 */
@@ -23,7 +23,7 @@ struct field_layout {
 /** min_size 为最小绑定字节数。顶点只读对象表用一个记录的步长，fields 留空。 */
 struct resource_layout {
   std::uint32_t group, binding;
-  resource_kind kind;
+  gpu::binding_kind kind;
   std::vector<field_layout> fields;
   std::string name{};
   std::uint32_t min_size{};
@@ -31,7 +31,7 @@ struct resource_layout {
 };
 struct portable_interface {
   std::string entry;
-  stage target = stage::vertex;
+  stage execution = stage::vertex;
   std::uint32_t workgroup[3]{};
   std::vector<resource_layout> resources;
   bool operator==(const portable_interface&) const = default;

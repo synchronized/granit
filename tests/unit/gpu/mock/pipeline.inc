@@ -120,11 +120,11 @@ TEST_CASE("离线反射与制品深复制输入，错误候选不影响当前版
         {name, detail::shader_access::wgsl(text), reflection}};
     active = shader_library::load(artifacts).value();
     REQUIRE(active.find(name) != nullptr);
-    CHECK(active.find(name) == active.find(name, detail::shader_access::spirv_format));
+    CHECK(active.find(name) == active.find(name, shader_format::spirv));
     CHECK(active.find("missing") == nullptr);
     auto reversed = std::to_array({artifacts[1], artifacts[0]});
     auto copy = shader_library::load(reversed).value();
-    CHECK(copy.find(name) == copy.find(name, detail::shader_access::spirv_format));
+    CHECK(copy.find(name) == copy.find(name, shader_format::spirv));
     auto foreign = shader_library::load(std::span(reversed).first(1)).value();
     CHECK(foreign.find(name) == nullptr);
     CHECK(shader_library{}.find(name) == nullptr);
@@ -152,9 +152,9 @@ TEST_CASE("离线反射与制品深复制输入，错误候选不影响当前版
     name[0] = field[0] = entry[0] = 'X';
     bindings[0].min_size = 8;
   }
-  REQUIRE_FALSE(active.find("missing", detail::shader_access::wgsl_format));
-  auto* wgsl = active.find("scale", detail::shader_access::wgsl_format);
-  auto* spirv = active.find("scale", detail::shader_access::spirv_format);
+  REQUIRE_FALSE(active.find("missing", shader_format::wgsl));
+  auto* wgsl = active.find("scale", shader_format::wgsl);
+  auto* spirv = active.find("scale", shader_format::spirv);
   REQUIRE(wgsl);
   REQUIRE(spirv);
   CHECK(*static_cast<const char*>(wgsl->code.data()) == '@');

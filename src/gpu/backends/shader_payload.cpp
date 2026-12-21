@@ -32,11 +32,13 @@ shader_code decode_payload(std::uint32_t format, std::span<const std::byte> byte
 bool valid_module(shader_code shader) noexcept {
   if (!shader.count() || !shader.data())
     return false;
-  if (shader.format() == shader_access::wgsl_format) {
+  if (shader.format() == shader_format::wgsl) {
     std::string_view text(static_cast<const char*>(shader.data()),
                           static_cast<std::size_t>(shader.count()));
     return text.find(char{}) == text.npos;
   }
+  if (shader.format() != shader_format::spirv)
+    return false;
   auto words = std::span(static_cast<const std::uint32_t*>(shader.data()),
                          static_cast<std::size_t>(shader.count()));
   if (words.size() < 5 || words[0] != 0x07230203u || words[1] < 0x10000u || words[1] > 0x10600u ||
@@ -80,7 +82,7 @@ bool valid_module(shader_code shader) noexcept {
 }
 module_source::module_source(shader_code code) {
   auto count = static_cast<std::size_t>(code.count());
-  if (code.format() == shader_access::spirv_format) {
+  if (code.format() == shader_format::spirv) {
     auto* first = static_cast<const std::uint32_t*>(code.data());
     words.assign(first, first + count);
     count *= sizeof(std::uint32_t);

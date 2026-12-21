@@ -6,6 +6,7 @@
 
 int main(int argc, char** argv) {
   using namespace granit::shader_tools;
+  using granit::gpu::shader_format;
   if (argc != 3) {
     std::cerr << "granit_shader_program <spirv-val> <tint>\n";
     return 1;
@@ -26,7 +27,8 @@ int main(int argc, char** argv) {
     return 1;
   }
   std::string_view roots[] = {"color.slang"};
-  target_profile targets[] = {{target::spirv, "portable"}, {target::wgsl, "portable"}};
+  target_profile targets[] = {{shader_format::spirv, "portable"},
+                              {shader_format::wgsl, "portable"}};
   auto program = session.value().compile_program(roots, targets);
   if (program.failed()) {
     auto& detail = program.error().detail;
@@ -40,7 +42,7 @@ int main(int argc, char** argv) {
         std::cerr << encoded.error().message << '\n';
         return 1;
       }
-      std::cout << (output.profile.format == target::spirv ? "SPIR-V " : "WGSL ")
+      std::cout << (output.profile.format == shader_format::spirv ? "SPIR-V " : "WGSL ")
                 << entry.emitted_name << " " << encoded.value().size() << " bytes\n";
     }
   }

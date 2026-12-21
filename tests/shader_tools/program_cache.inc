@@ -2,7 +2,8 @@
 // Copyright (c) 2026 Granit contributors
 
 void reload_assets(validation_tools tools, const fs::path& path) {
-  const target_profile targets[] = {{target::spirv, "portable"}, {target::wgsl, "portable"}};
+  const target_profile targets[] = {{shader_format::spirv, "portable"},
+                                    {shader_format::wgsl, "portable"}};
   std::string_view roots[] = {"reload.slang"};
   std::string dependency;
   tools.revision = caors::sha256_digest{};
@@ -67,8 +68,8 @@ struct Params { float4 tint; };
         auto invalid_entry = entry;
         invalid_entry.constants.push_back(entry.constants.front());
         check(encode_stage(invalid_entry).failed(), "重复特化项被编码");
-        auto id =
-            name + entry.emitted_name + (target.profile.format == target::spirv ? "spv" : "wgsl");
+        auto id = name + entry.emitted_name +
+                  (target.profile.format == shader_format::spirv ? "spv" : "wgsl");
         out << "inline constexpr unsigned char " << id << "[] = {";
         auto bytes = encode_stage(entry).value();
         for (std::size_t i = 0; i < bytes.size(); ++i)
@@ -82,7 +83,8 @@ struct Params { float4 tint; };
   out << "}\n";
 }
 void program_cache_contract(validation_tools tools) {
-  const target_profile both[] = {{target::wgsl, "portable"}, {target::spirv, "portable"}};
+  const target_profile both[] = {{shader_format::wgsl, "portable"},
+                                 {shader_format::spirv, "portable"}};
   const target_profile reversed[] = {both[1], both[0]};
   std::string_view roots[] = {"main.slang"};
   std::string palette = "public float4 shade() { return 1; }";

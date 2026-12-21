@@ -76,7 +76,8 @@ void standard_programs(const fs::path& headers, const fs::path& output, validati
                           tools);
   check(opened.ok(), "标准着色器会话");
   auto& session = opened.value();
-  target_profile profiles[] = {{target::spirv, "portable"}, {target::wgsl, "portable"}};
+  target_profile profiles[] = {{granit::gpu::shader_format::spirv, "portable"},
+                               {granit::gpu::shader_format::wgsl, "portable"}};
   auto targets = std::span(profiles).first(dual ? 2 : 1);
   std::map<std::string, entry_artifact> generated;
   std::map<std::string, std::size_t> dependencies;
@@ -109,7 +110,9 @@ void standard_programs(const fs::path& headers, const fs::path& output, validati
       for (auto& entry : target_result.entries) {
         check(entry.emitted_name == "main", "标准入口名变化");
         auto name = entry.source.execution == stage::vertex ? p.vertex : p.fragment;
-        auto file = name + (target_result.profile.format == target::spirv ? ".spv" : ".wgsl");
+        auto file =
+            name +
+            (target_result.profile.format == granit::gpu::shader_format::spirv ? ".spv" : ".wgsl");
         auto [pos, added] = generated.try_emplace(file, std::move(entry));
         if (!added && (pos->second.code() != entry.code() || pos->second.layout != entry.layout))
           throw std::runtime_error(key + " 共享阶段不一致 " + file);
@@ -155,11 +158,11 @@ void standard_programs(const fs::path& headers, const fs::path& output, validati
   for (auto& [file, entry] : generated) {
     std::ofstream out(output / file, std::ios::binary);
     out.exceptions(std::ios::badbit | std::ios::failbit);
-    if (auto* words = std::get_if<0>(&entry.code()))
+    if (auto* words = std::get_if<std::vector<std::uint32_t>>(&entry.code()))
       out.write(reinterpret_cast<const char*>(words->data()),
                 static_cast<std::streamsize>(words->size() * 4));
     else
-      out << std::get<1>(entry.code());
+      out << std::get<std::string>(entry.code());
     out.close();
   }
 }

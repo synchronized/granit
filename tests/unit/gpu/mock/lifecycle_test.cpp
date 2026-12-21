@@ -139,7 +139,7 @@ caors::errc import_driver_cache(native_task&, std::span<const std::byte>) noexce
 caors::result<caors::byte_buffer> export_driver_cache(native_task&) noexcept {
   return caors::unexpected{caors::error{caors::errc::unsupported}};
 }
-shader_format shader_target() noexcept { return detail::shader_access::spirv_format; }
+shader_format shader_target() noexcept { return shader_format::spirv; }
 unsigned module_creations{};
 native_resource* last_module{};
 native_resource* create_shader(native_task&, shader_code) noexcept {

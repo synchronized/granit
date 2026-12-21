@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Granit contributors
 
-#include "../../../support/shaders/native.h"
 #include <caors/base/sha256.h>
 #include <catch2/catch_test_macros.hpp>
 #include <granit/gpu/shader_library.h>
@@ -61,12 +60,12 @@ TEST_CASE("编码着色器整批加载并持有输入", "[resource]") {
   CHECK(shader_library::load_encoded(pair).failed());
   name.clear();
   bytes.clear();
-  auto* item = result.value().find("task", detail::shader_access::wgsl_format);
+  auto* item = result.value().find("task", shader_format::wgsl);
   REQUIRE(item != nullptr);
   CHECK(item->reflection.find("main", shader_stage::compute) != nullptr);
   CHECK(item->reflection.find("main", shader_stage::fragment) == nullptr);
   CHECK(item->reflection.find("missing", shader_stage::compute) == nullptr);
-  CHECK(result.value().find("task", detail::shader_access::spirv_format) == nullptr);
+  CHECK(result.value().find("task", shader_format::spirv) == nullptr);
   CHECK(std::string_view(static_cast<const char*>(item->code.data()),
                          static_cast<std::size_t>(item->code.count())) ==
         "@compute @workgroup_size(1) fn main() {}");
@@ -80,7 +79,7 @@ TEST_CASE("v2 特化项拒绝旧版本、错误类型和越界编号", "[resourc
   };
   auto library = load(sample(true));
   REQUIRE(library.ok());
-  auto* shader = library.value().find("color", detail::shader_access::wgsl_format);
+  auto* shader = library.value().find("color", shader_format::wgsl);
   REQUIRE(shader);
   auto* entry = shader->reflection.find("main", shader_stage::fragment);
   REQUIRE(entry);

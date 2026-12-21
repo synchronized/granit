@@ -52,13 +52,12 @@ VkDescriptorType descriptor_type(const binding_layout& field) noexcept {
 VkResult binding_allocation::init_layout(const binding_data& data) {
   std::vector<VkDescriptorSetLayoutBinding> fields;
   for (auto& field : data.fields) {
-    auto visibility = static_cast<unsigned>(field.visibility);
     VkShaderStageFlags stages{};
-    if (visibility & 1u)
+    if (field.visibility.contains(shader_stage::vertex))
       stages |= VK_SHADER_STAGE_VERTEX_BIT;
-    if (visibility & 2u)
+    if (field.visibility.contains(shader_stage::fragment))
       stages |= VK_SHADER_STAGE_FRAGMENT_BIT;
-    if (visibility & 4u)
+    if (field.visibility.contains(shader_stage::compute))
       stages |= VK_SHADER_STAGE_COMPUTE_BIT;
     fields.push_back({field.binding, descriptor_type(field), 1, stages, nullptr});
   }

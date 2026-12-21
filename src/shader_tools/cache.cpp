@@ -13,7 +13,7 @@ slang_build::input_digest(const caors::sha256_digest& toolchain) const noexcept 
   // 改变编译选项、阶段编码或依赖解析规则时同步升级此标识。
   if (!digest.text("granit.slang.dual.v1/spirv_1_3/wgsl/entry/WX") ||
       !digest.hash.update(toolchain).ok() || !digest.text(path) || !digest.text(source) ||
-      !digest.text(entry) || !digest.stage(target) || !digest.number(macros.size()))
+      !digest.text(entry) || !digest.stage(execution) || !digest.number(macros.size()))
     return caors::unexpected{caors::error{caors::errc::invalid_argument}};
   for (auto& macro : macros)
     if (!digest.text(macro.name) || !digest.number(macro.value))
@@ -32,7 +32,7 @@ slang_cache::compile(compile_input input, const include_resolver& resolve) {
   std::ranges::sort(macros, {}, &shader_macro::name);
   auto prior = std::ranges::find_if(entries_, [&](const auto& build) {
     return build->path == input.path && build->entry == input.entry &&
-           build->target == input.target && build->macros == macros;
+           build->execution == input.execution && build->macros == macros;
   });
 
   // 依赖检查和随后的编译必须看到相同内容。遇到变化后不再查询可能已移除的旧依赖。
@@ -67,7 +67,7 @@ slang_cache::compile(compile_input input, const include_resolver& resolve) {
     return caors::unexpected{result.error()};
   auto build = std::make_shared<slang_build>(
       slang_build{std::string(input.path), std::string(input.source), std::string(input.entry),
-                  input.target, std::move(macros), std::move(result).value()});
+                  input.execution, std::move(macros), std::move(result).value()});
   // 可选文件探测失败时，已加载文件清单不能完整描述输入，不缓存该结果。
   if (capacity_ &&
       std::ranges::all_of(files, [](const auto& item) { return item.second.has_value(); })) {

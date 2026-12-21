@@ -45,8 +45,8 @@ void compare(const fs::path& root) {
     if (std::string_view(name) == "mixed") {
       check(info.resources.size() == 3 && info.resources[0].group == 1 &&
                 info.resources[0].name == "image" &&
-                info.resources[0].kind == resource_kind::texture_2d &&
-                info.resources[1].kind == resource_kind::sampler,
+                info.resources[0].kind == binding_kind::texture_2d &&
+                info.resources[1].kind == binding_kind::sampler,
             "跨组纹理或采样器错误");
       auto& r = info.resources[2];
       check(r.group == 2 && r.binding == 3 && r.min_size == 80 && r.name == "surface" &&
@@ -80,82 +80,89 @@ void compare(const fs::path& root) {
     bool shadow = id == "shadowed" || id == "shadow_ibl";
     bool lit = ibl || shadow || id == "lit" || id == "forward";
     if (id == "canvas_image") {
-      std::vector<resource_layout> expected = {{0, 0, resource_kind::texture_2d, {}},
-                                               {0, 1, resource_kind::sampler, {}}};
-      check(info.target == stage::fragment && info.resources == expected, "画布采样布局不匹配");
+      std::vector<resource_layout> expected = {{0, 0, binding_kind::texture_2d, {}},
+                                               {0, 1, binding_kind::sampler, {}}};
+      check(info.execution == stage::fragment && info.resources == expected, "画布采样布局不匹配");
     }
     if (id == "pick_vertex" || id == "canvas_world" || id == "canvas_vertex" ||
         id == "canvas_solid")
       check(info.resources.empty() &&
-                info.target == (id != "canvas_solid" ? stage::vertex : stage::fragment),
+                info.execution == (id != "canvas_solid" ? stage::vertex : stage::fragment),
             "画布接口不匹配");
     if (id == "filmic" || id == "fxaa" || id == "encode_srgb") {
-      std::vector<resource_layout> expected = {{0, 0, resource_kind::texture_2d, {}},
-                                               {0, 1, resource_kind::uniform, {{0, 16, 1, 16}}}};
-      check(info.resources == expected && info.target == stage::fragment, "色调映射布局不匹配");
+      std::vector<resource_layout> expected = {
+          {0, 0, binding_kind::texture_2d, {}},
+          {0, 1, binding_kind::uniform_buffer, {{0, 16, 1, 16}}}};
+      check(info.resources == expected && info.execution == stage::fragment, "色调映射布局不匹配");
     }
     if (lit || id == "unlit" || id == "custom" || id == "sky") {
       std::vector<resource_layout> expected;
       if (id != "sky")
         expected.push_back(
-            {0, 0, resource_kind::uniform, {{0, 16, 1, 0}, {16, 16, 1, 0}, {32, 16, 1, 0}}});
+            {0, 0, binding_kind::uniform_buffer, {{0, 16, 1, 0}, {16, 16, 1, 0}, {32, 16, 1, 0}}});
       if (lit)
-        expected.push_back({0, 1, resource_kind::uniform, {{0, 1040, 65, 16}}});
+        expected.push_back({0, 1, binding_kind::uniform_buffer, {{0, 1040, 65, 16}}});
       if (shadow) {
-        expected.push_back({0, 2, resource_kind::uniform, {{0, 320, 20, 16}}});
+        expected.push_back({0, 2, binding_kind::uniform_buffer, {{0, 320, 20, 16}}});
         for (unsigned i = 3; i <= 6; ++i)
-          expected.push_back({0, i, resource_kind::texture_2d, {}});
+          expected.push_back({0, i, binding_kind::texture_2d, {}});
       }
       if (ibl || id == "sky") {
-        expected.push_back({0, 7, resource_kind::uniform, {{0, 96, 6, 16}}});
-        expected.push_back({0, 8, resource_kind::texture_2d, {}});
+        expected.push_back({0, 7, binding_kind::uniform_buffer, {{0, 96, 6, 16}}});
+        expected.push_back({0, 8, binding_kind::texture_2d, {}});
       }
-      check(info.target == stage::fragment && info.resources == expected, "标准材质的布局不匹配");
+      check(info.execution == stage::fragment && info.resources == expected,
+            "标准材质的布局不匹配");
       continue;
     }
     if (id.starts_with("mask_")) {
-      std::vector<resource_layout> expected = {{0, 0, resource_kind::uniform, {{0, 16, 1, 0}}}};
+      std::vector<resource_layout> expected = {
+          {0, 0, binding_kind::uniform_buffer, {{0, 16, 1, 0}}}};
       if (id != "mask_probe") {
         expected[0].fields.push_back({16, 16, 1, 0});
-        expected.push_back({0, 1, resource_kind::texture_2d, {}});
+        expected.push_back({0, 1, binding_kind::texture_2d, {}});
       }
       if (id == "mask_depth") {
         expected[0].binding = 2;
         expected[1].binding = 3;
       }
-      check(info.target == stage::fragment && info.resources == expected, "裁剪接口不匹配");
+      check(info.execution == stage::fragment && info.resources == expected, "裁剪接口不匹配");
       continue;
     }
     if (std::string_view(name) == "mesh" || std::string_view(name) == "triangle" ||
         std::string_view(name) == "distant")
-      check(info.target == stage::vertex && info.resources.empty(), "顶点接口不匹配");
+      check(info.execution == stage::vertex && info.resources.empty(), "顶点接口不匹配");
     if (std::string_view(name) == "empty")
-      check(info.target == stage::compute && info.resources.empty() && info.workgroup[0] == 1 &&
+      check(info.execution == stage::compute && info.resources.empty() && info.workgroup[0] == 1 &&
                 info.workgroup[1] == 1 && info.workgroup[2] == 1,
             "计算接口不匹配");
     if (std::string_view(name) == "strides") {
-      std::vector<resource_layout> expected = {{0, 0, resource_kind::storage, {{0, 4, 0, 4}}},
-                                               {0, 1, resource_kind::storage, {{0, 8, 0, 8}}}};
+      std::vector<resource_layout> expected = {
+          {0, 0, binding_kind::storage_buffer, {{0, 4, 0, 4}}},
+          {0, 1, binding_kind::storage_buffer, {{0, 8, 0, 8}}}};
       check(info.resources == expected, "标量或二分量向量步长不匹配");
     }
     if (std::string_view(name) == "dynamic") {
-      std::vector<resource_layout> expected = {{0, 0, resource_kind::storage, {{0, 16, 0, 16}}}};
-      check(info.target == stage::compute && info.workgroup[0] == 8 && info.workgroup[1] == 1 &&
+      std::vector<resource_layout> expected = {
+          {0, 0, binding_kind::storage_buffer, {{0, 16, 0, 16}}}};
+      check(info.execution == stage::compute && info.workgroup[0] == 8 && info.workgroup[1] == 1 &&
                 info.workgroup[2] == 1 && info.resources == expected,
             "运行时数组接口不匹配");
     }
     if (id == "sample_moved") {
-      std::vector<resource_layout> expected = {{0, 0, resource_kind::uniform, {{0, 16, 1, 16}}},
-                                               {0, 3, resource_kind::texture_2d, {}},
-                                               {0, 4, resource_kind::texture_2d, {}},
-                                               {0, 5, resource_kind::sampler, {}}};
-      check(info.target == stage::fragment && info.resources == expected, "迁移采样布局不匹配");
+      std::vector<resource_layout> expected = {
+          {0, 0, binding_kind::uniform_buffer, {{0, 16, 1, 16}}},
+          {0, 3, binding_kind::texture_2d, {}},
+          {0, 4, binding_kind::texture_2d, {}},
+          {0, 5, binding_kind::sampler, {}}};
+      check(info.execution == stage::fragment && info.resources == expected, "迁移采样布局不匹配");
     }
     if (std::string_view(name) == "sample") {
-      check(info.target == stage::fragment, "片元阶段不匹配");
-      std::vector<resource_layout> expected = {{0, 0, resource_kind::uniform, {{0, 16, 1, 16}}},
-                                               {0, 1, resource_kind::texture_2d, {}},
-                                               {0, 2, resource_kind::sampler, {}}};
+      check(info.execution == stage::fragment, "片元阶段不匹配");
+      std::vector<resource_layout> expected = {
+          {0, 0, binding_kind::uniform_buffer, {{0, 16, 1, 16}}},
+          {0, 1, binding_kind::texture_2d, {}},
+          {0, 2, binding_kind::sampler, {}}};
       check(info.resources == expected, "颜色、纹理或采样器不匹配");
     }
   }
@@ -183,7 +190,7 @@ float4 main() : SV_Position { return float4(objects[0].data); }
   };
   auto valid = table("float4");
   check(valid.ok() && valid.value().resources.size() == 1 &&
-            valid.value().resources[0].kind == resource_kind::read_only_storage &&
+            valid.value().resources[0].kind == binding_kind::read_only_storage &&
             valid.value().resources[0].min_size == 16 &&
             valid.value().resources[0].name == "objects",
         "顶点对象表反射错误");

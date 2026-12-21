@@ -2,7 +2,6 @@
 // Copyright (c) 2026 Granit contributors
 
 #include "pipeline.h"
-#include "../../../formats/shader/shader_access.h"
 
 namespace granit::gpu::detail {
 
@@ -21,7 +20,7 @@ caors::errc import_driver_cache(native_task&, std::span<const std::byte>) noexce
 caors::result<caors::byte_buffer> export_driver_cache(native_task&) noexcept {
   return caors::unexpected{caors::error{caors::errc::unsupported}};
 }
-shader_format shader_target() noexcept { return shader_access::wgsl_format; }
+shader_format shader_target() noexcept { return shader_format::wgsl; }
 native_resource* create_shader(native_task& task, shader_code code) noexcept {
   auto* out = new (std::nothrow) module_allocation;
   if (!out)
@@ -76,7 +75,12 @@ native_resource* create_bindings(native_task& task, const resource_record& recor
     for (auto& field : data.fields) {
       auto item = WGPU_BIND_GROUP_LAYOUT_ENTRY_INIT;
       item.binding = field.binding;
-      item.visibility = static_cast<WGPUShaderStage>(static_cast<unsigned>(field.visibility));
+      if (field.visibility.contains(shader_stage::vertex))
+        item.visibility |= WGPUShaderStage_Vertex;
+      if (field.visibility.contains(shader_stage::fragment))
+        item.visibility |= WGPUShaderStage_Fragment;
+      if (field.visibility.contains(shader_stage::compute))
+        item.visibility |= WGPUShaderStage_Compute;
       if (field.kind == binding_kind::texture_2d) {
         item.texture.sampleType = WGPUTextureSampleType_Float;
         item.texture.viewDimension = WGPUTextureViewDimension_2D;

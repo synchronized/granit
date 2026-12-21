@@ -237,7 +237,8 @@ build_result<program_plan> build_session::plan(const shader_definition& shader,
     return reject("需要一个或两个目标");
   program_plan result;
   for (auto& profile : request.targets) {
-    if ((profile.format != target::spirv && profile.format != target::wgsl) ||
+    if ((profile.format != gpu::shader_format::spirv &&
+         profile.format != gpu::shader_format::wgsl) ||
         profile.profile != "portable")
       return reject("未知目标或能力配置");
     if (!result.targets_.empty() && result.targets_.front().format == profile.format)

@@ -30,9 +30,12 @@ namespace {
 using enum binding_kind;
 using caors::errc;
 constexpr auto invalid = errc::invalid_argument;
+constexpr shader_stage stages[] = {shader_stage::vertex, shader_stage::fragment,
+                                   shader_stage::compute};
 bool visible(shader_stage_flags stage) {
+  constexpr auto known = shader_stage::vertex | shader_stage::fragment | shader_stage::compute;
   const auto bits = static_cast<unsigned>(stage);
-  return bits && !(bits & ~7u);
+  return bits && !(bits & ~static_cast<unsigned>(known));
 }
 unsigned category(binding_kind kind) {
   if (kind == uniform_buffer)
@@ -43,14 +46,14 @@ unsigned category(binding_kind kind) {
 }
 // 分别累计每阶段、整条管线和动态绑定数量。同一布局占用多个组时分别计入。
 struct budget {
-  std::uint32_t total[4]{}, dynamic[2]{}, stage[3][4]{}, all[3]{};
+  std::uint32_t total[4]{}, dynamic[2]{}, stage[std::size(stages)][4]{}, all[std::size(stages)]{};
   errc add(const binding_limits& caps, const binding_layout& field) {
     if (field.kind > binding_kind::sampler || !visible(field.visibility))
       return invalid;
     auto index = category(field.kind);
     if (index >= 2 && (field.min_size || field.dynamic))
       return invalid;
-    if (field.kind == storage_buffer && (static_cast<unsigned>(field.visibility) & 1u))
+    if (field.kind == storage_buffer && field.visibility.contains(shader_stage::vertex))
       return invalid;
     if (field.binding >= caps.bindings || (index < 2 && field.min_size > caps.range[index]))
       return errc::unsupported;
@@ -59,8 +62,8 @@ struct budget {
         return errc::unsupported;
     } else if (++total[index] > caps.total[index])
       return errc::unsupported;
-    for (unsigned i = 0; i < 3; ++i) {
-      if (!(static_cast<unsigned>(field.visibility) & (1u << i)))
+    for (unsigned i = 0; i < std::size(stages); ++i) {
+      if (!field.visibility.contains(stages[i]))
         continue;
       if (++stage[i][index] > caps.stage[index] || ++all[i] > caps.stage_resources)
         return errc::unsupported;

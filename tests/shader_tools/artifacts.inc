@@ -18,9 +18,9 @@ void portable_budget_contract() {
         "特化项视图必须借用原名并保留编号和默认值");
   portable_interface layout{"main", stage::fragment, {}, {}};
   for (auto [kind, limit] :
-       {std::pair{resource_kind::uniform, 12u}, std::pair{resource_kind::texture_2d, 16u},
-        std::pair{resource_kind::sampler, 16u}, std::pair{resource_kind::read_only_storage, 4u}}) {
-    layout.target = kind == resource_kind::read_only_storage ? stage::vertex : stage::fragment;
+       {std::pair{binding_kind::uniform_buffer, 12u}, std::pair{binding_kind::texture_2d, 16u},
+        std::pair{binding_kind::sampler, 16u}, std::pair{binding_kind::read_only_storage, 4u}}) {
+    layout.execution = kind == binding_kind::read_only_storage ? stage::vertex : stage::fragment;
     layout.resources.clear();
     for (unsigned i = 0; i < limit; ++i)
       layout.resources.push_back({i % 4, i, kind, {}});
@@ -30,12 +30,12 @@ void portable_budget_contract() {
     check(excess.failed() && excess.error().location == "main [0][" + std::to_string(limit) + "]",
           "跨组资源未累计或位置错误");
   }
-  layout.target = stage::compute;
+  layout.execution = stage::compute;
   layout.workgroup[0] = 2;
   layout.workgroup[1] = 1;
   layout.workgroup[2] = 64;
-  layout.resources = {{0, 0, resource_kind::storage, {}, {}, 134217728},
-                      {0, 1, resource_kind::uniform, {}, {}, 16384}};
+  layout.resources = {{0, 0, binding_kind::storage_buffer, {}, {}, 134217728},
+                      {0, 1, binding_kind::uniform_buffer, {}, {}, 16384}};
   check(validate_portable_budget(layout).ok(), "计算范围上界");
   for (auto& r : layout.resources) {
     ++r.min_size;
@@ -63,7 +63,8 @@ struct Out {float4 position:SV_Position; float2 uv:TEXCOORD0;};
   const std::string fragment = R"(
 [shader("fragment")] float4 fs(float2 uv:TEXCOORD0):SV_Target{return float4(uv,0,1);}
 )";
-  const target_profile both[] = {{target::wgsl, "portable"}, {target::spirv, "portable"}};
+  const target_profile both[] = {{shader_format::wgsl, "portable"},
+                                 {shader_format::spirv, "portable"}};
   auto build = [](std::string a, std::string b, std::span<const target_profile> targets,
                   validation_tools validators) {
     source_snapshot snapshot{
@@ -123,22 +124,29 @@ struct Out {float4 position:SV_Position; float2 uv:TEXCOORD0;};
   for (const auto& output : result.targets) {
     for (auto entry : output.entries) {
       auto code = entry.code_view();
-      if (auto* words = std::get_if<0>(&entry.code()))
+      check(code.format() == output.profile.format, "代码视图与请求目标不一致");
+      if (auto* words = std::get_if<std::vector<std::uint32_t>>(&entry.code()))
         check(code.data() == words->data() && code.count() == words->size(), "字序列视图不匹配");
       else {
-        auto& text = std::get<1>(entry.code());
+        auto& text = std::get<std::string>(entry.code());
         check(code.data() == text.data() && code.count() == text.size(), "文本视图不匹配");
       }
       auto encoded = encode_stage(entry);
       check(encoded.ok() && encode_stage(entry).value() == encoded.value(), "阶段编码不确定");
+      // GRSH v2 使用独立的 32 位小端编号，不能直接写入枚举底层值。
+      const auto id = output.profile.format == shader_format::spirv ? 1 : 2;
+      const auto& bytes = encoded.value();
+      check(bytes.size() >= 12 && std::to_integer<int>(bytes[8]) == id && bytes[9] == std::byte{} &&
+                bytes[10] == std::byte{} && bytes[11] == std::byte{},
+            "GRSH 目标编号变化");
       entry.emitted_name.clear();
       check(encode_stage(entry).failed(), "入口不一致仍能编码");
     }
   }
   check(result.targets.size() == 2 && result.targets[0].entries.size() == 2 &&
             result.targets[1].entries.size() == 2 &&
-            !std::get<0>(result.targets[0].entries[0].code()).empty() &&
-            !std::get<1>(result.targets[1].entries[1].code()).empty() &&
+            !std::get<std::vector<std::uint32_t>>(result.targets[0].entries[0].code()).empty() &&
+            !std::get<std::string>(result.targets[1].entries[1].code()).empty() &&
             result.targets[0].entries[0].emitted_name == "vs" &&
             result.targets[1].entries[1].emitted_name == "fs",
         "双端图形输出");
@@ -296,7 +304,7 @@ struct Other { uint4 rgba; };
   auto web = build(uniform + bound_vs + bound_fs, "", {both, 1}, tools);
   require(web);
   check(web.value().targets.size() == 1 &&
-            web.value().targets.front().profile.format == target::wgsl &&
+            web.value().targets.front().profile.format == shader_format::wgsl &&
             web.value().targets.front().digest == shared.value().targets[1].digest,
         "仅交付请求的 WGSL");
   auto web_conflict = build(uniform + bound_vs, other, {both, 1}, tools);

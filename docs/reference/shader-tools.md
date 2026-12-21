@@ -9,8 +9,15 @@
 
 ## 编译目标与阶段
 
-[目标头文件](../../include/granit/shader_tools/target.h) 单独提供 `target` 和 `target_profile`。
-用 `target::spirv` 或 `target::wgsl` 指定宿主输出，运行库通过 `shader_library::find` 选择设备目标。
+[target_profile](../../include/granit/shader_tools/target.h) 的 `format` 与代码视图共用
+[gpu::shader_format](../../include/granit/gpu/shader/format.h)。用 `spirv` 或 `wgsl` 请求输出，
+`invalid` 表示空代码视图的格式，不能作为编译目标。
+运行库用 `library.find(name)` 选择当前设备格式，也可用 `library.find(name, format)` 检查指定制品。
+
+`compile_input`、`slang_build` 和 `portable_interface` 的 `execution` 表示入口阶段。
+工具的 `resource_layout::kind` 与 GPU 的 `shader_binding::kind` 共用
+[gpu::binding_kind](../../include/granit/gpu/shader/binding.h)。常量缓冲区使用 `uniform_buffer`，
+可写存储缓冲区使用 `storage_buffer`，只读存储缓冲区使用 `read_only_storage`。
 
 `shader_tools::stage` 与 [gpu::shader_stage](../../include/granit/gpu/shader/stage.h) 是同一类型。
 单个入口使用一个阶段。绑定可见性使用 `gpu::shader_stage_flags`，可直接传入单阶段或
