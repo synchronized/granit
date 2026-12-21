@@ -2,7 +2,6 @@
 // Copyright (c) 2026 Granit contributors
 
 #include "artifact.h"
-#include "../formats/shader/shader_access.h"
 #include "input_hash.h"
 #include <algorithm>
 #include <caors/platform/config.h>
@@ -24,9 +23,9 @@ extern char** environ;
 namespace granit::shader_tools {
 gpu::shader_code entry_artifact::code_view() const& noexcept {
   if (auto* words = std::get_if<std::vector<std::uint32_t>>(&code_); words && !words->empty())
-    return gpu::detail::shader_access::validated_spirv(*words);
+    return gpu::shader_code::from_native<gpu::shader_format::spirv>(*words);
   if (auto* text = std::get_if<std::string>(&code_); text && !text->empty())
-    return gpu::detail::shader_access::wgsl(*text);
+    return gpu::shader_code::from_native<gpu::shader_format::wgsl>(*text);
   return {};
 }
 } // namespace granit::shader_tools

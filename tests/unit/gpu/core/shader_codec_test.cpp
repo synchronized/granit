@@ -10,6 +10,20 @@
 namespace {
 using namespace granit::gpu;
 
+TEST_CASE("原生代码视图借用原地址，按目标单位保留输入范围", "[resource]") {
+  const std::uint32_t words[] = {0x07230203u, 0x10000u};
+  const auto binary = shader_code::from_native<shader_format::spirv>(words);
+  CHECK(binary.format() == shader_format::spirv);
+  CHECK(binary.data() == words);
+  CHECK(binary.count() == std::size(words));
+
+  const char text[] = {'a', 'b', 'c'};
+  const auto source = shader_code::from_native<shader_format::wgsl>({text, 2});
+  CHECK(source.format() == shader_format::wgsl);
+  CHECK(source.data() == text);
+  CHECK(source.count() == 2);
+}
+
 // 独立构造 v2 小端样本，覆盖长度字段和重新计算摘要后的非法内容。
 std::vector<std::byte> sample(bool specialized = false, std::optional<std::uint32_t> binding = {}) {
   std::vector<std::byte> bytes;

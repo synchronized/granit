@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Granit contributors
 
 #include <granit/gpu/backend.h>
+#include <granit/gpu/shader/artifact.h>
 
 #if defined(CAORS_PROFILE_TRACY) || defined(CAORS_PROFILE_DETAILED) || defined(TRACY_ENABLE)
 #error "仅链接 GPU 的消费者不得继承性能分析宏"
@@ -19,6 +20,25 @@
 #if defined(VK_VERSION_1_0) || defined(WGPU_EXPORT)
 #error "GPU 后端头文件不得传递给用户"
 #endif
+
+namespace {
+using granit::gpu::shader_code;
+using granit::gpu::shader_format;
+
+template <shader_format target, class T>
+concept native_input = requires(T value) { shader_code::from_native<target>(value); };
+
+using words = std::span<const std::uint32_t>;
+static_assert(native_input<shader_format::spirv, words>);
+static_assert(native_input<shader_format::wgsl, std::string_view>);
+static_assert(!native_input<shader_format::wgsl, words>);
+static_assert(!native_input<shader_format::spirv, std::string_view>);
+static_assert(!native_input<shader_format::spirv, std::span<const std::byte>>);
+static_assert(!native_input<shader_format::invalid, std::string_view>);
+static_assert(!native_input<static_cast<shader_format>(42), words>);
+static_assert(shader_code::from_native<shader_format::spirv>({}).count() == 0);
+static_assert(shader_code::from_native<shader_format::wgsl>({}).format() == shader_format::wgsl);
+}
 
 int main() {
 #ifdef __EMSCRIPTEN__

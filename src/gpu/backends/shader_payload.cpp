@@ -2,7 +2,6 @@
 // Copyright (c) 2026 Granit contributors
 
 #include "shader_payload.h"
-#include "../../formats/shader/shader_access.h"
 #include "pipeline/bindings.h"
 #include <algorithm>
 #include <functional>
@@ -12,7 +11,8 @@ namespace granit::gpu::detail {
 shader_code decode_payload(shader_format format, std::span<const std::byte> bytes,
                            std::vector<std::uint32_t>& words) {
   if (format == shader_format::wgsl)
-    return shader_access::wgsl({reinterpret_cast<const char*>(bytes.data()), bytes.size()});
+    return shader_code::from_native<shader_format::wgsl>(
+        {reinterpret_cast<const char*>(bytes.data()), bytes.size()});
   if (format != shader_format::spirv || bytes.size() % 4)
     return {};
   words.reserve(bytes.size() / 4);
@@ -23,7 +23,7 @@ shader_code decode_payload(shader_format format, std::span<const std::byte> byte
     words.push_back(value);
     bytes = bytes.subspan(4);
   }
-  return shader_access::validated_spirv(words);
+  return shader_code::from_native<shader_format::spirv>(words);
 }
 
 // 制品须预先通过目标环境验证。这里拦截截断、错误封装和缺失必要指令。
@@ -97,8 +97,9 @@ bool module_source::operator==(const module_source& other) const noexcept {
 
 shader_code module_source::view() const noexcept {
   if (!words.empty())
-    return shader_access::validated_spirv(words);
+    return shader_code::from_native<shader_format::spirv>(words);
   auto bytes = text.view();
-  return shader_access::wgsl({reinterpret_cast<const char*>(bytes.data()), bytes.size()});
+  return shader_code::from_native<shader_format::wgsl>(
+      {reinterpret_cast<const char*>(bytes.data()), bytes.size()});
 }
 } // namespace granit::gpu::detail

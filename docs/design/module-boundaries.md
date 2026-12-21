@@ -117,10 +117,10 @@ if (shader) {
 }
 ```
 
-- `shader_code` 以公开的制品格式和只读载荷表示。通过成功编译的入口或可信的离线制品库
-  提供视图。工具只读导出代码，公共 API 不接受手写原生代码。载荷不携带设备身份。
+- `shader_code` 是只读目标代码视图，不携带设备身份。标准工作流使用 Slang 编译结果或
+  可信的离线程序库。外部工具可通过[原生目标代码入口](../reference/gpu.md#接入原生目标代码)
+  提供已验证的目标代码。
 - 模块不选择入口或阶段。请求返回前复制或保活代码，之后可释放源对象。
-  后端和宿主编译实现共用私有构造逻辑。内部测试用同一逻辑注入故障，SDK 不安装它。
 - 库以名称和目标标识去重。单参数查询使用当前构建目标，空库、缺名或仅有异端数据
   返回空指针。显式目标查询用于诊断。两种查询命中同一条目时返回同一地址，
   借用至最后一份库快照释放。迁移取成员函数地址的消费者时显式选择重载。
@@ -149,7 +149,6 @@ include/granit/shader_tools/
 src/
   formats/shader/
     codec.h           GRSH 文件协议与稳定编号
-    shader_access.h   从已验证的字或文本构造借用视图
     spirv_storage.h   仅 Vulkan 和宿主反射实现使用
   gpu/core/resource_shape.h  GPU 与图共用的描述约束
   gpu/pipeline/       结构解码、通用存储、库查询
@@ -165,12 +164,11 @@ src/
 
 ### 私有访问的处理
 
-- `shader_code` 提供只读借用视图，私有构造函数统一初始化格式、地址和元素数。
-  `shader_access` 只向后端、宿主制品实现和底层测试提供按字或文本构造的入口。
-  两个模块共享私有头，宿主无需包含 GPU 后端目录，安装包不分发该头。
-  安装消费者只加载公共制品。原生输入限于[故障注入](../../tests/backends/internal/shader_fault.cpp)、
-  GPU 模拟测试和[外部 slangc 输出适配](../../tests/shader_tools/slang/inputs.cpp)。
-  专项探针验证原始编译结果，绘制端从同一份程序库查询代码和反射。
+- `shader_code::from_native` 按目标格式约束输入类型，内部统一初始化格式、地址和元素数。
+  GPU、宿主工具和测试共用此公共模板，无需友元或后端头。
+  [故障测试](../../tests/backends/internal/shader_fault.cpp)保留在仓库内部。
+  [外部 slangc 探针](../../tests/shader_tools/slang/inputs.cpp)用原始编译结果组装程序库，
+  绘制端从库中查询代码与反射。
 - [采样保活](../../src/gpu/sample_access.h)通过友元为纹理视图与采样器保留独立身份。
   取消它可能使已绑定的材质提前失效。限定给 Rendering，验证原所有者释放和设备关闭。
 - [绘制访问](../../src/rendering/draw_access.h)被 Standard 的 7 个实现文件包含，

@@ -41,7 +41,7 @@ if (result->failed()) return report(result->error());
 auto module = std::move(*result).value();
 ```
 
-直接构造原生代码的能力限后端实现、宿主编译实现和内部测试。
+GPU 层允许从[原生目标代码](../../reference/gpu.md#接入原生目标代码)构造借用视图。
 [Vulkan 要求有效的 SPIR-V](https://docs.vulkan.org/refpages/latest/refpages/source/VkShaderModuleCreateInfo.html)。
 完整语义及设备功能适配由制品生产者保证，外部输入应先用与目标匹配的工具验证。
 后端适配层检查头部、指令边界和必要结构。原生后端私有编入 SPIRV-Reflect 1.4.350.0，

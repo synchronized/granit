@@ -8,6 +8,9 @@
 
 ## Unreleased
 
+- GPU 增加 [`shader_code::from_native`](docs/reference/gpu.md#接入原生目标代码)，
+  可直接借用已验证的 SPIR-V 字序列或 WGSL 文本。
+
 ## 0.80.0 - 2026-12-21
 
 - **构建接入不兼容**。运行库包名从 `GranitGPU` 改为 `Granit`，运行库和宿主工具

@@ -2,7 +2,6 @@
 // Copyright (c) 2026 Granit contributors
 
 #include "../../../support/shaders/library.h"
-#include "../../../support/shaders/native.h"
 #include "command/recording.h"
 #include "command/timeline.h"
 #include "pipeline/pipeline_cache.h"

@@ -3,7 +3,6 @@
 
 #include "../../support/drive.h"
 #include "../../support/shaders/library.h"
-#include "../../support/shaders/native.h"
 #include <cstdio>
 #include <cstdlib>
 #include <granit/gpu/device.h>
@@ -41,11 +40,12 @@ struct probe {
       auto program = portable::program("empty");
       auto code = program->compute->code;
       if (code.format() == shader_format::wgsl) {
-        bad = gpu->request_shader_module(detail::shader_access::wgsl("@compute fn broken( {"));
+        bad = gpu->request_shader_module(
+            shader_code::from_native<shader_format::wgsl>("@compute fn broken( {"));
       } else {
         if (code.count() <= 6)
           fail("测试制品不足以构造截断输入");
-        bad = gpu->request_shader_module(detail::shader_access::validated_spirv(
+        bad = gpu->request_shader_module(shader_code::from_native<shader_format::spirv>(
             {static_cast<const std::uint32_t*>(code.data()), 6}));
       }
       good = gpu->request_shader_module(code);

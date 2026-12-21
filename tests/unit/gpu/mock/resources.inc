@@ -195,15 +195,21 @@ namespace {
 TEST_CASE("模块目标不符和损坏指令在调用后端前拒绝", "[resource]") {
   auto root = create_instance().value();
   auto gpu = open_ready(root);
-  auto wrong = gpu.request_shader_module(detail::shader_access::wgsl("")).try_take();
+  auto wrong =
+      gpu.request_shader_module(shader_code::from_native<shader_format::wgsl>("")).try_take();
   REQUIRE(wrong);
   REQUIRE(wrong->failed());
   CHECK(wrong->error().issue == request_issue::wrong_shader_target);
+  auto empty =
+      gpu.request_shader_module(shader_code::from_native<shader_format::spirv>({})).try_take();
+  REQUIRE(empty);
+  REQUIRE(empty->failed());
+  CHECK(empty->error().issue == request_issue::invalid_shader);
   std::uint32_t words[] = {0x07230203, 0x10600, 0, 4, 0, 0};
   for (auto last : {0u, 0xffff0001u, 0x10011u, 0x10036u, 0x10038u}) {
     words[5] = last;
     auto failed =
-        gpu.request_shader_module(detail::shader_access::validated_spirv(words)).try_take();
+        gpu.request_shader_module(shader_code::from_native<shader_format::spirv>(words)).try_take();
     REQUIRE(failed);
     REQUIRE(failed->failed());
     CHECK(failed->error().issue == request_issue::invalid_shader);

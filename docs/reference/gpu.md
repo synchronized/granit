@@ -18,11 +18,36 @@
 同名但仅有异端制品时也返回空指针。诊断时用 `find(name, format)`。
 命中结果借用至最后一份库快照释放。使用设备接口时显式包含 `<granit/gpu/device.h>`。
 
-从 Slang 编译结果或可信的离线制品取得代码。公共 API 不接受手写原生着色器。
+常规路径从 Slang 编译结果或可信的离线制品取得代码。
 同进程编译时，使用 `device.request_shader_module(entry.code_view())`。
 独立阶段用 `shader_library::load_encoded` 加载，检查 `library.find(name)` 命中后，
 调用 `device.request_shader_module(shader->code)`。两条路径都只借用输入到请求返回。
 运行库无需链接编译器。详见[制品交接](shader-tools.md#缓存与运行库交接)。
+
+### 接入原生目标代码
+
+外部工具已有目标代码时，用 [shader_code::from_native](../../include/granit/gpu/shader/artifact.h)
+构造只读视图。格式是显式模板实参。SPIR-V 使用 `std::span<const std::uint32_t>`，
+`count()` 返回字数。WGSL 使用 `std::string_view`，`count()` 返回 UTF-8 字节数，无需终止符。
+
+```cpp
+#include <granit/gpu/device.h>
+#include <granit/gpu/shader_library.h>
+
+using namespace granit::gpu;
+shader_module_request submit(device& gpu, std::span<const std::uint32_t> words,
+                             std::string_view text) {
+  auto code = target_shader_format() == shader_format::spirv
+      ? shader_code::from_native<shader_format::spirv>(words)
+      : shader_code::from_native<shader_format::wgsl>(text);
+  return gpu.request_shader_module(code);
+}
+```
+
+工厂只借用输入，不复制、编译或验证代码，也不生成反射。调用方应先验证目标代码及设备兼容性。
+保持输入有效且不变，直到最后一次使用视图。直接请求模块时，请求返回后即可释放输入。
+格式不匹配在请求阶段返回 `wrong_shader_target`。空载荷和检测到的无效代码返回 `invalid_shader`。
+需要按名称查询程序、变体和反射时使用程序库。
 
 ## 请求与借用
 

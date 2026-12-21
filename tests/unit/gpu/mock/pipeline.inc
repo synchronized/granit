@@ -121,8 +121,8 @@ TEST_CASE("离线反射与制品深复制输入，错误候选不影响当前版
     std::string text(static_cast<const char*>(source.data()),
                      static_cast<std::size_t>(source.count()));
     shader_artifact artifacts[] = {
-        {name, detail::shader_access::validated_spirv(words), reflection},
-        {name, detail::shader_access::wgsl(text), reflection}};
+        {name, shader_code::from_native<shader_format::spirv>(words), reflection},
+        {name, shader_code::from_native<shader_format::wgsl>(text), reflection}};
     active = shader_library::load(artifacts).value();
     REQUIRE(active.find(name) != nullptr);
     CHECK(active.find(name) == active.find(name, shader_format::spirv));
@@ -135,7 +135,7 @@ TEST_CASE("离线反射与制品深复制输入，错误候选不影响当前版
     CHECK(shader_library{}.find(name) == nullptr);
     artifacts[1].code = artifacts[0].code;
     CHECK(shader_library::load(artifacts).failed());
-    artifacts[1].code = detail::shader_access::wgsl({});
+    artifacts[1].code = shader_code::from_native<shader_format::wgsl>({});
     CHECK(shader_library::load(artifacts).failed());
     words[0] = 0;
     text[0] = 'X';
