@@ -2,8 +2,8 @@
 // Copyright (c) 2026 Granit contributors
 
 #include "shader_payload.h"
-#include "../../shader_codec.h"
-#include "backends/shader_access.h"
+#include "../../formats/shader/codec.h"
+#include "../../formats/shader/shader_access.h"
 #include "pipeline/bindings.h"
 #include <algorithm>
 #include <functional>

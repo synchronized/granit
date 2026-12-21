@@ -3,6 +3,7 @@
 
 #pragma once
 #include <granit/shader_tools/program.h>
+#include <granit/shader_tools/target.h>
 #include <variant>
 
 namespace granit::shader_tools {
@@ -33,20 +34,13 @@ struct projected_variant {
 [[nodiscard]] caors::result<projected_variant, diagnostic>
 project_variant(definition input, symbol program, std::span<const feature_input> values);
 
-/** 宿主生成代码的目标格式。 */
-enum class target { spirv, wgsl };
-struct target_profile {
-  target format;
-  std::string profile;
-  bool operator==(const target_profile&) const = default;
-};
 /** 可作为入口类型实参的内置类型。 */
 enum class generic_type { float32, float2, float3, float4, int32, uint32 };
 /** 一个位置实参。值须与声明的标量类型一致，不做隐式数值转换。 */
 using generic_argument = std::variant<generic_type, std::int32_t, std::uint32_t, bool>;
 /** 按入口声明顺序提供全部泛型实参。每个阶段至多出现一次，编译时检查形参。 */
 struct entry_specialization {
-  stage execution;
+  stage execution = stage::vertex;
   std::span<const generic_argument> arguments;
 };
 /** 输入只借用至 plan 返回。同一格式只能请求一次，目前仅支持 portable。 */

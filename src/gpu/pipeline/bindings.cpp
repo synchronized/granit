@@ -30,7 +30,7 @@ namespace {
 using enum binding_kind;
 using caors::errc;
 constexpr auto invalid = errc::invalid_argument;
-bool visible(shader_stage stage) {
+bool visible(shader_stage_flags stage) {
   const auto bits = static_cast<unsigned>(stage);
   return bits && !(bits & ~7u);
 }

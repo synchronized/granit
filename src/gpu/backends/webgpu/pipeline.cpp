@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Granit contributors
 
 #include "pipeline.h"
-#include "backends/shader_access.h"
+#include "../../../formats/shader/shader_access.h"
 
 namespace granit::gpu::detail {
 
@@ -76,7 +76,7 @@ native_resource* create_bindings(native_task& task, const resource_record& recor
     for (auto& field : data.fields) {
       auto item = WGPU_BIND_GROUP_LAYOUT_ENTRY_INIT;
       item.binding = field.binding;
-      item.visibility = static_cast<WGPUShaderStage>(field.visibility);
+      item.visibility = static_cast<WGPUShaderStage>(static_cast<unsigned>(field.visibility));
       if (field.kind == binding_kind::texture_2d) {
         item.texture.sampleType = WGPUTextureSampleType_Float;
         item.texture.viewDimension = WGPUTextureViewDimension_2D;

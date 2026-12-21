@@ -2,4 +2,4 @@
 // Copyright (c) 2026 Granit contributors
 
 #pragma once
-#include "../../../src/gpu/backends/shader_access.h"
+#include "../../../src/formats/shader/shader_access.h"

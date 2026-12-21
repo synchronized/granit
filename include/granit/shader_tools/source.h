@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <granit/gpu/shader/stage.h>
 #include <memory>
 #include <optional>
 #include <span>
@@ -17,7 +18,7 @@
 #include <vector>
 
 namespace granit::shader_tools {
-enum class stage { vertex, fragment, compute };
+using stage = gpu::shader_stage;
 struct diagnostic {
   std::string location, message;
 };
@@ -51,7 +52,7 @@ struct source_snapshot {
 /** 按模块和阶段检查未标注的普通函数，不改变源码。 */
 struct entry_request {
   std::string_view module, function;
-  stage execution;
+  stage execution = stage::vertex;
 };
 /** 显式条件须有唯一非空键，宏只借用到分析返回。 */
 struct analysis_case {
@@ -68,7 +69,7 @@ struct declaration {
 /** 根模块逻辑路径、函数名、类型签名和条件共同定位一个入口。 */
 struct entry_ref {
   std::string module, function, signature, condition;
-  stage execution;
+  stage execution = stage::vertex;
   bool operator==(const entry_ref&) const = default;
 };
 /** 自持有的分析结果。视图在目录移动、赋值或销毁时失效。 */
@@ -81,7 +82,7 @@ class source_catalog {
     std::vector<shader_macro> macros;
     struct explicit_entry {
       std::string module, function;
-      stage execution;
+      stage execution = stage::vertex;
     };
     std::vector<explicit_entry> requests;
   };

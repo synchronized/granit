@@ -104,7 +104,7 @@ foreach(mode IN ITEMS installed parent)
     file(COPY "${fixture}/../../support/drive.h" DESTINATION "${work}/fixture/tests/support")
     # 底层回归和故障注入使用内部构造器。只复制这个测试辅助头，不随 SDK 安装。
     file(MAKE_DIRECTORY "${work}/fixture/tests/support/shaders")
-    file(COPY_FILE "${fixture}/../../../src/gpu/backends/shader_access.h"
+    file(COPY_FILE "${fixture}/../../../src/formats/shader/shader_access.h"
       "${work}/fixture/tests/support/shaders/native.h")
     file(COPY "${fixture}/../../support/shaders/shaders.h"
       "${fixture}/../../support/shaders/portable.h" DESTINATION "${work}/fixture/tests/support/shaders")

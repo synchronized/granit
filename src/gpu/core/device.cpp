@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Granit contributors
 
-#include "../../resource_shape.h"
 #include "command/recording.h"
 #include "command/timeline.h"
 #include "core/resource_owner.h"
 #include "diagnostics/inspection.h"
 #include "memory/buffer_validation.h"
 #include "pipeline/pipeline_cache.h"
+#include "resource_shape.h"
 #include <algorithm>
 #include <atomic>
 #include <bit>

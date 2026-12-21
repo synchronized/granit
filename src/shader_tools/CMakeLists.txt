@@ -18,6 +18,7 @@ target_sources(granit_shader_tools PUBLIC FILE_SET HEADERS BASE_DIRS "${root}/in
   FILES "${root}/include/granit/shader_tools/compiler.h"
         "${root}/include/granit/shader_tools/definition.h"
         "${root}/include/granit/shader_tools/program.h"
+        "${root}/include/granit/shader_tools/target.h"
         "${root}/include/granit/shader_tools/variant.h"
         "${root}/include/granit/shader_tools/reflection.h"
         "${root}/include/granit/shader_tools/cache.h"

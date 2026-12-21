@@ -36,8 +36,8 @@ GPU 反向包含工具或渲染层，也未发现工具包含设备头。
 
 1. 宿主用 Slang 编译。工具的 `portable_interface` 自持有字符串和字段数组。
    [编码器](../../src/shader_tools/encode.cpp)选用适用的配对布局或物理布局，
-   将阶段、目标、反射及代码写入 [GRSH v2](../../src/shader_codec.h)。
-   文件编号独立于两端枚举。例如工具阶段按顺序编号，GPU 阶段还用作可见性位掩码。
+   将阶段、目标、反射及代码写入 [GRSH v2](../../src/formats/shader/codec.h)。
+   文件编号独立于 C++ 枚举。基线版的工具阶段按顺序编号，GPU 阶段还用作可见性位掩码。
 2. [解码器](../../src/gpu/pipeline/decode.cpp)读取阶段文件。
    [制品库](../../src/gpu/pipeline/shader_library.cpp)复制名称和代码，保留不可变反射快照。
    同名不同格式可共存，重复名称与格式组合整批拒绝。此时无需设备，允许检查另一目标。
@@ -78,15 +78,16 @@ shader_tools ──────────────────────�
 
 | GPU 公共契约 | 工具如何使用 | 必须保留的语义 |
 |---|---|---|
-| 单阶段与绑定可见性 | 在输出边界映射单阶段 | 单入口拒绝组合掩码，绑定允许组合 |
+| 单阶段与绑定可见性 | 共享单阶段类型，单独编码指纹 | 单入口拒绝组合掩码，绑定允许组合 |
 | 绑定与成员布局 | 从工具物理布局生成 GPU 描述 | 保留组号、最小范围、步长及配对布局 |
 | 反射视图 | 工具持有名称和数组，导出只读视图 | 禁止从临时对象借用，库加载后自持有 |
 | 目标载荷 | 产出带目标标识的借用视图 | 保留原生元素计数，后端负责字节换算 |
 
-阶段类型不能直接做别名。工具的阶段值 0、1、2 参与
-[缓存摘要](../../src/shader_tools/cache.cpp)和[测试生成](../../tests/shader_tools/emit.h)
-的数组索引。GPU 位值为 1、2、4。保留显式映射和历史摘要编码，逐项检查
-Program、Compiler 与 Artifact 的指纹。禁止直接将枚举底层值写入文件或作数组下标。
+工具复用 `gpu::shader_stage`，组合结果为 `gpu::shader_stage_flags`。
+[缓存摘要](../../src/shader_tools/input_hash.h)按顶点、片元、计算分别写入 0、1、2，
+GRSH v2 编号为 1、2、3，GPU 可见性位为 1、2、4。
+Program、Compiler 与 Artifact 的指纹共用缓存编码。
+[测试生成器](../../tests/shader_tools/emit.h)按阶段取名，禁止直接将枚举底层值用作数组下标。
 
 ### 隔离验证的边界
 
@@ -135,10 +136,15 @@ include/granit/gpu/
     artifact.h        不透明目标、字节视图与交付描述
   shader_library.h    自持有快照、库加载与查询
   device.h            设备和请求入口
+include/granit/shader_tools/
+  target.h            编译目标与配置
+  variant.h           变体选择和构建计划
 src/
-  shader_codec.h      文件协议与两端稳定编号
-  spirv_storage.h     仅 Vulkan 和宿主反射实现使用
-  resource_shape.h    GPU 与图共用的描述约束
+  formats/shader/
+    codec.h           GRSH 文件协议与稳定编号
+    shader_access.h   从已验证的字或文本构造借用视图
+    spirv_storage.h   仅 Vulkan 和宿主反射实现使用
+  gpu/core/resource_shape.h  GPU 与图共用的描述约束
   gpu/pipeline/       结构解码、通用存储、库查询
   gpu/backends/       格式适配、目标选择和原生模块操作
   shader_tools/       源码、编译、物理反射、配对校验和编码
@@ -152,6 +158,9 @@ src/
 
 ### 私有访问的处理
 
+- `shader_code` 持有不透明的借用视图，私有构造函数统一初始化格式、地址和元素数。
+  `shader_access` 只向后端、宿主制品实现和底层测试提供按字或文本构造的入口。
+  两个模块共享私有头，宿主无需包含 GPU 后端目录，安装包不分发该头。
 - [采样保活](../../src/gpu/sample_access.h)通过友元为纹理视图与采样器保留独立身份。
   取消它可能使已绑定的材质提前失效。限定给 Rendering，验证原所有者释放和设备关闭。
 - [绘制访问](../../src/rendering/draw_access.h)被 Standard 的 7 个实现文件包含，

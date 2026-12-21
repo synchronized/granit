@@ -2,8 +2,8 @@
 // Copyright (c) 2026 Granit contributors
 
 #include "pipeline.h"
-#include "../../../spirv_storage.h"
-#include "backends/shader_access.h"
+#include "../../../formats/shader/shader_access.h"
+#include "../../../formats/shader/spirv_storage.h"
 #include <algorithm>
 #include <spirv_reflect.h>
 

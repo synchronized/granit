@@ -455,8 +455,7 @@ build_result<source_catalog> build_session::analyze(std::span<const std::string_
           native_stage(e.execution) == SLANG_STAGE_NONE)
         return fail(e.module, "无效显式入口");
       retained.requests.push_back({std::string(e.module), std::string(e.function), e.execution});
-      if (!digest.text(e.module) || !digest.text(e.function) ||
-          !digest.number(static_cast<unsigned>(e.execution)))
+      if (!digest.text(e.module) || !digest.text(e.function) || !digest.stage(e.execution))
         return bad_hash;
     }
     for (auto root : roots) {

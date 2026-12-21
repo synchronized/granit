@@ -4,6 +4,7 @@
 #pragma once
 #include <array>
 #include <caors/base/sha256.h>
+#include <granit/gpu/shader/stage.h>
 #include <span>
 #include <string_view>
 namespace granit::shader_tools::detail {
@@ -17,6 +18,18 @@ struct input_hash {
       value >>= 8;
     }
     return hash.update(bytes).ok();
+  }
+  // 既有缓存按 0、1、2 编码阶段，与 GPU 可见性位和 GRSH 文件编号无关。
+  bool stage(gpu::shader_stage value) {
+    switch (value) {
+    case gpu::shader_stage::vertex:
+      return number(0);
+    case gpu::shader_stage::fragment:
+      return number(1);
+    case gpu::shader_stage::compute:
+      return number(2);
+    }
+    return false;
   }
   bool text(std::string_view value) {
     return number(value.size()) && hash.update(std::as_bytes(std::span(value))).ok();

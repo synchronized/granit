@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Granit contributors
 
 #include "artifact.h"
-#include "../gpu/backends/shader_access.h"
+#include "../formats/shader/shader_access.h"
 #include "input_hash.h"
 #include <algorithm>
 #include <caors/platform/config.h>
@@ -315,7 +315,7 @@ build_result<void> validate_artifact(program_artifact& artifact, const validatio
             !hash.number(static_cast<std::uint32_t>(c.default_value)))
           return fail(where, "特化项摘要失败");
       }
-      if (!hash.number(static_cast<unsigned>(entry.source.execution)))
+      if (!hash.stage(entry.source.execution))
         return fail(where, "阶段摘要失败");
       if (native) {
         words = std::get<0>(entry.code());

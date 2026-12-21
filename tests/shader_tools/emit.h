@@ -5,14 +5,19 @@
 #include <algorithm>
 #include <granit/shader_tools/compiler.h>
 #include <iomanip>
+#include <stdexcept>
 
 namespace granit_codegen {
 inline void emit(std::ostream& out, std::string_view name,
                  const granit::shader_tools::portable_interface& info, bool entries_only = false) {
-  const char* stages[] = {"vertex", "fragment", "compute"};
+  using granit::shader_tools::stage;
   const char* kinds[] = {"uniform_buffer", "texture_2d", "sampler", "storage_buffer",
                          "read_only_storage"};
-  auto stage_name = stages[static_cast<unsigned>(info.target)];
+  const char* stage_name = info.target == stage::vertex     ? "vertex"
+                           : info.target == stage::fragment ? "fragment"
+                           : info.target == stage::compute
+                               ? "compute"
+                               : throw std::invalid_argument("无效入口阶段");
   if (!info.resources.empty()) {
     out << "inline constexpr gpu::shader_binding " << name << "_bindings[] = {\n";
     for (auto& r : info.resources)

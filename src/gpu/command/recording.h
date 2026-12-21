@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Granit contributors
 
 #pragma once
-#include "../../resource_shape.h"
+#include "../core/resource_shape.h"
 #include "command/profiling.h"
 #include "command/timeline.h"
 #include "memory/staging.h"

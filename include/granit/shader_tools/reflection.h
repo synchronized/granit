@@ -31,7 +31,7 @@ struct resource_layout {
 };
 struct portable_interface {
   std::string entry;
-  stage target{};
+  stage target = stage::vertex;
   std::uint32_t workgroup[3]{};
   std::vector<resource_layout> resources;
   bool operator==(const portable_interface&) const = default;

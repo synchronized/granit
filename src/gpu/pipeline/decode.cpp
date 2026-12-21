@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Granit contributors
 
-#include "../../shader_codec.h"
+#include "../../formats/shader/codec.h"
 #include "backends/shader_payload.h"
 #include <algorithm>
 #include <bit>

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Granit contributors
 
-#include "../resource_shape.h"
+#include "../gpu/core/resource_shape.h"
 #include "definition.h"
 #include <algorithm>
 #include <string>

@@ -101,7 +101,7 @@ struct shader_definition::storage {
         return false;
       for (auto& e : p.entries)
         if (!h.text(e.module) || !h.text(e.function) || !h.text(e.signature) ||
-            !h.text(e.condition) || !h.number(static_cast<unsigned>(e.execution)))
+            !h.text(e.condition) || !h.stage(e.execution))
           return false;
     }
     if (!symbols(rules.properties) || !symbols(rules.states) || !h.number(features.size()))

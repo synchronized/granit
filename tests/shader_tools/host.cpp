@@ -16,6 +16,10 @@
 
 namespace {
 using namespace granit::shader_tools;
+static_assert(std::is_same_v<stage, granit::gpu::shader_stage>);
+constexpr auto graphics = stage::vertex | stage::fragment;
+static_assert(!std::is_convertible_v<decltype(graphics), stage>);
+static_assert(static_cast<unsigned>(graphics | stage::compute) == 7);
 namespace fs = std::filesystem;
 void check(bool ok, const char* message) {
   if (!ok)

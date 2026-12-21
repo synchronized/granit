@@ -23,7 +23,7 @@ struct shader_binding {
   std::uint32_t group{};
   std::uint32_t binding{};
   binding_kind kind{};
-  shader_stage visibility{};
+  shader_stage_flags visibility{};
   std::uint64_t min_size{};
 };
 } // namespace granit::gpu

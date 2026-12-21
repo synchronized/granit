@@ -7,6 +7,15 @@
 可生成 SPIR-V、WGSL 或两者。构建不需要创建设备。安装见[工具链配置](../guides/build.md#宿主着色器工具)，
 完整调用见[独立示例](../../examples/shader_program/README.md)。
 
+## 编译目标与阶段
+
+[目标头文件](../../include/granit/shader_tools/target.h) 单独提供 `target` 和 `target_profile`。
+用 `target::spirv` 或 `target::wgsl` 指定宿主输出，运行库通过 `shader_library::find` 选择设备目标。
+
+`shader_tools::stage` 与 [gpu::shader_stage](../../include/granit/gpu/shader/stage.h) 是同一类型。
+单个入口使用一个阶段。绑定可见性使用 `gpu::shader_stage_flags`，可直接传入单阶段或
+`stage::vertex | stage::fragment`。枚举值不能用作连续数组下标或文件编号。
+
 ## 会话与错误
 
 [build_session::open](../../include/granit/shader_tools/source.h) 接收 `source_snapshot` 和验证工具。

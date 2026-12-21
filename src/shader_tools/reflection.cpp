@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Granit contributors
 
-#include "../spirv_storage.h"
+#include "../formats/shader/spirv_storage.h"
 #include <algorithm>
 #include <granit/shader_tools/compiler.h>
 #include <spirv_reflect.h>

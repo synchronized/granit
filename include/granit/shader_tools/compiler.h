@@ -19,7 +19,7 @@ namespace granit::shader_tools {
 /** UTF-8 逻辑文件名与源码，入口为 ASCII 标识符。使用相对路径，不能传编译选项。 */
 struct compile_input {
   std::string_view path, source;
-  stage target{};
+  stage target = stage::vertex;
   std::string_view entry = "main";
   std::span<const shader_macro> macros{};
 };
@@ -38,7 +38,7 @@ compile_slang(compile_input input, const include_resolver& resolve = {});
 /** 固定 Slang 配置下的一次成功构建。源码、宏和 shader.includes 均由快照持有。 */
 struct slang_build {
   std::string path, source, entry;
-  stage target;
+  stage target = stage::vertex;
   std::vector<shader_macro> macros;
   compiled_shader shader;
   /** 传入实际宿主工具链摘要，计算双目标物理输入摘要，不包含资产身份。 */

@@ -13,8 +13,7 @@ slang_build::input_digest(const caors::sha256_digest& toolchain) const noexcept 
   // 改变编译选项、阶段编码或依赖解析规则时同步升级此标识。
   if (!digest.text("granit.slang.dual.v1/spirv_1_3/wgsl/entry/WX") ||
       !digest.hash.update(toolchain).ok() || !digest.text(path) || !digest.text(source) ||
-      !digest.text(entry) || !digest.number(static_cast<unsigned>(target)) ||
-      !digest.number(macros.size()))
+      !digest.text(entry) || !digest.stage(target) || !digest.number(macros.size()))
     return caors::unexpected{caors::error{caors::errc::invalid_argument}};
   for (auto& macro : macros)
     if (!digest.text(macro.name) || !digest.number(macro.value))

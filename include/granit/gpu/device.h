@@ -384,7 +384,7 @@ struct pipeline_limits {
 struct binding_layout {
   std::uint32_t binding{};
   binding_kind kind{};
-  shader_stage visibility{};
+  shader_stage_flags visibility{};
   std::uint64_t min_size{};
   bool dynamic{};
   friend bool operator==(const binding_layout&, const binding_layout&) noexcept = default;

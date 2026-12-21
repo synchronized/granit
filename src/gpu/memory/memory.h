@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Granit contributors
 
 #pragma once
-#include "../../resource_shape.h"
+#include "../core/resource_shape.h"
 #include <mutex>
 
 namespace granit::gpu::detail {
