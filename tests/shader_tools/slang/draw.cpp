@@ -621,7 +621,8 @@ struct scenario {
         state = phase::mesh_pipeline;
         break;
       }
-      const rd::parameter_desc values[] = {{1, "tint", "color", caors::vec4{1, 1, 0, 1}}};
+      const rd::parameter_desc values[] = {
+          {caors::guid::from_bytes({1}), "tint", "color", caors::vec4{1, 1, 0, 1}}};
       surface.emplace(rd::material_template::create({.family = "mesh",
                                                      .library = library,
                                                      .shader = "shadeFS",

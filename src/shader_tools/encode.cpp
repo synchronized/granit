@@ -3,6 +3,7 @@
 
 #include "../formats/shader/codec.h"
 #include "targets/target.h"
+#include <algorithm>
 #include <granit/shader_tools/artifact.h>
 
 namespace granit::shader_tools {
@@ -24,7 +25,12 @@ caors::result<std::vector<std::byte>, diagnostic> encode_stage(const entry_artif
     return fail();
   wire::writer out;
   out.u32(wire::magic);
-  out.u32(wire::version);
+  // 无矩阵的既有阶段保持 v2 编码和摘要。
+  bool matrices = std::ranges::any_of(layout.resources, [](const auto& r) {
+    return std::ranges::any_of(r.fields,
+                               [](const auto& f) { return f.matrix != gpu::matrix_layout{}; });
+  });
+  out.u32(matrices ? wire::matrix_version : wire::version);
   auto format = wire::formats.encode(code.format());
   auto execution = wire::stages.encode(layout.execution);
   if (!format || !execution)
@@ -53,6 +59,20 @@ caors::result<std::vector<std::byte>, diagnostic> encode_stage(const entry_artif
       out.u32(f.alignment());
       out.u32(f.stride);
       out.u32(f.count);
+      if (matrices) {
+        auto m = f.matrix;
+        if (m != gpu::matrix_layout{} &&
+            (!m.valid() || r.kind != gpu::binding_kind::uniform_buffer || !f.count ||
+             f.scalar != scalar_kind::float32 || f.lanes != m.dimension || f.offset % 16 ||
+             (f.count > 1 && !f.stride) ||
+             (f.stride && (f.stride < f.element_size() || f.stride % 16)) ||
+             f.size != std::uint64_t(f.count) * (f.stride ? f.stride : f.element_size()) ||
+             std::uint64_t(f.offset) + f.size > r.min_size))
+          return fail();
+        out.u32(m.dimension);
+        out.u32(m.stride);
+        out.u32(!m.dimension ? 0 : m.major == gpu::matrix_major::rows ? 1 : 2);
+      }
     }
   }
   if (entry.constants.size() > 65536 ||

@@ -19,15 +19,81 @@ static_assert(std::is_trivially_copyable_v<caors::vec2> &&
               std::is_trivially_copyable_v<caors::vec3> &&
               std::is_trivially_copyable_v<caors::vec4>);
 bool valid_name(std::string_view s) { return !s.empty() && s.find(char{}) == s.npos; }
+template <class T>
+constexpr bool matrix_array =
+    std::is_same_v<T, std::vector<caors::mat3>> || std::is_same_v<T, std::vector<caors::mat4>>;
+template <class T>
+constexpr bool matrix_value = std::is_same_v<T, caors::mat3> || std::is_same_v<T, caors::mat4>;
+
 bool finite(const parameter_value& v) {
+  if (v.valueless_by_exception())
+    return false;
+  auto matrix_finite = [](const auto& m) {
+    for (int i = 0; i < m.length(); ++i)
+      if (!detail::finite_components(m[i]))
+        return false;
+    return true;
+  };
   return std::visit(
-      [](auto& x) {
-        if constexpr (std::is_arithmetic_v<std::decay_t<decltype(x)>>)
+      [&]<class T>(const T& x) {
+        if constexpr (matrix_array<T>)
+          return !x.empty() && std::ranges::all_of(x, matrix_finite);
+        else if constexpr (matrix_value<T>)
+          return matrix_finite(x);
+        else if constexpr (std::is_arithmetic_v<T>)
           return std::isfinite(x);
         else
           return detail::finite_components(x);
       },
       v);
+}
+bool same_type(const parameter_value& a, const parameter_value& b) {
+  if (a.valueless_by_exception() || a.index() != b.index())
+    return false;
+  return std::visit(
+      [&]<class T>(const T& x) {
+        if constexpr (matrix_array<T>)
+          return x.size() == std::get<T>(b).size();
+        return true;
+      },
+      a);
+}
+bool matches_layout(const gpu::shader_member& f, const parameter_value& value) {
+  return std::visit(
+      [&]<class T>(const T& x) {
+        if constexpr (matrix_array<T>)
+          return f.matrix.dimension == T::value_type::length() && f.stride && f.count == x.size();
+        else if constexpr (matrix_value<T>)
+          return f.matrix.dimension == T::length() && !f.stride && f.count == 1;
+        else {
+          constexpr auto align = sizeof(T) == 12 ? 16u : sizeof(T);
+          return !f.matrix.dimension && f.count == 1 && f.size == sizeof(T) &&
+                 f.offset % align == 0 && f.alignment >= align;
+        }
+      },
+      value);
+}
+void pack_field(std::byte* dst, const gpu::shader_member& f, const parameter_value& value) {
+  auto matrix = [&](const auto& m, std::size_t index) {
+    for (int i = 0; i < m.length(); ++i)
+      for (int j = 0; j < m.length(); ++j) {
+        float element = f.matrix.major == gpu::matrix_major::rows ? m[j][i] : m[i][j];
+        std::memcpy(dst + index * f.stride + static_cast<unsigned>(i) * f.matrix.stride +
+                        static_cast<unsigned>(j) * sizeof(float),
+                    &element, sizeof(float));
+      }
+  };
+  std::visit(
+      [&]<class T>(const T& x) {
+        if constexpr (matrix_array<T>) {
+          for (std::size_t i = 0; i < x.size(); ++i)
+            matrix(x[i], i);
+        } else if constexpr (matrix_value<T>)
+          matrix(x, 0);
+        else
+          std::memcpy(dst, &x, sizeof x);
+      },
+      value);
 }
 std::size_t locate(std::span<const parameter_desc> params, parameter_id id) {
   auto it = std::ranges::find(params, id, &parameter_desc::id);
@@ -49,7 +115,7 @@ struct material_template::data {
     auto it = std::ranges::find(resources, id, &resource_parameter_desc::id);
     return it == resources.end() ? nullptr : &*it;
   }
-  std::vector<std::size_t> offsets;
+  std::vector<gpu::shader_member> fields;
   std::optional<alpha_parameters> alpha;
 };
 struct material_template::programs {
@@ -69,7 +135,7 @@ material_template::with_program(std::string_view usage, const material_template&
     return caors::unexpected{incompatible};
   for (auto& field : layout.parameters()) {
     auto i = locate(parameters(), field.id);
-    if (i == parameters().size() || parameters()[i].initial.index() != field.initial.index())
+    if (i == parameters().size() || !same_type(parameters()[i].initial, field.initial))
       return caors::unexpected{incompatible};
   }
   for (auto& field : layout.resource_parameters()) {
@@ -150,15 +216,12 @@ material_result<material_template> material_template::create_impl(gpu::shader_pr
     auto fields = d->entry->members;
     auto f = std::ranges::find_if(
         fields, [&](const auto& field) { return field.group == group && field.name == p.member; });
-    auto bytes = std::visit([](auto& x) { return sizeof(x); }, p.initial);
-    auto align = bytes == 12 ? 16u : bytes;
-    if (f == fields.end() || f->binding != binding || f->count != 1 || f->size != bytes ||
-        f->offset % align || f->alignment < align)
+    if (f == fields.end() || f->binding != binding || !matches_layout(*f, p.initial))
       return caors::unexpected{incompatible};
     p.name = d->names.emplace_back(p.name);
     p.member = f->name;
     d->parameters.push_back(p);
-    d->offsets.push_back(static_cast<std::size_t>(f->offset));
+    d->fields.push_back(*f);
   }
   // 每个实际采样槽恰好一个来源，一个逻辑参数可展开到多个槽。
   const auto bindings = d->entry->bindings;
@@ -213,14 +276,14 @@ struct material_instance::selection {
   struct entry {
     material_resources input;
     // capture 会改写 input 的身份，另存原始引用，仅用于比较重复选择。
-    decltype(material_resources::resource) original;
+    std::optional<decltype(material_resources::resource)> original;
     gpu::detail::sample_access dependency;
   };
   std::vector<entry> entries;
 
   bool valid_for(const gpu::device& d) const {
     return std::ranges::all_of(entries, [&](const entry& e) {
-      return std::visit([&](auto ref) { return d.contains(ref); }, e.input.resource);
+      return !e.original || std::visit([&](auto ref) { return d.contains(ref); }, e.input.resource);
     });
   }
 };
@@ -276,8 +339,7 @@ material_instance::validate_edits(std::span<const parameter_edit> parameters) co
     auto before = parameters.first(i);
     if (index == fields.size() ||
         std::ranges::find(before, item.id, &parameter_edit::id) != before.end() ||
-        (item.value &&
-         (item.value->index() != fields[index].initial.index() || !finite(*item.value))))
+        (item.value && (!same_type(*item.value, fields[index].initial) || !finite(*item.value))))
       return caors::unexpected{invalid_parameter};
     // 比较覆盖本身，不能把首次显式写入默认值误判为无变化。
     changed |= overrides_[index] != item.value;
@@ -288,8 +350,22 @@ material_instance::validate_edits(std::span<const parameter_edit> parameters) co
 }
 void material_instance::commit_edits(std::span<const parameter_edit> parameters) {
   auto fields = definition_.parameters();
-  for (const auto& item : parameters)
-    overrides_[locate(fields, item.id)] = item.value;
+  // 矩阵数组复制可能分配，先完成全部复制，再用不抛异常的移动提交。
+  static_assert(std::is_nothrow_move_assignable_v<std::optional<parameter_value>>);
+  auto needs_copy = [](const auto& item) {
+    return item.value && std::visit([]<class T>(const T&) { return matrix_array<T>; }, *item.value);
+  };
+  if (!std::ranges::any_of(parameters, needs_copy)) {
+    for (const auto& item : parameters)
+      overrides_[locate(fields, item.id)] = item.value;
+  } else if (parameters.size() == 1) {
+    auto value = parameters.front().value;
+    overrides_[locate(fields, parameters.front().id)] = std::move(value);
+  } else {
+    std::vector<parameter_edit> staged(parameters.begin(), parameters.end());
+    for (auto& item : staged)
+      overrides_[locate(fields, item.id)] = std::move(item.value);
+  }
   ++revision_;
   pending_.reset();
 }
@@ -303,18 +379,35 @@ material_result<void> material_instance::edit(std::span<const parameter_edit> pa
 }
 material_result<void> material_instance::edit(const gpu::device& d,
                                               std::span<const material_resources> resources,
-                                              std::span<const parameter_edit> parameters) {
+                                              std::span<const parameter_edit> parameters,
+                                              std::span<const parameter_id> clears) {
   if (selected_ && !selected_->valid_for(d))
     return caors::unexpected{device_mismatch};
-  if (resources.empty())
+  if (resources.empty() && clears.empty())
     return edit(parameters);
-  if (resources.size() > definition_.resource_parameters().size())
+  if (resources.size() > definition_.resource_parameters().size() ||
+      clears.size() > definition_.resource_parameters().size() - resources.size())
     return caors::unexpected{invalid_resource};
   auto changed = validate_edits(parameters);
   if (changed.failed())
     return caors::unexpected{changed.error()};
   // 在副本中取得所有新依赖。失败时只释放临时身份，旧选择及候选仍有效。
   std::unique_ptr<selection> next;
+  for (std::size_t i = 0; i < clears.size(); ++i) {
+    auto id = clears[i];
+    auto before = clears.first(i);
+    if (!definition_.data_->resource(id) || std::ranges::find(before, id) != before.end() ||
+        std::ranges::find(resources, id, &material_resources::id) != resources.end())
+      return caors::unexpected{invalid_resource};
+    auto matches = [&](const auto& e) { return e.input.id == id; };
+    if (!selected_ || !std::ranges::any_of(selected_->entries, matches))
+      continue;
+    if (revision_ == UINT64_MAX)
+      return caors::unexpected{invalid_parameter};
+    if (!next)
+      next = std::make_unique<selection>(*selected_);
+    std::erase_if(next->entries, matches);
+  }
   for (std::size_t i = 0; i < resources.size(); ++i) {
     const auto& input = resources[i];
     auto before = resources.first(i);
@@ -349,12 +442,34 @@ material_result<void> material_instance::edit(const gpu::device& d,
     else
       *slot = std::move(item);
   }
+  // 首次重绑必须一次解决全部待恢复项，避免把半套资源安装为新设备选择。
+  if (next && !resources.empty() &&
+      std::ranges::any_of(next->entries, [](const auto& item) { return !item.original; }))
+    return caors::unexpected{invalid_resource};
   if (!next && !changed.value())
     return {};
-  if (next)
-    selected_ = std::move(next);
   commit_edits(parameters);
+  if (next)
+    selected_ = next->entries.empty() ? nullptr : std::move(next);
   return {};
+}
+void material_instance::detach_device() noexcept {
+  pending_.reset();
+  current_.reset();
+  if (selected_)
+    for (auto& item : selected_->entries) {
+      item.original.reset();
+      item.input.resource = {};
+      item.dependency = {};
+    }
+}
+std::vector<parameter_id> material_instance::pending_resources() const {
+  std::vector<parameter_id> ids;
+  if (selected_)
+    for (const auto& item : selected_->entries)
+      if (!item.original)
+        ids.push_back(item.input.id);
+  return ids;
 }
 material_result<void> material_instance::clear_resource(parameter_id id) {
   if (!definition_.data_->resource(id))
@@ -390,10 +505,11 @@ material_instance::pack_layout(const material_template& layout) const {
   if (!bytes.try_reserve(d.bytes))
     return caors::unexpected{allocation_failed};
   bytes.resize(d.bytes);
+  std::memset(bytes.data(), 0, d.bytes);
   for (std::size_t i = 0; i < d.parameters.size(); ++i) {
     auto index = &layout == &definition_ ? i : locate(definition_.parameters(), d.parameters[i].id);
     auto& value = overrides_[index] ? *overrides_[index] : definition_.parameters()[index].initial;
-    std::visit([&](auto& x) { std::memcpy(bytes.data() + d.offsets[i], &x, sizeof x); }, value);
+    pack_field(bytes.data() + d.fields[i].offset, d.fields[i], value);
   }
   auto frozen = std::move(bytes).freeze();
   if (frozen.failed())
@@ -417,7 +533,7 @@ material_result<migration_report> material_instance::migrate(material_template n
       report.incompatible.push_back(id);
     else if (j == fields.size())
       report.removed.push_back(id);
-    else if (fields[j].initial.index() != overrides_[i]->index())
+    else if (!same_type(fields[j].initial, *overrides_[i]))
       report.incompatible.push_back(id);
     else {
       updated[j] = overrides_[i];
@@ -603,8 +719,11 @@ material_instance::prepare(const gpu::device& d, std::span<const material_resour
     if (selected_) {
       auto it = std::ranges::find_if(selected_->entries,
                                      [&](const auto& e) { return e.input.id == field.id; });
-      if (it != selected_->entries.end())
+      if (it != selected_->entries.end()) {
+        if (!it->original)
+          return caors::unexpected{invalid_resource};
         source = &it->input;
+      }
     }
     if (!source) {
       auto it = std::ranges::find(inputs, field.id, &material_resources::id);

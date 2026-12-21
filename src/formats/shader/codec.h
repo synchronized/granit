@@ -11,6 +11,8 @@ namespace granit::detail::shader_codec {
 // 单阶段小端格式。编号与宿主和 GPU 的枚举布局独立。末尾为前面所有字节的 SHA-256。
 inline constexpr std::uint32_t magic = 0x48535247; // GRSH
 inline constexpr std::uint32_t version = 2;
+inline constexpr std::uint32_t matrix_version = 3;
+constexpr bool supported_version(std::uint32_t v) { return v == version || v == matrix_version; }
 enum constant_type : std::uint32_t { int32 = 1 };
 
 // GRSH v2 和 GRSL v1 共用这些编号。下标加一即文件编号，不能按枚举顺序重排。

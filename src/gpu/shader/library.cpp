@@ -50,6 +50,10 @@ bool valid_entry(const reflected_entry& entry) {
         m.offset % m.alignment || m.offset > binding->min_size ||
         m.size > binding->min_size - m.offset)
       return false;
+    if (m.matrix != matrix_layout{} &&
+        (!m.matrix.valid() || binding->kind != binding_kind::uniform_buffer || !m.count ||
+         m.alignment != 16 || m.size != m.matrix.dimension * m.matrix.stride))
+      return false;
     // 用剩余容量除以步长，避免数组末端计算溢出。
     if (!m.count) {
       if (entry.stage != shader_stage::compute || binding->kind != binding_kind::storage_buffer ||

@@ -12,6 +12,23 @@ struct reflected {
   SpvReflectShaderModule module{};
   ~reflected() { spvReflectDestroyShaderModule(&module); }
 };
+// SPIRV-Reflect 在递归解析数组元素时丢弃成员装饰。按所属结构和成员编号
+// 读取原始 MatrixStride，不能从 ArrayStride 反推，数组元素可能含额外填充。
+std::uint32_t member_stride(std::span<const std::uint32_t> words,
+                            const SpvReflectTypeDescription* owner, unsigned index) {
+  if (!owner)
+    return 0;
+  for (auto ops = words.subspan(5); !ops.empty();) {
+    auto count = ops[0] >> 16;
+    if (!count || count > ops.size())
+      return 0;
+    if (count == 5 && (ops[0] & 0xffffu) == SpvOpMemberDecorate && ops[1] == owner->id &&
+        ops[2] == index && ops[3] == SpvDecorationMatrixStride)
+      return ops[4];
+    ops = ops.subspan(count);
+  }
+  return 0;
+}
 bool describe(field_layout& field, const SpvReflectTypeDescription* type, const char* name) {
   if (!type || type->traits.numeric.scalar.width != 32)
     return false;
@@ -44,7 +61,7 @@ bool equivalent(const resource_layout& a, const resource_layout& b) {
   }
   return std::ranges::equal(a.fields, b.fields, [](const auto& x, const auto& y) {
     return x.offset == y.offset && x.size == y.size && x.count == y.count && x.stride == y.stride &&
-           x.scalar == y.scalar && x.lanes == y.lanes;
+           x.scalar == y.scalar && x.lanes == y.lanes && x.matrix == y.matrix;
   });
 }
 }
@@ -181,12 +198,32 @@ reflect_portable(std::span<const std::uint32_t> words) {
                          member.members[0].array.dims_count == 1 && member.members[0].offset == 0 &&
                          member.members[0].size == member.size;
           auto& f = wrapped ? member.members[0] : member;
-          if (f.member_count || !f.size || f.array.dims_count > 1 || f.numeric.matrix.column_count)
-            return fail("仅支持平铺标量、向量和一维定长数组", location);
+          if (f.member_count || !f.size || f.array.dims_count > 1)
+            return fail("仅支持平铺标量、向量、方阵和一维定长数组", location);
           auto count = f.array.dims_count ? f.array.dims[0] : 1u;
           if (!count || (f.array.dims_count && !f.array.stride))
             return fail("数组布局不确定", location);
           item.fields.push_back({member.offset, f.size, count, f.array.stride});
+          auto& field = item.fields.back();
+          auto& matrix = f.numeric.matrix;
+          if (matrix.column_count) {
+            bool row = f.decoration_flags & SPV_REFLECT_DECORATION_ROW_MAJOR;
+            bool col = f.decoration_flags & SPV_REFLECT_DECORATION_COLUMN_MAJOR;
+            // Slang 将源矩阵转置为 SPIR-V 类型，源行对应 SPIR-V 的列。
+            auto stride = matrix.stride;
+            if (!stride && f.array.dims_count)
+              stride =
+                  member_stride(words, wrapped ? member.type_description : b.block.type_description,
+                                wrapped ? 0 : k);
+            field.matrix = {matrix.column_count, stride,
+                            row ? gpu::matrix_major::columns : gpu::matrix_major::rows};
+            if (row == col || matrix.row_count != matrix.column_count || !field.matrix.valid() ||
+                !f.type_description ||
+                !(f.type_description->type_flags & SPV_REFLECT_TYPE_FLAG_FLOAT) ||
+                f.size !=
+                    std::uint64_t(count) * (field.stride ? field.stride : field.element_size()))
+              return fail("矩阵维度、主序或 MatrixStride 不符合 Portable 布局", location);
+          }
           if (!describe(item.fields.back(), f.type_description, member.name) ||
               member.offset > UINT32_MAX - f.size)
             return fail("不支持该 Uniform 字段的类型或布局", location);

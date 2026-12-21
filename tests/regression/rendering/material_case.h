@@ -22,10 +22,16 @@ namespace gpu = granit::gpu;
     }                                                                                              \
   } while (false)
 
+inline constexpr auto tint_id = rd::parameter_id::literal("741bd2b8-4929-43bb-ab8e-1a13cea90001");
+inline constexpr auto image_id = rd::parameter_id::literal("741bd2b8-4929-43bb-ab8e-1a13cea90002");
+inline constexpr auto sampler_id =
+    rd::parameter_id::literal("741bd2b8-4929-43bb-ab8e-1a13cea90003");
+
 inline rd::material_template surface(bool moved = false) {
-  rd::parameter_desc fields[] = {{7, "颜色", "tint", caors::vec4{1, 0, 0, 1}}};
-  rd::resource_parameter_desc resources[] = {{101, "图像", gpu::binding_kind::texture_2d, {1}},
-                                             {202, "采样器", gpu::binding_kind::sampler, {2}}};
+  rd::parameter_desc fields[] = {{tint_id, "颜色", "tint", caors::vec4{1, 0, 0, 1}}};
+  rd::resource_parameter_desc resources[] = {
+      {image_id, "图像", gpu::binding_kind::texture_2d, {1}},
+      {sampler_id, "采样器", gpu::binding_kind::sampler, {2}}};
   if (moved) {
     resources[0].bindings = {3, 4};
     resources[1].bindings = {5};
@@ -204,6 +210,56 @@ class scenario {
   }
 
 public:
+  void start_before_loss(gpu::device& d) {
+    instance.emplace(surface(true).with_program("auxiliary", surface()).value());
+    MATERIAL_CHECK(instance->set(tint_id, caors::vec4{0, 0, 1, 1}).ok());
+    start_recovery(d);
+  }
+  void on_loss(gpu::device& d) {
+    MATERIAL_CHECK(d.close_status().device_lost());
+    instance->detach_device();
+    MATERIAL_CHECK(instance->pending_resources().size() == 2);
+    MATERIAL_CHECK(instance->publish(d, std::move(*late)).error() == rd::material_issue::stale);
+    late.reset();
+  }
+  void start_recovery(gpu::device& d) {
+    MATERIAL_CHECK(instance && instance->has_override(tint_id).value());
+    MATERIAL_CHECK(instance->prepare(d).failed());
+    image = d.request_texture({4, 4, 1, 1, {}, gpu::texture_usage::sampled});
+    filter = d.request_sampler();
+  }
+  bool recover(gpu::device& d, bool before_loss = false) {
+    if (!candidate) {
+      if (texture.empty()) {
+        if (!collect(image, texture))
+          return false;
+        images[0] = d.request_texture_view(texture.ref());
+      }
+      if (!collect(images[0], source) || !collect(filter, sampler))
+        return false;
+      rd::material_resources inputs[] = {{image_id, source.ref()}, {sampler_id, sampler.ref()}};
+      MATERIAL_CHECK(instance->edit(d, inputs).ok());
+      MATERIAL_CHECK(instance->pending_resources().empty());
+      source.reset();
+      texture.reset();
+      sampler.reset();
+      candidate = instance->prepare(d).value();
+    }
+    auto published = instance->try_publish(d, *candidate);
+    if (!published)
+      return false;
+    MATERIAL_CHECK(published->ok() && published->value().program("auxiliary").ok());
+    MATERIAL_CHECK(std::get<caors::vec4>(instance->get(tint_id).value()) ==
+                   caors::vec4(0, 0, 1, 1));
+    candidate.reset();
+    if (before_loss) {
+      late = instance->prepare(d).value();
+      return true;
+    }
+    instance.reset();
+    std::puts("material-rebind-ok");
+    return true;
+  }
   void start(gpu::device& d) {
     auto usage = gpu::texture_usage::render_attachment | gpu::texture_usage::copy_src |
                  gpu::texture_usage::sampled | gpu::texture_usage::copy_dst;
@@ -211,14 +267,14 @@ public:
     image = d.request_texture({32, 16, 2, 4, {}, usage});
     filter = d.request_sampler();
     instance.emplace(surface());
-    MATERIAL_CHECK(!instance->has_override(7).value());
-    MATERIAL_CHECK(instance->set(7, caors::vec4{1, 0, 0, 1}).ok());
-    MATERIAL_CHECK(instance->has_override(7).value());
-    MATERIAL_CHECK(instance->clear_override(7).ok());
+    MATERIAL_CHECK(!instance->has_override(tint_id).value());
+    MATERIAL_CHECK(instance->set(tint_id, caors::vec4{1, 0, 0, 1}).ok());
+    MATERIAL_CHECK(instance->has_override(tint_id).value());
+    MATERIAL_CHECK(instance->clear_override(tint_id).ok());
   }
   bool advance(gpu::device& d, gpu::device& peer) {
     auto q = d.default_queue();
-    rd::material_resources resources[] = {{101, source.ref()}, {202, sampler.ref()}};
+    rd::material_resources resources[] = {{image_id, source.ref()}, {sampler_id, sampler.ref()}};
     switch (step) {
     case phase::image: {
       auto ready = image.try_take();
@@ -266,8 +322,8 @@ public:
                      denied.issue == gpu::submit_issue::uninitialized_read);
       layout.reset();
       overlap.reset();
-      resources[0] = {101, source.ref()};
-      resources[1] = {202, sampler.ref()};
+      resources[0] = {image_id, source.ref()};
+      resources[1] = {sampler_id, sampler.ref()};
       MATERIAL_CHECK(instance->prepare(peer, resources).failed());
       MATERIAL_CHECK(instance->prepare(d).failed());
       auto abandoned = instance->prepare(d, resources);
@@ -436,9 +492,12 @@ public:
         std::memcpy(&x, packed.view().data() + 64, 4);
         MATERIAL_CHECK(x == 1 && packed.view()[0] == std::byte{});
         auto current = draw(d, list.packets()[0].binding);
-        MATERIAL_CHECK(instance->clear_resource(101).ok());
-        MATERIAL_CHECK(instance->clear_resource(202).ok());
-        instance.reset();
+        // 已录制的三份命令必须跨解绑继续使用原资源，待发布候选立即失效。
+        auto stale = instance->prepare(d).value();
+        instance->detach_device();
+        MATERIAL_CHECK(instance->pending_resources().size() == 2);
+        MATERIAL_CHECK(instance->publish(d, std::move(stale)).error() == rd::material_issue::stale);
+        MATERIAL_CHECK(instance->current(d).failed());
         candidate.reset();
         late.reset();
         target.reset();
@@ -483,11 +542,11 @@ public:
       MATERIAL_CHECK(q.submit(retry).status == gpu::submit_status::accepted);
       source = std::move(expanded);
       texture.reset();
-      resources[0] = {101, source.ref()};
+      resources[0] = {image_id, source.ref()};
       // 两个材质独立捕获同一视图。第一次准备放弃后，原所有者释放不妨碍重试。
       rd::material_instance other(surface());
       MATERIAL_CHECK(other.edit(d, resources).ok());
-      const rd::parameter_edit tint[] = {{7, caors::vec4{0, 0, 1, 1}}};
+      const rd::parameter_edit tint[] = {{tint_id, caors::vec4{0, 0, 1, 1}}};
       auto before = instance->revision();
       MATERIAL_CHECK(instance->edit(d, resources, tint).ok());
       MATERIAL_CHECK(instance->revision() == before + 1);

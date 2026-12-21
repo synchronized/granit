@@ -32,7 +32,9 @@ caors::result<shader_artifact> detail::decode_stage_body(encoded_shader shader,
                                                          decode_storage& scratch) {
   auto fail = [] { return caors::unexpected{caors::error{invalid}}; };
   reader in{shader.bytes};
-  if (in.u32() != wire::magic || in.u32() != wire::version)
+  auto magic = in.u32();
+  auto version = in.u32();
+  if (magic != wire::magic || !wire::supported_version(version))
     return fail();
   auto format = wire::formats.decode(in.u32());
   auto stage = wire::stages.decode(in.u32());
@@ -57,6 +59,17 @@ caors::result<shader_artifact> detail::decode_stage_body(encoded_shader shader,
     for (std::uint32_t j = 0; j < fields; ++j) {
       members.push_back(
           {in.text(), group, binding, in.u32(), in.u32(), in.u32(), in.u32(), in.u32()});
+      if (version == wire::matrix_version) {
+        auto& m = members.back().matrix;
+        m.dimension = in.u32();
+        m.stride = in.u32();
+        auto order = in.u32();
+        if (order > 2)
+          return fail();
+        m.major = order == 0   ? matrix_major::none
+                  : order == 1 ? matrix_major::rows
+                               : matrix_major::columns;
+      }
       if (!in.ok)
         return fail();
     }

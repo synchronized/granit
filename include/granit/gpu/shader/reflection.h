@@ -8,6 +8,18 @@
 #include <string_view>
 
 namespace granit::gpu {
+/** Slang 源矩阵的物理存储顺序。非矩阵使用 none。 */
+enum class matrix_major : std::uint8_t { none, rows, columns };
+/** 每个主向量按 stride 字节存储。Portable Uniform 仅接收方形浮点矩阵。 */
+struct matrix_layout {
+  std::uint32_t dimension{}, stride{};
+  matrix_major major{};
+  constexpr bool operator==(const matrix_layout&) const = default;
+  [[nodiscard]] constexpr bool valid() const noexcept {
+    return (dimension == 3 || dimension == 4) && stride == 16 &&
+           (major == matrix_major::rows || major == matrix_major::columns);
+  }
+};
 /** 缓冲区成员的目标布局。偏移、单元素大小、对齐和步长均以字节计。
  * 单元素步长可为零。数组须指定非零步长。count 为零仅用于计算可写 Storage 的
  * 唯一成员，偏移为零，大小、对齐和步长一致，最小范围至少容纳一个元素。
@@ -16,6 +28,7 @@ struct shader_member {
   std::string_view name;
   std::uint32_t group{}, binding{};
   std::uint64_t offset{}, size{}, alignment{1}, stride{}, count{1};
+  matrix_layout matrix{};
 };
 
 /** 该入口使用的有符号 32 位特化项。编号仅对当前目标和阶段有效。 */

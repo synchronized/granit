@@ -18,7 +18,8 @@ struct reload_case {
         format == gpu::shader_format::spirv ? gpu::shader_format::wgsl : gpu::shader_format::spirv;
     auto foreign = lib.find_program({"reload", "default", other, key});
     CHECK_STEP(foreign);
-    rd::parameter_desc fields[] = {{7, "color", "tint", caors::vec4{0, 1, 0, 1}}};
+    rd::parameter_desc fields[] = {
+        {caors::guid::from_bytes({7}), "color", "tint", caors::vec4{0, 1, 0, 1}}};
     rd::material_template_desc desc{.family = "base", .parameters = fields};
     CHECK_STEP(rd::material_template::create(foreign, desc).failed());
     CHECK_STEP(rd::material_template::create({}, desc).failed());
@@ -28,7 +29,20 @@ struct reload_case {
   }
 
   static rd::material_template definition(bool update, unsigned slot) {
-    rd::parameter_desc fields[] = {{7, "color", "tint", caors::vec4{0, 1, 0, 1}}};
+    caors::mat3 basis{0.f}, bone{0.f};
+    caors::mat4 transform{0.f}, frame{0.f};
+    basis[2][1] = 2;
+    transform[1][2] = 3;
+    bone[2][0] = 4;
+    frame[3][1] = 5;
+    rd::parameter_desc fields[] = {
+        {caors::guid::from_bytes({7}), update ? "renamed" : "color", "tint",
+         caors::vec4{0, 1, 0, 1}},
+        {caors::guid::from_bytes({8}), "basis", "basis", basis},
+        {caors::guid::from_bytes({9}), "transform", "transform", transform},
+        {caors::guid::from_bytes({10}), "bones", "bones", std::vector<caors::mat3>{basis, bone}},
+        {caors::guid::from_bytes({11}), "frames", "frames",
+         std::vector<caors::mat4>{transform, frame}}};
     return rd::material_template::create(select(update),
                                          {.family = slot ? "accent" : "base", .parameters = fields})
         .value();
@@ -57,8 +71,8 @@ struct reload_case {
 
   void start(gpu::device& d) {
     if (!round) {
-      CHECK_STEP(instances[0].set(7, caors::vec4{1, 0, 0, 1}).ok());
-      CHECK_STEP(instances[1].set(7, caors::vec4{1, 1, 0, 1}).ok());
+      CHECK_STEP(instances[0].set(caors::guid::from_bytes({7}), caors::vec4{1, 0, 0, 1}).ok());
+      CHECK_STEP(instances[1].set(caors::guid::from_bytes({7}), caors::vec4{1, 1, 0, 1}).ok());
     }
     for (unsigned i = 0; i < 2; ++i) {
       if (round)
@@ -261,7 +275,7 @@ struct reload_case {
         auto migration = instances[i].migrate(definition(true, i)).value();
         CHECK_STEP(migration.applied && migration.retained.size() == 1);
         if (i)
-          CHECK_STEP(instances[i].set(7, caors::vec4{1, 0, 1, 1}).ok());
+          CHECK_STEP(instances[i].set(caors::guid::from_bytes({7}), caors::vec4{1, 0, 1, 1}).ok());
         pending[i] = instances[i].prepare(d).value();
         CHECK_STEP(instances[i].current(d).value().group() == active.group());
       }

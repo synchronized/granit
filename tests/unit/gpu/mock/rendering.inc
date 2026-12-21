@@ -192,22 +192,26 @@ TEST_CASE("材质重发布按实际程序、附件和深度状态复用管线", 
          portable::artifact("mask_depth").reflection}};
     auto lib = shader_library::load(code).value();
     auto make = [&](std::string_view name) {
-      rd::parameter_desc values[] = {{1, "color", "opacity", caors::vec4{1}},
-                                     {2, "limit", "cutoff", caors::vec4{0.5f}}};
-      rd::resource_parameter_desc resources[] = {{3, "mask", binding_kind::texture_2d, {1}}};
+      rd::parameter_desc values[] = {
+          {caors::guid::from_bytes({1}), "color", "opacity", caors::vec4{1}},
+          {caors::guid::from_bytes({2}), "limit", "cutoff", caors::vec4{0.5f}}};
+      rd::resource_parameter_desc resources[] = {
+          {caors::guid::from_bytes({3}), "mask", binding_kind::texture_2d, {1}}};
       if (name == "depth") {
         values[0].member = "density";
         values[1].member = "threshold";
         resources[0].bindings = {3};
       }
-      return rd::material_template::create({.family = "leaf",
-                                            .library = lib,
-                                            .shader = name,
-                                            .entry = "main",
-                                            .binding = name == "depth" ? 2u : 0u,
-                                            .parameters = values,
-                                            .resources = resources,
-                                            .alpha = rd::alpha_parameters{1, 2}})
+      return rd::material_template::create(
+                 {.family = "leaf",
+                  .library = lib,
+                  .shader = name,
+                  .entry = "main",
+                  .binding = name == "depth" ? 2u : 0u,
+                  .parameters = values,
+                  .resources = resources,
+                  .alpha = rd::alpha_parameters{caors::guid::from_bytes({1}),
+                                                caors::guid::from_bytes({2})}})
           .value();
     };
     auto definition = [&](std::string_view name) {
@@ -221,7 +225,7 @@ TEST_CASE("材质重发布按实际程序、附件和深度状态复用管线", 
     REQUIRE(leaf.set_alpha_mode(rd::alpha_mode::mask).ok());
     auto bind = [&] {
       auto image = view();
-      rd::material_resources resource[] = {{3, image.ref()}};
+      rd::material_resources resource[] = {{caors::guid::from_bytes({3}), image.ref()}};
       REQUIRE(leaf.edit(d, resource).ok());
     };
     auto publish = [&] {
@@ -282,9 +286,9 @@ TEST_CASE("材质重发布按实际程序、附件和深度状态复用管线", 
     reject(binding_kind::uniform_buffer, d.binding_limits().max_uniform_binding_size + 1);
     draw(first);
     REQUIRE(impl::pipeline_creations == count + 3);
-    REQUIRE(leaf.set(1, caors::vec4{1, 0, 0, 1}).ok());
+    REQUIRE(leaf.set(caors::guid::from_bytes({1}), caors::vec4{1, 0, 0, 1}).ok());
     draw(publish());
-    REQUIRE(leaf.set(2, caors::vec4{0.25f}).ok());
+    REQUIRE(leaf.set(caors::guid::from_bytes({2}), caors::vec4{0.25f}).ok());
     draw(publish());
     bind();
     auto replacement = publish();
@@ -313,6 +317,10 @@ TEST_CASE("材质重发布按实际程序、附件和深度状态复用管线", 
 TEST_CASE("材质独立持有采样资源，混合修改失败回滚，最后一次清除解除设备关联",
           "[rendering_device]") {
   namespace rd = granit::rendering;
+  constexpr auto tint_id = rd::parameter_id::literal("741bd2b8-4929-43bb-ab8e-1a13cea90001");
+  constexpr auto image_id = rd::parameter_id::literal("741bd2b8-4929-43bb-ab8e-1a13cea90002");
+  constexpr auto sampler_id = rd::parameter_id::literal("741bd2b8-4929-43bb-ab8e-1a13cea90003");
+
   auto root = create_instance().value();
   std::optional<rd::material_instance> survivor;
   {
@@ -334,9 +342,9 @@ TEST_CASE("材质独立持有采样资源，混合修改失败回滚，最后一
     shader_artifact code[] = {{"sample",
                                portable::artifact("sample", granit::gpu::shader_format::spirv).code,
                                shader_reflection::create(entries).value()}};
-    rd::parameter_desc fields[] = {{1, "color", "tint", caors::vec4{1, 0, 0, 1}}};
-    rd::resource_parameter_desc resources[] = {{101, "image", binding_kind::texture_2d, {1}},
-                                               {202, "filter", binding_kind::sampler, {2}}};
+    rd::parameter_desc fields[] = {{tint_id, "color", "tint", caors::vec4{1, 0, 0, 1}}};
+    rd::resource_parameter_desc resources[] = {{image_id, "image", binding_kind::texture_2d, {1}},
+                                               {sampler_id, "filter", binding_kind::sampler, {2}}};
     auto definition = rd::material_template::create({.family = "a",
                                                      .library = shader_library::load(code).value(),
                                                      .shader = "sample",
@@ -354,38 +362,45 @@ TEST_CASE("材质独立持有采样资源，混合修改失败回滚，最后一
     auto invalid = view(d, texture_usage::render_attachment);
     auto filter = resolve(d.request_sampler());
     auto foreign = resolve(peer.request_sampler());
-    rd::material_resources inputs[] = {{101, texture.ref()}, {202, filter.ref()}};
-    rd::material_resources mixed[] = {{101, texture.ref()}, {202, foreign.ref()}};
-    rd::material_resources unavailable[] = {{101, invalid.ref()}};
-    rd::parameter_edit values[] = {{1, caors::vec4{0, 0, 1, 1}}};
+    rd::material_resources inputs[] = {{image_id, texture.ref()}, {sampler_id, filter.ref()}};
+    rd::material_resources mixed[] = {{image_id, texture.ref()}, {sampler_id, foreign.ref()}};
+    rd::material_resources unavailable[] = {{image_id, invalid.ref()}};
+    rd::parameter_edit values[] = {{tint_id, caors::vec4{0, 0, 1, 1}}};
     auto revision = a.revision();
     CHECK(a.edit(d, mixed, values).error() == rd::material_issue::invalid_resource);
     CHECK(a.edit(d, unavailable).failed());
     rd::material_resources duplicate[] = {inputs[0], inputs[0]};
     rd::parameter_edit repeated[] = {values[0], values[0]};
-    rd::parameter_edit wrong_type[] = {{1, 1.0f}};
+    rd::parameter_edit wrong_type[] = {{tint_id, 1.0f}};
     CHECK(a.edit(d, duplicate).failed());
     CHECK(a.edit(d, inputs, repeated).failed());
     CHECK(a.edit(d, inputs, wrong_type).failed());
-    CHECK_FALSE(a.has_override(1).value());
+    CHECK_FALSE(a.has_override(tint_id).value());
     CHECK(a.revision() == revision);
     REQUIRE(a.edit(d, inputs, values).ok());
     REQUIRE(b.edit(d, inputs).ok());
     CHECK(a.revision() == revision + 1);
-    REQUIRE(a.has_override(1).value());
+    REQUIRE(a.has_override(tint_id).value());
     REQUIRE(a.prepare(d).ok());
     auto pending = a.prepare(d).value();
+    rd::parameter_id clear_image[]{image_id}, duplicate_clear[]{image_id, image_id};
+    rd::parameter_edit reset_value[] = {{tint_id, std::nullopt}};
+    CHECK(a.edit(d, {}, reset_value, duplicate_clear).failed());
+    CHECK(a.edit(d, {inputs, 1}, reset_value, clear_image).failed());
+    CHECK(a.edit(d, {mixed + 1, 1}, reset_value, clear_image).failed());
+    CHECK(a.has_override(image_id).value());
+    CHECK(a.has_override(tint_id).value());
     REQUIRE(a.edit(d, inputs, values).ok());
     REQUIRE(a.edit(d, {inputs + 1, 1}).ok());
     REQUIRE(a.revision() == revision + 1);
     REQUIRE(a.edit(values).ok());
     REQUIRE(a.edit(d, {}, values).ok());
-    REQUIRE(a.set(1, caors::vec4{0, 0, 1, 1}).ok());
+    REQUIRE(a.set(tint_id, caors::vec4{0, 0, 1, 1}).ok());
     CHECK(a.edit(repeated).failed());
     CHECK(a.edit(wrong_type).failed());
-    rd::parameter_edit clear[] = {{1, std::nullopt}};
+    rd::parameter_edit clear[] = {{tint_id, std::nullopt}};
     CHECK(a.edit(d, mixed, clear).failed());
-    CHECK(a.has_override(1).value());
+    CHECK(a.has_override(tint_id).value());
     CHECK(a.revision() == revision + 1);
     CHECK(a.prepare(d, inputs).failed());
     CHECK(a.prepare(peer).error() == rd::material_issue::device_mismatch);
@@ -398,15 +413,23 @@ TEST_CASE("材质独立持有采样资源，混合修改失败回滚，最后一
     CHECK(b.edit(d, inputs).failed());
     CHECK(a.revision() == revision + 1);
     CHECK(pending.poll(d).ok());
-    CHECK(a.clear_resource(0).failed());
-    REQUIRE(a.clear_resource(101).ok());
+    CHECK(a.clear_resource(caors::guid::from_bytes({0})).failed());
+    auto replacement = resolve(d.request_sampler());
+    rd::material_resources replace_filter[] = {{sampler_id, replacement.ref()}};
+    REQUIRE(a.edit(d, replace_filter, clear, clear_image).ok());
+    CHECK(a.revision() == revision + 2);
+    CHECK(a.has_override(sampler_id).value());
+    CHECK_FALSE(a.has_override(image_id).value());
+    CHECK_FALSE(a.has_override(tint_id).value());
+    REQUIRE(a.edit(d, {}, clear, clear_image).ok());
+    CHECK(a.revision() == revision + 2);
     CHECK(pending.poll(d).error() == rd::material_issue::stale);
     CHECK(a.prepare(d).failed());
     CHECK(a.edit(peer, {mixed + 1, 1}).error() == rd::material_issue::device_mismatch);
-    REQUIRE(a.clear_resource(202).ok());
+    REQUIRE(a.clear_resource(sampler_id).ok());
     REQUIRE(a.edit(peer, {mixed + 1, 1}).ok());
     auto peer_view = view(peer, texture_usage::sampled);
-    rd::material_resources temporary[] = {{101, peer_view.ref()}};
+    rd::material_resources temporary[] = {{image_id, peer_view.ref()}};
     REQUIRE(a.prepare(peer, temporary).ok());
     // 模拟新布局，图像参数换到两个新槽。原 View 与 Sampler 的公开 Ref 均已失效。
     shader_binding moved[] = {{0, 0, binding_kind::uniform_buffer, shader_stage::fragment, 16},
@@ -416,8 +439,9 @@ TEST_CASE("材质独立持有采样资源，混合修改失败回滚，最后一
     entries[0].bindings = moved;
     code[0].reflection = shader_reflection::create(entries).value();
     auto library = shader_library::load(code).value();
-    rd::resource_parameter_desc mapped[] = {{202, "new_filter", binding_kind::sampler, {3}},
-                                            {101, "new_image", binding_kind::texture_2d, {4, 5}}};
+    rd::resource_parameter_desc mapped[] = {
+        {sampler_id, "new_filter", binding_kind::sampler, {3}},
+        {image_id, "new_image", binding_kind::texture_2d, {4, 5}}};
     auto build = [&] {
       return rd::material_template::create({.family = "a",
                                             .library = library,
@@ -428,24 +452,24 @@ TEST_CASE("材质独立持有采样资源，混合修改失败回滚，最后一
                                             .resources = mapped});
     };
     auto compatible = build().value().with_program("extra", definition).value();
-    mapped[0].id = 101;
-    mapped[1].id = 303;
+    mapped[0].id = image_id;
+    mapped[1].id = caors::guid::from_bytes({1, 47});
     auto incompatible = build().value();
     CHECK(definition.with_program("bad", incompatible).failed());
     auto original = b.revision();
     auto candidate = b.prepare(d).value();
     auto rejected = b.migrate(incompatible).value();
     CHECK_FALSE(rejected.applied);
-    CHECK(rejected.incompatible == std::vector<rd::parameter_id>{101});
-    CHECK(rejected.removed == std::vector<rd::parameter_id>{202});
+    CHECK(rejected.incompatible == std::vector<rd::parameter_id>{image_id});
+    CHECK(rejected.removed == std::vector<rd::parameter_id>{sampler_id});
     CHECK(b.revision() == original);
     CHECK(candidate.poll(d).ok());
     auto kept = b.migrate(compatible).value();
     REQUIRE(kept.applied);
-    CHECK(kept.retained == std::vector<rd::parameter_id>{101, 202});
+    CHECK(kept.retained == std::vector<rd::parameter_id>{image_id, sampler_id});
     CHECK(b.revision() == original + 1);
     CHECK(candidate.poll(d).error() == rd::material_issue::stale);
-    CHECK(b.has_override(101).value());
+    CHECK(b.has_override(image_id).value());
     auto next = b.prepare(d).value();
     auto submitted = task->submits;
     for (int i = 0; i < 8; ++i) {
@@ -483,33 +507,53 @@ TEST_CASE("材质独立持有采样资源，混合修改失败回滚，最后一
     CHECK(b.publish(d, std::move(partial)).error() == rd::material_issue::not_ready);
     CHECK_FALSE(b.try_publish(d, partial));
     CHECK(b.current(d).value().group() == snapshot.group());
-    REQUIRE(b.set(1, caors::vec4{0, 0, 1, 1}).ok());
+    REQUIRE(b.set(tint_id, caors::vec4{0, 0, 1, 1}).ok());
     impl::latest_commands->safe = true;
     root.poll();
     CHECK(b.try_publish(d, partial)->error() == rd::material_issue::stale);
     CHECK(partial.poll(d).error() == rd::material_issue::stale);
     CHECK(b.current(d).value().program("extra").value().group() == extra.group());
     REQUIRE(b.migrate(incompatible, rd::migration_policy::drop_incompatible).value().applied);
-    CHECK_FALSE(b.has_override(101).value());
+    CHECK_FALSE(b.has_override(image_id).value());
     CHECK(b.current(d).value().group() == snapshot.group());
     CHECK(b.current(d).value().program("extra").value().group() == extra.group());
-    rd::material_resources peer_input[] = {{303, peer_view.ref()}};
+    rd::material_resources peer_input[] = {{caors::guid::from_bytes({1, 47}), peer_view.ref()}};
     REQUIRE(b.edit(peer, peer_input).ok());
-    REQUIRE(b.clear_resource(303).ok());
+    REQUIRE(b.clear_resource(caors::guid::from_bytes({1, 47})).ok());
     REQUIRE(b.migrate(compatible).value().applied);
-    REQUIRE(b.clear_resource(202).ok());
-    REQUIRE(b.clear_resource(101).ok());
+    REQUIRE(b.clear_resource(sampler_id).ok());
+    REQUIRE(b.clear_resource(image_id).ok());
     auto last = b.revision();
-    CHECK(b.clear_resource(101).ok());
+    CHECK(b.clear_resource(image_id).ok());
     CHECK(b.revision() == last);
     CHECK(a.migrate(definition).value().applied);
+    REQUIRE(a.edit(peer, temporary, values).ok());
+    auto old_candidate = a.prepare(peer).value();
+    auto before_detach = a.revision();
+    a.detach_device();
+    a.detach_device();
+    CHECK(a.revision() == before_detach);
+    CHECK(a.has_override(tint_id).value());
+    CHECK(a.pending_resources().size() == 2);
+    CHECK(a.publish(peer, std::move(old_candidate)).error() == rd::material_issue::stale);
+    CHECK(a.edit(d, mixed).failed());
+    CHECK(a.pending_resources().size() == 2);
+    CHECK(a.edit(peer, temporary).failed());
+    CHECK(a.prepare(peer).failed());
+    CHECK(a.revision() == before_detach);
+    CHECK(a.pending_resources().size() == 2);
+    rd::material_resources restored[] = {temporary[0], mixed[1]};
+    REQUIRE(a.edit(peer, restored).ok());
+    CHECK(a.edit(d, inputs).error() == rd::material_issue::device_mismatch);
+    REQUIRE(a.prepare(peer).ok());
+    CHECK(a.pending_resources().empty());
     survivor.emplace(std::move(a));
   }
   root.request_close();
   for (int i = 0; i < 12; ++i)
     root.poll();
   CHECK(root.close_status().drained());
-  REQUIRE(survivor->clear_resource(202).ok());
+  REQUIRE(survivor->clear_resource(sampler_id).ok());
 }
 
 TEST_CASE("材质失败和迟到候选不撤回有效快照，设备预算按实际绑定寿命归还", "[rendering_device]") {
@@ -528,7 +572,8 @@ TEST_CASE("材质失败和迟到候选不撤回有效快照，设备预算按实
     shader_artifact code[] = {{"sample",
                                portable::artifact("sample", granit::gpu::shader_format::spirv).code,
                                shader_reflection::create(entries).value()}};
-    rd::parameter_desc fields[] = {{1, "color", "tint", caors::vec4{1, 0, 0, 1}}};
+    rd::parameter_desc fields[] = {
+        {caors::guid::from_bytes({1}), "color", "tint", caors::vec4{1, 0, 0, 1}}};
     auto definition = rd::material_template::create({.family = "a",
                                                      .library = shader_library::load(code).value(),
                                                      .shader = "sample",
@@ -550,21 +595,21 @@ TEST_CASE("材质失败和迟到候选不撤回有效快照，设备预算按实
       REQUIRE(candidate.poll(d).value());
       return candidate;
     };
-    REQUIRE(instance.set(1, caors::vec4{1, 0, 0, 1}).ok());
+    REQUIRE(instance.set(caors::guid::from_bytes({1}), caors::vec4{1, 0, 0, 1}).ok());
     {
       auto stale = prepare();
-      REQUIRE(instance.clear_override(1).ok());
+      REQUIRE(instance.clear_override(caors::guid::from_bytes({1})).ok());
       CHECK(instance.publish(d, std::move(stale)).error() == rd::material_issue::stale);
     }
     root.poll();
     auto first = prepare();
-    REQUIRE(instance.clear_override(1).ok());
+    REQUIRE(instance.clear_override(caors::guid::from_bytes({1})).ok());
     CHECK(other.try_publish(d, first)->error() == rd::material_issue::stale);
     CHECK(other.publish(d, std::move(first)).error() == rd::material_issue::stale);
     REQUIRE(instance.publish(d, std::move(first)).ok());
     auto original = instance.current(d).value().group();
     auto late = prepare();
-    CHECK(instance.set(1, caors::vec4{0, 0, 1, 1}).ok());
+    CHECK(instance.set(caors::guid::from_bytes({1}), caors::vec4{0, 0, 1, 1}).ok());
     auto blocked = instance.prepare(d).value();
     root.poll();
     CHECK(instance.try_publish(d, blocked)->error() == rd::material_issue::allocation_failed);
@@ -582,7 +627,7 @@ TEST_CASE("材质失败和迟到候选不撤回有效快照，设备预算按实
     CHECK_FALSE(d.contains(original));
     CHECK(instance.current(d).value().revision() == instance.revision());
     auto published = instance.revision();
-    REQUIRE(instance.clear_override(1).ok());
+    REQUIRE(instance.clear_override(caors::guid::from_bytes({1})).ok());
     CHECK(instance.current(d).value().revision() == published);
   }
   root.poll();

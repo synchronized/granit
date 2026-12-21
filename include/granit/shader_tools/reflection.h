@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Granit contributors
 
 #pragma once
-#include <granit/gpu/shader/binding.h>
+#include <granit/gpu/shader/reflection.h>
 #include <granit/shader_tools/source.h>
 
 namespace granit::shader_tools {
@@ -14,7 +14,10 @@ struct field_layout {
   std::string name{};
   scalar_kind scalar{};
   std::uint32_t lanes{1};
-  [[nodiscard]] std::uint32_t element_size() const noexcept { return lanes * 4; }
+  gpu::matrix_layout matrix{};
+  [[nodiscard]] std::uint32_t element_size() const noexcept {
+    return matrix.dimension ? matrix.dimension * matrix.stride : lanes * 4;
+  }
   [[nodiscard]] std::uint32_t alignment() const noexcept {
     return (count && stride) || lanes >= 3 ? 16u : element_size();
   }

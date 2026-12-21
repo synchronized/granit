@@ -89,9 +89,15 @@ auto opaque = opaque_request::begin(device, items, format);
 
 ## 材质发布
 
+`parameter_id` 是 `caors::guid`。自定义参数由调用方提供并保存非空 GUID，同族内唯一。
+重命名和热重载沿用原 GUID，迁移同时检查类型。标准材质直接使用 `standard_surface`
+提供的常量。名称查询用于定位参数，名称和槽位都不能替代持久身份。
+
 单控制线程编辑 `material_instance`，涉及 GPU 的操作在设备线程串行执行。
 数值批量编辑失败或无变化时保留修订和候选。持续选择的资源在编辑成功后可释放原所有者，
 直接传给 `prepare` 的临时资源由宿主保活到发布或放弃。
+资源清除列表可作为 `edit` 第四个参数。设备重建时使用 `detach_device()` 和
+`pending_resources()`，详见[材质事务及重新关联](../design/rendering/material.md)。
 
 - [material_template::create](../../include/granit/rendering/material.h) 接收
   `material_template_desc`。迁移长参数调用时按字段填写，`group` 和 `binding` 默认是 0。

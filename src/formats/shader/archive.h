@@ -120,7 +120,7 @@ inline bool valid_selection(const record& r) {
 
 inline bool valid_payload(bytes b, format fmt, const stage_ref& ref) {
   reader in{b};
-  return in.u32() == wire::magic && in.u32() == wire::version &&
+  return in.u32() == wire::magic && wire::supported_version(in.u32()) &&
          wire::formats.decode(in.u32()) == fmt && wire::stages.decode(in.u32()) == ref.stage &&
          in.text() == ref.entry && in.ok;
 }

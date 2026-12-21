@@ -21,29 +21,37 @@ namespace rd = granit::rendering;
   } while (false)
 
 inline rd::material_template definition() {
-  rd::parameter_desc fields[] = {{1, "opacity", "opacity", caors::vec4{1, 1, 1, 1}},
-                                 {2, "cutoff", "cutoff", caors::vec4{0, 0, 0, 0.5f}}};
-  rd::resource_parameter_desc image[] = {{3, "coverage", gpu::binding_kind::texture_2d, {1}}};
+  rd::parameter_desc fields[] = {
+      {caors::guid::from_bytes({1}), "opacity", "opacity", caors::vec4{1, 1, 1, 1}},
+      {caors::guid::from_bytes({2}), "cutoff", "cutoff", caors::vec4{0, 0, 0, 0.5f}}};
+  rd::resource_parameter_desc image[] = {
+      {caors::guid::from_bytes({3}), "coverage", gpu::binding_kind::texture_2d, {1}}};
   auto make = [&](std::string_view name) {
-    return rd::material_template::create(portable::program(name),
-                                         {.family = "leaf",
-                                          .binding = 0,
-                                          .parameters = fields,
-                                          .resources = image,
-                                          .alpha = rd::alpha_parameters{1, 2}})
+    return rd::material_template::create(
+               portable::program(name),
+               {.family = "leaf",
+                .binding = 0,
+                .parameters = fields,
+                .resources = image,
+                .alpha = rd::alpha_parameters{caors::guid::from_bytes({1}),
+                                              caors::guid::from_bytes({2})}})
         .value();
   };
   // 逻辑 ID 不变，故意更换字段名、默认值、物理偏移和资源槽。
-  rd::parameter_desc depth_fields[] = {{2, "limit", "threshold", caors::vec4{0}},
-                                       {1, "strength", "density", caors::vec4{0}}};
-  rd::resource_parameter_desc depth_image[] = {{3, "mask", gpu::binding_kind::texture_2d, {3}}};
-  auto depth = rd::material_template::create(portable::program("mask_depth"),
-                                             {.family = "leaf",
-                                              .binding = 2,
-                                              .parameters = depth_fields,
-                                              .resources = depth_image,
-                                              .alpha = rd::alpha_parameters{1, 2}})
-                   .value();
+  rd::parameter_desc depth_fields[] = {
+      {caors::guid::from_bytes({2}), "limit", "threshold", caors::vec4{0}},
+      {caors::guid::from_bytes({1}), "strength", "density", caors::vec4{0}}};
+  rd::resource_parameter_desc depth_image[] = {
+      {caors::guid::from_bytes({3}), "mask", gpu::binding_kind::texture_2d, {3}}};
+  auto depth =
+      rd::material_template::create(portable::program("mask_depth"),
+                                    {.family = "leaf",
+                                     .binding = 2,
+                                     .parameters = depth_fields,
+                                     .resources = depth_image,
+                                     .alpha = rd::alpha_parameters{caors::guid::from_bytes({1}),
+                                                                   caors::guid::from_bytes({2})}})
+          .value();
   auto probe =
       rd::material_template::create(portable::program("mask_probe"),
                                     {.family = "leaf", .binding = 0, .parameters = {fields, 1}})
@@ -149,7 +157,7 @@ public:
         return false;
       MASK_CHECK(result->ok());
       upload.reset();
-      rd::material_resources resources[] = {{3, images[0].ref()}};
+      rd::material_resources resources[] = {{caors::guid::from_bytes({3}), images[0].ref()}};
       MASK_CHECK(instance.edit(d, resources).ok());
       MASK_CHECK(instance.set_alpha_mode(rd::alpha_mode::mask).ok());
       candidate = instance.prepare(d).value();
@@ -227,7 +235,8 @@ public:
         std::puts("material-mask-ok");
         return true;
       }
-      MASK_CHECK(instance.set(2, caors::vec4{0, 0, 0, thresholds[round]}).ok());
+      MASK_CHECK(
+          instance.set(caors::guid::from_bytes({2}), caors::vec4{0, 0, 0, thresholds[round]}).ok());
       candidate = instance.prepare(d).value();
     }
     return false;

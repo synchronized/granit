@@ -269,7 +269,12 @@ if (interface_info.failed()) return report(interface_info.error());
 [宿主工具](../../../tools/shader_compiler/main.cpp)将接口与代码打包供
 [查看器](../../../examples/model_viewer/viewer.h)使用。业务参数 ID、默认值和资源来源仍由材质指定。
 
-支持多个绑定组、平铺标量或向量及其一维定长数组、二维颜色纹理和普通采样器。
+支持多个绑定组、平铺标量、向量、浮点方阵及其一维定长数组、二维颜色纹理和普通采样器。
+`matrix.dimension` 为 3 或 4，`matrix.major` 表示 Slang 源矩阵行主序或列主序。
+主向量按 `matrix.stride` 跨 16 字节，单元素占 48 或 64 字节，数组元素间距由外层
+`stride` 表示。Slang 在 SPIR-V 中转置矩阵类型，源行对应目标列。两端保留字段时
+逐项核对主序和步长。Tint 仅保留字节块时，以[非对称矩阵回读](../../../tests/backends/common/reload.inc)
+验证实际寻址。
 顶点阶段允许只读对象表，元素须由紧排 float4 字段组成。`read_only_storage` 的
 `min_size` 是单条记录步长，`fields` 留空。批次负责保证实际索引有效。
 计算阶段还允许可写 [RWStructuredBuffer](../../../tests/shader_tools/dynamic.slang)。

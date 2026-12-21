@@ -158,6 +158,8 @@ struct session {
 #ifdef GRANIT_TEST_RELOAD_STAGES
     updating,
     reopening,
+    preparing_loss,
+    recovering_material,
     rebuilding,
 #endif
     loss,
@@ -287,6 +289,13 @@ struct session {
       CHECK_STEP(borrowed.check(*first, gpu::queue_operation::compute).ok());
       CHECK_STEP(borrowed.check(*first, static_cast<gpu::queue_operation>(255)).failed());
       CHECK_STEP(first->error().ok());
+#ifdef GRANIT_TEST_RELOAD_STAGES
+      if (loss_order == 2) {
+        materials.start_before_loss(*first);
+        step = phase::preparing_loss;
+        break;
+      }
+#endif
       if (loss_order) {
         std::puts("inject-loss");
         if (loss_order == 1)
@@ -829,12 +838,30 @@ struct session {
       opening = root.request_device();
       step = phase::reopening;
       break;
+    case phase::preparing_loss:
+      if (!materials.recover(*first, true))
+        return false;
+      std::puts("inject-loss");
+      step = phase::loss;
+      break;
     case phase::reopening: {
       auto opened = opening.try_take();
       if (!opened)
         return false;
       CHECK_STEP(opened->ok());
       rebuilt.emplace(std::move(*opened).value());
+      materials.start_recovery(*rebuilt);
+      step = phase::recovering_material;
+      break;
+    }
+    case phase::recovering_material: {
+      if (!materials.recover(*rebuilt))
+        return false;
+      if (loss_order) {
+        std::puts("loss-rebind-ok");
+        stop();
+        break;
+      }
       reload->start(*rebuilt);
       step = phase::rebuilding;
       break;
@@ -855,7 +882,13 @@ struct session {
       if (!first->close_status().device_lost())
         return false;
       CHECK_STEP(first->error().failed());
+#ifdef GRANIT_TEST_RELOAD_STAGES
+      materials.on_loss(*first);
+      opening = root.request_device();
+      step = phase::reopening;
+#else
       stop();
+#endif
       break;
     case phase::closing:
       if (stress.batches)

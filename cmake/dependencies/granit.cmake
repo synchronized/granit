@@ -25,15 +25,12 @@ include("${CMAKE_CURRENT_LIST_DIR}/catalog.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/spirv.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/integrations.cmake")
 
-set(granit_components base)
+set(granit_components base identity)
 if(GRANIT_BUILD_RUNTIME)
   list(APPEND granit_components core platform containers math)
   if(PROJECT_IS_TOP_LEVEL AND BUILD_TESTING)
     list(APPEND granit_components diagnostics)
   endif()
-endif()
-if(granit_host_tools)
-  list(APPEND granit_components identity)
 endif()
 
 # 子工程没有宿主目标时使用父工程声明的来源，避免本机安装包抢先覆盖。

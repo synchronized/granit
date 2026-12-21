@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Granit contributors
 
 #pragma once
+#include <caors/identity/guid.h>
 #include <caors/math/types.h>
 #include <granit/gpu/device.h>
 #include <granit/gpu/shader_library.h>
@@ -12,9 +13,12 @@ namespace granit::rendering {
 namespace detail {
 struct draw_access;
 }
+/** 矩阵按 Caors 的列索引访问，打包时按反射主序转换。向量容器表示定长矩阵数组。 */
 using parameter_value =
-    std::variant<float, caors::vec2, caors::vec3, caors::vec4, std::int32_t, std::uint32_t>;
-using parameter_id = std::uint64_t;
+    std::variant<float, caors::vec2, caors::vec3, caors::vec4, std::int32_t, std::uint32_t,
+                 caors::mat3, caors::mat4, std::vector<caors::mat3>, std::vector<caors::mat4>>;
+/** 由模板提供的族内稳定身份，禁止 nil。重命名和重新打包不改变身份。 */
+using parameter_id = caors::guid;
 /** 逻辑类型由默认值确定。名称与成员名只借用到创建返回。 */
 struct parameter_desc {
   parameter_id id;
@@ -181,10 +185,17 @@ public:
   [[nodiscard]] material_result<void> edit(std::span<const parameter_edit> parameters);
   /** 在设备线程一次提交资源和数值修改。每个参数 ID 只能出现一次，失败无副作用。
    * 重传相同的有效引用且数值覆盖不变时保留修订及候选。失效引用仍会被拒绝。
-   * 资源按参数 ID 增量选择，成功后可释放原所有者。清空前只允许在同一设备继续准备。 */
+   * 资源按参数 ID 增量选择，成功后可释放原所有者。clears 指定要撤销的资源选择，
+   * 不得重复或与设置项重叠。首次重绑须在同一批设置或清除所有待恢复项。 */
   [[nodiscard]] material_result<void> edit(const gpu::device&,
                                            std::span<const material_resources> resources,
-                                           std::span<const parameter_edit> parameters = {});
+                                           std::span<const parameter_edit> parameters = {},
+                                           std::span<const parameter_id> clears = {});
+  /** 设备丢失或切换时在控制线程调用，撤销候选并释放当前快照及设备引用。
+   * 保留逻辑修订和资源参数 ID。已发出的快照与命令独立保活。 */
+  void detach_device() noexcept;
+  /** 取得待重绑的持续选择。由宿主解析资源后用 edit 重新关联或清除。 */
+  [[nodiscard]] std::vector<parameter_id> pending_resources() const;
   /** 清除指定资源选择。清除最后一项后可换设备，原设备关闭后仍可清除。 */
   [[nodiscard]] material_result<void> clear_resource(parameter_id id);
   /** 返回独立的只读 Uniform 字节快照。 */

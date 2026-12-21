@@ -20,42 +20,47 @@ Shader Library 快照、目标名称和片元入口。逻辑类型由参数声�
 
 ```cpp
 namespace rd = granit::rendering;
-rd::parameter_desc params[] = {{7, "颜色", "tint", caors::vec4{1, 1, 1, 1}}};
+constexpr auto tint_id = rd::parameter_id::literal("741bd2b8-4929-43bb-ab8e-1a13cea90001");
+constexpr auto image_id = rd::parameter_id::literal("741bd2b8-4929-43bb-ab8e-1a13cea90002");
+constexpr auto sampler_id = rd::parameter_id::literal("741bd2b8-4929-43bb-ab8e-1a13cea90003");
+rd::parameter_desc params[] = {{tint_id, "颜色", "tint", caors::vec4{1, 1, 1, 1}}};
 rd::resource_parameter_desc textures[] = {
-    {101, "图像", granit::gpu::binding_kind::texture_2d, {1}},
-    {202, "采样器", granit::gpu::binding_kind::sampler, {2}}};
+    {image_id, "图像", granit::gpu::binding_kind::texture_2d, {1}},
+    {sampler_id, "采样器", granit::gpu::binding_kind::sampler, {2}}};
 auto definition = rd::material_template::create({
     .family = "surface", .library = library, .shader = "sample", .entry = "main",
     .parameters = params, .resources = textures}).value();
 rd::material_instance instance(definition);
-if (instance.set(7, caors::vec4{1, 0, 0, 1}).failed()) return;
+if (instance.set(tint_id, caors::vec4{1, 0, 0, 1}).failed()) return;
 auto packed = instance.pack().value();
 ```
 
 无设备时，在同一实例上同时设置和清除多个数值覆盖。例如另一个模板定义了
-颜色（ID 3）和系数（ID 4），一次编辑可以修改颜色并让系数恢复继承。
+颜色（沿用 tint_id）和系数（factor_id），一次编辑可以修改颜色并让系数恢复继承。
 
 ```cpp
 rd::parameter_edit changes[] = {
-    {3, caors::vec4{1, 0, 0, 1}},
-    {4, std::nullopt}};
+    {tint_id, caors::vec4{1, 0, 0, 1}},
+    {factor_id, std::nullopt}};
 if (instance.edit(changes).failed()) return;
 ```
 
 - `edit(changes)` 只在调用期间借用列表。重复 ID、类型不匹配、未知 ID 或非有限值
   使整批失败。失败、空列表和覆盖不变时保留修订及未发布候选。实际改变时整批只升一次。
   首次写入等于默认值的数值会建立显式覆盖，模板迁移时仍保留该选择。
-- `instance.has_override(7)` 查询是否显式写入，包括写入与默认值相等的值。
-  `instance.clear_override(7)` 恢复当前模板的默认值。两个接口都拒绝未知 ID。
+- `instance.has_override(tint_id)` 查询是否显式写入，包括写入与默认值相等的值。
+  `instance.clear_override(tint_id)` 恢复当前模板的默认值。两个接口都拒绝未知 ID。
   实际清除只递增一次修订并撤销未发布候选。重复清除成功且不撤销候选。
   已发布快照继续有效，直至下一次发布。清除数值用 `clear_override`，
   清除资源用 `clear_resource`。`has_override` 也可查询持续资源选择，临时输入不计入覆盖。
-- 逻辑 ID 非零，在同一个定义族内稳定。参数名和 Shader 成员名可分别修改。
+- 逻辑 ID 是调用方提供的非空 GUID，在同一个定义族内稳定。参数名和 Shader 成员名可分别修改。
   数值和资源共用 ID 与公开名称空间，两者各自唯一。
   模板保存不可变制品和布局，实例单线程编辑，无需创建设备。未知 ID、类型不符、
   非有限浮点或修订耗尽时拒绝更新，原值与修订保持不变。
 - 材质处理指定组一个 Uniform 块中的 32 位浮点标量与向量、有符号和无符号整数标量。
-  每个参数对应一个成员，允许单元素数组。拒绝重复、缺失及布局不兼容。
+  方阵用 `caors::mat3`、`caors::mat4`，矩阵数组用对应的 `std::vector`，长度必须
+  与反射一致，所有元素必须有限。每个参数对应一个成员。非矩阵仅允许单元素数组。
+  矩阵维度和数组长度属于逻辑类型，主序和步长属于物理布局，换模板时重新打包。
   打包按反射偏移写入，填充清零。返回的字节快照不受后续编辑影响。
 - 逻辑类型由制品生产者和参数声明约定。当前物理反射只验证宽度、对齐和范围，
   不从相同大小推断 Shader 的数值类型。纹理和采样器单独绑定。
@@ -67,7 +72,7 @@ if (instance.edit(changes).failed()) return;
 ## 127–129 准备、发布与迁移
 
 ```cpp
-rd::material_resources resources[] = {{101, image.ref()}, {202, sampler.ref()}};
+rd::material_resources resources[] = {{image_id, image.ref()}, {sampler_id, sampler.ref()}};
 auto candidate = instance.prepare(device, resources).value();
 // 宿主推进实例，下一轮再查询。等待期间保留 candidate。
 auto ready = candidate.poll(device);
@@ -89,11 +94,11 @@ auto snapshot = instance.current(device).value();
 ### 持续资源选择
 
 同一设备上的多个材质可在设备线程分别选择同一个纹理视图和采样器。以下示例省略
-错误恢复，沿用上面的参数 7、纹理参数 101 和采样器参数 202。
+错误恢复，沿用上面的颜色、纹理和采样器的 GUID。
 
 ```cpp
-rd::material_resources selected[] = {{101, image.ref()}, {202, sampler.ref()}};
-rd::parameter_edit values[] = {{7, caors::vec4{0, 0, 1, 1}}};
+rd::material_resources selected[] = {{image_id, image.ref()}, {sampler_id, sampler.ref()}};
+rd::parameter_edit values[] = {{tint_id, caors::vec4{0, 0, 1, 1}}};
 if (instance.edit(device, selected, values).failed()) return;
 if (other.edit(device, selected).failed()) return;
 image.reset();
@@ -110,12 +115,19 @@ auto candidate = instance.prepare(device).value();
 - 未指定的资源参数沿用已有选择。只改数值也可直接用 `set`。
   连续调用 `set` 分别生效。重复写入相同的数值覆盖不会撤销候选，
   `edit(device, {}, values)` 校验设备关联后沿用纯数值规则。
-  非空资源列表仍按重新捕获处理，成功后会更新修订。
+  用 `edit(device, resources, values, clears)` 同批清除资源。`clears` 是资源 ID 列表，
+  不得重复或与设置项重叠。清除未选择项不改变状态。
   `prepare(device, resources)` 仅补齐缺少的资源参数，临时输入仍须保活至发布。
   重复提供已选择的参数、缺项或设备不匹配均会失败。放弃候选不会清除持续选择。
 - `clear_resource(id)` 清除单项。重复清除尚未选择的资源参数成功且不改变修订。
   最后一项清除后可关联新设备。原设备关闭后仍可清除。已发布快照及已录制命令各自保活。
-- 同族迁移保留 ID 和类型均相同的持续选择。例如参数 101 从槽 1 改到槽 3 和 4，
+- 设备丢失或主动更换时，宿主在控制线程调用 `detach_device()`。它撤销候选并放弃实例
+  持有的当前快照和采样引用，保留逻辑修订、数值、覆盖模式及持续选择的 ID。
+  宿主读取 `pending_resources()`，自行解析资源，在新设备首次重绑时用 `edit`
+  同批设置或明确清除全部待恢复项。仍有待恢复项时 `prepare` 失败。首个成功重绑的引用决定设备，
+  其他引用须属于同一代。之后照常准备和发布。临时输入不属于持续选择，须重新提供。
+  排空旧设备的责任仍在宿主。命令保活原快照使用的资源，解绑不等待 GPU。
+- 同族迁移保留 ID 和类型均相同的持续选择。例如图像参数 从槽 1 改到槽 3 和 4，
   无需重新提供视图。仅槽号相同不能继承选择。默认拒绝迁移时旧候选仍然有效，
   成功后须重新准备和发布。显式丢弃最后一项选择也会解除设备关联。
   资源寿命见[采样资源持有](../gpu/resource-ownership.md#采样资源持有)。
@@ -124,13 +136,13 @@ auto candidate = instance.prepare(device).value();
 
 主模板声明完整的可编辑参数。附加用途由同族的单入口模板提供物理布局。
 例如主入口使用颜色和裁剪阈值，深度和阴影入口仅使用阈值。三个入口的阈值 ID
-均为 4，成员名、偏移和绑定号可以不同。以下省略错误处理和宿主推进循环。
+均为同一个 GUID（cutoff_id），成员名、偏移和绑定号可以不同。以下省略错误处理和宿主推进循环。
 
 ```cpp
 auto leaf = color_layout.with_program("depth", depth_layout).value()
                 .with_program("shadow", shadow_layout).value();
 rd::material_instance leaves(leaf);
-if (leaves.set(4, 0.4f).failed()) return;
+if (leaves.set(cutoff_id, 0.4f).failed()) return;
 auto depth_bytes = leaves.pack("depth").value();
 auto pending = leaves.prepare(device).value();
 // 继续推进，直到 pending.poll(device) 成功且返回 true。

@@ -20,7 +20,8 @@ TEST_CASE("拾取拒绝损坏编号，区分背景、失败和提交后换代", 
         {"canvas_solid", portable::artifact("canvas_solid", granit::gpu::shader_format::spirv).code,
          shader_reflection::create(fs).value()}};
     auto lib = shader_library::load(code).value();
-    rd::parameter_desc fields[] = {{1, "color", "tint", caors::vec4{1, 0, 0, 1}}};
+    rd::parameter_desc fields[] = {
+        {caors::guid::from_bytes({1}), "color", "tint", caors::vec4{1, 0, 0, 1}}};
     rd::material_instance material(rd::material_template::create({.family = "m",
                                                                   .library = lib,
                                                                   .shader = "sample",

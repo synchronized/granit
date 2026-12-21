@@ -44,10 +44,15 @@ inline void emit(std::ostream& out, std::string_view name,
   if (members) {
     out << "inline constexpr gpu::shader_member " << name << "_members[] = {\n";
     for (auto& r : info.resources)
-      for (auto& f : r.fields)
+      for (auto& f : r.fields) {
         out << "  {" << std::quoted(f.name) << ", " << r.group << ", " << r.binding << ", "
             << f.offset << ", " << f.element_size() << ", " << f.alignment() << ", " << f.stride
-            << ", " << f.count << "},\n";
+            << ", " << f.count;
+        if (f.matrix.dimension)
+          out << ", {" << f.matrix.dimension << ", " << f.matrix.stride << ", gpu::matrix_major::"
+              << (f.matrix.major == granit::gpu::matrix_major::rows ? "rows" : "columns") << "}";
+        out << "},\n";
+      }
     out << "};\n";
   }
   out << "inline constexpr gpu::reflected_entry " << name << "_entries[] = {\n  {"

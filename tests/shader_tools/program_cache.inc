@@ -13,7 +13,13 @@ void reload_assets(validation_tools tools, const fs::path& path) {
       if (file == roots[0])
         return std::optional<std::string>{R"(
 #include "color.slangh"
-struct Params { float4 tint; };
+struct Params {
+  float4 tint;
+  row_major float3x3 basis;
+  column_major float4x4 transform;
+  row_major float3x3 bones[2];
+  column_major float4x4 frames[2];
+};
 [[vk::binding(0,0)]] ConstantBuffer<Params> params;
 [SpecializationConstant] const int vertex_shift = -1;
 [shader("vertex")] float4 vs(uint i:SV_VertexID):SV_Position {
@@ -23,6 +29,8 @@ struct Params { float4 tint; };
 [shader("fragment")] float4 fs<let Enabled:bool>():SV_Target {
   if (sample_count == 8) return float4(0,1,1,1);
   if (sample_count != 4) return float4(0,0,0,1);
+  if (params.basis[1][2] != 2 || params.transform[2][1] != 3 ||
+      params.bones[1][0][2] != 4 || params.frames[1][1][3] != 5) return float4(1,0,1,1);
   return Enabled ? shade(params.tint) : float4(0,1,0,1);
 }
 )"};
@@ -36,7 +44,10 @@ struct Params { float4 tint; };
     generic_argument args[] = {true};
     entry_specialization stages[] = {{stage::fragment, args}};
     auto plan = session.plan(shader, {"default", {}, targets, stages}).value();
-    return cache.compile(session, plan);
+    auto result = cache.compile(session, plan);
+    if (result.failed() && !tools.tint.empty())
+      throw std::runtime_error(result.error().detail.message);
+    return result;
   };
   dependency = "float4 shade(float4 c){return c;}";
   auto old = build().value();
@@ -64,6 +75,20 @@ struct Params { float4 tint; };
                   entry.constants.front().name == (vertex ? "vertex_shift" : "sample_count") &&
                   entry.constants.front().default_value == (vertex ? -1 : 4),
               "特化项跨阶段泄漏或默认值错误");
+        if (!vertex) {
+          auto& layout = entry.paired_layout ? *entry.paired_layout : entry.layout;
+          auto& fields = layout.resources.at(0).fields;
+          using granit::gpu::matrix_major;
+          check(fields.size() == 5 && fields[1].matrix.major == matrix_major::rows &&
+                    fields[2].matrix.major == matrix_major::columns && fields[3].count == 2 &&
+                    fields[3].matrix.stride == 16 && fields[3].stride == 48 &&
+                    fields[4].stride == 64 && fields[4].matrix.major == matrix_major::columns,
+                "矩阵主序或数组步长丢失");
+          auto bad = entry;
+          auto& wrong = bad.paired_layout ? *bad.paired_layout : bad.layout;
+          wrong.resources[0].fields[3].matrix.stride = 12;
+          check(encode_stage(bad).failed(), "不合法的 MatrixStride 被编码");
+        }
         auto invalid_entry = entry;
         invalid_entry.constants.push_back(entry.constants.front());
         check(encode_stage(invalid_entry).failed(), "重复特化项被编码");
