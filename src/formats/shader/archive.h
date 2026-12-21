@@ -69,9 +69,18 @@ struct reader : wire::reader {
   }
 };
 
+// 按无符号字节比较共同前缀，避免 GCC 13 将动态范围的迭代器差转成超大 memcmp 长度。
+inline bool bytes_less(bytes a, bytes b) noexcept {
+  const auto common = std::min(a.size(), b.size());
+  for (std::size_t i = 0; i < common; ++i)
+    if (a[i] != b[i])
+      return a[i] < b[i];
+  return a.size() < b.size();
+}
+
 inline bool less(gpu::shader_program_key a, gpu::shader_program_key b) {
   auto x = std::tie(a.shader, a.program, a.format), y = std::tie(b.shader, b.program, b.format);
-  return x != y ? x < y : std::ranges::lexicographical_compare(a.selection, b.selection);
+  return x != y ? x < y : bytes_less(a.selection, b.selection);
 }
 
 struct stage_ref {
@@ -96,7 +105,7 @@ inline bool valid_selection(const record& r) {
   bytes previous;
   for (std::uint32_t i = 0; i < count; ++i) {
     auto guid = in.take(16);
-    if (!std::ranges::lexicographical_compare(previous, guid) ||
+    if (!bytes_less(previous, guid) ||
         std::ranges::all_of(guid, [](auto b) { return b == std::byte{}; }))
       return false;
     previous = guid;
@@ -147,9 +156,8 @@ inline bool parse(const gpu::shader_library_parts& parts, std::vector<record>& r
     auto hash = in.take(32);
     if (!wire::matches(b, hash) || !wire::valid_digest(b))
       return false;
-    if (i && !(std::ranges::lexicographical_compare(previous, hash) ||
-               (std::ranges::equal(previous, hash) &&
-                std::ranges::lexicographical_compare(parts.payloads[i - 1], b))))
+    if (i && !(bytes_less(previous, hash) ||
+               (std::ranges::equal(previous, hash) && bytes_less(parts.payloads[i - 1], b))))
       return false;
     if (digests)
       std::ranges::copy(hash, digests->emplace_back().begin());
