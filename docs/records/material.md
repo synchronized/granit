@@ -64,7 +64,7 @@
 
 ## 同族材质资源迁移
 
-[调用契约](../design/rendering/material.md#持续资源选择) · [Slang 专题](../plans/implementation.md#slang-专题-v059)
+[调用契约](../design/rendering/material.md#持续资源选择) · [Slang 专题](slang.md#slang-专题-v059-范围索引)
 
 - 模板测试覆盖 ID 和名称冲突、漏绑、重复映射与槽位类型错误。设备测试检查拒绝迁移后
   旧候选仍可用，成功迁移撤销旧候选，显式丢弃不兼容选择后旧快照仍可用。

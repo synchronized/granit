@@ -277,8 +277,20 @@ class Candidate(unittest.TestCase):
         gate_file.write_bytes((ROOT / "scripts" / gate_file.name).read_bytes())
         (cmake / "granit_version.cmake").write_text('set(GRANIT_PROJECT_VERSION "1.2.3")')
         page = versions / "v1.2.3.md"
-        page.write_bytes("## 状态\n完成\n## 实施计划\n**已完成。**\n## 发布门槛\n齐备\n".encode())
-        (versions / "v1.2.3-acceptance.md").write_bytes("## 发布状态\n待授权\n".encode())
+        sections = {
+            "交付范围": "运行库",
+            "实施计划": "**已完成。**",
+            "接入与升级": "无需迁移",
+            "专项验收与限制": "已验证安装消费",
+            "发布门槛": "核对安装包",
+            "发布状态": "[发布记录](https://github.com/synchronized/granit/releases/tag/v1.2.3)",
+        }
+
+        def write_page(fields):
+            text = "".join(f"## {heading}\n{body}\n" for heading, body in fields.items())
+            page.write_bytes(text.encode())
+
+        write_page(sections)
         changes = self.root / "CHANGELOG.md"
         changes.write_bytes(b"## 1.2.3 - 2026-01-01\nSDK\n")
 
@@ -288,6 +300,23 @@ class Candidate(unittest.TestCase):
 
         self.assertEqual(check(version), 0)
         self.assertNotEqual(check("1.2.4"), 0)
+        for heading in sections:
+            with self.subTest(empty=heading):
+                write_page({**sections, heading: "  "})
+                self.assertNotEqual(check(version), 0)
+        for heading, body in [
+            ("实施计划", "待完成"),
+            ("发布状态", "实施中 " + sections["发布状态"]),
+            ("发布状态", sections["发布状态"].replace("1.2.3", "1.2.30")),
+        ]:
+            with self.subTest(invalid=body):
+                write_page({**sections, heading: body})
+                self.assertNotEqual(check(version), 0)
+        # 旧文件不能补足版本页缺失的发布状态。
+        (versions / "v1.2.3-acceptance.md").write_bytes("## 发布状态\n待授权\n".encode())
+        write_page({k: v for k, v in sections.items() if k != "发布状态"})
+        self.assertNotEqual(check(version), 0)
+        write_page(sections)
         changes.write_bytes(b"## 1.2.3 - 2026-01-01\n")
         self.assertNotEqual(check(version), 0)
 

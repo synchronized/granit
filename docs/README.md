@@ -52,25 +52,14 @@
 - [设计索引](design/README.md)维护目标契约。[架构决策](decisions/README.md)记录已接受的取舍。
 - [路线图](roadmap.md)说明优先级。[实施计划](plans/implementation.md)列出活动事项。
 - [重建任务目录](plans/task-catalog.md)保留 M3–M9 编号与前置。
-- [v0.79.0 文档整理](plans/v0.79.0.md) · [版本说明](versions/v0.79.0.md) · [版本验收](versions/v0.79.0-acceptance.md)
 - [发布流程](guides/release.md) · [版本验收模板](templates/version-acceptance.md) · [变更记录](../CHANGELOG.md)
 
 ## 历史方案与验收证据
 
-按版本查[版本页与验收](versions/README.md)。按任务查[分阶段记录](records/acceptance.md)
-或时间跨度较长的[性能分析专题](records/gpu-profiling.md)。
-
-| 版本 | 方案与核对记录 |
-|---|---|
-| v0.79.0 | [设计与源码核对](records/design-audit.md) |
-| v0.78.0 | [测试体系计划](plans/v0.78.0.md) · [迁移基线](records/testing-baseline.md) |
-| v0.77.0 | [交付计划](plans/v0.77.0.md) · [使用侧评审](plans/public-api-review.md) · [实施提案](plans/public_api_implementation.md) |
-| v0.76.0 | [交接审计](records/v0.76-audit.md) |
-
-[CI 与发布优化方案](plans/release-ci.md)保留流程调整前的触发情况。按专题查看历史验证结果。
-
-- [公共 API 与异步等待](records/public-api.md) · [Slang 与渲染接口联调](records/slang.md) · [着色器工具与制品交接](records/shader-tools.md)
-- [材质迁移与 Slang 早期实验](records/material.md) · [交接初查、设备与无窗口绘制](records/device.md) · [呈现、传输与渲染图](records/gpu-graph.md)
-- [场景、标准效果与独立消费者](records/rendering.md) · [诊断、回归与基准](records/diagnostics.md) · [安装、退役与交接预审](records/delivery.md)
+- 按任务编号、阶段或专题查[验收记录](records/acceptance.md)，按版本查[交付范围与发布结果](versions/README.md)。
+- 复盘公共接口设计时查 [v0.77.0 交付计划](plans/archive/v0.77.0.md)、
+  [使用侧评审](plans/archive/public-api-review.md)和[实施提案](plans/archive/public_api_implementation.md)。
+- 工程流程的历史方案见 [v0.78.0 测试整理](plans/archive/v0.78.0.md)和
+  [CI 与发布优化](plans/archive/release-ci.md)。
 
 使用 0.74.1 及更早版本 SDK 时请查阅[历史版本文档](https://github.com/synchronized/granit/blob/5416b6d21e10ec63f9804a3400130942998dc426/legacy/docs/README.md)。

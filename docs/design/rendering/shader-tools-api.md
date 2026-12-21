@@ -275,4 +275,4 @@ Gneiss 按目标、Shader 身份、Program 键和规范变体键去重，保留�
 [Program 缓存](shader.md#program-增量编译)已支持线程内复用。
 已验证独立消费者的[阶段制品交接](../../records/shader-tools.md#阶段制品交接)。真实 Cooker 集成由 Gneiss 负责。
 后续变更按 [公共 API 验收](../public-api.md)
-和[实施计划](../../plans/implementation.md#slang-专题-v059)推进。
+和[可选工作](../../plans/implementation.md#可选工作)推进。

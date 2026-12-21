@@ -471,8 +471,8 @@ if (digest.failed()) return report(digest.error());
 ## Slang 专题 v0.59
 
 宿主前端已切换到 Slang。v0.280 的导入和编译调用见
-[Shader Tools 公共 API 与接入边界](shader-tools-api.md)。材质、泛型特化和资产重载按
-[专项验收](../../plans/implementation.md#slang-专题-v059)分别推进。
+[Shader Tools 公共 API 与接入边界](shader-tools-api.md)。材质、泛型特化和资产重载的验证范围见
+[专项验收](../../records/slang.md#slang-专题-v059-范围索引)。
 
 ### 调用方契约草案
 

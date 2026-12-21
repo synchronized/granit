@@ -9,11 +9,13 @@
 
 ## 版本门禁
 
-1. 在 release 分支准备 `docs/versions/v<版本>.md` 和 `docs/versions/v<版本>-acceptance.md`。
-   版本页保留状态、实施计划和发布门槛。同步更新 [CHANGELOG](../../CHANGELOG.md)。
-2. 合入 main 前，完成实施计划和验收记录的发布状态。核对 README 中版本和下载地址。
+1. 在 release 分支按[版本页模板](../templates/version-acceptance.md)准备一份
+   `docs/versions/v<版本>.md`，同时更新[版本索引](../versions/README.md)和
+   [CHANGELOG](../../CHANGELOG.md)。普通版本直接在页内维护实施计划。
+2. 合入 main 前完成计划和专项验收记录，说明限制与发布门槛。发布状态链接本版
+   GitHub Release，冻结前不预填候选结果。核对 README 中的版本和下载地址。
 3. 使用 `cmake "-DGRANIT_VERSION=<版本>" -P scripts/check_release_docs.cmake` 检查。
-   版本页、验收记录和变更说明均须完整。不得绕过检查创建标签或发布制品。
+   门禁核对模板六节、计划完成标记、发布链接与变更说明。不得绕过检查创建标签或发布制品。
 
 旧版 SDK 停止常规发布，旧脚本和工作流仅在归档中保留。
 
@@ -46,7 +48,8 @@ Linux Clang 共享另跑桌面。普通平台工作流与 PR 不生成候选归�
   `validation` 记录各平台的内部 SDK 摘要、组件、ABI 和[依赖来源](third-party-dependencies.md#sdk-许可文件)。
 - `SHA256SUMS` 覆盖源码包和清单。清单自身的可信 SHA-256 单独取自工作流摘要页。
 
-保存运行链接、完整 SHA、运行 ID、尝试编号、制品 ID、清单摘要与验收记录。
+在 GitHub Release 说明中记录运行链接、完整 SHA、运行 ID、尝试编号、制品 ID、
+清单摘要与验收结果。草稿和公开下载复核结果随发布证据留存，无需回写冻结版本页。
 按[验收模板](../templates/version-acceptance.md)另核实同提交的 Chrome、宿主工具、
 故障、许可和适用专项。任一必需项缺失均停止。禁止从不受信任的分支运行带发布凭据的代码。
 v0.76.0 的九个历史附件继续使用原有清单整批复核。

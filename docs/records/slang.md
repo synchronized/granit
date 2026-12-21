@@ -23,7 +23,7 @@ Cooker 交付闭包、脚本代理和私有实例策略由上层负责，不计�
 
 ## Slang 专题本地收口
 
-[核对范围](../plans/implementation.md#slang-专题-v059) · [调用示例](../design/rendering/shader-tools-api.md#两条使用路径)
+[核对范围](#slang-专题-v059-范围索引) · [调用示例](../design/rendering/shader-tools-api.md#两条使用路径)
 
 以 `46a77e7e` 的源码为准。MSVC 严格警告暴露了阴影层向量下标的隐式收窄和
 Vulkan 测试中 `VkBool32` 与 `bool` 的混用。阴影计划最多四层，按整数分量写入。
@@ -150,7 +150,7 @@ Windows 共享与静态 Shader Tools 的源码和安装消费者均通过
 
 ## 通用渲染到跨模块消费
 
-[使用侧评审 P2–P7](../plans/public-api-review.md)基于 `cd0d16ed` 至 `c90ab7a6` 的文档变更，
+[使用侧评审 P2–P7](../plans/archive/public-api-review.md)基于 `cd0d16ed` 至 `c90ab7a6` 的文档变更，
 运行时代码和公共头与 `b6873157` 一致。以下为本轮实际复核。
 
 - P2 使用 Windows Clang Release 安装包的临时独立消费者，无设备构造材质实例。
@@ -185,7 +185,7 @@ Windows 共享与静态 Shader Tools 的源码和安装消费者均通过
 
 ## 公共头与命名基线
 
-[使用侧清单](../plans/public-api-review.md) · [公共命名](../design/architecture.md#公共命名与身份)
+[使用侧清单](../plans/archive/public-api-review.md) · [公共命名](../design/architecture.md#公共命名与身份)
 
 以 `b6873157` 的公共头为准，逐份比对本地 Windows 共享安装包与源码内容。
 用 Clang 23.1.7、Ninja、Release 和 C++20 为每个头单独编译一个只包含该头的翻译单元。

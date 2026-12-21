@@ -3,20 +3,22 @@
 
 # Granit Public API：Codex 实施规范（提案 v1.2）
 
+> 历史方案。以下内容保留当时的讨论和约束，当前工作见[活动清单](../implementation.md)。
+
 - 仓库：`synchronized/granit`
 - 基线：`main @ 7d6d30469f74af1e8463b655c45b335a709c0053`（2026-12-20 复核，已合入 Slang 验证特性）
-- 状态：已完成版本内实施，验收见 [v0.77.0](../versions/v0.77.0-acceptance.md)。[API-00 使用侧设计](../design/public-api.md#api-00-使用侧评审稿)与[基线结果](../records/public-api.md#api-00-使用侧基线)已整理，已选共享 Renderer 与独立视图状态，实施进度见[阶段记录](../records/public-api.md#公共-api-版本内验证)。
+- 状态：已完成版本内实施，验收见 [v0.77.0](../../versions/v0.77.0.md#专项验收与限制)。[API-00 使用侧设计](../../design/public-api.md#api-00-使用侧评审稿)与[基线结果](../../records/public-api.md#api-00-使用侧基线)已整理，已选共享 Renderer 与独立视图状态，实施进度见[阶段记录](../../records/public-api.md#公共-api-版本内验证)。
 - 用途：作为 Codex 在 Granit 仓库内分阶段实现、测试、迁移及提交评审的任务输入。本文中的新增名称和签名是候选，现有源码与经批准的设计契约优先。
 - 背景：Granit 是 Caors、Granit、Gneiss 三个项目的一环，也必须能够作为独立 C++ 图形和渲染库使用。
 
-[已有公共 API 使用侧评审](public-api-review.md) · [公共 API 评审方法](../design/public-api.md) · [正式实施任务](implementation.md)
+[已有公共 API 使用侧评审](public-api-review.md) · [公共 API 评审方法](../../design/public-api.md) · [正式实施任务](../implementation.md)
 
-> 下文保留 v0.77.0 评审时的候选方案与实施顺序。当前调用方式见[公共 API 参考](../README.md#公共-api-参考)。
+> 下文保留 v0.77.0 评审时的候选方案与实施顺序。当前调用方式见[公共 API 参考](../../README.md#公共-api-参考)。
 
 ## 单版本开发顺序
 
 本专题纳入 [v0.77.0](v0.77.0.md)。下表各阶段可独立评审，统一随该版本交付。
-[现有任务](implementation.md)继续维护正式编号和依赖。本表只分配本专题增量。
+[现有任务](../implementation.md)继续维护正式编号和依赖。本表只分配本专题增量。
 
 | 内部阶段 | 使用侧目标 | 开发顺序 | 进入下一阶段的证据 |
 |---|---|---|---|
@@ -35,11 +37,11 @@
    02 从单一默认 Program 开始。03a 先定描述符和参数查询，再用标准材质验证。
    三项可独立评审。若示例证明现有入口足够，记录理由和用法即可关闭对应扩展。
 3. **先跑通没有协调器的场景。** 以 05a 验证自定义图，以 04 验证网格、场景和视图。
-   用现有 [standard_surface](../../include/granit/standard/material/surface.h)
+   用现有 [standard_surface](../../../include/granit/standard/material/surface.h)
    表达基础色、金属度和粗糙度，核对批量更新与参数打包。若调用方仍要重复打包，
    再评审语义化输入。保留一条手工 recipe 路径作为协调器的对照。
 4. **最后交付协调器。** 06a 先证明输出可接自定义 Pass，06b 先离屏回读再窗口呈现。
-   对照 [model_viewer](../../examples/model_viewer/viewer.h) 记录迁移前后由应用维护的
+   对照 [model_viewer](../../../examples/model_viewer/viewer.h) 记录迁移前后由应用维护的
    请求、缓存、等待点和失败出口。保留高级控制用例，双端像素断言放在 tests。
    如果现有 recipe/runtime 足够，优先扩展示例，避免创建同功能协调器。
 
@@ -55,7 +57,7 @@
   是否提交、何时转移所有权及丢弃请求后的责任。评估模块聚合头的依赖和编译成本，
   保留细粒度包含方式。宿主工具与目标运行库分开消费。
 - API-07 的文档和安装消费随各项交付。按第 6 节复验受影响的共享、静态及 Web 路径，
-  宿主编译与设备运行分别留证。现有发布门禁仍按[发布指南](../guides/release.md)执行。
+  宿主编译与设备运行分别留证。现有发布门禁仍按[发布指南](../../guides/release.md)执行。
   阶段检查可提前发现问题。所有必交阶段完成后，在同一候选提交统一验收。
 - 03b 仅在实际调用仍反复手写发布流程时评估，05b 需有现有图无法表达的 Pass，
   Gneiss 的异步需求通过可选适配器支持，直接推进路径保持独立。
@@ -74,7 +76,7 @@
 
 ### 1.1 Codex 的工作纪律（强制）
 
-- 首次进入仓库先阅读 `AGENTS.md`（如存在）、其中指向的说明、现有架构与公开契约、`docs/plans/implementation.md`、`docs/plans/v0.77.0.md`、验收记录、CMake 与测试配置。若当前 HEAD 不同，输出实际 SHA、差异、对本提案的影响；禁止回退 HEAD 或覆盖已有修改。
+- 首次进入仓库先阅读 `AGENTS.md`（如存在）、其中指向的说明、现有架构与公开契约、`docs/plans/implementation.md`、`docs/plans/archive/v0.77.0.md`、验收记录、CMake 与测试配置。若当前 HEAD 不同，输出实际 SHA、差异、对本提案的影响；禁止回退 HEAD 或覆盖已有修改。
 - 先做 API-00，只审计并提出实施清单。维护者确认后，一次只做一个已授权的任务或明确授权的连续任务。每项任务先写小型调用方示例、行为契约和测试，再实现。
 - 仓库内已有的任务编号和发布计划是正式计划。本文件 API-xx 是提案工作编号；不要未经确认编造正式版本号、新任务编号或更改 v0.77.0 的发布门禁。各阶段按版本计划交付，新增签名须先评审。
 - 优先复用现有实现、命名风格（snake_case）、Caors 类型、错误枚举和构建配置。不要为了接口看起来美观而大规模改名、复制管线、添加代理层或引入新依赖。
@@ -162,7 +164,7 @@
 - `include/granit/shader_tools/source.h`、`program.h`、`variant.h`、`compiler.h`、缓存定义及测试。
 - `include/granit/rendering/material.h`、scene/view/geometry 等真实公开头。
 - `include/granit/render_graph/graph.h` 及 standard forward recipe、pipeline runtime 实际定义。
-- `examples/model_viewer/viewer.h` 及其余 viewer 文件、`tests/regression/rendering/graph_case.h`、`docs/plans/v0.77.0.md`、`docs/records/acceptance.md`、发布指南、CMake presets 和 CI。
+- `examples/model_viewer/viewer.h` 及其余 viewer 文件、`tests/regression/rendering/graph_case.h`、`docs/plans/archive/v0.77.0.md`、`docs/records/acceptance.md`、发布指南、CMake presets 和 CI。
 
 **交付：**
 
@@ -265,7 +267,7 @@ struct material_template_desc {
 
 查看器和无窗口前向示例都要在准备就绪后立即发布、读取当前快照。
 复用 `prepare` 返回的只移动候选，由实例显式调用
-[try_publish](../reference/rendering.md#材质发布)。候选无需保存实例或设备裸指针。
+[try_publish](../../reference/rendering.md#材质发布)。候选无需保存实例或设备裸指针。
 
 现有高级链路继续有效：
 
@@ -323,10 +325,10 @@ edit (CPU/资源选择) → prepare(device) → candidate.poll(device)
 
 这是独立消费体验的重要组成，也是风险最高的新增层；前置为 API-03a、API-04、API-05a 的验收或明确复用已有能力。API-03b、API-05b 不必然是前置。
 
-**已确认方案 C。** [当前接口](../reference/standard.md#前向准备)采用一个
+**已确认方案 C。** [当前接口](../../reference/standard.md#前向准备)采用一个
 共享配置和独立视图状态。每个视图使用 `forward_view_state::try_take` 观察结果。
-[查看器](../../examples/model_viewer/viewer.h)保留场景发布、相机、ImGui、输出及图执行。
-[安装消费者](../../tests/regression/rendering/unlit_case.h)保留手工组合做对照。
+[查看器](../../../examples/model_viewer/viewer.h)保留场景发布、相机、ImGui、输出及图执行。
+[安装消费者](../../../tests/regression/rendering/unlit_case.h)保留手工组合做对照。
 
 #### API-06a：协调器与可组合输出
 
@@ -373,11 +375,11 @@ indeterminate: 不盲重试、保留故障并进入正确关闭处理
 
 ### API-07：异步适配与独立交付（P1 文档/包装，P3 可选运行时适配）
 
-Gneiss 为目标宿主，独立应用保留直接推进。按[接口契约](../design/public-api.md#api-07-可选协程适配)
-和[验收记录](../records/public-api.md#api-07-协程观察)区分可行性与正式交付。
+Gneiss 为目标宿主，独立应用保留直接推进。按[接口契约](../../design/public-api.md#api-07-可选协程适配)
+和[验收记录](../../records/public-api.md#api-07-协程观察)区分可行性与正式交付。
 
 - 07a 已核对 Caors 0.18.0 的 scope、唯一结果、执行器许可和 Jobs 的 CPU 边界。
-- 07b 已按[推进指南](../guides/async.md#在事件循环中推进异步操作)核对各操作的
+- 07b 已按[推进指南](../../guides/async.md#在事件循环中推进异步操作)核对各操作的
   终态、借用、取消和关闭责任。
 - 07c 已给出候选调用方式，用安装消费者验证真实 GPU 请求、提交观察和回读。
 - 07d 验证了独立适配器。07e 使用 Caors 0.19.0 的受控等待协议替代该对象，
@@ -495,7 +497,7 @@ CMake 指南基于 API-00 核实的真实 imported targets、find_package 方式
 
 ```text
 你正在维护 synchronized/granit。请阅读我提供的
-docs/plans/public_api_implementation.md，将其视为候选实施规范，而非已批准的正式版本路线图。
+docs/plans/archive/public_api_implementation.md，将其视为候选实施规范，而非已批准的正式版本路线图。
 
 目标：让 Granit 在 Caors / Granit / Gneiss 三项目协作中保持清晰职责，
 同时可以作为独立 C++ 图形与渲染库方便使用。优先在现有 public API

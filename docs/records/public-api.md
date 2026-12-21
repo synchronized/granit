@@ -7,7 +7,7 @@
 
 ## 公共 API 版本内验证
 
-[开发顺序](../plans/public_api_implementation.md#单版本开发顺序) ·
+[开发顺序](../plans/archive/public_api_implementation.md#单版本开发顺序) ·
 [使用示例](../../examples/headless/README.md) · [接口](../reference/modules.md#材质与前向渲染)
 
 - 01、04、05a 保留现有上传、几何、场景和图入口。独立桌面示例使用单次上传回读、

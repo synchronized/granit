@@ -54,7 +54,7 @@ Windows 共享的导入表中宿主、插件和 Granit 引用同名 Caors DLL，
 
 ### 213 源码包父工程试验
 
-按[源码优先消费试验](../plans/v0.77.0.md#源码优先消费试验)从 `e1579066` 生成精简归档。
+按[源码优先消费试验](../plans/archive/v0.77.0.md#源码优先消费试验)从 `e1579066` 生成精简归档。
 Windows x64 Clang 23.1.7、Ninja、Release 共享配置，父工程使用 CaorsBuild 0.1.0 和
 预热缓存，`HOST_CACHE` 模式离线引入 Caors 0.17.0，`GPU_SOURCE` 指向解包目录。
 消费者、框架、生命周期及宿主插件共享运行库共 4/4 通过。压缩包解压后的 tar 字节

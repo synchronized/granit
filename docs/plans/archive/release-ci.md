@@ -3,8 +3,10 @@
 
 # CI 与发布优化提案
 
-已采用候选快进优先、合并后验收回退的方案。当前操作见[验证指南](../guides/ci.md)
-和[发布门禁](../guides/release.md)。远端保护与真实发布仍需单独授权和验证。
+> 历史方案。以下内容保留当时的讨论和约束，当前工作见[活动清单](../implementation.md)。
+
+已采用候选快进优先、合并后验收回退的方案。当前操作见[验证指南](../../guides/ci.md)
+和[发布门禁](../../guides/release.md)。远端保护与真实发布仍需单独授权和验证。
 本方案面向新版 SDK，旧版保持归档。仅调整验收时机和证据复用，保留发布前的完整检查。
 
 ## 触发与重复验证审计
@@ -13,9 +15,9 @@
 
 | 阶段 | 已核实的触发方式 | 重叠或缺口 |
 |---|---|---|
-| PR | [Quick Check](../../.github/workflows/quick-check.yml) 响应 PR 和手动运行，始终检查文档，代码走 Linux Clang 共享或 Web 之一 | headers 与 core 执行相同的完整单配置测试，含安装和父工程消费。混合改动遇到 Web 路径会漏掉原生验证 |
-| 版本准备 | 旧版脚本本地更新文件，可选提交。准备 PR 走普通 Quick Check。新版保留[文档门禁](../../scripts/check_release_docs.cmake) | 版本文件可能触发原生构建。手动 Documentation、单配置和后续完整矩阵可能重复同一检查 |
-| 平台验证 | 当前 Linux、Windows、Emscripten 和 Documentation 手动触发，前三者复用 [Core](../../.github/workflows/core.yml) | Linux native 已覆盖 desktop。额外派发 desktop 会重复 Clang 共享和桌面测试。main 的镜像工作流只响应指定镜像文件的推送或手动请求 |
+| PR | [Quick Check](../../../.github/workflows/quick-check.yml) 响应 PR 和手动运行，始终检查文档，代码走 Linux Clang 共享或 Web 之一 | headers 与 core 执行相同的完整单配置测试，含安装和父工程消费。混合改动遇到 Web 路径会漏掉原生验证 |
+| 版本准备 | 旧版脚本本地更新文件，可选提交。准备 PR 走普通 Quick Check。新版保留[文档门禁](../../../scripts/check_release_docs.cmake) | 版本文件可能触发原生构建。手动 Documentation、单配置和后续完整矩阵可能重复同一检查 |
+| 平台验证 | 当前 Linux、Windows、Emscripten 和 Documentation 手动触发，前三者复用 [Core](../../../.github/workflows/core.yml) | Linux native 已覆盖 desktop。额外派发 desktop 会重复 Clang 共享和桌面测试。main 的镜像工作流只响应指定镜像文件的推送或手动请求 |
 | Tag 与 Release | [旧版 Release](https://github.com/synchronized/granit/blob/5416b6d21e10ec63f9804a3400130942998dc426/.github/workflows/release.yml) 从 main 手动运行，构建、测试、打包、发布并下载。新版无对应入口 | 未发现 Tag 或 Release 事件自动重跑矩阵。旧发布任务会再做部分平台构建和测试，也有独立的包装与部署检查。旧入口允许覆盖同名附件，不能沿用 |
 
 抽查 [Linux](https://github.com/synchronized/granit/actions/runs/44906400979)、
@@ -73,7 +75,7 @@ GitHub API 返回 main 未受保护，分支保护接口报告 Branch not protec
 
 ## 制品与验收门禁
 
-- 完整矩阵以[交接条件](implementation.md)及实际分发清单为准。保留 Linux 双编译器、
+- 完整矩阵以[交接条件](../implementation.md)及实际分发清单为准。保留 Linux 双编译器、
   Windows 共享与静态、Web、浏览器、桌面、宿主工具、故障与专项验收。缺少平台证据时阻止发布。
 - 从最终归档解包，核对版本、依赖、许可、运行库、安装重定位和独立消费。记录完整提交、
   工作流与运行 ID、尝试次数、工具链、锁文件、制品 ID、文件名、大小和 SHA-256。

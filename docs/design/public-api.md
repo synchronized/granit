@@ -5,7 +5,7 @@
 
 [设计索引](README.md) · [架构与公共边界](architecture.md) · [实施清单](../plans/implementation.md)
 
-从调用方要完成的工作开始评审。跨模块问题见[使用侧清单](../plans/public-api-review.md)。本文以 C++ GPU Core 为起点，设备初始化与队列检查已提供公开入口。已提供[缓冲区、纹理和视图请求与借用](gpu/resource-api.md)和提交观察类型，可通过[命令录制](gpu/command-recording.md)提交真实工作。B01/B02 已确认的名字沿用架构表，
+从调用方要完成的工作开始评审。跨模块问题见[使用侧清单](../plans/archive/public-api-review.md)。本文以 C++ GPU Core 为起点，设备初始化与队列检查已提供公开入口。已提供[缓冲区、纹理和视图请求与借用](gpu/resource-api.md)和提交观察类型，可通过[命令录制](gpu/command-recording.md)提交真实工作。B01/B02 已确认的名字沿用架构表，
 已确认公共 C++ API 直接使用 [Caors 类型](caors-integration.md)。设备用法见[当前入口](gpu/device-api.md)。
 
 宿主端另见 [Shader Tools 公共 API 与接入边界](rendering/shader-tools-api.md)，
@@ -13,7 +13,7 @@
 
 ## API-00 使用侧评审稿
 
-[单版本计划](../plans/public_api_implementation.md#单版本开发顺序) ·
+[单版本计划](../plans/archive/public_api_implementation.md#单版本开发顺序) ·
 [实测基线](../records/public-api.md#api-00-使用侧基线) · [组件与链接](../reference/modules.md)
 
 三个程序见[无窗口示例](../../examples/headless/README.md)。以下片段只展示关键调用。
@@ -140,7 +140,7 @@ if (!started)
 保留现状改动最少，但每个前向调用方都要协调剔除、投影和阴影。
 将状态包进 Standard 的 `forward_view` 可以少传一个参数，代价是将可随时释放的观察数据
 与必须跨帧保留的设备状态绑定。两者分开，允许宿主自行组合。按
-[API-06](../plans/public_api_implementation.md) 的安装消费者和示例路径验证以下行为。
+[API-06](../plans/archive/public_api_implementation.md) 的安装消费者和示例路径验证以下行为。
 
 - 同一快照、不同视点的可见集与 LOD 独立。非法更新保留原结果，更新成功后旧借用失效。
 - 透视、正交、移轴分别比对剔除边界、天空方向和阴影覆盖。全幅输出对照手工组合结果。
