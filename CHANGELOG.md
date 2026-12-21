@@ -8,6 +8,8 @@
 
 ## Unreleased
 
+## 0.80.0 - 2026-12-21
+
 - **构建接入不兼容**。运行库包名从 `GranitGPU` 改为 `Granit`，运行库和宿主工具
   均从根目录配置。取消 `src/gpu` 和 `src/shader_tools` 独立入口。
   C++ 头文件和 `granit::*` 目标名保持不变。见[0.80.0 迁移指南](docs/guides/migrate-0.80.0.md)。
