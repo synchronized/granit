@@ -6,7 +6,7 @@
 ## 当前阶段
 
 [v0.81.0](versions/v0.81.0.md) 已预发布，包含模块边界整理与[着色器归档](design/rendering/shader-library.md)。
-当前重点是补齐[基准数据与隔离消费证据](records/v0.81-audit.md)，GRANIT-216 仍待签发。
+[v0.82.0](versions/v0.82.0.md) 正在补齐基准数据与隔离消费证据，GRANIT-216 仍待签发。
 待办见[实施计划](plans/implementation.md)，按编号查询[任务与前置](plans/task-catalog.md)。
 
 ## 已交付基线

@@ -195,7 +195,7 @@ Platform identity、capability、实际配置及 runtime 分离。多架构不�
 | ID | 已确认契约 |
 |---|---|
 | PKG01 | Source、Build Infrastructure、Development、Runtime、Host Tools 为逻辑交付类别，按产品组合，不强制五个归档。 |
-| PKG02 | CaorsBuild 与 Caors 同发布版本，纯 CMake 独立安装/消费，不启用 C/CXX、不下载 Runtime 依赖。可重定位。 |
+| PKG02 | CaorsBuild 与 Caors 独立发布、分别固定版本。CaorsBuild 纯 CMake 独立安装/消费，不启用 C/CXX、不下载 Runtime 依赖。可重定位。 |
 | PKG03 | 各项目独立版本、Tag、源码 pin、发布责任。组合产品记录实际依赖闭包，不以文档归档版本代替软件版本。 |
 | PKG04 | Catalog 许可证字段仅为声明。按实际固定源码核验许可证原文、版权、NOTICE、修改及再分发义务。未知阻塞相关发布。 |
 | PKG05 | 按实际交付闭包生成第三方清单，区分源码、静态链接、动态库、工具及未分发开发依赖。静态链接不免除义务。 |

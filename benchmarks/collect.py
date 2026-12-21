@@ -1,0 +1,60 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Granit contributors
+
+"""逐进程保留独立轮次。校验统计口径，不比较机器之间的性能。"""
+
+import argparse
+from decimal import Decimal
+import hashlib
+import json
+from pathlib import Path
+import platform
+import subprocess
+
+
+def verify(line):
+    phase, *fields = line.split()
+    data = dict(item.split("=", 1) for item in fields)
+    values = sorted(int(x) for x in data["samples_ns"].split(","))
+    count = len(values)
+    if count != 101 or int(data["n"]) != count or values[0] < 0 or int(data["warmup"]) != 8:
+        raise ValueError(f"{phase} 样本数、预热次数或耗时无效")
+    for p in (50, 95, 99):
+        rank = (count * p + 99) // 100
+        if Decimal(data[f"p{p}_us"]) * 1000 != values[rank - 1]:
+            raise ValueError(f"{phase} P{p} 与原始数据不符")
+    return phase, data.get("payload")
+
+
+def collect(binary, output, rounds, sdk, driver):
+    if rounds < 2:
+        raise ValueError("至少需要两个独立轮次")
+    binary = binary.resolve(strict=True)
+    metadata = dict(os=platform.platform(), machine=platform.machine(), sdk=sdk,
+                    driver=driver, binary_sha256=hashlib.sha256(binary.read_bytes()).hexdigest(),
+                    rounds=rounds)
+    # 不覆盖历史基线。先落盘再核对，即使失败也保留现场。
+    output.mkdir(parents=True)
+    (output / "environment.json").write_text(json.dumps(metadata, indent=2), encoding="utf-8")
+    for index in range(1, rounds + 1):
+        for module, expected in (("graph", 4), ("material", 4), ("scene", 4), ("transfer", 11)):
+            log = output / f"{index}-{module}.log"
+            with log.open("wb") as stream:
+                subprocess.run([binary, module], cwd=binary.parent, stdout=stream,
+                               stderr=subprocess.STDOUT, timeout=120, check=True)
+            lines = log.read_text(encoding="utf-8", errors="replace").splitlines()
+            keys = [verify(line) for line in lines if " samples_ns=" in line]
+            if len(keys) != expected or len(set(keys)) != expected:
+                raise ValueError(f"{log} 缺少或重复计时区间")
+            print(f"{log} 通过，{len(keys)} 组")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("binary", type=Path)
+    parser.add_argument("output", type=Path)
+    parser.add_argument("--rounds", type=int, default=3)
+    parser.add_argument("--sdk", required=True, help="实际 SDK 提交、依赖与配置")
+    parser.add_argument("--driver", required=True, help="设备与驱动，未知时显式注明")
+    args = parser.parse_args()
+    collect(args.binary, args.output, args.rounds, args.sdk, args.driver)

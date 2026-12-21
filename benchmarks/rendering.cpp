@@ -36,22 +36,30 @@ constexpr auto both = gpu::buffer_usage::copy_src | gpu::buffer_usage::copy_dst;
     }                                                                                              \
   } while (false)
 
-// 固定样本数。计时区间外排序和输出，P95 取向上取整的样本秩。
+// 保留采集顺序，在计时区间外按最近秩法计算分位数。
 struct samples {
-  std::array<double, count> values{};
+  std::array<long long, count> values{};
   void add(unsigned i, clock_type::time_point start, clock_type::time_point end) {
     if (i >= warmup)
-      values[i - warmup] = std::chrono::duration<double, std::micro>(end - start).count();
+      values[i - warmup] =
+          std::chrono::duration_cast<std::chrono::nanoseconds>(end - start).count();
   }
-  void report(const char* phase, unsigned bytes = 0) {
-    std::sort(values.begin(), values.end());
-    const auto median = values[count / 2];
-    constexpr auto p95 = (count * 95 + 99) / 100 - 1;
-    std::printf("%s n=%u p50_us=%.3f p95_us=%.3f", phase, count, median, values[p95]);
+  void report(const char* phase, unsigned bytes = 0) const {
+    auto ordered = values;
+    std::ranges::sort(ordered);
+    auto percentile = [&](unsigned p) {
+      return static_cast<double>(ordered[(count * p + 99) / 100 - 1]) / 1000.0;
+    };
+    const auto median = percentile(50);
+    std::printf("%s n=%u p50_us=%.3f p95_us=%.3f p99_us=%.3f", phase, count, median, percentile(95),
+                percentile(99));
     if (bytes) {
       VERIFY(median > 0);
       std::printf(" payload=%u MiB_s=%.2f", bytes, bytes * 1e6 / (1048576 * median));
     }
+    std::printf(" warmup=%u samples_ns=", warmup);
+    for (unsigned i = 0; i < count; ++i)
+      std::printf("%s%lld", i ? "," : "", values[i]);
     std::puts("");
   }
 };
@@ -249,6 +257,45 @@ void scene() {
   std::printf("scene peak_snapshot_bytes=%zu\n", world.stats().peak_bytes);
 }
 
+void resources(gpu::instance& root, gpu::device& device) {
+  constexpr unsigned size = 4096;
+  const auto baseline = device.memory_usage().value().resources.backing;
+  samples create, inspect, submit, release, retire;
+  for (unsigned i = 0; i < warmup + count; ++i) {
+    auto start = clock_type::now();
+    auto buffer = take(root, device.request_buffer({size, both}));
+    create.add(i, start, clock_type::now());
+    std::array<gpu::resource_info, 1> output{};
+    start = clock_type::now();
+    auto info = device.inspect(buffer.ref(), output).value();
+    inspect.add(i, start, clock_type::now());
+    VERIFY(info.written == 1 && !info.truncated);
+    auto encoder = device.create_command_encoder().value();
+    VERIFY(encoder.clear_buffer(buffer.ref(), 0, size).ok());
+    auto commands = std::move(encoder).finish().value();
+    auto queue = device.default_queue();
+    start = clock_type::now();
+    auto receipt = queue.submit(commands);
+    auto accepted = clock_type::now();
+    submit.add(i, start, accepted);
+    // 在途释放最后一个所有者。观察计数回落的区间包含主机推进与排队时间。
+    buffer.reset();
+    auto released = clock_type::now();
+    release.add(i, accepted, released);
+    complete(root, receipt);
+    advance(root, [&] {
+      auto stats = device.memory_usage().value().resources;
+      return stats.in_flight == 0 && stats.backing == baseline;
+    });
+    retire.add(i, released, clock_type::now());
+  }
+  create.report("resource.create_to_ready");
+  inspect.report("resource.inspect");
+  submit.report("resource.submit");
+  release.report("resource.release");
+  retire.report("resource.release_to_retired");
+}
+
 void transfer(gpu::instance& root, gpu::device& device, unsigned size) {
   auto buffer = take(root, device.request_buffer({size, both}));
   std::vector<std::byte> data(size);
@@ -302,6 +349,7 @@ void transfer(gpu::instance& root, gpu::device& device, unsigned size) {
 
 int main(int argc, char** argv) {
   std::string_view module = argc == 2 ? argv[1] : "";
+  std::printf("config=%s backend=%s\n", GRANIT_BENCH_CONFIG, module == "scene" ? "CPU" : "Vulkan");
   if (module == "scene") {
     scene();
     return 0;
@@ -322,6 +370,7 @@ int main(int argc, char** argv) {
   else if (module == "material")
     material(root, device);
   else {
+    resources(root, device);
     transfer(root, device, 4096);
     transfer(root, device, 1048576);
   }

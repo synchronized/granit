@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Granit contributors
+
+from pathlib import Path
+import sys
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "benchmarks"))
+from collect import verify
+
+
+class Samples(unittest.TestCase):
+    def test_nearest_rank(self):
+        line = ("transfer.upload n=101 p50_us=0.051 p95_us=0.096 p99_us=0.100 "
+                "payload=4096 warmup=8 samples_ns=" + ",".join(map(str, range(101, 0, -1))))
+        self.assertEqual(verify(line), ("transfer.upload", "4096"))
+        for bad in (line[:-2], line.replace("0.096", "0.095"), line.replace("101,", "-1,"),
+                    line.replace("warmup=8", "warmup=0"), line.replace("n=101", "n=100")):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                verify(bad)

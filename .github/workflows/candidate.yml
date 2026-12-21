@@ -93,6 +93,8 @@ jobs:
       desktop: true
 
   bundle:
+    outputs:
+      manifest_sha256: ${{ steps.collect.outputs.digest }}
     needs: [sdk, host]
     runs-on: ubuntu-24.04
     steps:
@@ -108,15 +110,67 @@ jobs:
           pattern: sdk-*-${{ github.run_attempt }}
           path: inputs
       - name: 汇总同一次验收的最终字节
+        id: collect
         env:
           VERSION: ${{ inputs.version }}
         run: |
           python3 scripts/release_assets.py collect inputs dist "$VERSION" "$GITHUB_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
           set -o pipefail
           sha256sum dist/release-manifest.json | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "digest=$(sha256sum dist/release-manifest.json | cut -d ' ' -f1)" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v6
         with:
           name: accepted-${{ github.sha }}-${{ github.run_attempt }}
           path: dist/
           compression-level: 0
           if-no-files-found: error
+
+  linux-isolation:
+    needs: bundle
+    runs-on: ubuntu-24.04
+    container:
+      image: >-
+        ghcr.io/synchronized/granit-ci@sha256:6a2d0aba3b2464838958a4259d3a343106205eb35df9f4ad24d060bf98739015
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      # 生产树与依赖缓存均不可见，只取得消费夹具和校验程序。
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /scripts/release_assets.py
+            /tests/packaging/
+            /tests/backends/common/
+            /tests/regression/rendering/
+            /tests/stress/
+            /tests/assets/shaders/
+            /tests/support/
+      - uses: actions/download-artifact@v7
+        with:
+          name: accepted-${{ github.sha }}-${{ github.run_attempt }}
+          path: accepted
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: sdk-linux-*-${{ github.run_attempt }}
+          path: inputs
+      - name: 复核四组 Linux 安装包的独立消费与运行目录
+        shell: bash
+        env:
+          DIGEST: ${{ needs.bundle.outputs.manifest_sha256 }}
+        run: |
+          set -euo pipefail
+          test ! -e src && test ! -e include && test ! -e vendor && test ! -e build
+          icds=(/usr/share/vulkan/icd.d/lvp_icd*.json)
+          test -f "${icds[0]}"
+          export VK_DRIVER_FILES="${icds[0]}" VK_ICD_FILENAMES="${icds[0]}"
+          for preset in linux-{clang,gcc}{,-static}-release; do
+            compiler=clang++
+            if [[ "$preset" == linux-gcc-* ]]; then compiler=g++; fi
+            folder="inputs/sdk-$preset-$GITHUB_RUN_ATTEMPT"
+            cmake "-Darchive=$folder/granit-$preset.tar.gz" -Dmanifest=accepted/release-manifest.json \
+              "-Ddigest=$DIGEST" "-Dpreset=$preset" "-Dcompiler=$compiler" "-Dwork=verify/$preset" \
+              -P tests/packaging/isolated.cmake
+          done

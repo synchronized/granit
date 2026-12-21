@@ -50,9 +50,28 @@ function(check_sdk)
   endforeach()
 endfunction()
 
+function(copy_consumer_fixture)
+  # 复用构建目录时也不能让旧测试头掩盖对私有实现的依赖。
+  file(REMOVE "${work}/fixture/tests/support/shaders/native.h"
+    "${work}/fixture/tests/backends/common/progress.cpp")
+  file(COPY "${fixture}/" DESTINATION "${client}")
+  foreach(group IN ITEMS backends/common regression/rendering stress assets/shaders)
+    file(COPY "${fixture}/../../${group}/" DESTINATION "${work}/fixture/tests/${group}"
+      PATTERN "progress.cpp" EXCLUDE)
+  endforeach()
+  file(COPY "${fixture}/../../support/drive.h" DESTINATION "${work}/fixture/tests/support")
+  file(COPY "${fixture}/../../support/shaders/shaders.h"
+    "${fixture}/../../support/shaders/library.h"
+    "${fixture}/../../support/shaders/assets.cmake" DESTINATION "${work}/fixture/tests/support/shaders")
+endfunction()
+
 function(check_deployment dir)
   set(dest "${work}/deploy-${token}")
   run("${CMAKE_COMMAND}" --install "${dir}" ${configuration} --prefix "${dest}")
+  run_deployment("${dest}")
+endfunction()
+
+function(run_deployment dest)
   file(GLOB files RELATIVE "${dest}" "${dest}/*")
   message(STATUS "运行目录 ${dest}：${files}")
   if(backend STREQUAL "WEBGPU")
@@ -62,6 +81,12 @@ function(check_deployment dir)
     return()
   endif()
 
+  foreach(name IN ITEMS standard test)
+    file(SIZE "${dest}/shaders/${name}.grshlib" size)
+    if(NOT size)
+      message(FATAL_ERROR "运行目录缺少着色器内容：${name}")
+    endif()
+  endforeach()
   if(WIN32)
     set(ext .exe)
     set(env "PATH=$ENV{SystemRoot}/System32")

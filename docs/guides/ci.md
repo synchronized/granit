@@ -179,7 +179,7 @@ ctest --test-dir build/bench -L benchmark -V
 ```
 
 可用 `-R '^benchmark[.]graph$'` 单测一项。每组预热 8 次，随后采 101 次，按升序报告第 51、
-96 个样本（P50、P95），单位微秒。使用宿主单调时钟，等待过程包含宿主推进与让出线程。
+96、100 个样本（P50、P95、P99），单位微秒。使用宿主单调时钟，等待过程包含宿主推进与让出线程。
 不把端到端耗时解释为 GPU 时间。比较时保持构建类型、链接方式、驱动和机器负载一致。
 
 | 模块 | 固定输入及计时范围 |
@@ -188,6 +188,23 @@ ctest --test-dir build/bench -L benchmark -V
 | material | 交替修改标准无光照材质的基色。测准备调用、准备开始到就绪、发布。另测相同材质和着色器的管线请求到就绪，允许缓存命中。 |
 | scene | CPU 场景含 1024 个无驻留网格的对象，每轮更新 64 个，发布完整快照，单视图产生 512 条 LOD 需求。记录应用、快照、视图、释放前持有时间和快照字节峰值。 |
 | transfer | 4 KiB 和 1 MiB 各做串行上传与回读，逐字节校验。上传从录制到完成，回读从录制到数据可用。MiB/s 用单次有效载荷除以中位耗时。暂存与回读预算各 2 MiB，在末次预热的提交后、推进前分别采样。 |
+
+transfer 还用 4 KiB 缓冲测量请求至就绪、一次公开检查、清零命令提交、释放所有者和
+释放后至退休。最后一个区间包括宿主推进、等待完成及确认在途字节归零、底层字节回到初值。
+这些是宿主可观察的耗时，无法单独推断驱动释放时间、物理分配次数或显存峰值。
+
+[多轮采集](../../benchmarks/collect.py)每轮为每个模块启动一个进程。使用新的结果目录，
+传入实际 SDK 提交与配置、设备和驱动信息。未知条件明确填 unknown。下面的环境变量由调用方设置。
+
+```powershell
+python benchmarks/collect.py build/bench/granit_benchmarks.exe build/results/run01 `
+  --rounds 3 --sdk "$env:SDK_ID" --driver "$env:GPU_DRIVER"
+```
+
+每个日志记录编译器、配置、链接类型和后端。`samples_ns` 按采样顺序保存整数纳秒。
+采集器从副本按最近秩重算分位数，校验样本数量和每个模块的区间数。
+`environment.json` 记录系统、架构、程序摘要及传入条件。失败轮次保留日志，
+禁止覆盖已有目录。保留整个目录并关联该次提交，不能只保存分位数。
 
 准备、录制等子区间与端到端区间有重叠，不相加。测试检查工作量、结果和关闭状态，
 不设跨机器耗时阈值。原生同步轮询不可用于浏览器。
@@ -202,11 +219,29 @@ ctest --test-dir build/bench -L benchmark -V
   独立消费工程复制到 `fixture`，在 `isolated` 构建，禁用 CMake 用户和系统包注册表。
   `parent` 另测源码子工程。共享 Caors 配置由宿主和插件比较同进程错误域地址。
 - [部署检查](../../tests/packaging/deployment.cmake)检查导出路径和非空许可文件。
-  桌面运行目录只放探针、生命周期程序及配置需要的宿主、插件和运行库。Windows 子进程
-  的 PATH 只含系统目录，Linux 的 LD_LIBRARY_PATH 指向运行目录。仍需系统运行环境和显卡驱动。
+  桌面部署探针、生命周期程序、`shaders/` 下两份归档及配置需要的宿主、插件和运行库。
+  在部署目录内启动程序。Windows 子进程的 PATH 只含系统目录，Linux 清除
+  LD_LIBRARY_PATH，依靠程序相对路径加载。仍需系统运行环境和显卡驱动。
 - Web 运行目录只含 `lifecycle.html`、`lifecycle.js` 和 `lifecycle.wasm`。
   CTest 核对文件集合，浏览器实测需另行记录。运行目录用于验证加载，不能直接作为发行包。
 
-验证完全隔离时，在独立副本构建并将 SDK 从 A 移到 B。让副本的源码、构建树和缓存原路径
-不可见，仅传入 B 编译调用方。安装调用方后，再让 B 和调用方构建树不可见，从运行目录复验。
-常规脚本检查导出文件中的原路径，不能单独证明环境完全隔离。
+### 独立复核候选 SDK
+
+常规脚本检查导出文件中的原路径。完全隔离复验需在生产源码、缓存和构建目录不可见的
+另一台机器或干净作业执行。在验证端使用同提交的测试夹具，准备 Ninja、匹配的本机工具链和
+[同轮 SDK、外置清单与可信清单摘要](release.md#单个-sdk-离线复核)。
+在仓库根目录运行[隔离脚本](../../tests/packaging/isolated.cmake)，指定全新工作目录。
+
+```powershell
+$preset = "windows-msvc-release"
+cmake "-Darchive=inputs/granit-$preset.tar.gz" -Dmanifest=inputs/release-manifest.json `
+  "-Ddigest=$env:MANIFEST_SHA256" "-Dpreset=$preset" "-Dwork=build/verify/$preset" `
+  -Dcompiler=clang++ -P tests/packaging/isolated.cmake
+```
+
+Linux 选择同 ABI 的编译器和对应预设。Web 使用 `emscripten-release`，
+将 compiler 参数换为指向 Emscripten.cmake 的 `-Dtoolchain=...`，预置匹配的 Port。
+脚本校验归档后解包到 A，改名为 B，核对 Granit 与 Caors 都从 B 解析。
+运行 CTest 并安装后，移走 B、测试夹具和消费构建树，再从 deploy 运行原生程序。
+Web 仅检查部署文件集，还需[用浏览器运行](build.md#验证无窗口设备)并记录实际输出。
+工作目录保留各阶段结果，复验请另选新目录。
