@@ -1,0 +1,49 @@
+<!-- SPDX-License-Identifier: MIT -->
+<!-- Copyright (c) 2026 Granit contributors -->
+
+# Shader Tools 会话与制品
+
+宿主使用 `GranitShaderTools` 包和 `granit::shader_tools` 目标。输入为 Slang 源码，
+可生成 SPIR-V、WGSL 或两者。构建不需要创建设备。安装见[工具链配置](../guides/build.md#宿主着色器工具)，
+完整调用见[独立示例](../../examples/shader_program/README.md)。
+
+## 会话与错误
+
+[build_session::open](../../include/granit/shader_tools/source.h) 接收 `source_snapshot` 和验证工具。
+在创建线程同步使用会话。读取器通过引用捕获的对象须活到会话结束。
+同一修订中，文件内容和缺失路径都要稳定。读取成功但值为空表示缺失，读取失败则停止构建。
+
+`build_result<T>` 的错误为 `build_error`。先用 `where` 区分读取、分析、解析、计划、
+编译和验证，再读取 `detail.location`、`detail.message` 和 `condition`。更换输入时建立新快照
+和会话，不能用新会话编译旧计划。
+
+## 选择构建入口
+
+只有无条件、自动初次配对的 `default` Program 时，直接调用 `compile_program(roots, targets)`。
+包含 [artifact.h](../../include/granit/shader_tools/artifact.h) 可取得完整返回类型。
+需要重新导入、选择入口、特化或缓存时，用下表的分步接口。
+
+| 操作 | 输入约束与返回值 |
+|---|---|
+| `analyze` | 空条件列表按无宏分析一次。任一模块失败不返回部分目录 |
+| `resolve` | [导入请求](../../include/granit/shader_tools/program.h)只借用至返回。首次不传 `previous`，重导入必须提供 |
+| `plan` | 用 [program_request](../../include/granit/shader_tools/variant.h) 选择 Program、目标和特化。移动、赋值或销毁计划会使其借用视图失效 |
+| `compile` | 仅接受本会话的计划。全部请求目标验证成功后才交付完整制品 |
+
+`shader_definition` 副本共享只读存储。保存 `programs()` 或 `rules()` 的视图时保留至少一份定义。
+`program_plan` 数据可独立持有，编译权限仍属于原会话，移动会话会转移这份身份。
+
+## 缓存与运行库交接
+
+[program_cache](../../include/granit/shader_tools/cache.h) 由宿主线程独占，调用
+`compile(session, plan)` 后检查 `reused`。容量为零时始终编译。缓存不保活会话或读取器，
+淘汰不影响已经返回的制品快照。单入口工具另见 [compiler.h](../../include/granit/shader_tools/compiler.h)。
+
+`program_artifact` 持有目标代码、布局和读取的源码。按目标格式和阶段选择入口，
+用 `encode_stage` 将未修改的成功入口编码为运行库制品。宿主指定逻辑名称，
+运行库通过 [shader_library::load_encoded](../../include/granit/gpu/shader_library.h) 整批加载。
+只接受可信工具生成的制品，摘要校验不能证明来源。`find` 未命中返回空指针，
+命中结果借用至最后一份库快照释放。
+
+参见[配对测试](../../tests/shader_tools/discovery.inc)、
+[跨会话及编码测试](../../tests/shader_tools/artifacts.inc)和[缓存测试](../../tests/shader_tools/program_cache.inc)。

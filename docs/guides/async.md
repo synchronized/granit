@@ -23,9 +23,8 @@
 | 提交与回读 | 分别检查 `observer->status()` 和 `download->status()` | 提交完成仍可能回读失败。放弃观察不会撤销已接纳工作 |
 | [关闭](../tutorials/device.md) | 发出 `request_close()` 后继续推进到 `close_status().drained()` | 停止新工作，排空后另查 `error()`。排空和无故障是两个条件 |
 
-先检查提交回执。仅 `accepted` 提供完成观察者，按需读取可选的下载结果。
-仅在 `rejected_reusable` 且命令仍有效时考虑重试，先解决拒绝原因。
-`rejected_consumed` 已消耗命令，`indeterminate` 接纳不明，均不得原样重放。
+提交后先按[提交回执](../reference/gpu.md#提交回执)判断能否重试。通过图执行时，
+先检查[图执行错误](../reference/render-graph.md#执行与恢复)，外层成功后再检查回执。
 
 例如，首次调用 `auto candidate = mat.prepare(device);`，准备失败时保留旧快照。
 成功后将候选保存在宿主状态中。每轮推进后只做以下检查，终态后停止轮询该候选。

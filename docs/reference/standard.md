@@ -1,0 +1,63 @@
+<!-- SPDX-License-Identifier: MIT -->
+<!-- Copyright (c) 2026 Granit contributors -->
+
+# 标准前向、阴影与拾取
+
+链接 `granit::standard`，C++ 类型沿用 `granit::rendering`。
+从[无窗口前向示例](../../examples/headless/forward_rendering.cpp)查看准备和提交顺序。
+通用相机和场景快照见[视图契约](rendering.md#相机与视图)。
+
+## 前向准备
+
+- [forward_renderer](../../include/granit/standard/forward/forward.h) 与
+  `forward_view_state` 属于 `granit::rendering`，链接 `granit::standard`。
+  `forward_input.scene_view` 借用到 `begin` 返回。前向路径从同一次观察取得视点、
+  投影和逆矩阵，使用完整快照选取阴影投射物。
+  共享配置可复制，视图状态只移动。状态绑定首次启动的配置，换配置前先失效。
+  重复启动返回 `not_ready`，空闲取值返回 `stale`。错误设备不能消费本轮结果。
+  准备阶段可上传数据，最终图提交与呈现由调用方负责。
+
+在设备线程串行使用 `forward_view_state`。`begin` 成功后保留状态，
+`try_take(device)` 返回空时继续推进实例，终态只能取一次。
+
+| 情况 | 调用方动作 |
+|---|---|
+| `begin` 返回 `not_ready` | 上一轮尚未结束，继续取值或显式放弃 |
+| `begin` 返回 `incompatible` | 检查是否换了共享配置。切换前调用 `invalidate()` |
+| `try_take` 返回 `device_mismatch` | 回到原设备取值，或放弃原状态 |
+| `try_take` 返回 `stale` | 当前没有待取结果，下一轮从 `begin` 开始 |
+
+更换设备、渲染器或原地修改几何内容前调用 `invalidate()`。它放弃当前视图的等待与缓存，
+已接纳的工作仍须推进。多视图的交替推进见[异步指南](../guides/async.md#添加第二个视图)。
+
+## 阴影与输出
+
+[shadow_cache](../../include/granit/standard/shadow/shadow.h) 按投影光源和视图独占，
+在设备线程调用。`begin` 替换在途等待，成功值为真表示命中已完成的缓存。
+`poll` 取得 `shadow_maps` 后，贴图按需由主图写入。原地修改几何内容前使缓存失效。
+使用 `forward_recipe::compose` 时，配方自动登记场景引用的阴影特性。
+
+配方的 `hdr` 和 `depth` 分别指向场景的线性 HDR 和深度，`color` 是后处理输出。
+叠加界面时先保留线性颜色，将显式 sRGB 编码放到末尾。
+见[后处理接口](../../include/granit/standard/post/post.h)与[查看器](../../examples/model_viewer/viewer.h)。
+
+## 拾取结果
+
+[pick_request::begin](../../include/granit/standard/picking/picking.h) 使用同一视图的绘制列表、
+投影与输出尺寸。坐标以左上角为原点，单位为物理像素，右边界和下边界不包含在内。
+请求保活几何，宿主保持网格内容稳定至完成。设备线程在可安全读取场景时调用
+`try_take(device, scene)`。
+
+- 外层为空时尚未就绪。成功值为空表示命中背景，不必再次轮询。
+- 成功值含 `object_id` 时可回查对象。`stale_object` 表示命中对象已失效。
+- 重复消费返回 `consumed`。销毁请求放弃结果，在途工作仍须推进。
+
+## 二维叠加与调试
+
+- [Canvas](../../include/granit/standard/canvas/canvas.h) 的图外纹理视图与采样器成对借用至请求就绪。
+- [Text](../../include/granit/standard/text/text.h) 的 `font_key` 由宿主提供且非零，
+  同一字形键的内容不可变。基线使用 Canvas 逻辑坐标。
+- [Debug Draw](../../include/granit/standard/debug/debug_draw.h) 的 `debug_list` 逐帧构建，
+  由宿主同步。容量按图元数计，批量失败不修改已接纳内容。跨帧显示需重新提交。
+
+[拾取与文字测试](../../tests/unit/gpu/mock/picking_text.inc)覆盖异步结果与资源寿命。

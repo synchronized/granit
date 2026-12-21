@@ -21,10 +21,10 @@
    顶点格式和着色器字节布局保持原契约。
 3. 用配套的[宿主着色器工具](#宿主着色器工具)从 Slang 重建 v2 阶段制品，
    同步更新嵌入的头文件、缓存和独立资源。不要直接修改旧制品的版本号。
-4. 材质模板创建改用 [material_template_desc](../reference/modules.md#材质与前向渲染)。
+4. 材质模板创建改用 [material_template_desc](../reference/rendering.md#材质发布)。
    保留显式发布时机，或使用 `try_publish` 在候选就绪时发布。
 5. 自定义裁剪将原 `view` 改成 `visibility`，调试绘制的同名枚举改成 `debug_visibility`。
-   需要[通用视图](../reference/modules.md#相机与视图)时引入 `<granit/rendering/view.h>`，
+   需要[通用视图](../reference/rendering.md#相机与视图)时引入 `<granit/rendering/view.h>`，
    传入快照、相机和输出尺寸。检查 `frame.scene_view` 的类型和尺寸。
 6. 在新构建目录验证[独立消费](../../examples/headless/README.md#从安装包构建)。MSVC 配合 Ninja 时，
    配置和构建应使用相同语言与代码页。若链接器仍查找旧签名，用 `ninja -C <目录> -t deps`

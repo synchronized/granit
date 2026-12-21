@@ -28,9 +28,9 @@
 升级顺序见[从 v0.76.0 迁移到当前开发版](docs/guides/build.md#从-v0760-迁移到当前开发版)。
 
 - 修复重复选择相同有效纹理和采样器会使正在准备的材质候选过期的问题。
-- 新增 [material_instance::try_publish](docs/reference/modules.md#材质与前向渲染)，可在
+- 新增 [material_instance::try_publish](docs/reference/rendering.md#材质发布)，可在
   推进候选时发布并取得材质快照。需要控制发布时机的调用方可以继续使用分步接口。
-- [通用视图](docs/reference/modules.md#相机与视图)统一相机、全幅视口和可见性。
+- [通用视图](docs/reference/rendering.md#相机与视图)统一相机、全幅视口和可见性。
   原 `view::consume(snapshot, frustum, eye)` 迁至 `visibility`，调试绘制的同名枚举改为
   `debug_visibility`。新增前向入口通过 `forward_input.scene_view` 接收通用视图。
 - 材质模板的长参数创建接口改为 `material_template_desc`，调用方需迁移到

@@ -1,0 +1,80 @@
+<!-- SPDX-License-Identifier: MIT -->
+<!-- Copyright (c) 2026 Granit contributors -->
+
+# 场景、视图与材质
+
+链接 `granit::rendering`。本页的类型位于 `granit::rendering`。
+[标准前向](standard.md)沿用这个命名空间，需另选 `standard` 组件。
+
+## 场景更新与快照
+
+[scene](../../include/granit/rendering/scene.h) 在单一控制线程更新。
+首次发布前先用 `replace` 安装基线，否则返回 `invalid_epoch`。
+`apply` 要求同一 Epoch 且序号恰好加一。收到 `invalid_sequence` 时先核对是否漏批或重复应用。
+场景的已应用进度 `applied()` 与已发布版本 `published_revision()` 可以不同。
+
+| 操作 | 成功后 | 失败时 |
+|---|---|---|
+| `replace` | 安装更高 Epoch 的完整基线，废弃旧对象身份 | 继续使用原基线 |
+| `apply` | 原子应用下一批创建、更新和移除，按创建顺序返回新身份 | 校验失败时修正同一批后重试 |
+| `publish` | 取得只读 `snapshot`，副本共享存储 | 槽满返回 `capacity`，释放旧读者后只重试发布 |
+
+视图仍引用旧快照时也会占用容量。用 `scene::stats()` 检查存活数量和上限。
+快照保留对象及渲染依赖，外部 GPU 缓冲区的字节仍可能改变。
+[场景测试](../../tests/unit/rendering/scene_test.cpp)覆盖增量、快照和可见性。
+
+## 相机与视图
+
+相机描述从哪里看以及如何投影。通用 `view` 保存用这台相机、按指定输出尺寸观察一份
+场景快照的结果。例如，同一场景同时绘制到宽屏主窗口和方形预览时，可以共用相机参数，
+分别更新两个 `view`。预览的水平视野更窄，画面两侧的物体可能只出现在主窗口。
+这两个结果都可以用于自定义绘制，无需创建前向渲染器。
+
+链接 `granit::rendering`，包含 [view.h](../../include/granit/rendering/view.h)。
+`view.consume(snapshot, camera, output)` 以 `gpu::pixel_extent` 推导宽高比。相机使用右手坐标，
+深度范围为零到一。默认透视，设置 `orthographic_height` 后使用正交投影。
+`horizontal_shift` 是光轴的 NDC 横坐标，正值向右。可选第四参数 `viewport` 仅支持全幅。
+零尺寸、非全幅区域和无效投影返回 `invalid_view`，更新失败保留原结果。
+
+- `view.objects()` 返回只读 `visibility`，可传给 `draw_list::collect` 和 `demand_source`。
+  借用到下次成功更新或销毁。自定义视锥直接调用
+  [visibility::consume](../../include/granit/rendering/scene.h)，无需相机或前向渲染器。
+- `frame.scene_view` 可省略。提供时借用至构建返回，未更新或尺寸不符返回 `invalid_frame`。
+  宿主负责保证准备和构建使用同一次观察，并维护帧的相机、投影身份和切镜标记。
+
+## 几何与绘制
+
+[geometry_buffer](../../include/granit/rendering/geometry.h) 在设备线程接收唯一缓冲区所有权，
+失败保留输入，成功后副本共享寿命。几何创建检查布局与容量，上传方保证索引值合法。
+[draw_list::collect](../../include/granit/rendering/draw.h) 在设备线程检查归属。
+绘制列表不依赖原视图的寿命。重排后重新取得包与批次，不能继续使用原借用。
+
+## 材质发布
+
+单控制线程编辑 `material_instance`，涉及 GPU 的操作在设备线程串行执行。
+数值批量编辑失败或无变化时保留修订和候选。持续选择的资源在编辑成功后可释放原所有者，
+直接传给 `prepare` 的临时资源由宿主保活到发布或放弃。
+
+- [material_template::create](../../include/granit/rendering/material.h) 接收
+  `material_template_desc`。迁移长参数调用时按字段填写，`group` 和 `binding` 默认是 0。
+  `find_parameter(name)` 按主模板的逻辑名称查找数值或资源 ID，区分大小写。
+  未找到返回 `invalid_parameter`。高频编辑复用 ID，保留 prepare/publish 的快照边界。
+- [material_instance::try_publish](../../include/granit/rendering/material.h) 对 `prepare`
+  返回的候选做一次非阻塞推进。返回空时保留候选，成功时发布并返回快照。
+  错实例返回 `stale`，原实例仍可继续。错设备终止该候选。重复发布、实际编辑或
+  新准备替换后的旧候选返回 `stale`。失败保留上一份已发布快照。
+  [异步推进指南](../guides/async.md#在事件循环中推进异步操作)说明等待与关闭。
+
+[材质测试](../../tests/unit/gpu/mock/rendering.inc)覆盖迟到候选、发布失败和设备预算。
+选择标准前向路径时，先发布材质，再将版本纳入场景快照。
+
+## 管线与历史
+
+[pipeline_definition](../../include/granit/rendering/pipeline.h) 保存配置和工厂。
+每次实例化产生独立状态。`pipeline` 绑定一个设备和一个视图，在控制线程串行使用。
+
+- `build` 成功才消耗帧序号。失败丢弃本次图，特性自己的准备状态不会回滚。
+  成功后检查 `built_frame.skipped`，将 `plan` 交给[渲染图执行](render-graph.md#执行与恢复)。
+- 使用历史时保留 `built_frame` 至提交，发布历史时保留至发布结束。
+  调用方保证对应提交完整写入纹理。`publish_history` 拒绝未完成或迟到的结果，
+  失败时调用方仍持有传入纹理。

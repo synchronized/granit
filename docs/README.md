@@ -24,6 +24,14 @@
 | 理解设备、图、场景和标准效果的关系 | [架构与资源寿命](concepts/architecture.md) |
 | 配置 Caors、缓存及可选依赖 | [第三方依赖](guides/third-party-dependencies.md) |
 
+## 公共 API 参考
+
+按链接目标查[组件与公共入口](reference/modules.md)。按调用阶段查下列契约。
+
+- [GPU 设备、提交与呈现](reference/gpu.md) · [渲染图](reference/render-graph.md)
+- [场景、视图与材质](reference/rendering.md) · [标准前向、阴影与拾取](reference/standard.md)
+- [Shader Tools 会话与制品](reference/shader-tools.md)
+
 ## 开发与验证
 
 - [开发指南](guides/development.md) · [验证与 CI](guides/ci.md) · [文档规范](../DOCUMENTATION_GUIDE.md)

@@ -265,7 +265,7 @@ struct material_template_desc {
 
 查看器和无窗口前向示例都要在准备就绪后立即发布、读取当前快照。
 复用 `prepare` 返回的只移动候选，由实例显式调用
-[try_publish](../reference/modules.md#材质与前向渲染)。候选无需保存实例或设备裸指针。
+[try_publish](../reference/rendering.md#材质发布)。候选无需保存实例或设备裸指针。
 
 现有高级链路继续有效：
 
@@ -323,7 +323,7 @@ edit (CPU/资源选择) → prepare(device) → candidate.poll(device)
 
 这是独立消费体验的重要组成，也是风险最高的新增层；前置为 API-03a、API-04、API-05a 的验收或明确复用已有能力。API-03b、API-05b 不必然是前置。
 
-**已确认方案 C。** [当前接口](../reference/modules.md#材质与前向渲染)采用一个
+**已确认方案 C。** [当前接口](../reference/standard.md#前向准备)采用一个
 共享配置和独立视图状态。每个视图使用 `forward_view_state::try_take` 观察结果。
 [查看器](../../examples/model_viewer/viewer.h)保留场景发布、相机、ImGui、输出及图执行。
 [安装消费者](../../tests/regression/rendering/unlit_case.h)保留手工组合做对照。

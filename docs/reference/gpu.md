@@ -1,0 +1,89 @@
+<!-- SPDX-License-Identifier: MIT -->
+<!-- Copyright (c) 2026 Granit contributors -->
+
+# GPU 设备、提交与呈现
+
+链接 `granit::gpu`，使用 [device.h](../../include/granit/gpu/device.h) 中的 `granit::gpu`。
+由创建实例的宿主线程推进设备。首次运行见[设备教程](../tutorials/device.md)。
+
+## 请求与借用
+
+- `create_instance()` 建立本地入口。默认用 `instance.request_device()`，需要先选择时用
+  `instance.request_adapter()` 再调用 `adapter.request_device()`。收到 `adapter_consumed`
+  后从实例重新选择。窗口的来源在实例创建时声明，必需目标通过 `required_surfaces` 传入。
+- `request<T>` 只能移动。宿主串行调用 `try_take()`，外层空时保存请求并返回事件循环。
+  有结果后区分成功值和 `request_error`。重复取值返回 `already_taken`。
+  `cancel()` 或销毁放弃未交付结果。取值和取消都不能代替 `instance.poll()`。
+- `device.request_buffer(desc)` 成功后取得 `buffer`。`ref()` 借出身份，移动所有者不改变身份。
+  `reset()` 后旧引用不能建立新依赖。`device.contains(ref)` 只检查此刻，不能延长寿命。
+  已录制命令保活使用的资源，仍须确保内容更新顺序正确。
+- 原生端可把不同录制器独占交给工作线程。同一录制器串行访问，结束录制后由宿主提交。
+  `mapping_lease` 在宿主线程独占缓冲，移动、提交或析构租约后不得继续使用原映射视图。
+
+## 协程等待
+
+[Caors 适配](../../include/granit/integrations/caors/gpu_async.h)支持直接等待独占请求、
+提交观察者和回读。具名独占请求需移动交出。`await_result` 的错误区分 GPU 领域错误、
+`caors::submit_error` 和 `caors::operation_failure`。等待被取消不能证明 GPU 已停止。
+宿主仍需[推进实例和执行器](../guides/async.md#在-caors-协程中等待-gpu)。
+
+## 提交回执
+
+`queue.submit(commands)` 接收可变的命令对象。先检查 `submit_receipt.status`，
+再按 `issue` 和 `reason` 处理原因。仅 `accepted` 提供完成观察者。
+
+| `submit_status` | 下一步 |
+|---|---|
+| `accepted` | 保留 `observer`，有回读时同时保留 `download`。禁止重复提交 |
+| `rejected_reusable` | 确认命令仍有效。容量不足时推进实例，缺少初始化时先补写，再重试 |
+| `rejected_consumed` | 原命令已消耗。处理失败原因，仍需执行时重新录制 |
+| `indeterminate` | 无法证明未执行，禁止重放。停止新工作并推进关闭 |
+
+`submission` 和 `readback` 可复制。各自的 `status()` 返回空表示仍在等待。
+提交成功后回读仍可能失败。成功取得的 `readback_data` 独立于设备和观察者。
+丢弃观察者不会撤回工作。见[上传示例](../../examples/headless/gpu_minimal.cpp)、
+[拒绝测试](../../tests/unit/gpu/mock/commands.inc)和[回读测试](../../tests/unit/gpu/mock/readback.inc)。
+
+## 呈现与关闭
+
+`swapchain.try_acquire()` 暂无图像时返回 `not_ready`。成功后保留取得的图像，
+用写入该图像的提交点调用 `present(image, observer->point())`。呈现处置为 `retained`
+且原因是 `pending` 时，保留原图像和完成点，只重试呈现。已入队、已消耗或接纳不明时
+不得重放。`request_reconfigure(desc)` 成功表示接纳，旧配置立即失效，新配置须等待推进。
+见[双窗口调用](../../tests/backends/common/windows.inc)。
+
+`request_close()` 发出关闭请求。归还映射、帧租约和录制工作，保留实例与事件源，
+继续推进直到相应范围的 `close_status().drained()` 为真。`blocked_on()` 提示阻塞原因。
+即使已出现故障也要排空，结束后单独检查 `error()`。`format_fault(storage)` 返回的文本
+借用调用方缓冲区，无首错或空间不足时返回空视图。见[关闭测试](../../tests/unit/gpu/mock/completion.inc)。
+
+## 阶段特化
+
+假设库中逻辑名和片元入口都叫 `fs`，且管线描述已绑定对应模块及布局。
+下面的辅助函数只设置着色器的 `i32` 特化常量 `sample_count`，不会改变附件采样数。
+未找到目标、入口或常量时返回空，未发起请求。否则调用方保存请求并检查 `try_take()`。
+
+```cpp
+#include <granit/gpu/shader_library.h>
+#include <optional>
+#include <span>
+
+namespace gpu = granit::gpu;
+
+std::optional<gpu::graphics_pipeline_request>
+request_specialized(const gpu::device& device, const gpu::shader_library& library,
+                    gpu::graphics_pipeline_desc desc) {
+  auto* shader = library.find("fs", gpu::target_shader_format());
+  if (!shader) return std::nullopt;
+  auto* entry = shader->reflection.find("fs", gpu::shader_stage::fragment);
+  if (!entry) return std::nullopt;
+  auto samples = entry->specialize("sample_count", 8);
+  if (!samples) return std::nullopt;
+  desc.specialization.fragment = std::span(&*samples, 1);
+  return device.request_graphics_pipeline(desc);
+}
+```
+
+编号来自目标阶段的实际声明。调用方负责校验业务取值范围，省略时使用着色器默认值。
+特化数组只需保留至请求函数返回。走材质路径时可将 `desc.specialization` 传给
+[draw_pipeline_request::begin](../../include/granit/rendering/material.h) 的末参数。
