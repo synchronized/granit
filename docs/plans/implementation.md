@@ -7,7 +7,7 @@
 
 ## 通用渲染能力
 
-按[跨版本开发计划](reusable-rendering.md)推进。首轮并行评审 GPU-Q 的设备能力查询和
+按[v0.85.0 分阶段开发计划](reusable-rendering.md)推进。首轮并行评审 GPU-Q 的设备能力查询和
 GPU-R 的管线状态，以 GPU-T 的双后端回归作为集成出口。下列交接复验独立跟踪。
 
 ## Gneiss 交付缺口核对
