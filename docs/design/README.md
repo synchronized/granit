@@ -40,6 +40,7 @@ GAF、GRO 等编号表达目标约束，不能据此推断所有路径都已实�
 | [Shader Tools 公共 API 与接入边界](rendering/shader-tools-api.md) | 086–090 的宿主调用路径 |
 | [渲染图](rendering/render-graph.md) | GRG |
 | [材质系统](rendering/material.md) | GMS |
+| [无设备材质布局](rendering/material-layout.md) | v0.85.0 阶段 3 候选 |
 | [场景同步与快照](rendering/render-scene.md) | GSC |
 | [渲染管线与视图](rendering/render-pipeline.md) | GRP |
 | [宿主窗口与平台适配](integration/window-platform.md) | GWP |

@@ -5,6 +5,23 @@
 
 [阶段索引](acceptance.md) · 以下为各次验证当时的环境和结果。当前操作见[验证指南](../guides/ci.md)。
 
+## 数组、Cube 与深度采样
+
+2026-12-22，`0f2870d8` 的[采样用例](../../tests/backends/common/sample_views.inc)
+在 Windows Clang Vulkan 和 Emscripten 构建的 Chrome WebGPU 运行。
+两端分别从双目标库和当前端单目标库执行同一程序，输出 `single-sampling-ok`、
+`array-cube-depth-ok`、`device-rebuild-ok` 和 `gpu-live-ok`。Vulkan 请求启用
+Khronos 验证层，日志中未见 VUID。设备重建标记来自已有生命周期回归。
+
+同一存储取第一级 mip 的六面与数组视图。缺最后一层时提交拒绝，补齐后释放外部所有者再提交。
+逐像素检查两行六列的逆序层、六个方向和两种深度比较结果。面内颜色恒定，不能据此
+证明面内 UV 旋转或接缝过滤。另测深度读写重叠、采样器类别与视图维度错误。
+
+宿主四项测试通过，包含 Slang、spirv-val、Tint 回译和归档基准比对。
+共享 Release 的 23 项非包装、非压力检查和静态 Debug 的 27 项非压力检查通过。
+共享安装部署检查在新增单目标分支前通过，之后用父工程复跑含单目标的双端消费者。
+以上是本地阶段验证，未执行发布矩阵。
+
 ## 镜像斜面像素复验
 
 2026-12-22，`bff7e8f5` 在 Windows 重新生成测试归档，标准程序库未变。

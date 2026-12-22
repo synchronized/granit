@@ -10,7 +10,8 @@
 按[v0.85.0 分阶段开发计划](reusable-rendering.md)推进。GPU-Q 和 GPU-R 已接入两个后端。
 GPU-T 的[双端像素复验](../records/device.md#镜像斜面像素复验)已覆盖镜像、斜率和钳制。
 阶段 2 的[视图与反射](../design/gpu/texture-sampling.md)已贯通双端采样、绑定和归档。
-阶段 3 先评审无设备材质布局的消费与安装边界。下列交接复验独立跟踪。
+阶段 3 先评审[无设备材质布局的消费与安装边界](../design/rendering/material-layout.md)。
+下列交接复验独立跟踪。
 
 ## Gneiss 交付缺口核对
 
