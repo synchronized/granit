@@ -60,7 +60,7 @@ GPU Core 私有链接 `caors::platform`、`caors::containers` 和 `caors::diagno
 
 ## 上游交接基线
 
-[构建入口](../../cmake/dependencies/granit.cmake) 优先复用宿主运行库，独立构建锁定 Caors 0.20.0。
+[构建入口](../../cmake/dependencies/granit.cmake) 优先复用宿主运行库，独立构建锁定 Caors 0.20.1。
 [自举脚本](../../cmake/dependencies/caors_build.cmake)负责加载工具和配置缓存，
 [版本锁](../../cmake/dependencies/caors_pin.cmake)统一维护运行库和 CaorsBuild 的版本与摘要。
 安装包按构建时运行库版本与链接类型校验，

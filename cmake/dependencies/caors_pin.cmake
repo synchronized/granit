@@ -4,11 +4,11 @@
 set(granit_caors_build_version "0.2.2")
 set(granit_caors_build_sha256 "373e558a9f40a433dc2069fbf6cb0dcd46dfd9857c4244ccafa3ea55b3203e80")
 
-set(granit_caors_version "0.20.0")
+set(granit_caors_version "0.20.1")
 set(granit_caors_release "https://github.com/synchronized/caors-core/releases/download")
 set(granit_caors_url
   "${granit_caors_release}/v${granit_caors_version}/caors-${granit_caors_version}.tar.gz")
-set(granit_caors_sha256 "57b327edc56aa61e68f1f199d4055a6b4a93ee77b96d4228c5365aa4fa6357bc")
+set(granit_caors_sha256 "a8fd6e406c015d19e40b912816732b7b2c2bccf4a5b2a74fcb8dc5f707265635")
 
 function(granit_declare_caors)
   caors_declare_dependency(caors ${ARGN} VERSION "${granit_caors_version}"
