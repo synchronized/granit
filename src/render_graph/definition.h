@@ -84,4 +84,5 @@ struct plan {
 region normalize(const resource&, access_range);
 bool intersects(const region&, const region&);
 void subtract(region&, const region&);
+void subtract(region&, const region&, region& workspace);
 } // namespace granit::render_graph::detail

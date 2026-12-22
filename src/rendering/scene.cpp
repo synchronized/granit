@@ -3,9 +3,12 @@
 
 #include <algorithm>
 #include <caors/containers/vector.h>
+#include <caors/memory/arena_resource.h>
 #include <cmath>
 #include <granit/rendering/scene.h>
+#include <memory>
 #include <mutex>
+#include <type_traits>
 
 namespace granit::rendering {
 namespace {
@@ -128,9 +131,13 @@ scene_result<caors::vector<object_id>> scene::apply(sync_point point,
     return caors::unexpected{invalid_sequence};
   return guarded([&]() -> scene_result<caors::vector<object_id>> {
     auto& ids = *data_->ids;
-    caors::vector<const change*> edits(data_->objects.size());
+    auto& scratch = caors::thread_scratch();
+    caors::arena_scope scope(scratch);
+    caors::vector<const change*> edits(data_->objects.size(), scratch);
+    bool updates_only = true;
     std::size_t count = 0;
     for (auto& c : changes) {
+      updates_only &= c.op == operation::update;
       if (c.op != operation::remove && !valid(c.value))
         return caors::unexpected{invalid_object};
       if (c.op == operation::create) {
@@ -143,6 +150,21 @@ scene_result<caors::vector<object_id>> scene::apply(sync_point point,
           return caors::unexpected{invalid_id};
         edits[*index] = &c;
       }
+    }
+    if (updates_only) {
+      // 仅外层候选数组借用临时资源。成员容器复制到默认资源，全部复制成功后无抛提交。
+      static_assert(std::is_nothrow_move_constructible_v<object>);
+      caors::vector<object> candidates(scratch);
+      candidates.reserve(changes.size());
+      for (auto& c : changes)
+        candidates.push_back(c.value);
+      for (std::size_t i = 0; i < changes.size(); ++i) {
+        auto* target = &data_->objects[*ids.get(changes[i].id.value_)].value;
+        std::destroy_at(target);
+        std::construct_at(target, std::move(candidates[i]));
+      }
+      data_->point = point;
+      return caors::vector<object_id>{};
     }
     caors::vector<snapshot_object> next;
     next.reserve(edits.size() + count);
@@ -242,6 +264,8 @@ scene_result<void> visibility::consume(snapshot source, caors::math::frustum f, 
   return guarded([&]() -> scene_result<void> {
     caors::vector<visible_object> visible;
     caors::vector<lod_demand> demands;
+    // 按需起步，限制稀疏大场景的首次分配，后续按真实可见数量增长。
+    const auto initial = std::min<std::size_t>(source.objects().size(), 512);
     for (std::size_t i = 0; i < source.objects().size(); ++i) {
       auto& row = source.objects()[i];
       auto& item = row.value;
@@ -260,8 +284,11 @@ scene_result<void> visibility::consume(snapshot source, caors::math::frustum f, 
       std::size_t desired = 0;
       while (desired + 1 < levels.size() && distance >= levels[desired + 1].distance)
         ++desired;
-      if (!levels[desired].resident)
+      if (!levels[desired].resident) {
+        if (demands.empty())
+          demands.reserve(initial);
         demands.push_back({row.id, desired});
+      }
       std::optional<std::size_t> resident;
       for (auto j = desired; j < levels.size(); ++j)
         if (levels[j].resident) {
@@ -271,6 +298,8 @@ scene_result<void> visibility::consume(snapshot source, caors::math::frustum f, 
       for (auto j = desired; !resident && j; --j)
         if (levels[j - 1].resident)
           resident = j - 1;
+      if (visible.empty())
+        visible.reserve(initial);
       visible.push_back({i, desired, resident});
     }
     source_ = std::move(source);

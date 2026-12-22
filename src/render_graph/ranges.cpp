@@ -41,7 +41,11 @@ bool intersects(const region& a, const region& b) {
   return false;
 }
 void subtract(region& remaining, const region& covered) {
-  region next;
+  region next(remaining.get_allocator());
+  subtract(remaining, covered, next);
+}
+void subtract(region& remaining, const region& covered, region& next) {
+  next.clear();
   for (auto x : remaining) {
     for (auto y : covered) {
       if (y.end <= x.begin)
