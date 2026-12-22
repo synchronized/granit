@@ -30,12 +30,41 @@
 更换设备、渲染器或原地修改几何内容前调用 `invalidate()`。它放弃当前视图的等待与缓存，
 已接纳的工作仍须推进。多视图的交替推进见[异步指南](../guides/async.md#添加第二个视图)。
 
+## 从自定义 Shader 复用计算
+
+包含 [effects.slangh](../../include/granit/standard/slang/effects.slangh) 即可使用下列函数。
+该头不声明入口、常量缓冲、纹理或采样器。由调用方提供绑定、坐标系与数据。
+
+```cpp
+#include "granit/standard/slang/effects.slangh"
+GranitBrdf material = granit_brdf(base, metallic, roughness);
+float3 direct = granit_direct_light(material, normal, view, light, incident);
+float3 indirect = granit_indirect_light(material, irradiance, filtered, ab, occlusion);
+```
+
+颜色使用线性空间。法线、指向观察者和指向光源的向量须已归一化。
+直接光包含入射余弦，发光项由上层另加。间接光由调用方提供漫反射辐照度、
+按粗糙度预过滤的镜面值与 BRDF 查找表系数。可自行选择 Cube 或二维图集。
+对预乘颜色单独调用 `granit_filmic(color, exposure)` 时传线性曝光倍数，
+最后需要显式编码才调用 `granit_encode_srgb`，避免与附件自动转换重复。
+
 ## 阴影与输出
 
 [shadow_cache](../../include/granit/standard/shadow/shadow.h) 按投影光源和视图独占，
 在设备线程调用。`begin` 替换在途等待，成功值为真表示命中已完成的缓存。
 `poll` 取得 `shadow_maps` 后，贴图按需由主图写入。原地修改几何内容前使缓存失效。
 使用 `forward_recipe::compose` 时，配方自动登记场景引用的阴影特性。
+
+自定义接收端持有同一份 `shadow_maps`，在生产特性之后调用 `outputs(board)`，
+为空时报告缺失输入。对选用的级联调用 `graph.read(pass, versions[i])`。
+`sample(i)` 提供只借用的视图、视图投影矩阵、距离轴、区间、分辨率和偏移。
+图版本只在当前建图有效，跨帧复用贴图也要重新取得版本。设备重建后须重新准备。
+按齐次世界坐标与距离轴的点积选层。投影除以 w 后，深度范围为零到一，
+Y 轴由上至下映射到纹理。视锥外按可见处理。
+
+标准路径继续用独立深度附件选取最近面，RGBA8 保存 24 位深度和空白标记。
+将读取的颜色、接收深度和偏移传给 `granit_shadow_visibility` 得到单点可见性。
+标准滤波对九个点求平均。原生比较采样适用于另建的深度纹理，不能直接绑定此颜色图。
 
 配方的 `hdr` 和 `depth` 分别指向场景的线性 HDR 和深度，`color` 是后处理输出。
 叠加界面时先保留线性颜色，将显式 sRGB 编码放到末尾。

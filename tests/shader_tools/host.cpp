@@ -115,7 +115,8 @@ int main(int argc, char** argv) try {
   std::size_t calls = 0;
   auto resolve = [&](std::string_view name) -> std::optional<caors::string> {
     ++calls;
-    if (name == "granit/standard/slang/surface.slangh" ||
+    if (name == "granit/standard/slang/effects.slangh" ||
+        name == "granit/standard/slang/surface.slangh" ||
         name == "granit/standard/slang/lighting.slangh" ||
         name == "granit/standard/slang/pbr.slangh")
       return read(headers / name);
@@ -149,11 +150,12 @@ int main(int argc, char** argv) try {
     if (result.failed())
       throw std::runtime_error(result.error().message.c_str());
     auto& output = result.value();
-    const auto expected = file == "lit.slang" ? 3u
+    const auto expected = file == "lit.slang" ? 4u
                           : file == "mask_shadow.slang"
                               ? 2u
-                              : (file == "custom.slang" || file == "mask_color.slang" ||
-                                         file == "mask_depth.slang" || target == stage::vertex
+                              : (file == "sample_views.slang" || file == "custom.slang" ||
+                                         file == "mask_color.slang" || file == "mask_depth.slang" ||
+                                         target == stage::vertex
                                      ? 1u
                                      : 0u);
     check(output.includes.size() == expected && calls == expected, "依赖数量错误或重复查询");

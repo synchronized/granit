@@ -3,6 +3,7 @@
 
 #ifndef GRANIT_RENDERING_PBR_SLANGH
 #define GRANIT_RENDERING_PBR_SLANGH
+#include "effects.slangh"
 #include "surface.slangh"
 #include "lighting.slangh"
 
@@ -23,12 +24,8 @@ float3 granit_direct_pbr(float3 position, float3 normal) {
   float3 v = normalize(view);
   float nv = saturate(dot(n, v));
   if (nv <= 0.0) return sum;
-  float metallic = saturate(granit_surface.emission_metallic.w);
-  float3 base = saturate(granit_surface.base_color.rgb);
-  float3 f0 = lerp(0.04, base, metallic);
-  float rough = clamp(granit_surface.surface_factors.x, 0.045, 1.0);
-  float a2 = rough * rough * rough * rough;
-  const float inv_pi = 0.31830988618;
+  GranitBrdf b = granit_brdf(granit_surface.base_color.rgb, granit_surface.emission_metallic.w,
+                             granit_surface.surface_factors.x);
   uint count = min((uint)granit_lights.rows[0].w, 16u);
   for (uint i = 0; i < count; ++i) {
     float3 l;
@@ -36,19 +33,7 @@ float3 granit_direct_pbr(float3 position, float3 normal) {
 #ifdef GRANIT_SHADOWS
     incident *= granit_shadow_factor(i, position);
 #endif
-    float nl = saturate(dot(n, l));
-    if (nl <= 0.0) continue;
-    float3 h = normalize(v + l);
-    float nh = saturate(dot(n, h));
-    float t = 1.0 - saturate(dot(v, h));
-    float3 f = f0 + (1.0 - f0) * (t*t*t*t*t);
-    float denom = (1.0 - nh*nh) + a2 * nh*nh;
-    float distribution = inv_pi * a2 / (denom * denom);
-    float gv = nl * sqrt(nv*nv*(1.0-a2) + a2);
-    float gl = nv * sqrt(nl*nl*(1.0-a2) + a2);
-    float visibility = 0.5 / max(gv + gl, 1e-7);
-    float3 diffuse = (1.0 - metallic) * base * (1.0 - f) * inv_pi;
-    sum += incident * nl * (diffuse + distribution * visibility * f);
+    sum += granit_direct_light(b, n, v, l, incident);
   }
   return sum;
 }

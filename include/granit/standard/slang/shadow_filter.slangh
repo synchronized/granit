@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Granit contributors
 
+#include "effects.slangh"
+
 struct GranitShadow {
   float4 rows[20];
 };
@@ -38,8 +40,7 @@ float granit_shadow_factor(uint light, float3 world) {
       int2 tap = center + int2(x,y);
       if (any(tap < 0) || any(tap >= size)) { visibility += 1; continue; }
       float4 sample_depth = granit_fetch(layer, tap);
-      float depth = dot(sample_depth.rgb, float3(65536,256,1)) * (255.0 / 16777215.0);
-      visibility += (sample_depth.a == 0 || p.z <= depth + granit_shadow.rows[18][layer]) ? 1 : 0;
+      visibility += granit_shadow_visibility(sample_depth, p.z, granit_shadow.rows[18][layer]);
     }
   }
   return visibility / 9.0;

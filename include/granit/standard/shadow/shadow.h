@@ -45,11 +45,19 @@ public:
   [[nodiscard]] std::span<const shadow_layer> layers() const noexcept { return layers_; }
   [[nodiscard]] std::uint32_t resolution() const noexcept { return resolution_; }
 };
+/** 自定义接收端的一层阴影数据。图像为 RGBA8 编码深度，视图借用自 shadow_maps。
+ * 将世界坐标的齐次向量与 distance_axis 点乘，按从近到远的区间选择第一层。 */
+struct shadow_sample {
+  gpu::texture_view_ref view;
+  caors::mat4 view_projection;
+  caors::vec4 distance_axis;
+  float near_distance, far_distance, depth_bias;
+  std::uint32_t resolution;
+};
 /** 准备完成的阴影特性，在接收特性前登记，副本保活所有级联，不占用场景快照槽。 */
 class shadow_maps {
   friend class shadow_cache;
   friend class opaque_request;
-  friend class forward_opaque;
   struct prepared;
   struct data {
     key<caors::vector<render_graph::version>> output;
@@ -62,6 +70,10 @@ class shadow_maps {
   explicit shadow_maps(std::shared_ptr<const data> d) : data_(std::move(d)) {}
 
 public:
+  /** 绑定前按层取样，越界或已移出时返回空。图构建时仍须声明对应版本的读取。 */
+  [[nodiscard]] std::optional<shadow_sample> sample(std::size_t index) const noexcept;
+  /** 借用至本次建图结束。尚未登记或来自另一张黑板时返回空范围。 */
+  [[nodiscard]] std::span<const render_graph::version> outputs(const blackboard&) const noexcept;
   /** 在主图导入贴图，按需写入。副本共享同一黑板键。 */
   [[nodiscard]] readiness prepare(const feature_input&) const noexcept;
   [[nodiscard]] bool build(const feature_input&, blackboard&, render_graph::builder&) const;

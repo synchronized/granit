@@ -647,7 +647,7 @@ material_result<forward_recipe> forward_recipe::compose(const forward_opaque& sc
   return recipe;
 }
 readiness forward_opaque::prepare(const feature_input& input) const noexcept {
-  if (data_->shadows && !input.inputs.get(data_->shadows->data_->output))
+  if (data_->shadows && data_->shadows->outputs(input.inputs).empty())
     return readiness::missing_input;
   return input.current.format == data_->format &&
                  data_->queue.check(input.device, gpu::queue_operation::graphics).ok()
@@ -659,10 +659,10 @@ bool forward_opaque::build(const feature_input& ctx, blackboard& board, rg::buil
   if (pass.failed())
     return false;
   if (data_->shadows) {
-    auto* versions = board.get(data_->shadows->data_->output);
-    if (!versions)
+    auto versions = data_->shadows->outputs(board);
+    if (versions.empty())
       return false;
-    for (auto v : *versions)
+    for (auto v : versions)
       if (graph.read(pass.value(), v).failed())
         return false;
   }

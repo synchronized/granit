@@ -1,0 +1,77 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Granit contributors
+
+#ifndef GRANIT_EFFECTS_SLANGH
+#define GRANIT_EFFECTS_SLANGH
+
+// 无入口或固定绑定。方向均为指向外侧的单位向量，颜色与入射光在线性空间。
+struct GranitBrdf {
+  float3 base;
+  float metallic;
+  float3 f0;
+  float a2;
+};
+
+GranitBrdf granit_brdf(float3 color, float metallic, float roughness) {
+  GranitBrdf b;
+  b.base = saturate(color);
+  b.metallic = saturate(metallic);
+  b.f0 = lerp(0.04, b.base, b.metallic);
+  float rough = clamp(roughness, 0.045, 1.0);
+  b.a2 = rough * rough * rough * rough;
+  return b;
+}
+
+float3 granit_direct_light(GranitBrdf b, float3 n, float3 v, float3 l, float3 incident) {
+  float nv = saturate(dot(n, v));
+  float3 base = b.base;
+  float metallic = b.metallic;
+  float3 f0 = b.f0;
+  float a2 = b.a2;
+  const float inv_pi = 0.31830988618;
+  float nl = saturate(dot(n, l));
+  if (nv <= 0.0 || nl <= 0.0) return 0;
+  float3 h = normalize(v + l);
+  float nh = saturate(dot(n, h));
+  float t = 1.0 - saturate(dot(v, h));
+  float3 f = f0 + (1.0 - f0) * (t*t*t*t*t);
+  float denom = (1.0 - nh*nh) + a2 * nh*nh;
+  float distribution = inv_pi * a2 / (denom * denom);
+  float gv = nl * sqrt(nv*nv*(1.0-a2) + a2);
+  float gl = nv * sqrt(nl*nl*(1.0-a2) + a2);
+  float visibility = 0.5 / max(gv + gl, 1e-7);
+  float3 diffuse = (1.0 - metallic) * base * (1.0 - f) * inv_pi;
+  return incident * nl * (diffuse + distribution * visibility * f);
+}
+
+// 调用方提供漫反射辐照度、预过滤镜面辐射和分裂求和查找表的两个系数。
+float3 granit_indirect_light(GranitBrdf b, float3 irradiance, float3 filtered,
+                             float2 ab, float occlusion) {
+  float3 diffuse = irradiance * b.base * (1 - b.metallic) * (1 - b.f0);
+  return (diffuse + filtered * (b.f0 * ab.x + ab.y)) * saturate(occlusion);
+}
+
+// 标准阴影图存储 24 位投影深度，透明表示空白。接收偏移与深度均为归一化单位。
+float granit_shadow_visibility(float4 encoded, float receiver, float bias) {
+  float depth = dot(encoded.rgb, float3(65536,256,1)) * (255.0 / 16777215.0);
+  return (encoded.a == 0 || receiver <= depth + bias) ? 1.0 : 0.0;
+}
+
+// 两个颜色变换均输入和输出预乘 Alpha。曝光为线性倍数。
+float4 granit_filmic(float4 c, float exposure) {
+  if (c.a <= 0) return 0;
+  // 先还原直通颜色。极亮输入限制到半精度可分辨的白点，避免平方溢出。
+  float3 x = clamp((c.rgb / c.a) * exposure, 0.0, 65504.0);
+  float3 y = x * (x + 0.1) / (x * (x + 0.6) + 0.15);
+  return float4(y * c.a, c.a);
+}
+
+float4 granit_encode_srgb(float4 c) {
+  if (c.a <= 0) return 0;
+  float3 x = saturate(c.rgb / c.a);
+  float3 high = 1.055 * pow(x, 1.0/2.4) - 0.055;
+  float3 y = lerp(12.92*x, high, step(0.0031308, x));
+  return float4(y*c.a, c.a);
+}
+
+#endif

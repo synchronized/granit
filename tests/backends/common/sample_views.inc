@@ -157,6 +157,11 @@ struct sample_views_case {
       for (unsigned i = 0; i < 12; ++i) {
         CHECK_STEP(bytes[i * 4] == static_cast<std::byte>(32 * (6 - i % 6)));
         CHECK_STEP(bytes[i * 4 + 1] == static_cast<std::byte>(32 * (1 + i % 6)));
+        // 正入射、全金属、粗糙度 1 时镜面项为 base / (4π)，环境项为 base。
+        const double x = (32.0 * (1 + i % 6) / 255.0) * (1 + 0.25 / 3.141592653589793);
+        const double y = x * (x + 0.1) / (x * (x + 0.6) + 0.15);
+        const double encoded = 255 * (1.055 * std::pow(y, 1.0 / 2.4) - 0.055);
+        CHECK_STEP(std::abs(std::to_integer<int>(bytes[i * 4 + 3]) - encoded) <= 1.0);
         CHECK_STEP(bytes[i * 4 + 2] == (i < 6 ? std::byte{255} : std::byte{}));
       }
 #ifdef GRANIT_TEST_RELOAD_STAGES

@@ -52,6 +52,10 @@ def uses_granit_package(version):
     return tuple(map(int, version.split("."))) >= (0, 80, 0)
 
 
+def uses_material_layout(version):
+    return tuple(map(int, version.split("."))) >= (0, 85, 0)
+
+
 def components(preset, version):
     package = "Granit" if uses_granit_package(version) else "GranitGPU"
     licenses = f"granit/share/licenses/{package}/"
@@ -69,8 +73,9 @@ def components(preset, version):
     for target in ("GPU", "Rendering", "Standard"):
         required.add(f"granit/lib/cmake/{package}/Granit{target}Targets.cmake")
     libraries = ("granit_gpu", "granit_render_graph", "granit_rendering", "granit_standard", "caors")
-    if tuple(map(int, version.split("."))) >= (0, 85, 0):
+    if uses_material_layout(version):
         libraries += ("granit_material_layout",)
+        required.add("granit/include/granit/standard/slang/effects.slangh")
         required.add("granit/include/granit/rendering/material_layout.h")
         for suffix in ("Config", "Targets"):
             required.add(f"granit/lib/cmake/GranitMaterialLayout/GranitMaterialLayout{suffix}.cmake")
@@ -170,8 +175,10 @@ def inspect_sdk(path, preset, info, source_sha):
     modes = validate_build(build, preset, info["version"])
     if build["linkage"] == "STATIC":
         require(not any(re.search(r"\.(dll|so)(\.|$)", n) for n in files), "静态包混入动态库")
-    return dict(build=build, distribution=modes,
-                components=["gpu", "render_graph", "rendering", "standard", "caors", "CaorsBuild"])
+    names = ["gpu", "render_graph", "rendering", "standard", "caors", "CaorsBuild"]
+    if uses_material_layout(info["version"]):
+        names.append("material_layout")
+    return dict(build=build, distribution=modes, components=names)
 
 
 def source_name(info):
@@ -205,6 +212,11 @@ def source_entry(path, info):
             with archive.extractfile(member) as stream:
                 files[name] = dict(size=member.size,
                                    sha256=hashlib.file_digest(stream, "sha256").hexdigest())
+    if uses_material_layout(info["version"]):
+        layout += ("cmake/packaging/GranitMaterialLayoutConfig.cmake.in",
+                   "src/material_layout/CMakeLists.txt", "src/material_layout/layout.cpp",
+                   "include/granit/rendering/material_layout.h",
+                   "include/granit/standard/slang/effects.slangh")
     for required in ("CMakeLists.txt", "LICENSE", "cmake/granit_version.cmake",
                      "include/granit/gpu/device.h", "src/gpu/CMakeLists.txt", *compiler, *layout):
         require(files.get("granit/" + required, {}).get("size"), f"源码包缺少 {required}")

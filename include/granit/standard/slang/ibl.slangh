@@ -13,8 +13,7 @@ float4 main([[vk::location(0)]] float3 world : TEXCOORD0,
   float3 base=saturate(granit_surface.base_color.rgb);
   float metal=saturate(granit_surface.emission_metallic.w);
   float rough=clamp(granit_surface.surface_factors.x,0.045,1.0);
-  float3 f0=lerp(0.04,base,metal);
-  float3 diffuse=granit_environment(n,0,true)*base*(1-metal)*(1-f0);
+  GranitBrdf b = granit_brdf(base,metal,rough);
   int edge=(int)granit_env.rows[0].x;
   float levels=granit_env.rows[1].x;
   float lod=rough*levels;
@@ -24,6 +23,7 @@ float4 main([[vk::location(0)]] float3 world : TEXCOORD0,
   int2 cell=min(int2(float2(nv,rough)*32),31);
   cell.y+=2*edge+min(edge,16);
   float2 ab=granit_atlas.Load(int3(cell,0)).rg;
-  float3 indirect=diffuse+filtered*(f0*ab.x+ab.y);
-  return granit_output(direct+indirect*saturate(granit_surface.surface_factors.y));
+  float3 indirect=granit_indirect_light(b,granit_environment(n,0,true),filtered,ab,
+                                        granit_surface.surface_factors.y);
+  return granit_output(direct+indirect);
 }

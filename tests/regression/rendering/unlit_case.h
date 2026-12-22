@@ -44,6 +44,27 @@ struct download {
            graph.record(read, src, [](const auto& v, rg::recorder& r) { r.read_texture(v); }).ok();
   }
 };
+// 自定义特性只通过公开版本和视图检查阴影输入，实际绘制仍由下游接收端完成。
+struct inspect_shadow {
+  rd::shadow_maps maps;
+  rd::readiness prepare(const rd::feature_input& ctx) const {
+    return maps.outputs(ctx.inputs).empty() ? rd::readiness::missing_input : rd::readiness::ready;
+  }
+  bool build(const rd::feature_input& ctx, rd::blackboard& board, rg::builder& graph) const {
+    auto versions = maps.outputs(board);
+    auto pass = graph.add_pass("shadow.custom");
+    if (pass.failed() || versions.empty() || maps.sample(versions.size()))
+      return false;
+    for (std::size_t i = 0; i < versions.size(); ++i) {
+      auto sample = maps.sample(i);
+      if (!sample || !ctx.device.contains(sample->view) || sample->resolution == 0 ||
+          !(sample->near_distance < sample->far_distance) ||
+          graph.read(pass.value(), versions[i]).failed())
+        return false;
+    }
+    return true;
+  }
+};
 struct lighting_case {
   std::vector<rd::light> lights;
   int expected;
@@ -1135,6 +1156,10 @@ public:
         if (feature_) {
           recipe.add(rd::requirement::required,
                      [shadow = *feature_](const auto&) { return shadow; });
+          rd::blackboard absent;
+          UNLIT_CHECK(feature_->outputs(absent).empty());
+          recipe.add(rd::requirement::required,
+                     [shadow = *feature_](const auto&) { return inspect_shadow{shadow}; });
           feature_.reset();
         }
         // 第 1 轮允许略过不兼容的 Unlit，但回读仍要求它的颜色输出。

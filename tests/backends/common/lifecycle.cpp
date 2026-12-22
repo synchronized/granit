@@ -17,6 +17,7 @@
 #ifdef GPU_TEST_IMGUI
 #include <granit/integrations/imgui/renderer.h>
 #endif
+#include <cmath>
 #include <granit/gpu/shader_library.h>
 #include <granit/gpu/surface_source.h>
 #ifdef GPU_TEST_SDL3

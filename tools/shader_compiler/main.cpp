@@ -138,7 +138,8 @@ void standard_programs(const fs::path& headers, const fs::path& output, validati
         sources.emplace(file, read(directory / file));
     }
   }
-  for (auto name : {"environment", "shadow_filter", "ibl", "surface", "lighting", "pbr"}) {
+  for (auto name :
+       {"effects", "environment", "shadow_filter", "ibl", "surface", "lighting", "pbr"}) {
     auto file = caors::string("granit/standard/slang/") + name + ".slangh";
     sources.emplace(file, read(headers / file));
   }

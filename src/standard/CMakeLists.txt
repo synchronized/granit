@@ -34,6 +34,7 @@ target_sources(granit_standard PUBLIC FILE_SET HEADERS BASE_DIRS "${root}/includ
     "${root}/include/granit/standard/slang/canvas_world.slang"
     "${root}/include/granit/standard/slang/cast.slang"
     "${root}/include/granit/standard/slang/encode_srgb.slang"
+    "${root}/include/granit/standard/slang/effects.slangh"
     "${root}/include/granit/standard/slang/environment.slangh"
     "${root}/include/granit/standard/slang/filmic.slang"
     "${root}/include/granit/standard/slang/forward.slang"

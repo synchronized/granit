@@ -194,10 +194,18 @@ class Candidate(unittest.TestCase):
 
     layout = ("tools/CMakeLists.txt", "src/CMakeLists.txt", "cmake/packaging/install.cmake",
               "cmake/packaging/GranitConfig.cmake.in",
-              "cmake/packaging/GranitShaderToolsConfig.cmake.in")
+              "cmake/packaging/GranitShaderToolsConfig.cmake.in",
+              "cmake/packaging/GranitMaterialLayoutConfig.cmake.in",
+              "src/material_layout/CMakeLists.txt", "src/material_layout/layout.cpp",
+              "include/granit/rendering/material_layout.h",
+              "include/granit/standard/slang/effects.slangh")
 
     def test_package_layout(self):
         preset = "windows-clang-release"
+        for name in ("granit/lib/granit_material_layout.lib",
+                     "granit/include/granit/standard/slang/effects.slangh"):
+            self.assertNotIn(name, assets.components(preset, "0.84.0"))
+            self.assertIn(name, assets.components(preset, "0.85.0"))
         for version, package in (("0.79.0", "GranitGPU"), ("0.80.0", "Granit")):
             paths = assets.components(preset, version)
             self.assertIn(f"granit/lib/cmake/{package}/{package}Config.cmake", paths)

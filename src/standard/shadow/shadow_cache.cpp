@@ -38,6 +38,24 @@ struct shadow_maps::prepared {
   };
   caors::vector<layer> layers;
 };
+std::optional<shadow_sample> shadow_maps::sample(std::size_t index) const noexcept {
+  if (!data_ || index >= data_->views.size())
+    return {};
+  const auto& rows = data_->rows;
+  const auto i = static_cast<int>(index);
+  caors::mat4 matrix{};
+  for (int column = 0; column < 4; ++column)
+    matrix[column] = rows[4 * index + static_cast<std::size_t>(column)];
+  return shadow_sample{data_->views[index].ref(),        matrix,      rows[16],
+                       i ? rows[17][i - 1] : rows[19].z, rows[17][i], rows[18][i],
+                       data_->passes->desc.width};
+}
+std::span<const rg::version> shadow_maps::outputs(const blackboard& board) const noexcept {
+  if (data_)
+    if (auto* versions = board.get(data_->output))
+      return *versions;
+  return {};
+}
 readiness shadow_maps::prepare(const feature_input& ctx) const noexcept {
   if (!data_)
     return readiness::unavailable;
@@ -47,6 +65,8 @@ readiness shadow_maps::prepare(const feature_input& ctx) const noexcept {
   return readiness::ready;
 }
 bool shadow_maps::build(const feature_input&, blackboard& board, rg::builder& graph) const {
+  if (!data_)
+    return false;
   auto& passes = *data_->passes;
   caors::vector<rg::version> outputs;
   for (auto& layer : passes.layers) {
