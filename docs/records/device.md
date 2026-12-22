@@ -5,6 +5,18 @@
 
 [阶段索引](acceptance.md) · 以下为各次验证当时的环境和结果。当前操作见[验证指南](../guides/ci.md)。
 
+## 镜像斜面像素复验
+
+2026-12-22，`bff7e8f5` 在 Windows 重新生成测试归档，标准程序库未变。
+Shader Tools 四项测试通过，包含 SPIR-V 校验、WGSL 经 Tint 回译、双目标反射与归档比对。
+Windows Clang 共享 Release 的安装、部署和父工程检查通过，静态 Debug 的 27 项非压力测试通过。
+原生 Vulkan 和 Chrome WebGPU（重新链接的 Emscripten 父工程）均输出 `raster-slope-clamp-ok` 与 `gpu-live-ok`。
+
+[镜像斜面](../../tests/shader_tools/mirrored_slope.slang)按顺时针正面绘制。
+深度随像素横坐标每列增加 1/32，与 0.75 作严格大于比较。蓝色使用 4 倍斜率，
+红色将偏移钳制为 1/32。第 8 行的第 18、21、23 列（从零计）分别保持黑色、
+显示蓝色和红色。两端此次都支持钳制，未在缺少该能力的硬件上复验。
+
 ## 设备限制与光栅状态复验
 
 2026-12-22，`c65b9b66` 的开发验证。Windows Clang 共享 Release 通过 23 项非打包、

@@ -5,6 +5,26 @@
 
 [阶段索引](acceptance.md) · 以下为各次验证当时的环境和结果。当前操作见[验证指南](../guides/ci.md)。
 
+## 阶段 2 纹理采样探针
+
+2026-12-22，Windows 使用本仓库锁定工具包和 `host_contract` 的 `compile_slang` 路径。
+在构建目录复制测试输入，将副本的 `sample.slang` 换为
+[混合片元入口](../design/gpu/texture-sampling.md#slang-与双目标核对)，输出原生 SPIR-V 和 WGSL。
+用 Tint 的 `-f spirv` 回译 WGSL，两份二进制均通过 `spirv-val --target-env vulkan1.1`。
+用 `spirv-dis` 对照结果如下。
+
+| 输入 | 原生 SPIR-V | WGSL | Tint 回译 |
+|---|---|---|---|
+| 数组、Cube | 2D 且 Arrayed=1、Cube | texture_2d_array、texture_cube | 维度与数组标记保留 |
+| 深度纹理 | OpTypeImage 的 Depth=1 | texture_depth_2d | 同一字段变为 0 |
+| 比较采样器 | 与普通采样器共用 OpTypeSampler | sampler_comparison | 与普通采样器共用 OpTypeSampler |
+| 比较采样 | OpImageSampleDrefExplicitLod | textureSampleCompareLevel | OpImageSampleDrefExplicitLod |
+
+把深度声明改为 `Texture2D<float>` 时，Slang 在 WGSL 比较采样路径报 E41400，
+要求显式深度类型。使用 `DepthTexture2D` 后通过。当前
+[反射实现](../../src/shader_tools/reflection.cpp)仍拒绝数组、Cube 和明确的深度图。
+本探针只验证源码到目标代码和校验器，未证明混合入口可打包或运行。
+
 ## Slang 专题 v0.59 范围索引
 
 对照[专题契约](../design/rendering/shader.md#slang-专题-v059)和联合设计 v0.280，

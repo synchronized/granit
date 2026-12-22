@@ -47,6 +47,8 @@
 
 ## [Slang 与渲染接口联调](slang.md)
 
+### [阶段 2 纹理采样探针](slang.md#阶段-2-纹理采样探针)
+
 ### [Slang 专题 v0.59 范围索引](slang.md#slang-专题-v059-范围索引)
 
 ### [Slang 专题本地收口](slang.md#slang-专题本地收口)
