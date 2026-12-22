@@ -2,7 +2,7 @@
   "agent_spec": {
     "bundle_sha256": "3bf758351934fe7efa2ccee01844aa304e7117c841d4d9afd9a99c0754986d6e",
     "commit": "cf193826896ff86984678ef471782848079444fe",
-    "files_sha256": "2373524908af9bdd7909a224aa00864ed0bcde8cd55ecc70a68d7f5f7af74de6",
+    "files_sha256": "3096f747f03d08dd6d5a512e92d85027904ced9da2c2df2c0fbde81d6b106a61",
     "release": "1.0.0-rc.14",
     "source": "synchronized/engineering-agent-spec"
   },
@@ -41,13 +41,13 @@
     ".agents/skills/test-quality-review/references/periodic-task.md": "12837596982f292183ad69dde2983582e65d57ef1bacab500620e1c4bbc72875",
     ".agents/skills/test-quality-review/references/report-template.md": "fc4cef57df9d9ab9aa0a0244b8dd579f8c709059e083e56a1208965b0b2f13fd",
     ".agents/skills/test-quality-review/references/review-checklist.md": "dc21c51b3f2bfb9007eed3edb95f23c208124d3f25b3dcd74d8ce8fe40db124f",
-    "AGENTS.md": "42d3d9e8dfeb1add0a66f997f2737d5b1e90d78d834aa01b3fb1d5303c4d6476"
+    "AGENTS.md": "c13461deb6f2a9f1480e6fe0cfb64f53a27f1306782718376b3d3670684097c2"
   },
   "inputs": {
     ".agent-spec/adapters/dev-flow/project-adaptation.md": "05b43a9bfc4bf2afc27ab7bc9d081309126620b3974502e537d43abc52a352da",
     ".agent-spec/manifest.json": "adbef9402a53d367e56dc7e3e81a7499cf74f435e9b298a404ed2f605323bd9e",
     ".agent-spec/project-profile.md": "e624882de9590948109a089c05fe7b2c32cc2bdf13bb08266b2c084e7905ed07",
-    ".agent-spec/project-workflow.md": "8fd7dd782650828a1d165496580286b32c3c3e06ef4ca4fd96fa87ecf51849ae"
+    ".agent-spec/project-workflow.md": "20cf06432e9e2602a315147f34e39a0cf8b6fec06aa767a57ade3bbda520acdb"
   },
   "project": {
     "adapters": [

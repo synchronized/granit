@@ -22,6 +22,25 @@
 按[验证指南](ci.md)运行相关构建与测试。提交前执行 `git diff --check` 并检查暂存差异。
 分支、提交、远端操作和发布授权遵守[仓库规范](../../AGENTS.md)。
 
+## Caors 基础设施
+
+- Granit 拥有的动态数据默认选 `caors::vector`、`caors::string` 和相应关联容器，
+  嵌套容器也遵守分配器约定。只借用时传 `std::span`、`std::string_view`，固定集合用
+  `std::array`。二进制所有权按[消费边界](../design/caors-integration.md)处理。
+  文件系统、标准异常、原生 API 与独立测试输入可保留所需类型，在边界显式转换。
+- 默认使用共享 Runtime 的固定资源。传入 `caors::memory_resource` 时由调用方保证寿命。
+  普通复制构造选择默认资源，赋值保留目标资源，交换前保证资源等价。
+  对批量编辑先构造候选，再以无抛操作提交。不得假定跨资源移动赋值不会分配。
+  自定义结构体的成员不会自动继承外层分配器。GPU 资源预算和安全退休仍由设备管理。
+- CMake 使用 `caors_detect_platform` 区分 `SYSTEM`、`ARCH` 与 `HOST_SYSTEM`、`HOST_ARCH`。
+  启用对应语言后调用 `caors_detect_compiler`，区分 `ID`、`FRONTEND_VARIANT` 和 `SIMULATE_ID`。
+  目标分组用 `caors_set_target_folder`，分类测试用 `caors_configure_test` 并保留既有筛选标签。
+  自举脚本和验证纯安装消费的工程可使用 CMake 原生判断，避免新增工具依赖。
+- C++ 条件包含用 `<caors/platform/detection.h>` 的 `#if CAORS_PLATFORM_*`。
+  编译期判断用 `<caors/platform/build_info.h>` 的 `target_os`、`target_arch`、
+  `target_compiler`、`target_abi` 和 `target_stdlib`。Caors 能力参见
+  `<caors/platform/config.h>`。单独检测 Vulkan 扩展、Emscripten pthread 等具体能力。
+
 ## 维护 Agent 规范
 
 根 [AGENTS.md](../../AGENTS.md) 和 `.agents/skills/` 由共享规范工具生成，请勿直接编辑。
