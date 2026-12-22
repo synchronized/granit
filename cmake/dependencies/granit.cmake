@@ -27,11 +27,15 @@ include("${CMAKE_CURRENT_LIST_DIR}/integrations.cmake")
 
 set(granit_components base identity)
 if(GRANIT_BUILD_RUNTIME)
-  list(APPEND granit_components core platform containers math)
-  if(PROJECT_IS_TOP_LEVEL AND BUILD_TESTING)
-    list(APPEND granit_components diagnostics)
-  endif()
+  list(APPEND granit_components core platform containers math diagnostics)
 endif()
+
+function(granit_use_diagnostics target)
+  target_link_libraries(${target} PRIVATE caors::diagnostics)
+  # 源码依赖与安装包一样按外部头处理，Granit 源码仍启用严格警告。
+  target_include_directories(${target} SYSTEM PRIVATE
+    "$<TARGET_PROPERTY:caors::diagnostics,INTERFACE_INCLUDE_DIRECTORIES>")
+endfunction()
 
 # 子工程没有宿主目标时使用父工程声明的来源，避免本机安装包抢先覆盖。
 if(NOT TARGET caors::caors AND NOT GRANIT_CAORS_SOURCE_DIR)
