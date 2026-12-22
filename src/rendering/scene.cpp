@@ -18,6 +18,19 @@ using math_vec = caors::math::vec3_t<float>;
 struct accounting {
   std::mutex mutex;
   snapshot_stats stats{};
+  // 槽位和 bytes 只统计在用快照。另留至多一个等长空数组，不持有渲染依赖。
+  caors::vector<snapshot_object> spare;
+  std::size_t reusable_count{};
+
+  void resize_cache(std::size_t count) noexcept {
+    constexpr std::size_t max_bytes = 1024 * 1024;
+    caors::vector<snapshot_object> retired;
+    std::lock_guard lock(mutex);
+    reusable_count = count <= max_bytes / sizeof(snapshot_object) ? count : 0;
+    if (spare.capacity() != reusable_count)
+      retired.swap(spare);
+    // retired 在解锁后才归还存储。
+  }
 };
 bool finite(math_vec v) { return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z); }
 bool valid(const object& item) {
@@ -65,6 +78,7 @@ struct scene::state {
   sync_point point{};
   std::uint64_t revision{};
   std::shared_ptr<accounting> budget = std::make_shared<accounting>();
+  ~state() { budget->resize_cache(0); }
 };
 struct snapshot::data {
   std::shared_ptr<accounting> budget;
@@ -75,7 +89,12 @@ struct snapshot::data {
   ~data() {
     if (!budget)
       return;
+    // 最后一个读者可以在其他线程释放。先在锁外析构依赖，再归还空数组。
+    objects.clear();
     std::lock_guard lock(budget->mutex);
+    if (budget->reusable_count && objects.capacity() == budget->reusable_count &&
+        !budget->spare.capacity())
+      objects.swap(budget->spare);
     --budget->stats.live;
     budget->stats.bytes -= bytes;
   }
@@ -119,6 +138,7 @@ scene_result<caors::vector<object_id>> scene::replace(sync_point point,
     }
     data_->ids.swap(ids);
     data_->objects.swap(objects);
+    data_->budget->resize_cache(data_->objects.size());
     data_->point = point;
     return created;
   });
@@ -203,6 +223,7 @@ scene_result<caors::vector<object_id>> scene::apply(sync_point point,
     for (std::size_t i = 0; i < base; ++i)
       *ids.get(next[i].id.value_) = i;
     data_->objects.swap(next);
+    data_->budget->resize_cache(data_->objects.size());
     data_->point = point;
     return created;
   });
@@ -233,6 +254,7 @@ scene_result<snapshot> scene::publish() {
       if (stats.live >= stats.capacity || bytes > SIZE_MAX - stats.bytes)
         return caors::unexpected{capacity};
       s->budget = data_->budget;
+      s->objects.swap(s->budget->spare);
       s->bytes = bytes;
       stats.bytes += bytes;
       ++stats.live;
