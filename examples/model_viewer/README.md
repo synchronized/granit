@@ -41,7 +41,7 @@ cmake --build build/viewer
 ```
 
 单独取出示例源码时，保留 `examples/model_viewer`、`examples/common` 以及
-`cmake/dependencies/` 下的 `caors_build.cmake`、`catalog.cmake` 和
+`cmake/dependencies/` 下的 `caors_build.cmake`、`caors_pin.cmake`、`catalog.cmake` 和
 `integrations.cmake` 的相对位置。渲染库由安装包提供。
 传入预生成头后无需携带宿主工具、测试源码或回归基准。升级 SDK 后需重新生成。
 

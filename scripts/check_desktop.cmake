@@ -23,7 +23,7 @@ endforeach()
 file(RENAME "${work}/stage" "${sdk}")
 file(COPY "${root}/examples/headless" "${root}/examples/shader_program"
   "${root}/examples/model_viewer" "${root}/examples/common" DESTINATION "${sample}/examples")
-foreach(module IN ITEMS caors_build catalog integrations)
+foreach(module IN ITEMS caors_build caors_pin catalog integrations)
   file(COPY "${root}/cmake/dependencies/${module}.cmake" DESTINATION "${sample}/cmake/dependencies")
 endforeach()
 option(offline "只使用已缓存的桌面依赖" OFF)

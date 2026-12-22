@@ -98,7 +98,7 @@ bash scripts/check_wayland.sh
 
 [桌面脚本](../../scripts/check_desktop.cmake)要求根工程通过源码依赖构建 Caors。
 它合并安装并迁移 Granit 和 Caors，检查两个消费工程实际解析的三个包路径。
-[查看器](../../examples/model_viewer/README.md)只复制示例及三个依赖模块。ImGui 独立消费者检查绘制转换、
+[查看器](../../examples/model_viewer/README.md)只复制示例及四个依赖模块。ImGui 独立消费者检查绘制转换、
 错误处理和真实离屏像素。Windows Clang 共享 Release 构建完成后使用
 `cmake -Dpreset=windows-clang-release -P scripts/check_desktop.cmake`。缓存完整时
 可在 `-P` 前加 `-Doffline=ON`。
