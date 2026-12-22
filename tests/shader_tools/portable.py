@@ -65,6 +65,35 @@ def locations(path):
     return sorted((storage[k], v) for k, v in slots.items() if storage.get(k) in (1, 3))
 
 
+def report_difference(compiler, expected, actual):
+    # 目录按摘要排序。按程序与阶段对齐，避免一个变化导致后续编号全部错位。
+    def stages(path):
+        data = path.read_bytes()
+        table = 32 + struct.unpack_from("<Q", data, 24)[0]
+        first = struct.unpack_from("<Q", data, table)[0]
+        offsets = [n for (n,) in struct.iter_unpack("<Q", data[table:first])]
+        offsets.append(len(data))
+        result = {}
+        for line in subprocess.check_output([compiler, "inspect", path]).splitlines():
+            if line.startswith(b'"'):
+                program = line
+            elif b" sha256=" in line:
+                label, number = line.split(b" sha256=")[0].rsplit(b" #", 1)
+                start, end = offsets[int(number):int(number) + 2]
+                result[program + label] = data[start:end]
+        return result
+
+    before, after = stages(expected), stages(actual)
+    for key in sorted(before.keys() | after.keys()):
+        a, b = before.get(key, b""), after.get(key, b"")
+        if a == b:
+            continue
+        pos = next((i for i, (x, y) in enumerate(zip(a, b)) if x != y), min(len(a), len(b)))
+        print(f"{key!r} 长度 {len(a)} -> {len(b)}，首处差异 {pos}", file=sys.stderr)
+        for data in (a, b):
+            print(repr(data[max(0, pos - 24):pos + 48]), file=sys.stderr)
+
+
 def publish(target, data):
     target.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=target.parent) as staging:
@@ -161,6 +190,7 @@ def main():
             if args.output_dir or args.write:
                 publish((args.output_dir or baseline) / name, data)
             elif (baseline / name).read_bytes() != data:
+                report_difference(sys.argv[6], baseline / name, Path(temp, name))
                 sys.exit(f"{name} 与工具输出不一致，请检查工具版本和源码差异")
         if args.output_dir:
             publish(args.output_dir / "standard.h", encoded)

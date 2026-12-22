@@ -602,9 +602,9 @@ class access_candidate {
       auto& obj = group.dependencies[i];
       if (obj->kind == request_stage::texture_view) {
         // 每层独立检查选中的 mip，不能把层间未选中的级别误算进来。
-        for (std::uint32_t i = 0; i < obj->view.layer_count; ++i) {
-          auto index =
-              std::uint64_t(obj->view.base_layer + i) * obj->image.mip_levels + obj->view.base_mip;
+        for (std::uint32_t layer = 0; layer < obj->view.layer_count; ++layer) {
+          auto index = std::uint64_t(obj->view.base_layer + layer) * obj->image.mip_levels +
+                       obj->view.base_mip;
           if (!readable(obj->parent, index, obj->view.mip_count))
             return false;
         }
