@@ -5,6 +5,11 @@
 
 [路线图](../roadmap.md) · [任务与前置](task-catalog.md) · [阶段证据](../records/acceptance.md)
 
+## 通用渲染能力
+
+按[跨版本开发计划](reusable-rendering.md)推进。首轮并行评审 GPU-Q 的设备能力查询和
+GPU-R 的管线状态，以 GPU-T 的双后端回归作为集成出口。下列交接复验独立跟踪。
+
 ## Gneiss 交付缺口核对
 
 **GRANIT-216 暂不签发。** [v0.82.0 审计](../records/v0.82-audit.md)发现的生产诊断缺口

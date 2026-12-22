@@ -53,6 +53,7 @@
 - [开发指南](guides/development.md) · [验证与 CI](guides/ci.md) · [文档规范](../DOCUMENTATION_GUIDE.md)
 - [设计索引](design/README.md)维护目标契约。[架构决策](decisions/README.md)记录已接受的取舍。
 - [路线图](roadmap.md)说明优先级。[实施计划](plans/implementation.md)列出活动事项。
+- [通用渲染能力开发计划](plans/reusable-rendering.md)列出后续版本的范围、依赖与验收条件。
 - [重建任务目录](plans/task-catalog.md)保留 M3–M9 编号与前置。
 - [发布流程](guides/release.md) · [版本验收模板](templates/version-acceptance.md) · [变更记录](../CHANGELOG.md)
 
