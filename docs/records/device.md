@@ -5,6 +5,23 @@
 
 [阶段索引](acceptance.md) · 以下为各次验证当时的环境和结果。当前操作见[验证指南](../guides/ci.md)。
 
+## 设备限制与光栅状态复验
+
+2026-12-22，`c65b9b66` 的开发验证。Windows Clang 共享 Release 通过 23 项非打包、
+非压力测试及独立打包检查。静态 Debug 通过全部 27 项非压力测试。两种配置均启用
+`GRANIT_GPU_TEST_LIVE`。共享部署程序在并行编译期间首次于材质阶段超过 35 秒，
+单独复跑通过。增加深度像素用例后，原时限下完整打包检查通过，超时原因未确定。
+
+[生命周期消费者](../../tests/backends/common/lifecycle.cpp)核对设备限制申请失败及后续重试、
+格式查询、预检和创建的一致性。新[绘制场景](../../tests/backends/common/pipeline.inc)
+使用已有 Slang 程序库中的 distant，在 Vulkan 和 Chrome WebGPU 分别读取 SPIR-V 和 WGSL。
+切换绕序后蓝色片元被剔除，深度为 0.75 的三角形加正偏移后未覆盖原红色。
+Web 的安装与父工程检查及 Chrome 部署测试先通过，新增深度像素断言后重建 Web 父工程，
+在 Chrome 再次得到 `texture-caps-ok`、`forward-pixels-ok` 和 `gpu-live-ok`。
+
+未重新编译着色器源码。非零斜率与钳制参与创建，未单独证明斜面和钳制的像素效果。
+未运行 Linux、压力矩阵或发布候选验收。
+
 ## Gneiss 交付核对
 
 ### 窗口输出复验
