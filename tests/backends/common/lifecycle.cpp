@@ -2,6 +2,9 @@
 // Copyright (c) 2026 Granit contributors
 
 #include "../../support/drive.h"
+#ifndef __EMSCRIPTEN__
+#include "lifecycle_timeout.h"
+#endif
 #ifdef CAORS_PROFILE_TRACY
 #include <caors/profiling/profiling.h>
 #endif
@@ -165,6 +168,65 @@ struct session {
     loss,
     closing
   } step = phase::initial;
+  const char* milestone = nullptr;
+
+#ifndef __EMSCRIPTEN__
+  static const char* phase_name(int index) {
+    static constexpr const char* names[] = {"initial",
+                                            "stressing",
+                                            "selecting",
+                                            "creating",
+                                            "buffers",
+                                            "image",
+                                            "views",
+                                            "sampling",
+                                            "modules",
+                                            "layouts",
+                                            "groups",
+                                            "prepare",
+                                            "create",
+                                            "pipelines",
+                                            "recording",
+                                            "completion",
+                                            "graph_execution",
+                                            "geometry",
+                                            "materials",
+                                            "coverage",
+                                            "display",
+                                            "returning",
+                                            "local_close",
+#ifdef GRANIT_TEST_RELOAD_STAGES
+                                            "updating",
+                                            "reopening",
+                                            "preparing_loss",
+                                            "recovering_material",
+                                            "rebuilding",
+#endif
+                                            "loss",
+                                            "closing"};
+    static_assert(std::size(names) == unsigned(phase::closing) + 1);
+    return index < 0 ? "none" : names[index];
+  }
+
+  void report_timeout(const granit::test::lifecycle_progress& progress, unsigned batches) const {
+    auto timing = progress.timing(granit::test::lifecycle_progress::clock::now());
+    std::fprintf(stderr, "设备推进超时 phase=%d batches=%u stage=%s %s last_completed=%s\n",
+                 int(step), batches, phase_name(int(step)), timing.c_str(),
+                 milestone ? milestone : phase_name(progress.previous));
+    auto report = [](const char* name, gpu::close_progress status) {
+      std::fprintf(stderr, "%s %s\n", name, granit::test::close_summary(status).c_str());
+    };
+    report("instance", root.close_status());
+    if (first)
+      report("first", first->close_status());
+    if (second)
+      report("second", second->close_status());
+#ifdef GRANIT_TEST_RELOAD_STAGES
+    if (rebuilt)
+      report("rebuilt", rebuilt->close_status());
+#endif
+  }
+#endif
 
   explicit session(gpu::instance instance, bool live, unsigned batches = 0)
       : root(std::move(instance)) {
@@ -705,12 +767,18 @@ struct session {
     case phase::materials: {
       if (!residency.advance(*second))
         return false;
+      milestone = "residency";
 #ifdef GPU_TEST_IMGUI
       if (!ui.advance(*first, *second))
         return false;
+      milestone = "imgui";
 #endif
-      if (!materials.advance(*first, *second) || !unlit.advance(*first))
+      if (!materials.advance(*first, *second))
         return false;
+      milestone = "material_publication";
+      if (!unlit.advance(*first))
+        return false;
+      milestone = nullptr;
       mask.emplace();
       step = phase::coverage;
       break;
@@ -1021,9 +1089,13 @@ int main(int argc, char** argv) {
   if (!app_local.tick())
     return 1;
 #else
+  using clock = std::chrono::steady_clock;
+  granit::test::lifecycle_progress progress{clock::now()};
   auto advance = [&] {
+    const auto before = app_local.step;
     if (app_local.tick())
       return true;
+    progress.observe(int(before), int(app_local.step), clock::now);
 #ifdef _WIN32
 #ifdef GPU_TEST_SDL3
     if (surfaces)
@@ -1037,8 +1109,9 @@ int main(int argc, char** argv) {
 #endif
     return false;
   };
-  if (!granit::test::drive(advance, std::chrono::seconds(batches ? 165 : 35))) {
-    std::fprintf(stderr, "设备推进超时 phase=%d batches=%u\n", int(app_local.step), batches);
+  const auto deadline = progress.start + std::chrono::seconds(batches ? 165 : 35);
+  if (!granit::test::drive_until(advance, clock::now, std::this_thread::yield, deadline)) {
+    app_local.report_timeout(progress, batches);
     return 1;
   }
 #ifdef GRANIT_TEST_ASYNC
