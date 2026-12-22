@@ -6,10 +6,29 @@ import hashlib
 import json
 from pathlib import Path
 import os
+import re
 import subprocess
 import sys
 
 FULL = {"native", "static", "windows", "webgpu"}
+VERSION_FILE = "cmake/granit_version.cmake"
+VERSION_LINE = re.compile(rb'^set\(GRANIT_PROJECT_VERSION "([0-9]+\.[0-9]+\.[0-9]+)"\)$', re.M)
+
+
+def version_change(base, head):
+    # 只接受普通文件中唯一的版本赋值变化，其他字节和文件模式必须保持不变。
+    def read(ref):
+        entry = subprocess.check_output(["git", "ls-tree", ref, "--", VERSION_FILE])
+        if not entry.startswith(b"100644 blob "):
+            return None
+        data = subprocess.check_output(["git", "show", f"{ref}:{VERSION_FILE}"])
+        versions = VERSION_LINE.findall(data)
+        if len(versions) == 1:
+            return versions[0], VERSION_LINE.sub(b"<version>", data)
+
+    old, new = read(base), read(head)
+    if old and new and old[1] == new[1] and old[0] != new[0]:
+        return new[0].decode("ascii")
 
 
 def classify(paths):
@@ -92,7 +111,30 @@ def select(paths, suite):
     }
 
 
+def select_diff(base, head, suite):
+    base = subprocess.check_output(["git", "merge-base", base, head], text=True).strip()
+    data = subprocess.check_output(
+        ["git", "diff", "--no-renames", "--name-only", "-z", base, head, "--"]
+    )
+    paths = [os.fsdecode(p) for p in data.split(b"\0") if p]
+    if suite == "auto" and VERSION_FILE in paths and all(
+        p in (VERSION_FILE, "README.md", "CHANGELOG.md") or
+        (p.startswith("docs/") and p.endswith(".md")) for p in paths
+    ):
+        version = version_change(base, head)
+        if version:
+            return {**select([], "auto"), "release": version}
+    return select(paths, suite)
+
+
 def validate(plan, results):
+    if "release" in plan:
+        plan = plan.copy()
+        version = plan.pop("release")
+        if any(plan.values()) or not isinstance(version, str) or not re.fullmatch(
+            r"[0-9]+\.[0-9]+\.[0-9]+", version
+        ):
+            raise ValueError("轻量发布检查计划无效")
     if set(plan) != {"native", "unit", "static", "windows", "webgpu", "desktop"} or not all(
         type(value) is bool for value in plan.values()
     ):
@@ -112,11 +154,6 @@ if __name__ == "__main__":
     elif sys.argv[1] == "verify":
         validate(json.loads(os.environ["PLAN"]), json.loads(os.environ["RESULTS"]))
     elif sys.argv[1] == "select":
-        base, head, suite = sys.argv[2:]
-        data = subprocess.check_output(
-            ["git", "diff", "--no-renames", "--name-only", "-z", f"{base}...{head}", "--"]
-        )
-        paths = [os.fsdecode(p) for p in data.split(b"\0") if p]
-        print(json.dumps(select(paths, suite)))
+        print(json.dumps(select_diff(*sys.argv[2:])))
     else:
         raise SystemExit("需要 select、verify 或 policy")

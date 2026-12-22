@@ -52,6 +52,83 @@ class Scope(unittest.TestCase):
         self.assertEqual(jobs("include/api.h", "docs/api.md"), ci_scope.FULL)
         self.assertEqual(jobs("unknown"), {"native", "webgpu"})
 
+    def test_release_diff(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            def git(*args):
+                return subprocess.check_output(
+                    ["git", "-C", tmp, "-c", "user.name=CI", "-c", "user.email=ci@example.org",
+                     "-c", "commit.gpgsign=false", "-c", "core.autocrlf=false", *args], text=True
+                ).strip()
+
+            def plan(suite="auto"):
+                result = subprocess.check_output(
+                    [sys.executable, ROOT / "scripts/ci_scope.py", "select", base, "HEAD", suite],
+                    cwd=tmp, text=True
+                )
+                return json.loads(result)
+
+            git("init", "-q")
+            path = Path(tmp) / ci_scope.VERSION_FILE
+            path.parent.mkdir()
+            old = b'set(GRANIT_PROJECT_VERSION "1.2.3")\n'
+            new = old.replace(b"1.2.3", b"1.3.0")
+            path.write_bytes(old)
+            git("add", ".")
+            git("commit", "-qm", "base")
+            base = git("rev-parse", "HEAD")
+            path.write_bytes(new)
+            git("commit", "-qam", "version")
+            light = {**ci_scope.select([], "auto"), "release": "1.3.0"}
+            self.assertEqual(plan(), light)
+            self.assertEqual(plan("headers"), ci_scope.select([], "headers"))
+            (Path(tmp) / "CHANGELOG.md").write_bytes(b"changes\n")
+            git("add", ".")
+            git("commit", "-qm", "docs")
+            self.assertEqual(plan(), light)
+
+            full = ci_scope.select([ci_scope.VERSION_FILE], "auto")
+            for data in (new + b"include(extra.cmake)\n", new * 2, new.replace(b"1.3.0", b"bad")):
+                path.write_bytes(data)
+                git("commit", "-qam", "logic")
+                self.assertEqual(plan(), full)
+            path.unlink()
+            git("commit", "-qam", "delete")
+            self.assertEqual(plan(), full)
+            original = base
+            base = git("rev-parse", "HEAD")
+            path.write_bytes(new)
+            git("add", ".")
+            git("commit", "-qm", "add")
+            self.assertEqual(plan(), full)
+            base = original
+            self.assertEqual(plan(), light)
+            git("update-index", "--chmod=+x", ci_scope.VERSION_FILE)
+            git("commit", "-qm", "mode")
+            self.assertEqual(plan(), full)
+            git("update-index", "--chmod=-x", ci_scope.VERSION_FILE)
+            (Path(tmp) / "main.cpp").write_bytes(b"// code\n")
+            git("add", ".")
+            git("commit", "-qm", "mixed")
+            self.assertEqual(plan(), full)
+            (path.parent / "dependencies").mkdir()
+            (path.parent / "dependencies/caors_pin.cmake").write_bytes(b"# pin\n")
+            git("add", ".")
+            git("commit", "-qm", "dependency")
+            self.assertEqual(plan(), dict(full, desktop=True))
+
+    def test_release_required(self):
+        plan = {**ci_scope.select([], "auto"), "release": "1.2.3"}
+        results = {name: {"result": "skipped"} for name in
+                   ("native", "windows", "static", "webgpu-compile")}
+        results.update(classify={"result": "success"}, documentation={"result": "success"})
+        ci_scope.validate(plan, results)
+        for bad in (dict(plan, release=""), dict(plan, windows=True)):
+            with self.assertRaises(ValueError):
+                ci_scope.validate(bad, results)
+        results["documentation"]["result"] = "failure"
+        with self.assertRaises(ValueError):
+            ci_scope.validate(plan, results)
+
     def test_build_inputs(self):
         for path in ("cmake/README.md", "tests/cmake/check_documentation.cmake",
                      "tests/ci/test_documentation.py"):

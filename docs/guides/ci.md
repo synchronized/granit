@@ -51,12 +51,20 @@ Windows 和 Web 作业复用 [caors-ci v0.1.0](https://github.com/synchronized/c
 
 | 改动 | 自动增加的检查 |
 |---|---|
+| 仅更新工程版本号，可同时更新发布文档 | 文档作业追加版本与发布门禁 |
 | 普通实现和测试 | Linux Clang 共享构建与单元测试，GPU 共用代码追加 Web |
 | WebGPU 后端 | Emscripten 完整单配置 |
 | 公共头、依赖、安装和主要 CI 脚本 | Linux Clang 动静态、Windows MSVC 共享和 Emscripten 安装消费 |
 | 示例源码与测试、Shader Tools、ImGui、性能探针 | Linux 共享完整测试及桌面检查 |
 | 后端共用场景、图像回归、压力 | 跨平台消费及桌面检查 |
 | 未归类路径 | Linux 共享和 Emscripten 完整单配置 |
+
+自动检查比较共同祖先和来源提交的 `cmake/granit_version.cmake`。仅当唯一的
+`GRANIT_PROJECT_VERSION` 赋值只改动三段版本数字，且其他变更仅限根 README、
+CHANGELOG 和 `docs/` 下的 Markdown 时，才跳过平台构建。文档作业用新版本执行
+[发布门禁](../../scripts/check_release_docs.cmake)，核对 CMake 工程版本、版本页和变更记录。
+修改版本脚本逻辑、增删文件本身或混入源码时仍按完整构建输入处理。
+手动指定的检查范围和冻结提交的 [SDK Candidate](release.md) 验收保持不变。
 
 示例 README、`cmake/README.md`、`tests/cmake/check_documentation.cmake` 和
 `tests/ci/test_documentation.py` 单独变更只运行文档检查。混合改动仍合并源码检查范围。

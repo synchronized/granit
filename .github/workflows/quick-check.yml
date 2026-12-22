@@ -58,6 +58,11 @@ jobs:
           fetch-depth: 0
       - run: git diff --check "${{ needs.classify.outputs.base }}" HEAD
       - run: cmake -DGRANIT_SOURCE_DIR=. -P tests/cmake/check_documentation.cmake
+      - name: 检查工程版本与发布文档
+        if: fromJSON(needs.classify.outputs.plan).release
+        env:
+          VERSION: ${{ fromJSON(needs.classify.outputs.plan).release }}
+        run: cmake "-DGRANIT_VERSION=$VERSION" -P scripts/check_release_docs.cmake
       - run: python3 scripts/ci_scope.py policy
       - run: python3 -m unittest discover -s tests/ci
 
