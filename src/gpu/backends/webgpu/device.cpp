@@ -60,6 +60,14 @@ progress open_device(native_task& task) noexcept {
     required.maxBufferSize = task.desc.required_limits.max_buffer_size;
     desc.requiredLimits = &required;
   }
+  if (task.desc.required_limits.max_texture_dimension_2d) {
+    required.maxTextureDimension2D = task.desc.required_limits.max_texture_dimension_2d;
+    desc.requiredLimits = &required;
+  }
+  if (task.desc.required_limits.max_texture_array_layers) {
+    required.maxTextureArrayLayers = task.desc.required_limits.max_texture_array_layers;
+    desc.requiredLimits = &required;
+  }
   desc.deviceLostCallbackInfo.mode = WGPUCallbackMode_AllowProcessEvents;
   desc.deviceLostCallbackInfo.callback = lost_device;
   desc.deviceLostCallbackInfo.userdata1 = &task;
@@ -149,8 +157,9 @@ progress advance(native_task& task, bool closing, bool&) noexcept {
     task.requested = {};
     if (wgpuAdapterGetLimits(task.adapter, &limits) != WGPUStatus_Success)
       return {{}, caors::errc::backend_failure, task.stage};
-    task.limits = {limits.maxBufferSize};
-    if (task.limits.max_buffer_size < task.desc.required_limits.max_buffer_size)
+    task.limits = {limits.maxBufferSize, limits.maxTextureDimension2D,
+                   limits.maxTextureArrayLayers};
+    if (!meets_limits(task.limits, task.desc.required_limits))
       return {{}, caors::errc::unsupported, task.stage, task.limits};
     if (task.adapter_only)
       return {{}, {}, task.stage, task.limits};
@@ -164,13 +173,14 @@ progress advance(native_task& task, bool closing, bool&) noexcept {
   }
   if (wgpuDeviceGetLimits(task.device, &limits) != WGPUStatus_Success)
     return {close_blocker::cleanup, caors::errc::backend_failure, request_stage::device};
-  task.limits = {limits.maxBufferSize};
-  if (task.limits.max_buffer_size < task.desc.required_limits.max_buffer_size)
+  task.limits = {limits.maxBufferSize, limits.maxTextureDimension2D, limits.maxTextureArrayLayers};
+  if (!meets_limits(task.limits, task.desc.required_limits))
     return {close_blocker::cleanup, caors::errc::unsupported, request_stage::device, task.limits};
   auto& caps = task.caps;
   for (auto& count : caps.pipeline.max_workgroups)
     count = limits.maxComputeWorkgroupsPerDimension;
   caps.groups = limits.maxBindGroups;
+  caps.pipeline.depth_bias_clamp = true;
   caps.pipeline.max_bind_groups = caps.groups;
   caps.bindings = limits.maxBindingsPerBindGroup;
   caps.alignment[0] = limits.minUniformBufferOffsetAlignment;

@@ -397,11 +397,15 @@ struct session {
       auto adapter = std::move(*selected).value();
       windows.check(adapter);
       CHECK_STEP(adapter.limits().max_buffer_size >= 256);
+      CHECK_STEP(adapter.limits().max_texture_dimension_2d >= 256);
+      CHECK_STEP(adapter.limits().max_texture_array_layers >= 6);
+      rejected_dimension = adapter.request_device({.required_limits = {0, UINT32_MAX, 0}});
+      rejected_layers = adapter.request_device({.required_limits = {0, 0, UINT32_MAX}});
       gpu::device_desc too_large{};
       too_large.required_limits.max_buffer_size = (std::numeric_limits<std::uint64_t>::max)();
       rejected = adapter.request_device(too_large);
       gpu::device_desc desc{};
-      desc.required_limits.max_buffer_size = 256;
+      desc.required_limits = {256, 256, 6};
       gpu::surface_ref refs[2];
       if (windows.left) {
         refs[0] = windows.left->ref();
@@ -420,6 +424,22 @@ struct session {
       break;
     }
     case phase::creating: {
+      if (!checked_dimension) {
+        auto denied = rejected_dimension.try_take();
+        if (!denied)
+          return false;
+        CHECK_STEP(denied->failed() && denied->error().required == UINT32_MAX &&
+                   denied->error().issue == gpu::request_issue::texture_dimension_limit);
+        checked_dimension = true;
+      }
+      if (!checked_layers) {
+        auto denied = rejected_layers.try_take();
+        if (!denied)
+          return false;
+        CHECK_STEP(denied->failed() && denied->error().required == UINT32_MAX &&
+                   denied->error().issue == gpu::request_issue::texture_layer_limit);
+        checked_layers = true;
+      }
       if (!checked_limits) {
         auto denied = rejected.try_take();
         if (!denied)
@@ -439,6 +459,34 @@ struct session {
       CHECK_STEP(repeated && repeated->failed() &&
                  repeated->error().issue == gpu::request_issue::already_taken);
       CHECK_STEP(second->limits().max_buffer_size >= 256);
+      CHECK_STEP(second->limits().max_texture_dimension_2d >= 256 &&
+                 second->limits().max_texture_array_layers >= 6);
+      auto color_caps = second->query_format(gpu::texture_format::rgba8_unorm);
+      CHECK_STEP(color_caps.ok() && color_caps->filterable && color_caps->blendable &&
+                 color_caps->supports_samples(1) && !color_caps->supports_samples(0) &&
+                 !color_caps->supports_samples(3) && !color_caps->supports_samples(4));
+      auto depth_caps = second->query_format(gpu::texture_format::depth32_float);
+      CHECK_STEP(depth_caps.ok() && !depth_caps->comparison &&
+                 depth_caps->usage == gpu::texture_usage::render_attachment);
+      CHECK_STEP(second->query_format(gpu::texture_format::none).failed());
+      gpu::texture_desc probe{32,
+                              16,
+                              6,
+                              1,
+                              gpu::texture_format::rgba8_unorm,
+                              gpu::texture_usage::sampled | gpu::texture_usage::render_attachment};
+      CHECK_STEP(second->check_texture(probe).ok());
+      probe.layers = UINT32_MAX;
+      auto check = second->check_texture(probe);
+      auto denied_image = second->request_texture(probe).try_take();
+      CHECK_STEP(check.failed() &&
+                 check.error().code() == caors::make_error_code(caors::errc::unsupported));
+      CHECK_STEP(denied_image && denied_image->failed() &&
+                 denied_image->error().reason.code() == check.error().code());
+      probe.width = 0;
+      CHECK_STEP(second->check_texture(probe).error().code() ==
+                 caors::make_error_code(caors::errc::invalid_argument));
+      std::puts("texture-caps-ok");
       CHECK_STEP(borrowed.check(*second, gpu::queue_operation::graphics).failed());
       auto invalid = first->request_buffer({}).try_take();
       CHECK_STEP(invalid && invalid->failed() &&
@@ -847,6 +895,8 @@ struct session {
       auto pending = first->request_buffer(desc);
       first->request_close();
       CHECK_STEP(first->pipeline_limits().max_bind_groups == 0);
+      CHECK_STEP(first->query_format(gpu::texture_format::rgba8_unorm).failed());
+      CHECK_STEP(first->check_texture({}).failed());
       CHECK_STEP(first->export_driver_cache().failed() && first->import_driver_cache({}).failed());
       CHECK_STEP(first->create_command_encoder().failed());
       auto closed = borrowed.submit(recordings.held);
@@ -1012,7 +1062,8 @@ struct session {
 #if CAORS_PLATFORM_WEB
   bool reselected = false;
 #endif
-  gpu::device_request rejected;
+  gpu::device_request rejected, rejected_dimension, rejected_layers;
+  bool checked_dimension{}, checked_layers{};
   bool checked_limits = false;
   bool retried = false;
 };

@@ -123,6 +123,10 @@ struct image final : native_resource {
   image() { ++textures; }
   ~image() override { --textures; }
 };
+texture_format_caps format_caps(native_task&, texture_format) noexcept {
+  return {texture_usage::render_attachment, false, false, false, 1};
+}
+caors::errc check_image(native_task&, texture_desc) noexcept { return caors::errc::success; }
 native_resource* create_texture(native_task&, texture_desc d, memory_account& account) noexcept {
   auto* result = new (std::nothrow) image;
   if (result && !result->reserve(account, texture_bytes(d), texture_bytes(d)))
@@ -211,8 +215,10 @@ progress advance(native_task& task, bool closing, bool&) noexcept {
     return {task.quiet ? close_blocker::none : close_blocker::callback};
   if (task.failed)
     return {close_blocker::cleanup, caors::errc::backend_failure, request_stage::device};
-  return {
-      task.ready ? close_blocker::none : close_blocker::callback, {}, request_stage::device, {512}};
+  return {task.ready ? close_blocker::none : close_blocker::callback,
+          {},
+          request_stage::device,
+          {512, 16384, 2048}};
 }
 void dispose(native_task* task) noexcept {
   --live;

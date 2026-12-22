@@ -40,12 +40,12 @@ VkResult allocate_memory(native_task& task, VkMemoryRequirements req, VkDeviceMe
   return result;
 }
 }
-VkResult image_allocation::init(texture_desc d, memory_account& account) noexcept {
-  auto& f = task.functions;
+namespace {
+VkImageCreateInfo image_info(texture_desc d) noexcept {
   VkImageCreateInfo info{};
   info.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
   info.imageType = VK_IMAGE_TYPE_2D;
-  format =
+  const auto format =
       d.format == texture_format::depth32_float ? VK_FORMAT_D32_SFLOAT : color_format(d.format);
   info.format = format;
   info.extent = {d.width, d.height, 1};
@@ -62,17 +62,58 @@ VkResult image_allocation::init(texture_desc d, memory_account& account) noexcep
     info.usage |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
   if (used(texture_usage::copy_dst))
     info.usage |= VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+  return info;
+}
+} // namespace
+
+caors::errc check_image(native_task& task, texture_desc d) noexcept {
+  const auto info = image_info(d);
   auto& gpu = *task.selected;
   VkImageFormatProperties limits{};
   auto result = gpu.functions.vkGetPhysicalDeviceImageFormatProperties(
       gpu.physical, info.format, info.imageType, info.tiling, info.usage, 0, &limits);
+  if (result == VK_ERROR_FORMAT_NOT_SUPPORTED)
+    return caors::errc::unsupported;
   if (result != VK_SUCCESS)
-    return result;
-  if (d.width > limits.maxExtent.width || d.height > limits.maxExtent.height ||
-      d.layers > limits.maxArrayLayers || d.mip_levels > limits.maxMipLevels)
-    return VK_ERROR_FORMAT_NOT_SUPPORTED;
+    return caors::errc::backend_failure;
+  if (!(limits.sampleCounts & VK_SAMPLE_COUNT_1_BIT) || d.width > limits.maxExtent.width ||
+      d.height > limits.maxExtent.height || d.layers > limits.maxArrayLayers ||
+      d.mip_levels > limits.maxMipLevels)
+    return caors::errc::unsupported;
+  return caors::errc::success;
+}
+
+texture_format_caps format_caps(native_task& task, texture_format format) noexcept {
+  texture_format_caps caps{};
+  texture_desc desc{1, 1, 1, 1, format, texture_usage::render_attachment};
+  if (check_image(task, desc) == caors::errc::success) {
+    caps.usage = desc.usage;
+    caps.sample_counts = 1;
+  }
+  if (is_depth_format(format))
+    return caps;
+  VkFormatProperties props{};
+  auto& gpu = *task.selected;
+  gpu.functions.vkGetPhysicalDeviceFormatProperties(gpu.physical, color_format(format), &props);
+  const auto features = props.optimalTilingFeatures;
+  caps.blendable = caps.sample_counts && (features & VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BLEND_BIT);
+  for (auto usage : {texture_usage::sampled, texture_usage::copy_src, texture_usage::copy_dst}) {
+    desc.usage = usage;
+    if (check_image(task, desc) != caors::errc::success)
+      continue;
+    caps.usage = caps.usage | usage;
+    if (usage == texture_usage::sampled)
+      caps.filterable = (features & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT) != 0;
+  }
+  return caps;
+}
+
+VkResult image_allocation::init(texture_desc d, memory_account& account) noexcept {
+  auto& f = task.functions;
+  const auto info = image_info(d);
+  format = info.format;
   VkImage tmp{};
-  result = f.vkCreateImage(task.device, &info, nullptr, &tmp);
+  auto result = f.vkCreateImage(task.device, &info, nullptr, &tmp);
   if (result != VK_SUCCESS)
     return result;
   handle = tmp;

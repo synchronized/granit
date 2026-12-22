@@ -16,6 +16,42 @@
 用 `is_color_format` 和 `is_depth_format` 区分附件类型。`is_present_format` 只判断
 是否允许请求该窗口格式，实际支持范围取决于表面能力。RGBA16F 可用于离屏颜色附件。
 
+### 设备可用范围
+
+在 `device_desc.required_limits` 中用 `max_buffer_size`、`max_texture_dimension_2d` 和
+`max_texture_array_layers` 指定最低需求，单位依次为字节、单边纹素数和物理层数。
+零沿用默认值。先用 `adapter.limits()` 筛选，创建后以 `device.limits()` 为准。
+尺寸或层数不足时检查 `request_error.issue` 的 `texture_dimension_limit` 或
+`texture_layer_limit` 及对应的 `required`、`available`。缓冲区绑定范围和对齐另查
+`binding_limits()`，应用预算另查 `effective_budget()`。
+
+在宿主线程调用 `device.query_format(format)`。成功后 `usage` 表示逐项可用的用途，
+`filterable`、`comparison`、`blendable` 分别表示线性过滤、比较采样和附件混合。
+用 `supports_samples(1)` 检查单采样附件。当前深度纹理只作附件。
+无效格式及 `none` 返回 `invalid_argument`。
+
+创建前可用 `device.check_texture(desc)` 检查完整描述。零尺寸、无效 mip 范围和非法用途
+返回 `invalid_argument`，超出上限或组合不支持返回 `unsupported`。预检不会预留资源，
+仍须处理异步创建失败。两项查询在关闭期间返回 `cancelled`，设备丢失后保留故障。
+
+## 三角形剔除与深度偏移
+
+`graphics_pipeline_desc::raster` 默认双面，逆时针为正面。绕序从画面正面观察，
+镜像变换需要调用方切换。以下片段假定布局和入口已填写，绘制时绑定深度附件。
+
+```cpp
+pipeline.raster.cull = gpu::cull_mode::back;
+pipeline.raster.front = gpu::front_face::counter_clockwise;
+pipeline.depth = {gpu::compare_mode::less, true};
+pipeline.raster.bias = {1, 1.5f, 0.0f};
+```
+
+偏移依次为常量、斜率系数和钳制值。零表示不钳制，非零要求
+`device.pipeline_limits().depth_bias_clamp` 为真，否则管线请求返回 `unsupported`。
+未启用深度比较时设置非零偏移、非法绕序或剔除枚举、非有限偏移均返回
+`invalid_argument`。光栅状态参与管线缓存身份。公共描述结构尺寸已改变，
+宿主和插件应一起重新编译。
+
 ## 选择着色器
 
 完整程序库用 `shader_library::load_archive` 或 `load_parts` 加载。`has_programs()` 表示

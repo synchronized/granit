@@ -224,9 +224,17 @@ native_resource* create_pipeline(native_task& task, const resource_record& recor
         WGPUCompareFunction_Always};
     z.format = WGPUTextureFormat_Depth32Float;
     z.depthCompare = operations[static_cast<unsigned>(params.depth.compare)];
+    z.depthBias = params.raster.bias.constant;
+    z.depthBiasSlopeScale = params.raster.bias.slope_scale;
+    z.depthBiasClamp = params.raster.bias.clamp;
     z.depthWriteEnabled = params.depth.write ? WGPUOptionalBool_True : WGPUOptionalBool_False;
     info.depthStencil = &z;
   }
+  info.primitive.frontFace =
+      params.raster.front == front_face::clockwise ? WGPUFrontFace_CW : WGPUFrontFace_CCW;
+  info.primitive.cullMode = params.raster.cull == cull_mode::front  ? WGPUCullMode_Front
+                            : params.raster.cull == cull_mode::back ? WGPUCullMode_Back
+                                                                    : WGPUCullMode_None;
   info.primitive.topology = WGPUPrimitiveTopology_TriangleList;
   using object = binding_allocation<WGPURenderPipeline, wgpuRenderPipelineRelease>;
   auto callback = WGPU_CREATE_RENDER_PIPELINE_ASYNC_CALLBACK_INFO_INIT;

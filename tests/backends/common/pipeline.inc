@@ -33,7 +33,7 @@ struct pipeline_case {
       std::printf("gpu-duration %s %lld ns\n", s.name.data(),
                   static_cast<long long>(s.duration->count()));
     }
-    CHECK_STEP(render_count == 4 && compute_count == 1);
+    CHECK_STEP(render_count == 5 && compute_count == 1);
     CHECK_STEP(!d.collect_profiles(out).count);
     std::puts("gpu-timestamps-ok");
     capture.reset();
@@ -82,6 +82,8 @@ struct pipeline_case {
       CHECK_STEP(words[i] == (i + 7) * 3 + i % 4 + (i / 4) * 2);
     for (unsigned i = 8; i < 12; ++i)
       CHECK_STEP(words[i] == i + 7);
+    visible.reset();
+    hidden.reset();
     pixels.reset();
     values.reset();
     return true;
@@ -103,6 +105,12 @@ struct pipeline_case {
   gpu::compute_pipeline_request valid, duplicate, rejected[5];
   gpu::texture_format format{};
   gpu::graphics_pipeline_request draw, duplicate_draw, wrong_draw;
+  gpu::texture_request depth_request;
+  gpu::texture depth;
+  gpu::texture_view_request depth_view_request;
+  gpu::texture_view depth_view;
+  gpu::graphics_pipeline_request visible_request, hidden_request, bias_request;
+  gpu::graphics_pipeline visible, hidden, biased;
   gpu::graphics_pipeline mismatch;
   gpu::graphics_pipeline graphics, extra_graphics;
   gpu::compute_pipeline kernel, extra_kernel, empty_kernel;
@@ -116,7 +124,9 @@ struct pipeline_case {
   gpu::compute_pipeline_request unbound;
   unsigned checked{};
   void start(gpu::device& d, gpu::device& peer) {
-    auto draw_program = portable::program("sample");
+    depth_request = d.request_texture(
+        {32, 16, 1, 1, gpu::texture_format::depth32_float, gpu::texture_usage::render_attachment});
+    auto draw_program = portable::program("distant");
     simple = d.request_shader_module(portable::program("empty")->compute->code);
     vs = d.request_shader_module(draw_program->vertex->code);
     fs = d.request_shader_module(draw_program->fragment->code);
@@ -165,6 +175,9 @@ struct pipeline_case {
       return false;
     if (!collect(dynamic_request, dynamic_group) || !collect(allocating, storage))
       return false;
+    if (!collect(depth_request, depth))
+      return false;
+    depth_view_request = d.request_texture_view(depth.ref());
     gpu::binding entries[] = {{3, tint.ref(), tint_offset[0], 16}, {0, storage.ref(), 0, 32}};
     gpu::bind_group_layout_ref two[] = {groups[0].ref(), groups[1].ref()},
                                dyn[] = {dynamic_group.ref()};
@@ -266,6 +279,20 @@ struct pipeline_case {
     desc.color = format;
     draw = d.request_graphics_pipeline(desc, gpu::pipeline_use::normal, "Viewer triangle");
     duplicate_draw = d.request_graphics_pipeline(desc, gpu::pipeline_use::warmup, "Alias");
+    desc.raster.cull = gpu::cull_mode::back;
+    visible_request = d.request_graphics_pipeline(desc);
+    desc.raster.front = gpu::front_face::clockwise;
+    hidden_request = d.request_graphics_pipeline(desc);
+    desc.raster.bias = {1, 1.5f, 0};
+    auto no_depth = d.request_graphics_pipeline(desc).try_take();
+    CHECK_STEP(no_depth && no_depth->failed() &&
+               no_depth->error().reason.code() ==
+                   caors::make_error_code(caors::errc::invalid_argument));
+    desc.raster.front = gpu::front_face::counter_clockwise;
+    desc.depth = {gpu::compare_mode::less_equal, true};
+    if (d.pipeline_limits().depth_bias_clamp)
+      desc.raster.bias.clamp = 0.25f;
+    bias_request = d.request_graphics_pipeline(desc);
     desc.samples = 4;
     CHECK_STEP(d.request_graphics_pipeline(desc).try_take()->failed());
     name[0] = 'X';
@@ -286,6 +313,11 @@ struct pipeline_case {
     }
     if (!collect(sampling_requests[0], sampling[0]) ||
         !collect(sampling_requests[1], sampling[1]) || !collect(binding_request, binding))
+      return false;
+    if (!collect(depth_view_request, depth_view))
+      return false;
+    if (!collect(visible_request, visible) || !collect(hidden_request, hidden) ||
+        !collect(bias_request, biased))
       return false;
     if (!collect(unbound, empty_kernel) || !collect(valid, kernel) || !collect(draw, graphics) ||
         !collect(wrong_draw, mismatch) || !collect(duplicate, extra_kernel) ||
@@ -364,11 +396,22 @@ struct pipeline_case {
         CHECK_STEP(encoder.draw(graphics.ref(), 3, offsets).failed());
         offsets[0] = 0;
         CHECK_STEP(encoder.draw(graphics.ref(), 3, offsets).ok());
+        // 逆时针三角形覆盖红色。只改变正面绕序后，蓝色绘制必须被剔除。
         offsets[0] = tint_offset[0];
-        CHECK_STEP(encoder.draw(graphics.ref(), 3, offsets).ok());
+        CHECK_STEP(encoder.draw(visible.ref(), 3, offsets).ok());
         offsets[0] = 0;
+        CHECK_STEP(encoder.draw(hidden.ref(), 3, offsets).ok());
         CHECK_STEP(encoder.end_pass().ok());
         CHECK_STEP(encoder.end_pass().failed());
+        if (load == gpu::attachment_load::load) {
+          // distant 的深度恰为 0.75。正偏移使蓝色片元无法通过小于等于测试。
+          CHECK_STEP(encoder
+                         .begin_render_pass(view, load, groups,
+                                            {depth_view.ref(), gpu::attachment_load::clear, 0.75f})
+                         .ok());
+          CHECK_STEP(encoder.draw(biased.ref(), 3, offsets).ok());
+          CHECK_STEP(encoder.end_pass().ok());
+        }
       }
       CHECK_STEP(encoder.draw(graphics.ref(), 3).failed());
       CHECK_STEP(encoder.read_texture(view).ok());
@@ -376,6 +419,9 @@ struct pipeline_case {
       return std::move(encoder).finish().value();
     };
     auto read = render(target, gpu::attachment_load::load);
+    biased.reset();
+    depth_view.reset();
+    depth.reset();
     auto init = d.create_command_encoder().value();
     const float red[]{1, 0, 0, 1};
     CHECK_STEP(init.upload_buffer(tint.ref(), tint_offset[0], std::as_bytes(std::span(red))).ok());

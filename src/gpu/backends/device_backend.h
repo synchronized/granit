@@ -52,6 +52,13 @@ struct native_chain : native_resource {
 };
 native_chain* configure_target(native_task&, const surface_target&, swapchain_desc) noexcept;
 native_resource* create_buffer(native_task&, buffer_desc, memory_account&) noexcept;
+inline bool meets_limits(device_limits have, device_limits need) noexcept {
+  return have.max_buffer_size >= need.max_buffer_size &&
+         have.max_texture_dimension_2d >= need.max_texture_dimension_2d &&
+         have.max_texture_array_layers >= need.max_texture_array_layers;
+}
+texture_format_caps format_caps(native_task&, texture_format) noexcept;
+caors::errc check_image(native_task&, texture_desc) noexcept;
 native_resource* create_texture(native_task&, texture_desc, memory_account&) noexcept;
 native_resource* create_view(native_task&, native_resource&, texture_view_desc) noexcept;
 native_resource* create_sampler(native_task&, sampler_desc) noexcept;

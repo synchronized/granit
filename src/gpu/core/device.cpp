@@ -452,6 +452,17 @@ bool step(state& item) noexcept {
     } else if (item.failure.reason.ok()) {
       item.failure = {info.code, info.stage, item.desc.required_limits.max_buffer_size,
                       info.limits.max_buffer_size, info.issue};
+      const auto need = item.desc.required_limits;
+      const auto have = info.limits;
+      if (info.code == caors::errc::unsupported && info.issue == request_issue::none &&
+          have.max_texture_dimension_2d && have.max_buffer_size >= need.max_buffer_size) {
+        if (have.max_texture_dimension_2d < need.max_texture_dimension_2d)
+          item.failure = {info.code, info.stage, need.max_texture_dimension_2d,
+                          have.max_texture_dimension_2d, request_issue::texture_dimension_limit};
+        else if (have.max_texture_array_layers < need.max_texture_array_layers)
+          item.failure = {info.code, info.stage, need.max_texture_array_layers,
+                          have.max_texture_array_layers, request_issue::texture_layer_limit};
+      }
       if (info.code != caors::errc::cancelled)
         backend_error{item.next_operation(), backend_failure::initialization_failed}.emit();
     }
@@ -808,6 +819,17 @@ link link::start(device_desc desc, bool adapter_only) const noexcept {
   return link(item);
 }
 
+namespace {
+caors::errc validate_texture(native_task& task, device_limits caps, texture_desc image) noexcept {
+  if (!valid_texture_shape(image))
+    return caors::errc::invalid_argument;
+  if (image.width > caps.max_texture_dimension_2d || image.height > caps.max_texture_dimension_2d ||
+      image.layers > caps.max_texture_array_layers)
+    return caors::errc::unsupported;
+  return check_image(task, image);
+}
+} // namespace
+
 link link::allocate(request_stage kind, const resource_params& params,
                     std::string_view label) const noexcept {
   auto desc = params.buffer;
@@ -869,8 +891,7 @@ link link::allocate(request_stage kind, const resource_params& params,
         sampling.address_w > address_mode::mirror_repeat || sampling.compare > compare_mode::always)
       code = caors::errc::invalid_argument;
   } else if (kind == request_stage::texture) {
-    if (!valid_texture_shape(image))
-      code = caors::errc::invalid_argument;
+    code = validate_texture(*ptr_->task, limits(), image);
   } else if (kind == request_stage::texture_view) {
     if (ptr_->table)
       parent = ptr_->table->retain(std::bit_cast<resources::ref>(id));
@@ -1220,6 +1241,24 @@ caors::result<caors::byte_buffer> link::export_cache() const noexcept {
   if (!ptr_ || ptr_->closing || !ptr_->task)
     return caors::unexpected{caors::error{caors::errc::cancelled}};
   return export_driver_cache(*ptr_->task);
+}
+caors::result<texture_format_caps> link::query_format(texture_format format) const noexcept {
+  if (ptr_ && ptr_->lost)
+    return caors::unexpected{caors::error{ptr_->fault}};
+  if (!ptr_ || ptr_->closing || !ptr_->task || !ptr_->ready)
+    return caors::unexpected{caors::error{caors::errc::cancelled}};
+  if (!is_color_format(format) && !is_depth_format(format))
+    return caors::unexpected{caors::error{caors::errc::invalid_argument}};
+  return format_caps(*ptr_->task, format);
+}
+caors::result<void> link::check_texture(texture_desc image) const noexcept {
+  if (ptr_ && ptr_->lost)
+    return caors::unexpected{caors::error{ptr_->fault}};
+  if (!ptr_ || ptr_->closing || !ptr_->task || !ptr_->ready)
+    return caors::unexpected{caors::error{caors::errc::cancelled}};
+  if (auto code = validate_texture(*ptr_->task, limits(), image); code != caors::errc::success)
+    return caors::unexpected{caors::error{code}};
+  return {};
 }
 gpu::pipeline_limits link::pipeline_caps() const noexcept {
   if (!ptr_ || ptr_->closing || !ptr_->task || !ptr_->ready)

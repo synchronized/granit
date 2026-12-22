@@ -21,9 +21,10 @@
 
 namespace granit::gpu {
 
-/** 缓冲区字节上限。请求值为零表示使用后端默认值。 */
+/** 缓冲区字节数、二维纹理单边纹素数和物理层数上限。请求值为零表示使用后端默认值。 */
 struct device_limits {
   std::uint64_t max_buffer_size{};
+  std::uint32_t max_texture_dimension_2d{}, max_texture_array_layers{};
 };
 class surface_ref;
 struct reflected_entry;
@@ -152,6 +153,15 @@ enum class texture_usage : std::uint32_t {
 constexpr texture_usage operator|(texture_usage a, texture_usage b) noexcept {
   return static_cast<texture_usage>(static_cast<std::uint32_t>(a) | static_cast<std::uint32_t>(b));
 }
+/** 当前设备可用的单项用途。组合限制另用 check_texture 检查。 */
+struct texture_format_caps {
+  texture_usage usage{};
+  bool filterable{}, comparison{}, blendable{};
+  std::uint32_t sample_counts{};
+  [[nodiscard]] constexpr bool supports_samples(std::uint32_t count) const noexcept {
+    return count && !(count & (count - 1)) && (sample_counts & count);
+  }
+};
 /** 二维单采样纹理。depth32_float 仅支持 render_attachment。 */
 struct texture_desc {
   std::uint32_t width{}, height{}, layers{1}, mip_levels{1};
@@ -335,6 +345,22 @@ enum class blend_mode : std::uint8_t { replace, source_over, premultiplied_over 
 struct graphics_specialization {
   std::span<const pipeline_constant> vertex{}, fragment{};
 };
+/** 剔除画面正面或背面的三角形。 */
+enum class cull_mode : std::uint8_t { none, front, back };
+enum class front_face : std::uint8_t { counter_clockwise, clockwise };
+/** 光栅深度偏移。非零值要求深度比较。零钳制表示无限制。 */
+struct depth_bias {
+  std::int32_t constant{};
+  float slope_scale{}, clamp{};
+  friend bool operator==(depth_bias, depth_bias) noexcept = default;
+};
+/** 从画面正面判断绕序。默认双面且无偏移。 */
+struct raster_state {
+  cull_mode cull{};
+  front_face front{};
+  depth_bias bias{};
+  friend bool operator==(raster_state, raster_state) noexcept = default;
+};
 /** 三角列表。color 为 none 时只使用深度附件，须启用深度比较，片元入口无颜色输出。 */
 struct graphics_pipeline_desc {
   pipeline_layout_ref layout{};
@@ -345,6 +371,7 @@ struct graphics_pipeline_desc {
   vertex_layout vertices{};
   blend_mode blend{};
   graphics_specialization specialization{};
+  raster_state raster{};
 };
 /** 当前逻辑设备可用的绑定范围和偏移对齐，大小均以字节计。 */
 struct binding_limits {
@@ -366,6 +393,8 @@ struct pipeline_limits {
   std::uint32_t max_workgroups[3]{};
   /** 是否可显式合并和导出驱动快照。 */
   bool driver_cache{};
+  /** 是否支持非零深度偏移钳制。 */
+  bool depth_bias_clamp{};
 };
 /** 单个绑定。仅缓冲区接受最小字节数和动态偏移。 */
 struct binding_layout {
@@ -406,7 +435,9 @@ enum class request_issue : std::uint8_t {
   /** 所需分配超过设备预算，required 和 available 均以字节计。 */
   budget_limit,
   /** 预热额度已满，本项未排队。 */
-  warmup_full
+  warmup_full,
+  texture_dimension_limit,
+  texture_layer_limit
 };
 struct request_error {
   caors::error reason;
@@ -641,6 +672,7 @@ struct resource_params {
   vertex_layout vertices{};
   blend_mode blend{};
   graphics_specialization specialization{};
+  raster_state raster{};
 };
 class GRANIT_GPU_API link {
 public:
@@ -696,6 +728,8 @@ public:
   void cancel() noexcept;
   void subscribe(notification*) noexcept;
   bool take(link& output, request_error& error) noexcept;
+  caors::result<texture_format_caps> query_format(texture_format) const noexcept;
+  caors::result<void> check_texture(texture_desc) const noexcept;
   device_limits limits() const noexcept;
   binding_limits binding_caps() const noexcept;
   caors::result<void> check_shader_bindings(std::span<const reflected_entry>) const noexcept;
@@ -1561,7 +1595,8 @@ public:
                                                      .depth = desc.depth,
                                                      .vertices = desc.vertices,
                                                      .blend = desc.blend,
-                                                     .specialization = desc.specialization},
+                                                     .specialization = desc.specialization,
+                                                     .raster = desc.raster},
                                                     debug_name));
   }
   /** 仅检查当前设备的有效借用，不延长寿命。 */
@@ -1574,6 +1609,15 @@ public:
     return link_.query(target.link_);
   }
   [[nodiscard]] device_limits limits() const noexcept { return link_.limits(); }
+  /** 宿主线程查询单项格式能力。结果仅适用于当前设备。 */
+  [[nodiscard]] caors::result<texture_format_caps>
+  query_format(texture_format format) const noexcept {
+    return link_.query_format(format);
+  }
+  /** 宿主线程检查尺寸和用途组合，不分配资源或预留预算。 */
+  [[nodiscard]] caors::result<void> check_texture(texture_desc desc) const noexcept {
+    return link_.check_texture(desc);
+  }
   [[nodiscard]] queue default_queue() const noexcept { return queue(link_); }
   [[nodiscard]] caors::error error() const noexcept { return link_.error(); }
   void request_close() noexcept { link_.stop(); }

@@ -241,7 +241,7 @@ start_compute(std::move(device));
 
 [独立消费者](../../../tests/backends/common/lifecycle.cpp)展示可编译的两条路径。
 `queue.check(device, operation)` 校验设备归属、设备是否仍开放及通用队列支持的操作。
-它不提交工作。`device_limits` 只包含 `max_buffer_size`，窗口兼容性通过
+它不提交工作。资源上限见[设备可用范围](../../reference/gpu.md#设备可用范围)，窗口兼容性通过
 `device_desc::required_surfaces` 另行指定。阻塞原因见[关闭和设备丢失](#关闭和设备丢失)，
 覆盖要求见[验收矩阵](../diagnostics-testing.md)。
 

@@ -35,6 +35,7 @@ struct pipeline_state {
   std::uint32_t samples{};
   depth_state depth{};
   blend_mode blend{};
+  raster_state raster{};
   caors::vector<vertex_stream_layout> streams;
   caors::vector<vertex_attribute> attributes;
   std::array<std::uint32_t, 8> ends{};

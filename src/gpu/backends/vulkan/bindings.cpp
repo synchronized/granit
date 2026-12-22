@@ -13,6 +13,7 @@ binding_limits query_binding_limits(native_task& task) noexcept {
   auto& p = properties.limits;
   binding_limits caps;
   caps.pipeline.graphics = task.rendering;
+  caps.pipeline.depth_bias_clamp = task.rendering && task.depth_bias_clamp;
   caps.pipeline.driver_cache = task.cache != VK_NULL_HANDLE;
   std::copy_n(p.maxComputeWorkGroupCount, 3, caps.pipeline.max_workgroups);
   caps.groups = p.maxBoundDescriptorSets;

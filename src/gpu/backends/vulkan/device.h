@@ -66,6 +66,7 @@ struct native_task {
   VkPipelineCache cache{};
   VkQueue queue{};
   bool rendering{};
+  bool depth_bias_clamp{};
   bool draw_parameters{};
   bool maintenance{}, khr_release{}, waiting_queue{};
   VolkDeviceTable functions{};

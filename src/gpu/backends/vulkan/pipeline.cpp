@@ -164,7 +164,7 @@ bool check_entry(const SpvReflectEntryPoint& entry, const binding_data& layout, 
   return false;
 }
 VkResult graphics(native_task& task, vertex_layout input, depth_state depth, blend_mode mode,
-                  VkFormat format, VkPipelineLayout layout,
+                  raster_state state, VkFormat format, VkPipelineLayout layout,
                   const VkPipelineShaderStageCreateInfo* stages, VkPipeline& result) {
   if (mode != blend_mode::replace) {
     VkFormatProperties props{};
@@ -196,7 +196,15 @@ VkResult graphics(native_task& task, vertex_layout input, depth_state depth, ble
   VkPipelineRasterizationStateCreateInfo raster{};
   raster.sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO;
   raster.lineWidth = 1;
-  raster.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE;
+  raster.frontFace = state.front == front_face::clockwise ? VK_FRONT_FACE_CLOCKWISE
+                                                          : VK_FRONT_FACE_COUNTER_CLOCKWISE;
+  raster.cullMode = state.cull == cull_mode::front  ? VK_CULL_MODE_FRONT_BIT
+                    : state.cull == cull_mode::back ? VK_CULL_MODE_BACK_BIT
+                                                    : VK_CULL_MODE_NONE;
+  raster.depthBiasEnable = state.bias != depth_bias{};
+  raster.depthBiasConstantFactor = static_cast<float>(state.bias.constant);
+  raster.depthBiasSlopeFactor = state.bias.slope_scale;
+  raster.depthBiasClamp = state.bias.clamp;
   VkPipelineMultisampleStateCreateInfo samples{};
   samples.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO;
   samples.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
@@ -338,7 +346,7 @@ native_resource* create_pipeline(native_task& task, const resource_record& recor
     result = task.functions.vkCreateComputePipelines(task.device, task.cache, 1, &info, nullptr,
                                                      &out->handle);
   } else
-    result = graphics(task, params.vertices, params.depth, params.blend,
+    result = graphics(task, params.vertices, params.depth, params.blend, params.raster,
                       params.color == texture_format::none ? VK_FORMAT_UNDEFINED
                                                            : color_format(params.color),
                       layout, stages, out->handle);

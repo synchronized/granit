@@ -124,10 +124,8 @@ progress choose(selection& out, device_desc desc, presentation requested) {
     for (std::uint32_t i = 0; i < count; ++i) {
       if (!families[i].queueCount || (families[i].queueFlags & required) != required)
         continue;
-      if (size.maxBufferSize > best.max_buffer_size)
-        best.max_buffer_size = size.maxBufferSize;
-      if (size.maxBufferSize < desc.required_limits.max_buffer_size)
-        continue;
+      const device_limits available{size.maxBufferSize, base.limits.maxImageDimension2D,
+                                    base.limits.maxImageArrayLayers};
       out.family = i;
       out.timestamp_bits = families[i].timestampValidBits;
       out.timestamp_period = props.properties.limits.timestampPeriod;
@@ -135,8 +133,14 @@ progress choose(selection& out, device_desc desc, presentation requested) {
       out.swapchain = requested.kinds && out.can_swap();
       if (!matches(out, requested))
         continue;
+      // 只报告同一台满足队列和呈现要求的设备，不能拼接不同设备的上限。
+      if (!meets_limits(available, desc.required_limits)) {
+        if (available.max_buffer_size > best.max_buffer_size)
+          best = available;
+        continue;
+      }
       out.atom = std::max<std::uint64_t>(4, base.limits.nonCoherentAtomSize);
-      out.limits = {size.maxBufferSize};
+      out.limits = available;
       return {{}, {}, request_stage::adapter, out.limits};
     }
   }
@@ -187,6 +191,10 @@ VkResult native_task::create_device(VkDevice& created) {
   draw.pNext = &dynamic;
   features.pNext = &draw;
   gpu.functions.vkGetPhysicalDeviceFeatures2(gpu.physical, &features);
+  VkPhysicalDeviceFeatures enabled{};
+  enabled.depthBiasClamp = features.features.depthBiasClamp;
+  depth_bias_clamp = enabled.depthBiasClamp != 0;
+  info.pEnabledFeatures = &enabled;
   rendering = dynamic.dynamicRendering != 0;
   draw_parameters = draw.shaderDrawParameters != 0;
   info.pNext = &draw;
@@ -211,7 +219,7 @@ progress native_task::initialize() {
     return choose(*selected, desc, requested);
   }
   auto& gpu = *selected;
-  if (gpu.limits.max_buffer_size < desc.required_limits.max_buffer_size)
+  if (!meets_limits(gpu.limits, desc.required_limits))
     return {{}, caors::errc::unsupported, request_stage::device, gpu.limits};
   if (!matches(gpu, requested))
     return {{}, caors::errc::unsupported, request_stage::device};

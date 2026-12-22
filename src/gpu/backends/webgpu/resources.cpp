@@ -34,6 +34,17 @@ native_resource* create_buffer(native_task& task, buffer_desc desc,
     info.usage |= WGPUBufferUsage_Index;
   return checked_create(task, out, [&] { return wgpuDeviceCreateBuffer(task.device, &info); });
 }
+texture_format_caps format_caps(native_task&, texture_format format) noexcept {
+  if (is_depth_format(format))
+    return {texture_usage::render_attachment, false, false, false, 1};
+  return {texture_usage::render_attachment | texture_usage::sampled | texture_usage::copy_src |
+              texture_usage::copy_dst,
+          true, false, true, 1};
+}
+caors::errc check_image(native_task& task, texture_desc image) noexcept {
+  const auto allowed = format_caps(task, image.format).usage;
+  return (allowed | image.usage) == allowed ? caors::errc::success : caors::errc::unsupported;
+}
 native_resource* create_texture(native_task& task, texture_desc d,
                                 memory_account& account) noexcept {
   auto* out = new (std::nothrow) image_allocation;

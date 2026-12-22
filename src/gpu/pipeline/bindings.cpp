@@ -6,6 +6,7 @@
 #include "shader/interface.h"
 #include <algorithm>
 #include <bit>
+#include <cmath>
 #include <functional>
 #include <granit/gpu/shader_library.h>
 
@@ -185,6 +186,11 @@ std::uint64_t pipeline_hash(const resource_record& record) {
   mix(static_cast<unsigned>(state.depth.compare));
   mix(state.depth.write);
   mix(static_cast<unsigned>(state.blend));
+  mix(static_cast<unsigned>(state.raster.cull));
+  mix(static_cast<unsigned>(state.raster.front));
+  mix(static_cast<std::uint32_t>(state.raster.bias.constant));
+  mix(std::hash<float>{}(state.raster.bias.slope_scale));
+  mix(std::hash<float>{}(state.raster.bias.clamp));
   mix(std::hash<std::string_view>{}(state.entry));
   mix(std::hash<std::string_view>{}(state.fragment));
   for (auto& stage : state.constants) {
@@ -260,6 +266,16 @@ caors::errc prepare_bindings(native_task& task, resources& table,
   auto& data = *record->bindings;
   if (kind == request_stage::graphics_pipeline || kind == request_stage::compute_pipeline) {
     const bool graphics = kind == request_stage::graphics_pipeline;
+    if (graphics) {
+      const auto& raster = params.raster;
+      const auto bias = raster.bias;
+      if (raster.cull > cull_mode::back || raster.front > front_face::clockwise ||
+          !std::isfinite(bias.slope_scale) || !std::isfinite(bias.clamp) ||
+          (params.depth.compare == compare_mode::disabled && bias != depth_bias{}))
+        return invalid;
+      if (bias.clamp != 0 && !caps.pipeline.depth_bias_clamp)
+        return errc::unsupported;
+    }
     if (graphics &&
         (params.samples != 1 || params.blend > blend_mode::premultiplied_over ||
          params.depth.compare > compare_mode::always ||
@@ -300,6 +316,7 @@ caors::errc prepare_bindings(native_task& task, resources& table,
     data.pipeline->samples = params.samples;
     data.pipeline->depth = params.depth;
     data.pipeline->blend = params.blend;
+    data.pipeline->raster = params.raster;
     auto& state = *data.pipeline;
     // 在查找在途请求前规范化，两个后端共用同一份有序数据。
     if (graphics) {

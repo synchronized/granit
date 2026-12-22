@@ -607,6 +607,53 @@ TEST_CASE("双视图共享图形创建，撤回等待与异格式延迟互不影
   CHECK(root.close_status().drained());
 }
 
+TEST_CASE("光栅状态参与管线身份，非法请求不进入缓存", "[pipeline]") {
+  auto root = create_instance().value();
+  auto gpu = open_ready(root);
+  auto layout_request = gpu.request_pipeline_layout({});
+  auto vertex_request = gpu.request_shader_module(portable::program("sample")->vertex->code);
+  auto fragment_request = gpu.request_shader_module(portable::program("sample")->fragment->code);
+  root.poll();
+  auto layout = std::move(*layout_request.try_take()).value();
+  auto vertex = std::move(*vertex_request.try_take()).value();
+  auto fragment = std::move(*fragment_request.try_take()).value();
+  graphics_pipeline_desc desc{layout.ref(), {vertex.ref(), "main"}, {fragment.ref(), "main"}};
+  const auto count = impl::pipeline_creations;
+  auto invalid = [&](raster_state state, caors::errc reason) {
+    desc.raster = state;
+    auto result = gpu.request_graphics_pipeline(desc).try_take();
+    REQUIRE((result && result->failed()));
+    CHECK(result->error().reason.code() == caors::make_error_code(reason));
+  };
+  invalid({.cull = static_cast<cull_mode>(255)}, caors::errc::invalid_argument);
+  invalid({.front = static_cast<front_face>(255)}, caors::errc::invalid_argument);
+  invalid({.bias = {1}}, caors::errc::invalid_argument);
+  desc.depth = {compare_mode::less, true};
+  invalid({.bias = {0, std::numeric_limits<float>::infinity()}}, caors::errc::invalid_argument);
+  invalid({.bias = {0, 0, std::numeric_limits<float>::quiet_NaN()}}, caors::errc::invalid_argument);
+  invalid({.bias = {0, 0, 1}}, caors::errc::unsupported);
+  REQUIRE(impl::pipeline_creations == count);
+  desc.raster = {};
+  auto original = gpu.request_graphics_pipeline(desc);
+  desc.raster.bias.slope_scale = -0.0f;
+  auto equivalent = gpu.request_graphics_pipeline(desc);
+  REQUIRE(impl::pipeline_creations == count + 1);
+  desc.raster.cull = cull_mode::front;
+  auto front = gpu.request_graphics_pipeline(desc);
+  desc.raster.front = front_face::clockwise;
+  auto reversed = gpu.request_graphics_pipeline(desc);
+  desc.raster.bias.constant = -1;
+  auto offset = gpu.request_graphics_pipeline(desc);
+  desc.raster.bias.slope_scale = 1;
+  auto slope = gpu.request_graphics_pipeline(desc);
+  REQUIRE(impl::pipeline_creations == count + 5);
+  root.poll();
+  for (auto* request : {&original, &equivalent, &front, &reversed, &offset, &slope}) {
+    auto result = request->try_take();
+    CHECK((result && result->ok()));
+  }
+}
+
 TEST_CASE("管线按代码与入口合并，观察者独立取消、交付和重试", "[pipeline]") {
   auto root = create_instance().value();
   auto gpu = open_ready(root);
