@@ -8,6 +8,7 @@
 [v0.81.0](versions/v0.81.0.md) 已预发布，包含模块边界整理与[着色器归档](design/rendering/shader-library.md)。
 [v0.82.0](versions/v0.82.0.md) 已预发布。
 [v0.83.0](versions/v0.83.0.md) 接入 GPU 生产诊断并升级 Caors。
+[v0.84.0](versions/v0.84.0.md) 统一 Caors 容器、平台探测和临时存储，优化场景更新与快照发布。
 GRANIT-216 等待新候选复验。
 待办见[实施计划](plans/implementation.md)，按编号查询[任务与前置](plans/task-catalog.md)。
 
