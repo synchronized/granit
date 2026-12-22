@@ -5,6 +5,28 @@
 
 [阶段索引](acceptance.md) · 以下为各次验证当时的环境和结果。当前操作见[验证指南](../guides/ci.md)。
 
+## 压缩纹理与块布局
+
+2026-12-22，本地开发提交 `99751d25`。Windows Clang 共享 Release 27/27、
+静态 Debug 28/28，均含安装消费、父工程和压力测试。Emscripten 单元测试 21/21，
+安装与依赖检查 3/3。宿主 Shader Tools 4/4，复用同一 Slang 程序的 SPIR-V 和 WGSL。
+
+[采样用例](../../tests/backends/common/sample_views.inc)将固定端点块写入六层纹理，
+从单层视图回读并逐字节比较，同时从 2D Array 和 Cube 采样到 RGBA8。
+线性红色通道要求相等，sRGB 和光照转换允许一个量化单位。BC7 的 6×6 mip 用偏移 8、
+行距 48 验证 88 字节成功、87 字节失败，另测非对齐起点、右下边缘覆盖与批次余量。
+新增纯黑样本暴露 CPU 参考值缺失 sRGB 暗部线性段，补齐后沿原路径复验。
+
+| 环境 | 实际通过采样和回读 | 限制 |
+|---|---|---|
+| Windows Vulkan | R8、RG8、RGBA8 线性与 sRGB、BC1/3/5/7、BC7 sRGB、ASTC 6×6、ETC2 RGB8 | 请求验证层，日志未见 VUID |
+| Chrome WebGPU 默认 Intel Gen9 | 同上除 ASTC 和 ETC2 | 两族未启用，验证拒绝路径 |
+| Chrome WebGPU SwiftShader | 与 Vulkan 同一组 | 软件适配器，不能证明移动硬件行为 |
+
+Chrome 的父工程构建和独立部署均取得 `gpu-live-ok`。额外强制 Chrome 使用 Vulkan
+的实验在申请适配器时失败（stage=1、code=21），该组合未通过验收。
+未逐一实测所有 ASTC 块尺寸和 sRGB 变体，未执行 Linux 与远端候选矩阵。
+
 ## 数组、Cube 与深度采样
 
 2026-12-22，`0f2870d8` 的[采样用例](../../tests/backends/common/sample_views.inc)
