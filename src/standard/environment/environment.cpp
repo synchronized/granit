@@ -4,6 +4,7 @@
 #include "../../shared/vector_checks.h"
 #include <algorithm>
 #include <bit>
+#include <caors/containers/vector.h>
 #include <caors/math/vector.h>
 #include <cmath>
 #include <granit/standard/environment/environment.h>
@@ -75,8 +76,8 @@ void encode(std::byte* dst, vec v) {
   dst[3] = std::byte(exponent + 128);
 }
 // Hammersley 低差异序列。漫反射按余弦抽样，镜面按 GGX 半程向量抽样。
-std::vector<vec> kernel(u count, double rough, bool diffuse) {
-  std::vector<vec> result;
+caors::vector<vec> kernel(u count, double rough, bool diffuse) {
+  caors::vector<vec> result;
   result.reserve(count);
   double a2 = std::pow(rough, 4);
   for (u i = 0; i < count; ++i) {
@@ -140,7 +141,7 @@ environment_asset::bake(u n, std::span<const caors::vec3> faces, u count) {
   auto lux = average(faces, n);
   if (!(lux > 0))
     return caors::unexpected{environment_issue::invalid_radiance};
-  auto bytes = std::make_shared<std::vector<std::byte>>(length_of(n));
+  auto bytes = std::make_shared<caors::vector<std::byte>>(length_of(n));
   auto* p = bytes->data();
   std::copy_n(magic, 4, p);
   p[4] = std::byte(n & 255);
@@ -161,7 +162,7 @@ environment_asset::bake(u n, std::span<const caors::vec3> faces, u count) {
           encode(p + header + 4 * ((top + y) * width(n) + f * size + x), color / lux);
         }
   }
-  std::vector<std::byte> table(lut * lut * 4);
+  caors::vector<std::byte> table(lut * lut * 4);
   brdf(table.data(), count);
   for (u y = 0; y < lut; ++y)
     std::copy_n(table.data() + 4 * y * lut, 4 * lut,
@@ -177,7 +178,7 @@ environment_result<environment_asset> environment_asset::load(std::span<const st
   for (std::size_t i = header + 3; i < bytes.size(); i += 4)
     if (byte(bytes[i]) > 160)
       return caors::unexpected{environment_issue::invalid_asset};
-  return environment_asset(std::make_shared<std::vector<std::byte>>(bytes.begin(), bytes.end()));
+  return environment_asset(std::make_shared<caors::vector<std::byte>>(bytes.begin(), bytes.end()));
 }
 struct environment_request::state {
   environment_asset asset;

@@ -5,7 +5,7 @@
 include(CMakeFindDependencyMacro)
 set_and_check(GRANIT_VALIDATE_SCRIPT "@PACKAGE_CMAKE_INSTALL_DATADIR@/GranitShaderTools/validate.py")
 if(NOT TARGET caors::caors)
-  find_dependency(caors @granit_caors_version@ EXACT CONFIG COMPONENTS base identity)
+  find_dependency(caors @granit_caors_version@ EXACT CONFIG COMPONENTS base identity containers)
 endif()
 @granit_caors_consumer@
 if(NOT TARGET slang::slang)

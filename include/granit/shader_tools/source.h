@@ -4,6 +4,8 @@
 #pragma once
 #include <caors/base/result.h>
 #include <caors/base/sha256.h>
+#include <caors/containers/string.h>
+#include <caors/containers/vector.h>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
@@ -15,21 +17,20 @@
 #include <string_view>
 #include <thread>
 #include <utility>
-#include <vector>
 
 namespace granit::shader_tools {
 using stage = gpu::shader_stage;
 struct diagnostic {
-  std::string location, message;
+  caors::string location, message;
 };
 struct dependency {
-  std::string path, text;
+  caors::string path, text;
 };
 /** 同步查询逻辑路径。空值表示缺失，成功后本次编译固定该路径的文本。 */
-using include_resolver = std::function<std::optional<std::string>(std::string_view)>;
+using include_resolver = std::function<std::optional<caors::string>(std::string_view)>;
 /** 宿主传给 Slang 的整数宏，不接受任意编译选项。 */
 struct shader_macro {
-  std::string name;
+  caors::string name;
   std::uint32_t value;
   bool operator==(const shader_macro&) const = default;
 };
@@ -39,11 +40,11 @@ enum class step { read, analyze, resolve, plan, compile, validate };
 struct build_error {
   step where;
   diagnostic detail;
-  std::string condition;
+  caors::string condition;
 };
 template <class T> using build_result = caors::result<T, build_error>;
 /** 只读取逻辑路径。成功空值表示不存在，失败表示不可继续。 */
-using source_reader = std::function<build_result<std::optional<std::string>>(std::string_view)>;
+using source_reader = std::function<build_result<std::optional<caors::string>>(std::string_view)>;
 /** 宿主保证同一修订的文件和缺失路径不变。引用捕获须活到会话结束。 */
 struct source_snapshot {
   caors::sha256_digest revision;
@@ -64,11 +65,11 @@ struct analysis_case {
 enum class declaration_kind { function, variable, type, generic, namespace_ };
 struct declaration {
   declaration_kind kind;
-  std::string module, name, condition;
+  caors::string module, name, condition;
 };
 /** 根模块逻辑路径、函数名、类型签名和条件共同定位一个入口。 */
 struct entry_ref {
-  std::string module, function, signature, condition;
+  caors::string module, function, signature, condition;
   stage execution = stage::vertex;
   bool operator==(const entry_ref&) const = default;
 };
@@ -78,25 +79,25 @@ class source_catalog {
   source_catalog() = default;
   friend class shader_definition;
   struct condition_input {
-    std::string key;
-    std::vector<shader_macro> macros;
+    caors::string key;
+    caors::vector<shader_macro> macros;
     struct explicit_entry {
-      std::string module, function;
+      caors::string module, function;
       stage execution = stage::vertex;
     };
-    std::vector<explicit_entry> requests;
+    caors::vector<explicit_entry> requests;
   };
-  std::vector<condition_input> conditions_;
-  std::vector<std::string> modules_;
-  std::vector<declaration> declarations_;
-  std::vector<entry_ref> entries_;
-  std::vector<dependency> dependencies_;
+  caors::vector<condition_input> conditions_;
+  caors::vector<caors::string> modules_;
+  caors::vector<declaration> declarations_;
+  caors::vector<entry_ref> entries_;
+  caors::vector<dependency> dependencies_;
   caors::sha256_digest revision_{}, snapshot_revision_{};
 
 public:
   /** 分析的根模块，按请求顺序排列。 */
-  std::span<const std::string> modules() const& { return modules_; }
-  std::span<const std::string> modules() const&& = delete;
+  std::span<const caors::string> modules() const& { return modules_; }
+  std::span<const caors::string> modules() const&& = delete;
   /** 各条件下的顶层声明，包含未标注阶段的普通函数。 */
   std::span<const declaration> declarations() const& { return declarations_; }
   std::span<const declaration> declarations() const&& = delete;
@@ -129,7 +130,7 @@ struct validation_tools {
 class build_session {
   friend class program_cache;
   build_result<program_artifact> compile_impl(const program_plan& plan,
-                                              std::vector<std::string>* missing);
+                                              caors::vector<caors::string>* missing);
   std::shared_ptr<source_snapshot> snapshot_;
   std::thread::id thread_ = std::this_thread::get_id();
   bool active_{};

@@ -27,7 +27,9 @@ target_sources(granit_shader_tools PUBLIC FILE_SET HEADERS BASE_DIRS "${root}/in
         "${root}/include/granit/shader_tools/artifact.h"
         "${root}/include/granit/shader_tools/library.h"
         "${root}/include/granit/shader_tools/source.h")
-target_link_libraries(granit_shader_tools PUBLIC caors::base caors::identity PRIVATE slang::slang)
+target_link_libraries(granit_shader_tools PUBLIC caors::base caors::identity caors::containers PRIVATE slang::slang)
 caors_target_warnings(granit_shader_tools LEVEL STRICT WARNINGS_AS_ERRORS ON)
 install(TARGETS granit_shader_tools EXPORT GranitShaderTools FILE_SET HEADERS)
 install(FILES validate.py DESTINATION "${CMAKE_INSTALL_DATADIR}/GranitShaderTools")
+
+caors_set_target_folder(granit_shader_tools "Granit")

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Granit contributors
 
+#include <caors/memory/arena_resource.h>
 #include <catch2/catch_test_macros.hpp>
 #include <granit/render_graph/graph.h>
 
@@ -95,7 +96,14 @@ TEST_CASE("旧版本先读后写，顺序边不保留无副作用节点，循环
     CHECK(b.output(output).ok());
     if (cycle)
       CHECK(b.after(old, write).ok());
+    auto& scratch = caors::thread_scratch();
+    caors::arena_scope outer(scratch);
+    caors::vector<int> sentinel(8, 42, scratch);
+    const auto before = scratch.statistics().bytes_in_use;
     auto plan = std::move(b).finish().value().compile();
+    CHECK(scratch.statistics().bytes_in_use == before);
+    caors::vector<int> overwrite(4096, -1, scratch);
+    CHECK(sentinel.back() == 42);
     if (cycle) {
       CHECK(plan.error() == issue::cycle);
       continue;

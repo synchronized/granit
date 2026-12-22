@@ -3,6 +3,7 @@
 
 #include "../../support/drive.h"
 #include <array>
+#include <caors/platform/detection.h>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -10,7 +11,7 @@
 #include <granit/rendering/draw.h>
 #include <optional>
 #include <thread>
-#ifdef __EMSCRIPTEN__
+#if CAORS_PLATFORM_WEB
 #include <emscripten.h>
 #endif
 
@@ -129,7 +130,7 @@ struct scenario {
   std::array<rd::draw_list, 2> lists;
   unsigned camera_index{};
   static constexpr rd::instance_layout limit{80, 0, 160, rd::matrix_order::rows};
-  std::vector<rd::draw_batch> batches;
+  caors::vector<rd::draw_batch> batches;
   std::uint64_t tail_offset{};
   unsigned batch{};
   unsigned instances = 1;
@@ -816,7 +817,7 @@ struct scenario {
 
 int main() {
   static scenario app;
-#ifdef __EMSCRIPTEN__
+#if CAORS_PLATFORM_WEB
   emscripten_set_main_loop(
       [] {
         if (app.tick())

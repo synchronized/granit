@@ -3,6 +3,8 @@
 
 #include "emit.h"
 #include <algorithm>
+#include <caors/containers/map.h>
+#include <caors/containers/string.h>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -11,7 +13,6 @@
 #include <granit/shader_tools/library.h>
 #include <iomanip>
 #include <iostream>
-#include <map>
 #include <stdexcept>
 #include <type_traits>
 
@@ -32,7 +33,7 @@ void check(bool ok, const char* message) {
   if (!ok)
     throw std::runtime_error(message);
 }
-std::string read(const fs::path& path) {
+caors::string read(const fs::path& path) {
   std::ifstream input(path, std::ios::binary);
   if (!input.good())
     throw std::runtime_error("无法读取测试输入 " + path.string());
@@ -68,11 +69,11 @@ int main(int argc, char** argv) try {
     std::ofstream out(root / "probe_entries.h");
     out.exceptions(std::ios::badbit | std::ios::failbit);
     for (int i = 3; i < argc; ++i) {
-      std::string entry = argv[i];
+      caors::string entry = argv[i];
       auto paired = reflect_portable_pair(read_words(root / (entry + ".spirv")),
                                           read_words(root / (entry + ".rt.spv")));
       if (paired.failed())
-        throw std::runtime_error(paired.error().location + " " + paired.error().message);
+        throw std::runtime_error((paired.error().location + " " + paired.error().message).c_str());
       auto& info = paired.value();
       if (entry == "meshVS" || entry == "shadeFS")
         check(info.entry == entry && info.resources.size() == 2, "四组接口缺失");
@@ -102,16 +103,16 @@ int main(int argc, char** argv) try {
   definitions(root, argc == 4 ? fs::path(argv[3]) : fs::path{});
   check(compile_slang({"-help", "void main() {}", stage::compute}).failed(), "文件名被解释为选项");
   auto broken = compile_slang({"broken.slang", "float4 main( {", stage::vertex});
-  check(broken.failed() && broken.error().message.find("broken.slang") != std::string::npos,
+  check(broken.failed() && broken.error().message.find("broken.slang") != caors::string::npos,
         "缺少源位置");
   auto source = read(root / "triangle.slang");
   auto missing = compile_slang({"triangle.slang", source, stage::vertex});
-  check(missing.failed() && missing.error().message.find("color.slangh") != std::string::npos,
+  check(missing.failed() && missing.error().message.find("color.slangh") != caors::string::npos,
         "未报告缺失依赖");
   fs::path headers = argv[2];
   // 非标准样例保留单入口接口回归，覆盖不支持的物理布局等负例。
   std::size_t calls = 0;
-  auto resolve = [&](std::string_view name) -> std::optional<std::string> {
+  auto resolve = [&](std::string_view name) -> std::optional<caors::string> {
     ++calls;
     if (name == "granit/standard/slang/surface.slangh" ||
         name == "granit/standard/slang/lighting.slangh" ||
@@ -138,12 +139,12 @@ int main(int argc, char** argv) try {
                               {"unsupported", stage::compute},
                               {"mixed", stage::fragment},
                               {"dynamic", stage::compute}}) {
-    auto file = std::string(name) + ".slang";
+    auto file = caors::string(name) + ".slang";
     auto text = read(root / file);
     calls = 0;
     auto result = compile_slang({file, text, target}, resolve);
     if (result.failed())
-      throw std::runtime_error(result.error().message);
+      throw std::runtime_error(result.error().message.c_str());
     auto& output = result.value();
     const auto expected = file == "lit.slang" ? 3u
                           : file == "mask_shadow.slang"
@@ -154,12 +155,12 @@ int main(int argc, char** argv) try {
                                      : 0u);
     check(output.includes.size() == expected && calls == expected, "依赖数量错误或重复查询");
     if (argc == 4) {
-      std::ofstream f(fs::path(argv[3]) / (std::string(name) + ".spv"), std::ios::binary);
+      std::ofstream f(fs::path(argv[3]) / (caors::string(name) + ".spv"), std::ios::binary);
       f.write(reinterpret_cast<const char*>(output.spirv.data()),
               static_cast<std::streamsize>(output.spirv.size() * 4));
       f.close();
       check(f.good(), "写入失败");
-      std::ofstream web(fs::path(argv[3]) / (std::string(name) + ".wgsl"), std::ios::binary);
+      std::ofstream web(fs::path(argv[3]) / (caors::string(name) + ".wgsl"), std::ios::binary);
       web << output.wgsl;
       web.close();
       check(web.good(), "写入 WGSL 失败");

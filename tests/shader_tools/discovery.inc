@@ -2,13 +2,13 @@
 // Copyright (c) 2026 Granit contributors
 
 void pairings() {
-  auto open = [](std::string source, unsigned revision) {
+  auto open = [](caors::string source, unsigned revision) {
     source_snapshot snapshot{{},
                              [source = std::move(source)](std::string_view path)
-                                 -> build_result<std::optional<std::string>> {
+                                 -> build_result<std::optional<caors::string>> {
                                if (path == "root.slang")
                                  return std::optional{source};
-                               return std::optional<std::string>{};
+                               return std::optional<caors::string>{};
                              }};
     snapshot.revision[0] = static_cast<std::byte>(revision);
     auto session = build_session::open(std::move(snapshot));
@@ -19,12 +19,12 @@ void pairings() {
   auto analyze = [&](build_session& session) {
     auto catalog = session.analyze(roots);
     if (catalog.failed())
-      throw std::runtime_error(catalog.error().detail.message);
+      throw std::runtime_error((catalog.error().detail.message).c_str());
     return std::move(catalog.value());
   };
-  const std::string vs = R"([shader("vertex")] float4 vs():SV_Position {return 0;}
+  const caors::string vs = R"([shader("vertex")] float4 vs():SV_Position {return 0;}
 )";
-  const std::string fs = R"([shader("fragment")] float4 fs():SV_Target {return 1;}
+  const caors::string fs = R"([shader("fragment")] float4 fs():SV_Target {return 1;}
 )";
   auto first = open(vs + fs, 1);
   auto catalog = analyze(first);
@@ -67,7 +67,7 @@ void pairings() {
     auto vertex = saved[0].entries[0], fragment = saved[0].entries[1];
     auto added = std::ranges::find(expanded.entries(), "other", &entry_ref::function);
     check(added != expanded.entries().end(), "新增入口");
-    std::string name = "material_feature_long_name", macro = "MATERIAL_FEATURE_LONG_MACRO";
+    caors::string name = "material_feature_long_name", macro = "MATERIAL_FEATURE_LONG_MACRO";
     feature_encoding domain[] = {{1, 9}};
     feature_definition feature{
         {name, "f"}, caors::guid::from_bytes({1}), feature_source::material, macro, domain, 1};
@@ -116,7 +116,7 @@ void pairings() {
 }
 void planning() {
   static_assert(!std::is_default_constructible_v<program_plan>);
-  const std::string source = R"(
+  const caors::string source = R"(
 #ifndef DETAIL
 #define DETAIL 0
 #endif
@@ -127,10 +127,10 @@ void planning() {
 )";
   auto open = [&](unsigned revision) {
     source_snapshot snapshot{
-        {}, [text = source](std::string_view path) -> build_result<std::optional<std::string>> {
+        {}, [text = source](std::string_view path) -> build_result<std::optional<caors::string>> {
           if (path == "root.slang")
             return std::optional{text};
-          return std::optional<std::string>{};
+          return std::optional<caors::string>{};
         }};
     snapshot.revision[0] = static_cast<std::byte>(revision);
     auto created = build_session::open(std::move(snapshot));
@@ -144,7 +144,7 @@ void planning() {
     analysis_case cases[] = {{"base", macros}};
     auto catalog = conditional ? session.analyze(roots, cases) : session.analyze(roots);
     if (catalog.failed())
-      throw std::runtime_error(catalog.error().detail.message);
+      throw std::runtime_error((catalog.error().detail.message).c_str());
     auto entries = catalog.value().entries();
     auto vs = std::ranges::find(entries, stage::vertex, &entry_ref::execution);
     check(vs != entries.end(), "顶点入口");
@@ -161,7 +161,7 @@ void planning() {
                                                     {},
                                                     {{}, {&f, 1}, {}, {}, rules}});
     if (shader.failed())
-      throw std::runtime_error(shader.error().detail.message);
+      throw std::runtime_error((shader.error().detail.message).c_str());
     return std::move(shader.value());
   };
   target_profile both[] = {{shader_format::wgsl, "portable"}, {shader_format::spirv, "portable"}};
@@ -173,7 +173,7 @@ void planning() {
   check(session.plan(shader, {"surface", detail, unknown}).failed(), "接受了无效格式");
   auto initial = session.plan(shader, {"surface", detail, both});
   if (initial.failed())
-    throw std::runtime_error(initial.error().detail.message);
+    throw std::runtime_error((initial.error().detail.message).c_str());
   auto plan = std::move(initial.value());
   check(session.owns(plan) && plan.targets()[0].format == shader_format::spirv &&
             plan.key().features.size() == 1 && plan.key().features[0].value == 1,
@@ -246,10 +246,10 @@ void discovery() {
   int hits = 0;
   build_session* current = nullptr;
   bool blocked = false;
-  auto reader = [&](std::string_view path) -> build_result<std::optional<std::string>> {
+  auto reader = [&](std::string_view path) -> build_result<std::optional<caors::string>> {
     if (path == "demo.slang") {
       blocked = current->analyze(roots).failed();
-      return std::optional<std::string>{R"(
+      return std::optional<caors::string>{R"(
 #include "shared.slangh"
 #ifndef VERT
 #define VERT 0
@@ -263,17 +263,17 @@ void discovery() {
     }
     if (path == "shared.slangh") {
       ++hits;
-      return std::optional<std::string>{"float4 color(){ return 1; }"};
+      return std::optional<caors::string>{"float4 color(){ return 1; }"};
     }
     if (path == "library.slang")
-      return std::optional<std::string>{"float4 plain():SV_Target {return 1;}"};
+      return std::optional<caors::string>{"float4 plain():SV_Target {return 1;}"};
     if (path == "compute.slang")
-      return std::optional<std::string>{R"([shader("compute")][numthreads(1,1,1)] void cs(){})"};
+      return std::optional<caors::string>{R"([shader("compute")][numthreads(1,1,1)] void cs(){})"};
     if (path == "bad.slang")
-      return std::optional<std::string>{"#include \"broken.slangh\"\n"};
+      return std::optional<caors::string>{"#include \"broken.slangh\"\n"};
     if (path == "broken.slangh")
       return caors::unexpected{build_error{step::read, {"", "不可读"}, {}}};
-    return std::optional<std::string>{};
+    return std::optional<caors::string>{};
   };
   auto run = [&] {
     auto opened = build_session::open({{}, reader});
@@ -285,14 +285,14 @@ void discovery() {
     check(opened.value().analyze(roots).failed(), "移动后失效");
     auto found = session.analyze(roots, cases);
     if (found.failed())
-      throw std::runtime_error(found.error().detail.message);
+      throw std::runtime_error((found.error().detail.message).c_str());
     check(blocked && hits == 1 && found.value().dependencies().size() == 3, "依赖快照");
     check(session.resolve(found.value(), {}).failed(), "互斥条件不得配对");
     auto repeated = session.analyze(roots, cases);
     check(repeated.ok() && repeated.value().revision() == found.value().revision(), "重复分析");
     auto single = session.analyze(roots);
     if (single.failed())
-      throw std::runtime_error(single.error().detail.message);
+      throw std::runtime_error((single.error().detail.message).c_str());
     check(single.value().revision() != found.value().revision(), "条件摘要");
     std::string_view library[] = {"library.slang"};
     auto functions = session.analyze(library);
@@ -307,7 +307,7 @@ void discovery() {
     const analysis_case manual[] = {{"manual", {}, requested}};
     auto explicit_result = session.analyze(library, manual);
     if (explicit_result.failed())
-      throw std::runtime_error(explicit_result.error().detail.message);
+      throw std::runtime_error((explicit_result.error().detail.message).c_str());
     auto points = explicit_result.value().entries();
     check(points.size() == 1 && points[0].function == "plain" &&
               points[0].execution == stage::fragment,

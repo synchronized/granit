@@ -3,10 +3,10 @@
 
 // 两个程序共用顶点。一个程序按 Feature 和泛型实参分别生成四个不同片元。
 void archive_inputs(const validation_tools& tools) {
-  auto read_source = [](std::string_view path) -> build_result<std::optional<std::string>> {
+  auto read_source = [](std::string_view path) -> build_result<std::optional<caors::string>> {
     if (path != "one.slang")
-      return std::optional<std::string>{};
-    return std::optional<std::string>{R"(
+      return std::optional<caors::string>{};
+    return std::optional<caors::string>{R"(
 struct Out { float4 position : SV_Position; float2 uv : TEXCOORD0; };
 [shader("vertex")] Out vs(uint i : SV_VertexID) {
   Out o; o.position = float4(i,0,0,1); o.uv = float2(i,1); return o;
@@ -25,7 +25,7 @@ struct Out { float4 position : SV_Position; float2 uv : TEXCOORD0; };
   };
   auto require = [](auto result) {
     if (result.failed())
-      throw std::runtime_error(result.error().detail.message);
+      throw std::runtime_error((result.error().detail.message).c_str());
     return std::move(result.value());
   };
   auto session = require(build_session::open({{}, read_source}, tools));
@@ -57,16 +57,16 @@ struct Out { float4 position : SV_Position; float2 uv : TEXCOORD0; };
   auto encode = [](const entry_artifact& stage_entry) {
     auto bytes = encode_stage(stage_entry);
     if (bytes.failed())
-      throw std::runtime_error(bytes.error().message);
+      throw std::runtime_error(bytes.error().message.c_str());
     return std::move(bytes.value());
   };
   auto pick = build({"pick", {}, both});
-  std::map<shader_format, std::vector<std::byte>> vertices;
+  caors::map<shader_format, caors::vector<std::byte>> vertices;
   for (const auto& target : pick.targets)
     vertices.emplace(target.profile.format, encode(target.entries.at(0)));
   check(vertices.size() == 2, "缺少共享顶点目标");
-  std::map<shader_format, std::vector<std::vector<std::byte>>> fragments;
-  std::vector<program_artifact> variants;
+  caors::map<shader_format, caors::vector<caors::vector<std::byte>>> fragments;
+  caors::vector<program_artifact> variants;
   for (unsigned value : {0u, 1u}) {
     feature_input input[] = {{guid, feature_source::material, value, "test"}};
     for (int n : {0, 1}) {
@@ -89,7 +89,7 @@ struct Out { float4 position : SV_Position; float2 uv : TEXCOORD0; };
       variants.push_back(std::move(result));
     }
   }
-  std::vector<library_input> inputs{{"one", pick, "vs", "pick"}};
+  caors::vector<library_input> inputs{{"one", pick, "vs", "pick"}};
   for (const auto& v : variants)
     inputs.push_back({"one", v, "vs"});
   shader_format formats[] = {shader_format::spirv, shader_format::wgsl};

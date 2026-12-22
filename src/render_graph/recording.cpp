@@ -3,14 +3,15 @@
 
 #include "definition.h"
 #include <algorithm>
+#include <caors/containers/vector.h>
 
 namespace granit::render_graph {
 namespace detail {
 struct recording {
   const definition& graph;
   const node& pass;
-  std::vector<command>& commands;
-  std::vector<region> missing;
+  caors::vector<command>& commands;
+  caors::vector<region> missing;
   std::optional<issue> error;
   bool& download;
   bool& surface;
@@ -232,7 +233,7 @@ void recorder::read_texture(version src, std::uint32_t mip, std::uint32_t layer)
     state_.commands.push_back({detail::action::read_texture, src.index_, {}, 0, 0, view});
   }
 }
-caors::result<void, issue> compiled_plan::record(std::vector<detail::command>& commands) const {
+caors::result<void, issue> compiled_plan::record(caors::vector<detail::command>& commands) const {
   if (!data_)
     return caors::unexpected{issue::invalid_definition};
   // 同一定义编译出的多份计划共享回调，连同递归调用一起拒绝。
@@ -273,7 +274,7 @@ caors::result<void, issue> compiled_plan::record(std::vector<detail::command>& c
   return {};
 }
 caors::result<void, issue> compiled_plan::validate_recording() const {
-  std::vector<detail::command> commands;
+  caors::vector<detail::command> commands;
   return record(commands);
 }
 } // namespace granit::render_graph

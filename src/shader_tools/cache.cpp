@@ -3,8 +3,10 @@
 
 #include "input_hash.h"
 #include <algorithm>
+#include <caors/containers/map.h>
+#include <caors/containers/string.h>
+#include <caors/containers/vector.h>
 #include <granit/shader_tools/compiler.h>
-#include <map>
 
 namespace granit::shader_tools {
 caors::result<caors::sha256_digest>
@@ -28,7 +30,7 @@ slang_build::input_digest(const caors::sha256_digest& toolchain) const noexcept 
 
 caors::result<slang_build_result, diagnostic>
 slang_cache::compile(compile_input input, const include_resolver& resolve) {
-  std::vector<shader_macro> macros(input.macros.begin(), input.macros.end());
+  caors::vector<shader_macro> macros(input.macros.begin(), input.macros.end());
   std::ranges::sort(macros, {}, &shader_macro::name);
   auto prior = std::ranges::find_if(entries_, [&](const auto& build) {
     return build->path == input.path && build->entry == input.entry &&
@@ -36,12 +38,12 @@ slang_cache::compile(compile_input input, const include_resolver& resolve) {
   });
 
   // 依赖检查和随后的编译必须看到相同内容。遇到变化后不再查询可能已移除的旧依赖。
-  std::map<std::string, std::optional<std::string>, std::less<>> files;
+  caors::map<caors::string, std::optional<caors::string>, std::less<>> files;
   std::optional<diagnostic> error;
-  auto read = [&](std::string_view path) -> const std::optional<std::string>& {
+  auto read = [&](std::string_view path) -> const std::optional<caors::string>& {
     if (auto it = files.find(path); it != files.end())
       return it->second;
-    auto it = files.try_emplace(std::string(path)).first;
+    auto it = files.try_emplace(caors::string(path)).first;
     try {
       if (resolve)
         it->second = resolve(path);
@@ -65,9 +67,9 @@ slang_cache::compile(compile_input input, const include_resolver& resolve) {
     return caors::unexpected{*error};
   if (result.failed())
     return caors::unexpected{result.error()};
-  auto build = std::make_shared<slang_build>(
-      slang_build{std::string(input.path), std::string(input.source), std::string(input.entry),
-                  input.execution, std::move(macros), std::move(result).value()});
+  auto build = std::make_shared<slang_build>(slang_build{
+      caors::string(input.path), caors::string(input.source), caors::string(input.entry),
+      input.execution, std::move(macros), std::move(result).value()});
   // 可选文件探测失败时，已加载文件清单不能完整描述输入，不缓存该结果。
   if (capacity_ &&
       std::ranges::all_of(files, [](const auto& item) { return item.second.has_value(); })) {

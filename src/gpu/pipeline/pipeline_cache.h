@@ -4,6 +4,7 @@
 #pragma once
 #include "pipeline/bindings.h"
 #include <caors/containers/unordered_map.h>
+#include <caors/containers/vector.h>
 
 namespace granit::gpu::detail {
 
@@ -16,7 +17,7 @@ public:
   bool reuse_or_track(std::uint64_t hash, retained& candidate);
 
 private:
-  using bucket = std::vector<std::weak_ptr<resource_record>>;
+  using bucket = caors::vector<std::weak_ptr<resource_record>>;
   caors::unordered_map<std::uint64_t, bucket> buckets_;
   std::size_t next_sweep_{64};
 };

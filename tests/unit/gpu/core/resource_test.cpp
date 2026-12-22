@@ -6,6 +6,8 @@
 #include "mock/mock_backend.h"
 
 #include <caors/config.h>
+#include <caors/containers/unordered_map.h>
+#include <caors/containers/vector.h>
 #include <catch2/catch_test_macros.hpp>
 
 #include <memory_resource>
@@ -74,8 +76,16 @@ TEST_CASE("表分配失败释放已取得的底层记录", "[resource]") {
       return this == &other;
     }
   } memory;
+  // 与管线缓存相同的嵌套结构，桶内扩容也必须使用外层资源。
+  caors::unordered_map<int, caors::vector<int>> buckets(&memory);
+  auto& bucket = buckets[0];
+  REQUIRE(bucket.get_allocator().resource() == &memory);
+  bucket.push_back(42);
   table device(&memory);
   memory.fail = true;
+  CHECK_THROWS_AS(bucket.reserve(bucket.capacity() + 1), std::bad_alloc);
+  REQUIRE(bucket.size() == 1);
+  CHECK(bucket.front() == 42);
   CHECK_THROWS_AS(static_cast<void>(device.publish(std::make_shared<resource>(releases))),
                   std::bad_alloc);
   CHECK(releases == 1);

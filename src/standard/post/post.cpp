@@ -4,6 +4,7 @@
 #include "../../rendering/draw_access.h"
 #include "../program.h"
 #include <algorithm>
+#include <caors/containers/string.h>
 #include <cmath>
 #include <granit/standard/post/post.h>
 #include <limits>
@@ -179,7 +180,7 @@ bool post_pass::build(const feature_input& ctx, blackboard& board, rg::builder& 
   auto usage = gpu::texture_usage::render_attachment | gpu::texture_usage::copy_src |
                gpu::texture_usage::sampled;
   auto target =
-      graph.create_texture(std::string(data->pass) + ".color",
+      graph.create_texture(caors::string(data->pass) + ".color",
                            {ctx.current.width, ctx.current.height, 1, 1, data->format, usage});
   if (pass.failed() || target.failed() || graph.read(pass.value(), *source).failed())
     return false;

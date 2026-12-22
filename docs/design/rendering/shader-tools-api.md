@@ -166,7 +166,7 @@ Cooker 可以在另一会话按同一输入重建定义。下面的 `requests` �
 
 ```cpp
 // 三个声明已在目录中唯一定位。首次确认后，宿主保存这两条配对。
-std::vector<st::program_selection> select_programs(
+caors::vector<st::program_selection> select_programs(
     st::entry_ref vs_main, st::entry_ref fs_surface, st::entry_ref fs_id) {
   return {{"surface", {vs_main, fs_surface}}, {"picking", {vs_main, fs_id}}};
 }
@@ -179,10 +179,10 @@ st::build_result<st::shader_definition> restore_shader(
                                    settings, st::previous_import{st::pairing_source::settings, saved}, rules});
 }
 
-st::build_result<std::vector<st::program_plan>> plan_shader(
+st::build_result<caors::vector<st::program_plan>> plan_shader(
     st::build_session& session, const st::shader_definition& shader,
     std::span<const st::program_request> requests) {
-  std::vector<st::program_plan> plans;
+  caors::vector<st::program_plan> plans;
   for (const auto& request : requests) {
     auto next = session.plan(shader, request);
     if (next.failed()) return caors::unexpected{next.error()};
@@ -196,24 +196,24 @@ struct frozen_input {
   caors::guid guid;
   st::feature_source source;
   std::uint32_t value;
-  std::string location;
+  caors::string location;
 };
 struct frozen_request {
-  std::string program;
-  std::vector<frozen_input> inputs;
-  std::vector<st::target_profile> targets;
+  caors::string program;
+  caors::vector<frozen_input> inputs;
+  caors::vector<st::target_profile> targets;
   caors::sha256_digest expected;
 };
 
 // 工作线程已在同一输入快照上打开自己的会话并恢复定义。
 using artifact_ptr = std::shared_ptr<const st::program_artifact>;
-st::build_result<std::vector<artifact_ptr>> cook_shader(
+st::build_result<caors::vector<artifact_ptr>> cook_shader(
     st::program_cache& cache,
     st::build_session& session, const st::shader_definition& shader,
     std::span<const frozen_request> frozen) {
-  std::vector<st::program_plan> plans;
+  caors::vector<st::program_plan> plans;
   for (const auto& item : frozen) {
-    std::vector<st::feature_input> inputs;
+    caors::vector<st::feature_input> inputs;
     for (const auto& f : item.inputs)
       inputs.push_back({f.guid, f.source, f.value, f.location});
     auto next = session.plan(shader, {item.program, inputs, item.targets});
@@ -223,7 +223,7 @@ st::build_result<std::vector<artifact_ptr>> cook_shader(
           st::step::plan, {item.program, "冻结计划已过期"}, {}}};
     plans.push_back(std::move(next.value()));
   }
-  std::vector<artifact_ptr> candidate;
+  caors::vector<artifact_ptr> candidate;
   for (const auto& plan : plans) {
     auto built = cache.compile(session, plan);
     if (built.failed()) return caors::unexpected{built.error()};

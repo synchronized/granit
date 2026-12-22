@@ -3,13 +3,14 @@
 
 #include "../../support/drive.h"
 #include <caors/execution/manual_executor.h>
+#include <caors/platform/detection.h>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <granit/integrations/caors/gpu_async.h>
 #include <optional>
 #include <source_location>
-#ifdef __EMSCRIPTEN__
+#if CAORS_PLATFORM_WEB
 #include <emscripten.h>
 #else
 #include <thread>
@@ -105,7 +106,7 @@ struct probe {
 #ifdef GRANIT_ASYNC_STANDALONE
 int main() {
   static probe app;
-#ifdef __EMSCRIPTEN__
+#if CAORS_PLATFORM_WEB
   emscripten_set_main_loop(
       [] {
         if (app.tick())

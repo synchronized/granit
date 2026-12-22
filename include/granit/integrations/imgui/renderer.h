@@ -5,13 +5,14 @@
 
 #include <algorithm>
 #include <array>
+#include <caors/containers/map.h>
+#include <caors/containers/set.h>
+#include <caors/containers/vector.h>
 #include <cmath>
 #include <functional>
 #include <granit/standard/canvas/canvas.h>
 #include <imgui.h>
 #include <limits>
-#include <map>
-#include <set>
 #include <type_traits>
 
 namespace granit::integration::imgui {
@@ -56,25 +57,25 @@ class renderer {
              t.Format == format && !t.BackendUserData && !t.QueueUserData;
     }
   };
-  using images = std::map<key, std::shared_ptr<image>>;
+  using images = caors::map<key, std::shared_ptr<image>>;
   struct change {
     key identity;
     int serial;
     ImTextureStatus status;
     ImTextureID previous;
-    std::vector<std::byte> rgba;
+    caors::vector<std::byte> rgba;
   };
   struct draw {
     rendering::canvas_state state;
     key internal{};
-    std::vector<rendering::canvas_vertex> vertices;
-    std::vector<std::uint32_t> indices;
+    caors::vector<rendering::canvas_vertex> vertices;
+    caors::vector<std::uint32_t> indices;
   };
   struct frame {
     rendering::canvas_viewport viewport;
     images next;
-    std::vector<change> changes;
-    std::vector<draw> draws;
+    caors::vector<change> changes;
+    caors::vector<draw> draws;
     std::size_t cursor{};
     std::optional<gpu::sampler_request> sampling;
     std::optional<gpu::texture_request> texture;
@@ -180,12 +181,12 @@ class renderer {
     return table[(color >> shift) & 255u];
   }
   static result<void> copy_list(frame& f, const ImDrawList& list, const image_resolver& resolve,
-                                ImDrawCallback reset, const std::set<key>& seen) {
+                                ImDrawCallback reset, const caors::set<key>& seen) {
     auto& v = list.VtxBuffer;
     auto& i = list.IdxBuffer;
     if (!valid(v) || !valid(i) || !valid(list.CmdBuffer))
       return caors::unexpected{issue::invalid_data};
-    std::vector<std::uint32_t> local(v.Size, UINT32_MAX);
+    caors::vector<std::uint32_t> local(v.Size, UINT32_MAX);
     for (const auto& cmd : list.CmdBuffer) {
       if (cmd.UserCallback) {
         if (cmd.UserCallback == reset ||
@@ -335,7 +336,7 @@ public:
     auto f = std::make_unique<frame>();
     f->viewport = {{p.x, p.y}, {size.x, size.y}};
     f->next = images_;
-    std::set<key> seen;
+    caors::set<key> seen;
     if (data.Textures) {
       if (!valid(*data.Textures))
         return caors::unexpected{issue::invalid_data};

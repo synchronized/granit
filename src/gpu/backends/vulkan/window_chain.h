@@ -4,6 +4,7 @@
 #pragma once
 
 #include "surface.h"
+#include <caors/containers/vector.h>
 
 namespace granit::gpu::detail {
 // 一代交换链独占取得与呈现同步对象。销毁前由设备线程完成退休。
@@ -19,7 +20,7 @@ struct window_chain final : native_chain {
     VkFence presented{};
     bool pending{};
   };
-  std::vector<slot> images;
+  caors::vector<slot> images;
   VkFence available{};
   std::uint32_t index{};
   bool held{}, suboptimal{}, queued{}, unknown{};

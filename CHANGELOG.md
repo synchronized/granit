@@ -8,6 +8,15 @@
 
 ## Unreleased
 
+## 0.84.0 - 2026-12-22
+
+- 渲染图、场景、材质和着色器工具的动态集合与字符串改用 Caors 分配器。请重新编译所有
+  消费者和插件。显式声明的返回类型、矩阵数组和源码读取回调需改用 `caors::vector`、
+  `caors::string`。借用接口仍可传标准视图，详见[开发指南](docs/guides/development.md#caors-基础设施)。
+- 宿主工具和渲染图通过导出目标传递 `caors::containers`。宿主与插件须共享同一 Caors Runtime。
+- 图编译复用线程临时存储。场景纯更新批次只复制变更对象，快照仍独立持有完整版本。
+  每个场景可保留最多 1 MiB 的[空闲数组](docs/reference/rendering.md)，不占快照槽位。
+
 ## 0.83.0 - 2026-12-22
 
 - GPU 故障接入 Caors 默认日志路由，宿主可通过 [granit.gpu 频道](docs/reference/gpu.md#后端诊断日志)

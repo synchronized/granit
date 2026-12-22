@@ -4,10 +4,11 @@
 #include "../../rendering/draw_access.h"
 #include "../program.h"
 #include <algorithm>
+#include <caors/containers/map.h>
+#include <caors/containers/vector.h>
 #include <cmath>
 #include <granit/render_graph/graph.h>
 #include <granit/standard/picking/picking.h>
-#include <map>
 
 namespace granit::rendering {
 namespace rg = render_graph;
@@ -42,10 +43,10 @@ bool retry(const gpu::submit_receipt& sent) {
 }
 struct pick_request::state {
   gpu::queue queue;
-  std::vector<object_id> ids;
-  std::vector<instance> records;
-  std::map<std::pair<std::uint32_t, std::uint32_t>, variant> layouts;
-  std::vector<group> groups;
+  caors::vector<object_id> ids;
+  caors::vector<instance> records;
+  caors::map<std::pair<std::uint32_t, std::uint32_t>, variant> layouts;
+  caors::vector<group> groups;
   std::optional<gpu::buffer_request> pending;
   gpu::buffer buffer;
   std::optional<gpu::submission> upload;
@@ -70,7 +71,7 @@ struct pick_request::state {
     auto depth = attachment("pick.depth", gpu::texture_format::depth32_float, target);
     if (color.failed() || depth.failed())
       return false;
-    std::vector<rg::opaque_draw> draws;
+    caors::vector<rg::opaque_draw> draws;
     for (auto& g : groups) {
       g.draw.pipeline = g.layout->pipeline.ref();
       g.draw.streams.back().buffer = buffer.ref();

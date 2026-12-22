@@ -4,6 +4,7 @@
 #include "../formats/shader/codec.h"
 #include "targets/target.h"
 #include <algorithm>
+#include <caors/containers/vector.h>
 #include <granit/shader_tools/artifact.h>
 
 namespace granit::shader_tools {
@@ -11,7 +12,7 @@ namespace {
 namespace wire = granit::detail::shader_codec;
 }
 
-caors::result<std::vector<std::byte>, diagnostic> encode_stage(const entry_artifact& entry) {
+caors::result<caors::vector<std::byte>, diagnostic> encode_stage(const entry_artifact& entry) {
   auto fail = [&] {
     return caors::unexpected{diagnostic{entry.emitted_name, "无效的运行时阶段制品"}};
   };

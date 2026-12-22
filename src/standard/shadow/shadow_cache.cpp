@@ -4,6 +4,7 @@
 #include "../../rendering/draw_list_access.h"
 #include "../program.h"
 #include <algorithm>
+#include <caors/containers/vector.h>
 #include <granit/standard/forward/opaque.h>
 #include <string>
 
@@ -35,7 +36,7 @@ struct shadow_maps::prepared {
       return done && done->ok();
     }
   };
-  std::vector<layer> layers;
+  caors::vector<layer> layers;
 };
 readiness shadow_maps::prepare(const feature_input& ctx) const noexcept {
   if (!data_)
@@ -47,7 +48,7 @@ readiness shadow_maps::prepare(const feature_input& ctx) const noexcept {
 }
 bool shadow_maps::build(const feature_input&, blackboard& board, rg::builder& graph) const {
   auto& passes = *data_->passes;
-  std::vector<rg::version> outputs;
+  caors::vector<rg::version> outputs;
   for (auto& layer : passes.layers) {
     auto suffix = std::to_string(outputs.size());
     auto slot =
@@ -83,7 +84,7 @@ struct shadow_cache::state {
   gpu::shader_library library;
   gpu::texture_desc desc;
   std::shared_ptr<shadow_maps::data> images = std::make_shared<shadow_maps::data>();
-  std::vector<draw_list> lists;
+  caors::vector<draw_list> lists;
   struct job {
     opaque_request request;
     gpu::texture_request texture;
@@ -91,7 +92,7 @@ struct shadow_cache::state {
     gpu::texture_view_request view;
     std::optional<forward_opaque> draw;
   };
-  std::vector<job> jobs;
+  caors::vector<job> jobs;
   std::size_t current{};
 };
 shadow_cache::shadow_cache() = default;

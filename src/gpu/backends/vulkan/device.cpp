@@ -4,6 +4,7 @@
 // 仅这个翻译单元提供 Volk 实现，其他文件只使用声明和分派表。
 #define VOLK_IMPLEMENTATION
 #include "surface.h"
+#include <caors/containers/vector.h>
 
 namespace granit::gpu {
 backend compiled_backend() noexcept { return backend::vulkan; }
@@ -14,7 +15,7 @@ namespace granit::gpu::detail {
 namespace {
 // Volk 载入实例表时还会更新全局 vkGetDeviceProcAddr，必须一起串行化。
 std::mutex dispatch_lock;
-bool offers(const std::vector<VkExtensionProperties>& list, const char* name) {
+bool offers(const caors::vector<VkExtensionProperties>& list, const char* name) {
   return std::any_of(list.begin(), list.end(),
                      [&](const auto& ext) { return std::strcmp(ext.extensionName, name) == 0; });
 }
@@ -36,7 +37,7 @@ progress choose(selection& out, device_desc desc, presentation requested) {
   info.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
   info.pApplicationInfo = &app;
   const char* extensions[8]{};
-  std::vector<VkExtensionProperties> list;
+  caors::vector<VkExtensionProperties> list;
   std::uint32_t n{};
   if (vkEnumerateInstanceExtensionProperties(nullptr, &n, nullptr) == VK_SUCCESS && n) {
     list.resize(n);
@@ -100,7 +101,7 @@ progress choose(selection& out, device_desc desc, presentation requested) {
     return {{}, caors::errc::backend_failure};
   if (!count)
     return {{}, caors::errc::unsupported};
-  std::vector<VkPhysicalDevice> hardware(count);
+  caors::vector<VkPhysicalDevice> hardware(count);
   if (api.vkEnumeratePhysicalDevices(instance, &count, hardware.data()) != VK_SUCCESS)
     return {{}, caors::errc::backend_failure};
   hardware.resize(count);
@@ -117,7 +118,7 @@ progress choose(selection& out, device_desc desc, presentation requested) {
     props.pNext = &size;
     api.vkGetPhysicalDeviceProperties2(physical, &props);
     api.vkGetPhysicalDeviceQueueFamilyProperties(physical, &count, nullptr);
-    std::vector<VkQueueFamilyProperties> families(count);
+    caors::vector<VkQueueFamilyProperties> families(count);
     api.vkGetPhysicalDeviceQueueFamilyProperties(physical, &count, families.data());
     constexpr VkQueueFlags required = VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT;
     for (std::uint32_t i = 0; i < count; ++i) {
@@ -149,7 +150,7 @@ bool selection::can_swap() {
   std::uint32_t n{};
   if (enumerate(physical, nullptr, &n, nullptr) != VK_SUCCESS || !n)
     return false;
-  std::vector<VkExtensionProperties> extensions(n);
+  caors::vector<VkExtensionProperties> extensions(n);
   if (enumerate(physical, nullptr, &n, extensions.data()) != VK_SUCCESS)
     return false;
   extensions.resize(n);

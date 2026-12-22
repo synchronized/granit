@@ -2,6 +2,8 @@
 // Copyright (c) 2026 Granit contributors
 
 #pragma once
+#include <caors/containers/string.h>
+#include <caors/containers/vector.h>
 #include <granit/shader_tools/program.h>
 #include <granit/shader_tools/target.h>
 #include <variant>
@@ -20,13 +22,13 @@ struct feature_value {
 };
 /** 单个 Shader 内的逻辑选择。目标、宏编码、工具版本和依赖另计入构建指纹。 */
 struct variant_key {
-  std::string program;
-  std::vector<feature_value> features;
+  caors::string program;
+  caors::vector<feature_value> features;
   bool operator==(const variant_key&) const = default;
 };
 struct projected_variant {
   variant_key key;
-  std::vector<shader_macro> macros;
+  caors::vector<shader_macro> macros;
 };
 /** 只读检查重名、域、供值规则及引用，返回首个错误。所有视图仅在调用期间借用。 */
 [[nodiscard]] caors::result<void, diagnostic> validate_definition(definition input);
@@ -56,9 +58,9 @@ class program_plan {
   program_plan() = default;
   std::weak_ptr<const source_snapshot> creator_;
   projected_variant variant_;
-  std::vector<target_profile> targets_;
-  std::vector<entry_ref> entries_;
-  std::vector<std::vector<generic_argument>> arguments_;
+  caors::vector<target_profile> targets_;
+  caors::vector<entry_ref> entries_;
+  caors::vector<caors::vector<generic_argument>> arguments_;
   caors::sha256_digest fingerprint_{};
 
 public:

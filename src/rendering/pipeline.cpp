@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Granit contributors
 
+#include <caors/containers/vector.h>
 #include <granit/rendering/pipeline.h>
 
 namespace granit::rendering {
@@ -40,7 +41,7 @@ pipeline_result<built_frame> pipeline::build(const gpu::device& d, const frame& 
     feature_input input{d, next, board, {}};
     if (!history_.empty())
       input.history = history_.ref();
-    std::vector<skipped_feature> skipped;
+    caors::vector<skipped_feature> skipped;
     for (auto& [mode, run] : features_) {
       input.feature_index = index;
       auto status = run(input, board, graph);

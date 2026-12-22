@@ -24,7 +24,7 @@ if(NOT TARGET caors::caors)
     find_dependency(caors @granit_caors_version@ EXACT CONFIG
       COMPONENTS base core platform containers diagnostics)
   else()
-    find_dependency(caors @granit_caors_version@ EXACT CONFIG COMPONENTS base core)
+    find_dependency(caors @granit_caors_version@ EXACT CONFIG COMPONENTS base core containers)
   endif()
 endif()
 if("@granit_cpu_trace@" AND NOT TARGET caors::profiling)

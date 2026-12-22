@@ -3,6 +3,7 @@
 
 #include "../../shared/vector_checks.h"
 #include <algorithm>
+#include <caors/containers/vector.h>
 #include <cmath>
 #include <granit/standard/debug/debug_draw.h>
 
@@ -29,8 +30,8 @@ debug_result<void> debug_list::append(std::span<const screen_primitive> commands
 }
 debug_result<void> debug_list::append_screen_to(canvas_list& list,
                                                 std::optional<canvas_rect> clip) const {
-  std::vector<canvas_vertex> vertices;
-  std::vector<std::uint32_t> indices;
+  caors::vector<canvas_vertex> vertices;
+  caors::vector<std::uint32_t> indices;
   for (auto& cmd : screen_) {
     auto base = static_cast<std::uint32_t>(vertices.size());
     if (auto* t = std::get_if<screen_triangle>(&cmd)) {

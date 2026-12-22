@@ -8,8 +8,8 @@
 #include <algorithm>
 #include <bit>
 #include <caors/base/sha256.h>
+#include <caors/containers/vector.h>
 #include <granit/gpu/shader_library.h>
-#include <vector>
 
 namespace granit::gpu {
 namespace {
@@ -44,8 +44,8 @@ caors::result<shader_artifact> detail::decode_stage_body(encoded_shader shader,
   auto resources = in.u32();
   if (!in.ok || resources > in.rest.size() / 20)
     return fail();
-  std::vector<shader_binding> bindings;
-  std::vector<shader_member> members;
+  caors::vector<shader_binding> bindings;
+  caors::vector<shader_member> members;
   for (std::uint32_t i = 0; i < resources; ++i) {
     auto group = in.u32();
     auto binding = in.u32();
@@ -77,7 +77,7 @@ caors::result<shader_artifact> detail::decode_stage_body(encoded_shader shader,
   auto count = in.u32();
   if (!in.ok || count > 65536 || count > in.rest.size() / 17)
     return fail();
-  std::vector<reflected_constant> constants;
+  caors::vector<reflected_constant> constants;
   for (std::uint32_t i = 0; i < count; ++i) {
     auto parameter = in.text();
     auto id = in.u32();
@@ -103,8 +103,8 @@ shader_library::load_encoded(std::span<const encoded_shader> shaders) noexcept {
 #if defined(__cpp_exceptions)
   try {
 #endif
-    std::vector<detail::decode_storage> scratch(shaders.size());
-    std::vector<shader_artifact> artifacts;
+    caors::vector<detail::decode_storage> scratch(shaders.size());
+    caors::vector<shader_artifact> artifacts;
     for (std::size_t i = 0; i < shaders.size(); ++i) {
       auto stage = shaders[i];
       if (!wire::valid_digest(stage.bytes))

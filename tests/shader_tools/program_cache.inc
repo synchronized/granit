@@ -5,13 +5,13 @@ void reload_assets(validation_tools tools, const fs::path& path) {
   const target_profile targets[] = {{shader_format::spirv, "portable"},
                                     {shader_format::wgsl, "portable"}};
   std::string_view roots[] = {"reload.slang"};
-  std::string dependency;
+  caors::string dependency;
   tools.revision = caors::sha256_digest{};
   program_cache cache(2);
   auto build = [&] {
-    auto reader = [&](std::string_view file) -> build_result<std::optional<std::string>> {
+    auto reader = [&](std::string_view file) -> build_result<std::optional<caors::string>> {
       if (file == roots[0])
-        return std::optional<std::string>{R"(
+        return std::optional<caors::string>{R"(
 #include "color.slangh"
 struct Params {
   float4 tint;
@@ -36,7 +36,7 @@ struct Params {
 )"};
       if (file == "color.slangh")
         return std::optional{dependency};
-      return std::optional<std::string>{};
+      return std::optional<caors::string>{};
     };
     auto session = build_session::open({{}, reader}, tools).value();
     auto catalog = session.analyze(roots).value();
@@ -46,7 +46,7 @@ struct Params {
     auto plan = session.plan(shader, {"default", {}, targets, stages}).value();
     auto result = cache.compile(session, plan);
     if (result.failed() && !tools.tint.empty())
-      throw std::runtime_error(result.error().detail.message);
+      throw std::runtime_error((result.error().detail.message).c_str());
     return result;
   };
   dependency = "float4 shade(float4 c){return c;}";
@@ -67,7 +67,7 @@ struct Params {
   out.exceptions(std::ios::badbit | std::ios::failbit);
   out << "#define GRANIT_TEST_RELOAD_STAGES 1\nnamespace reload_stages {\n";
   for (auto& version : {old.artifact, next.artifact}) {
-    std::string name = version == old.artifact ? "original" : "updated";
+    caors::string name = version == old.artifact ? "original" : "updated";
     for (auto& target : version->targets) {
       for (auto& entry : target.entries) {
         const bool vertex = entry.source.execution == stage::vertex;
@@ -98,7 +98,7 @@ struct Params {
     library_input input[] = {{"reload", *version}};
     shader_format formats[] = {shader_format::spirv, shader_format::wgsl};
     auto archive = build_library(input, formats).value();
-    auto emit = [&](const std::string& id, const auto& bytes) {
+    auto emit = [&](const caors::string& id, const auto& bytes) {
       out << "inline constexpr unsigned char " << id << "[] = {";
       for (std::size_t i = 0; i < bytes.size(); ++i)
         out << (i % 24 ? " " : "\n") << std::to_integer<unsigned>(bytes[i]) << ",";
@@ -114,14 +114,14 @@ void program_cache_contract(validation_tools tools) {
                                  {shader_format::spirv, "portable"}};
   const target_profile reversed[] = {both[1], both[0]};
   std::string_view roots[] = {"main.slang"};
-  std::string palette = "public float4 shade() { return 1; }";
+  caors::string palette = "public float4 shade() { return 1; }";
   bool unreadable = false, missing = false, preferred = false;
   std::function<void()> callback;
-  auto reader = [&](std::string_view path) -> build_result<std::optional<std::string>> {
+  auto reader = [&](std::string_view path) -> build_result<std::optional<caors::string>> {
     if (callback)
       callback();
     if (path == roots[0])
-      return std::optional<std::string>{R"(
+      return std::optional<caors::string>{R"(
 import palette_color;
 [shader("vertex")] float4 vs():SV_Position {return 1;}
 [shader("fragment")] float4 fs():SV_Target {return shade();}
@@ -134,12 +134,12 @@ import palette_color;
         throw std::runtime_error("无法读取修订");
       return std::optional{palette};
     }
-    return std::optional<std::string>{};
+    return std::optional<caors::string>{};
   };
   auto take = [](auto result) {
     if (result.failed())
-      throw std::runtime_error(result.error().detail.location + " " +
-                               result.error().detail.message);
+      throw std::runtime_error(
+          (result.error().detail.location + " " + result.error().detail.message).c_str());
     return std::move(result).value();
   };
   auto open = [&](validation_tools validators) {

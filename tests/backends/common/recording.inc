@@ -124,7 +124,7 @@ struct recording_case {
       output = std::move(encoder).finish().value();
       CHECK_STEP(std::move(encoder).finish().failed());
     };
-#ifndef __EMSCRIPTEN__
+#if !CAORS_PLATFORM_WEB
     std::thread worker([&] { record(std::move(left), first); });
     record(std::move(right), second);
     worker.join();

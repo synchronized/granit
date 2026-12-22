@@ -30,7 +30,8 @@ void portable_budget_contract() {
     check(validate_portable_budget(layout).ok(), "阶段额度边界");
     layout.resources.push_back({0, limit, kind, {}});
     auto excess = validate_portable_budget(layout);
-    check(excess.failed() && excess.error().location == "main [0][" + std::to_string(limit) + "]",
+    check(excess.failed() &&
+              excess.error().location == "main [0][" + caors::string(std::to_string(limit)) + "]",
           "跨组资源未累计或位置错误");
   }
   layout.execution = stage::compute;
@@ -59,37 +60,37 @@ void portable_budget_contract() {
 
 void artifacts(validation_tools tools) {
   portable_budget_contract();
-  const std::string vertex = R"(
+  const caors::string vertex = R"(
 struct Out {float4 position:SV_Position; float2 uv:TEXCOORD0;};
 [shader("vertex")] Out vs(uint i:SV_VertexID){Out o;o.position=float4(i,0,0,1);o.uv=float2(i,1);return o;}
 )";
-  const std::string fragment = R"(
+  const caors::string fragment = R"(
 [shader("fragment")] float4 fs(float2 uv:TEXCOORD0):SV_Target{return float4(uv,0,1);}
 )";
   const target_profile both[] = {{shader_format::wgsl, "portable"},
                                  {shader_format::spirv, "portable"}};
-  auto build = [](std::string a, std::string b, std::span<const target_profile> targets,
+  auto build = [](caors::string a, caors::string b, std::span<const target_profile> targets,
                   validation_tools validators) {
     source_snapshot snapshot{
-        {}, [&](std::string_view path) -> build_result<std::optional<std::string>> {
+        {}, [&](std::string_view path) -> build_result<std::optional<caors::string>> {
           if (path == "first.slang")
             return std::optional{a};
           if (path == "second.slang")
             return std::optional{b};
-          return std::optional<std::string>{};
+          return std::optional<caors::string>{};
         }};
     auto opened = build_session::open(snapshot, validators);
     auto& session = opened.value();
     std::string_view roots[] = {"first.slang", "second.slang"};
     auto catalog = session.analyze(std::span(roots).first(b.empty() ? 1 : 2));
     if (catalog.failed())
-      throw std::runtime_error(catalog.error().detail.message);
+      throw std::runtime_error((catalog.error().detail.message).c_str());
     auto shader = session.resolve(catalog.value(), {});
     if (shader.failed())
-      throw std::runtime_error(shader.error().detail.message);
+      throw std::runtime_error((shader.error().detail.message).c_str());
     auto plan = session.plan(shader.value(), {"default", {}, targets});
     if (plan.failed())
-      throw std::runtime_error(plan.error().detail.message);
+      throw std::runtime_error((plan.error().detail.message).c_str());
     auto foreign = build_session::open(snapshot, validators);
     check(foreign.value().compile(plan.value()).failed(), "跨会话编译");
     auto sources = std::span(roots).first(b.empty() ? 1 : 2);
@@ -113,13 +114,13 @@ struct Out {float4 position:SV_Position; float2 uv:TEXCOORD0;};
   };
   auto require = [](const auto& result) {
     if (result.failed())
-      throw std::runtime_error(result.error().detail.location + " " +
-                               result.error().detail.message);
+      throw std::runtime_error(
+          (result.error().detail.location + " " + result.error().detail.message).c_str());
   };
   {
-    std::string source = vertex + fragment;
-    auto reader = [&](std::string_view path) -> build_result<std::optional<std::string>> {
-      return path == "m.slang" ? std::optional{source} : std::optional<std::string>{};
+    caors::string source = vertex + fragment;
+    auto reader = [&](std::string_view path) -> build_result<std::optional<caors::string>> {
+      return path == "m.slang" ? std::optional{source} : std::optional<caors::string>{};
     };
     auto session = build_session::open({{}, reader}, tools).value();
     std::string_view roots[] = {"m.slang"};
@@ -172,10 +173,10 @@ struct Out {float4 position:SV_Position; float2 uv:TEXCOORD0;};
     for (auto entry : output.entries) {
       auto code = entry.code_view();
       check(code.format() == output.profile.format, "代码视图与请求目标不一致");
-      if (auto* words = std::get_if<std::vector<std::uint32_t>>(&entry.code()))
+      if (auto* words = std::get_if<caors::vector<std::uint32_t>>(&entry.code()))
         check(code.data() == words->data() && code.count() == words->size(), "字序列视图不匹配");
       else {
-        auto& text = std::get<std::string>(entry.code());
+        auto& text = std::get<caors::string>(entry.code());
         check(code.data() == text.data() && code.count() == text.size(), "文本视图不匹配");
       }
       auto encoded = encode_stage(entry);
@@ -192,14 +193,14 @@ struct Out {float4 position:SV_Position; float2 uv:TEXCOORD0;};
   }
   check(result.targets.size() == 2 && result.targets[0].entries.size() == 2 &&
             result.targets[1].entries.size() == 2 &&
-            !std::get<std::vector<std::uint32_t>>(result.targets[0].entries[0].code()).empty() &&
-            !std::get<std::string>(result.targets[1].entries[1].code()).empty() &&
+            !std::get<caors::vector<std::uint32_t>>(result.targets[0].entries[0].code()).empty() &&
+            !std::get<caors::string>(result.targets[1].entries[1].code()).empty() &&
             result.targets[0].entries[0].emitted_name == "vs" &&
             result.targets[1].entries[1].emitted_name == "fs",
         "双端图形输出");
   // 源码显式特化混排的类型和值形参。零和 false 都是有效实参。
   auto specialize =
-      [&](std::string args) {
+      [&](caors::string args) {
         return build(vertex, R"(
 T select_value<T, let Channel : int, let Flip : bool>(T a, T b) {
   if (Flip) return Channel == 0 ? b : a;
@@ -226,14 +227,14 @@ T select_value<T, let Channel : int, let Flip : bool>(T a, T b) {
           "泛型特化未改变目标代码或意外改变了绑定");
   }
   {
-    auto reader = [&](std::string_view path) -> build_result<std::optional<std::string>> {
+    auto reader = [&](std::string_view path) -> build_result<std::optional<caors::string>> {
       if (path == "generic.slang")
         return std::optional{vertex + R"(
 [shader("fragment")] float4 fs<let N:int, T : IFloat, let Flip:bool, let Bias:uint>(
     float2 uv:TEXCOORD0):SV_Target {
   return float4(uv, Flip ? 1 : N, Bias);
 })"};
-      return std::optional<std::string>{};
+      return std::optional<caors::string>{};
     };
     auto validators = tools;
     validators.revision = caors::sha256_digest{};
@@ -296,7 +297,7 @@ T select_value<T, let Channel : int, let Flip : bool>(T a, T b) {
     args[1] = static_cast<generic_type>(-1);
     check(plan().failed(), "未知类型实参");
   }
-  const std::string with_constant = R"(
+  const caors::string with_constant = R"(
 [SpecializationConstant] const int sample_count = 4;
 [shader("fragment")] float4 fs(float2 uv:TEXCOORD0):SV_Target {
   return float4(uv,float(sample_count),1);
@@ -335,13 +336,13 @@ T select_value<T, let Channel : int, let Flip : bool>(T a, T b) {
       R"([shader("fragment")] float4 fs([[vk::location(2)]] float2 uv:TEXCOORD0):SV_Target{return float4(uv,0,1);})",
       both, tools);
   check(bad_location.failed() && bad_location.error().where == step::validate, "位置不匹配");
-  const std::string uniform = R"(
+  const caors::string uniform = R"(
 struct Data {float4 color;};
 [[vk::binding(0,0)]] ConstantBuffer<Data> params;
 )";
-  const std::string bound_vs =
+  const caors::string bound_vs =
       R"([shader("vertex")] float4 vs():SV_Position {return params.color;})";
-  const std::string bound_fs =
+  const caors::string bound_fs =
       R"([shader("fragment")] float4 fs():SV_Target {return params.color;})";
   auto shared = build(uniform + bound_vs + bound_fs, "", both, tools);
   require(shared);
@@ -354,7 +355,7 @@ struct Data {float4 color;};
 )",
                         both, tools);
   check(conflict.failed() && conflict.error().where == step::validate, "跨入口绑定类型冲突");
-  const std::string other = R"(
+  const caors::string other = R"(
 struct Other { uint4 rgba; };
 [[vk::binding(0,0)]] ConstantBuffer<Other> data;
 [shader("fragment")] float4 fs():SV_Target {return float4(data.rgba);}
@@ -378,38 +379,39 @@ struct Data {float4 color;};
                              "", both, tools);
   check(invalid_group.failed(), "超出组预算");
   auto uniforms = [](unsigned count) {
-    std::string declarations = "struct Data {float4 value;};\n";
-    std::string body = "[shader(\"fragment\")] float4 fs():SV_Target {return 0";
+    caors::string declarations = "struct Data {float4 value;};\n";
+    caors::string body = "[shader(\"fragment\")] float4 fs():SV_Target {return 0";
     for (unsigned i = 0; i < count; ++i) {
-      auto name = "data" + std::to_string(i);
-      declarations += "[[vk::binding(" + std::to_string(i) + "," + std::to_string(i % 4) +
-                      ")]] ConstantBuffer<Data> " + name + ";\n";
+      auto name = "data" + caors::string(std::to_string(i));
+      declarations += "[[vk::binding(" + caors::string(std::to_string(i)) + "," +
+                      caors::string(std::to_string(i % 4)) + ")]] ConstantBuffer<Data> " + name +
+                      ";\n";
       body += "+" + name + ".value";
     }
     return declarations + body + ";}";
   };
-  const std::string plain_vs = R"([shader("vertex")] float4 vs():SV_Position {return 1;})";
+  const caors::string plain_vs = R"([shader("vertex")] float4 vs():SV_Position {return 1;})";
   require(build(plain_vs + uniforms(12), "", both, tools));
   auto too_many = build(plain_vs + uniforms(13), "", both, tools);
   check(too_many.failed() && too_many.error().where == step::validate &&
-            too_many.error().detail.message.find("Uniform") != std::string::npos,
+            too_many.error().detail.message.find("Uniform") != caors::string::npos,
         "阶段预算未阻止交付");
   auto wide = build(
       R"([shader("vertex")] float4 vs([[vk::location(16)]] float4 p:POSITION):SV_Position {return p;})" +
           uniforms(1),
       "", both, tools);
   check(wide.failed() && wide.error().where == step::validate &&
-            wide.error().detail.message.find("16") != std::string::npos,
+            wide.error().detail.message.find("16") != caors::string::npos,
         "顶点位置超限");
   for (const auto& profile : both) {
     auto oversized =
         build(R"([shader("compute")][numthreads(16,16,1)] void cs(){})", "", {&profile, 1}, tools);
     check(oversized.failed() && oversized.error().where == step::validate &&
-              oversized.error().detail.message.find("128") != std::string::npos,
+              oversized.error().detail.message.find("128") != caors::string::npos,
           "计算工作组预算");
   }
   auto shared_memory = [](unsigned count) {
-    return "groupshared uint store[" + std::to_string(count) + R"(];
+    return "groupshared uint store[" + caors::string(std::to_string(count)) + R"(];
 [[vk::binding(0,0)]] RWStructuredBuffer<uint> dest;
 [shader("compute")][numthreads(8,1,1)] void cs(uint i:SV_GroupIndex) {
   store[i] = i;
@@ -421,7 +423,7 @@ struct Data {float4 color;};
   for (const auto& profile : both) {
     auto excess = build(shared_memory(4097), "", {&profile, 1}, tools);
     check(excess.failed() && excess.error().where == step::validate &&
-              excess.error().detail.message.find("16384") != std::string::npos,
+              excess.error().detail.message.find("16384") != caors::string::npos,
           "共享存储超限");
   }
   auto no_validator = build(vertex, fragment, {both + 1, 1}, {});

@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Granit contributors
 
 #include "pipeline.h"
+#include <caors/containers/vector.h>
 
 namespace granit::gpu::detail {
 
@@ -50,7 +51,7 @@ VkDescriptorType descriptor_type(const binding_layout& field) noexcept {
 
 }
 VkResult binding_allocation::init_layout(const binding_data& data) {
-  std::vector<VkDescriptorSetLayoutBinding> fields;
+  caors::vector<VkDescriptorSetLayoutBinding> fields;
   for (auto& field : data.fields) {
     VkShaderStageFlags stages{};
     if (field.visibility.contains(shader_stage::vertex))
@@ -77,7 +78,7 @@ VkResult binding_allocation::init_layout(const binding_data& data) {
   return result;
 }
 VkResult binding_allocation::init_pipeline(const binding_data& data) {
-  std::vector<VkDescriptorSetLayout> groups;
+  caors::vector<VkDescriptorSetLayout> groups;
   for (auto& layout_record : data.dependencies)
     groups.push_back(get_layout(layout_record));
   VkPipelineLayoutCreateInfo info{};
@@ -93,7 +94,7 @@ VkResult binding_allocation::init_pipeline(const binding_data& data) {
 VkResult binding_allocation::init_group(const resource_record& record) {
   auto& fields = record.parent->bindings->fields;
   auto& data = *record.bindings;
-  std::vector<VkDescriptorPoolSize> sizes;
+  caors::vector<VkDescriptorPoolSize> sizes;
   for (auto& field : fields)
     sizes.push_back({descriptor_type(field), 1});
   VkDescriptorPoolCreateInfo info{};
@@ -116,9 +117,9 @@ VkResult binding_allocation::init_group(const resource_record& record) {
   result = f.vkAllocateDescriptorSets(task.device, &allocate, &set);
   if (result != VK_SUCCESS)
     return result;
-  std::vector<VkDescriptorBufferInfo> buffer_infos(fields.size());
-  std::vector<VkDescriptorImageInfo> images(fields.size());
-  std::vector<VkWriteDescriptorSet> writes(fields.size());
+  caors::vector<VkDescriptorBufferInfo> buffer_infos(fields.size());
+  caors::vector<VkDescriptorImageInfo> images(fields.size());
+  caors::vector<VkWriteDescriptorSet> writes(fields.size());
   for (std::size_t i = 0; i < fields.size(); ++i) {
     auto& write = writes[i];
     auto& entry = data.entries[i];

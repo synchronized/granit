@@ -2,12 +2,12 @@
 // Copyright (c) 2026 Granit contributors
 
 #pragma once
+#include <caors/containers/vector.h>
 #include <caors/identity/guid.h>
 #include <caors/math/types.h>
 #include <granit/gpu/device.h>
 #include <granit/gpu/shader_library.h>
 #include <variant>
-#include <vector>
 
 namespace granit::rendering {
 namespace detail {
@@ -16,7 +16,7 @@ struct draw_access;
 /** 矩阵按 Caors 的列索引访问，打包时按反射主序转换。向量容器表示定长矩阵数组。 */
 using parameter_value =
     std::variant<float, caors::vec2, caors::vec3, caors::vec4, std::int32_t, std::uint32_t,
-                 caors::mat3, caors::mat4, std::vector<caors::mat3>, std::vector<caors::mat4>>;
+                 caors::mat3, caors::mat4, caors::vector<caors::mat3>, caors::vector<caors::mat4>>;
 /** 由模板提供的族内稳定身份，禁止 nil。重命名和重新打包不改变身份。 */
 using parameter_id = caors::guid;
 /** 逻辑类型由默认值确定。名称与成员名只借用到创建返回。 */
@@ -30,7 +30,7 @@ struct resource_parameter_desc {
   parameter_id id;
   std::string_view name;
   gpu::binding_kind kind;
-  std::vector<std::uint32_t> bindings;
+  caors::vector<std::uint32_t> bindings;
 };
 enum class material_issue {
   invalid_definition,
@@ -101,7 +101,7 @@ public:
 enum class migration_policy { preserve_all, drop_incompatible };
 struct migration_report {
   bool applied{};
-  std::vector<parameter_id> retained, removed, incompatible;
+  caors::vector<parameter_id> retained, removed, incompatible;
 };
 /** edit 同步捕获资源。直接传给 prepare 时由调用方保活至发布。 */
 struct material_resources {
@@ -152,7 +152,7 @@ public:
 /** 单控制线程编辑的参数实例。GPU 操作须在设备线程串行调用。 */
 class material_instance {
   material_template definition_;
-  std::vector<std::optional<parameter_value>> overrides_;
+  caors::vector<std::optional<parameter_value>> overrides_;
   std::uint64_t revision_{1};
   alpha_mode alpha_{};
   std::shared_ptr<const int> pending_;
@@ -195,7 +195,7 @@ public:
    * 保留逻辑修订和资源参数 ID。已发出的快照与命令独立保活。 */
   void detach_device() noexcept;
   /** 取得待重绑的持续选择。由宿主解析资源后用 edit 重新关联或清除。 */
-  [[nodiscard]] std::vector<parameter_id> pending_resources() const;
+  [[nodiscard]] caors::vector<parameter_id> pending_resources() const;
   /** 清除指定资源选择。清除最后一项后可换设备，原设备关闭后仍可清除。 */
   [[nodiscard]] material_result<void> clear_resource(parameter_id id);
   /** 返回独立的只读 Uniform 字节快照。 */

@@ -2,9 +2,13 @@
 // Copyright (c) 2026 Granit contributors
 
 #include <algorithm>
+#include <caors/containers/vector.h>
+#include <caors/memory/arena_resource.h>
 #include <cmath>
 #include <granit/rendering/scene.h>
+#include <memory>
 #include <mutex>
+#include <type_traits>
 
 namespace granit::rendering {
 namespace {
@@ -14,6 +18,19 @@ using math_vec = caors::math::vec3_t<float>;
 struct accounting {
   std::mutex mutex;
   snapshot_stats stats{};
+  // 槽位和 bytes 只统计在用快照。另留至多一个等长空数组，不持有渲染依赖。
+  caors::vector<snapshot_object> spare;
+  std::size_t reusable_count{};
+
+  void resize_cache(std::size_t count) noexcept {
+    constexpr std::size_t max_bytes = 1024 * 1024;
+    caors::vector<snapshot_object> retired;
+    std::lock_guard lock(mutex);
+    reusable_count = count <= max_bytes / sizeof(snapshot_object) ? count : 0;
+    if (spare.capacity() != reusable_count)
+      retired.swap(spare);
+    // retired 在解锁后才归还存储。
+  }
 };
 bool finite(math_vec v) { return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z); }
 bool valid(const object& item) {
@@ -57,21 +74,27 @@ template <class F> auto guarded(F fn) -> decltype(fn()) {
 }
 struct scene::state {
   std::unique_ptr<table> ids = std::make_unique<table>();
-  std::vector<snapshot_object> objects;
+  caors::vector<snapshot_object> objects;
   sync_point point{};
   std::uint64_t revision{};
   std::shared_ptr<accounting> budget = std::make_shared<accounting>();
+  ~state() { budget->resize_cache(0); }
 };
 struct snapshot::data {
   std::shared_ptr<accounting> budget;
-  std::vector<snapshot_object> objects;
+  caors::vector<snapshot_object> objects;
   sync_point point{};
   std::uint64_t revision{};
   std::size_t bytes{};
   ~data() {
     if (!budget)
       return;
+    // 最后一个读者可以在其他线程释放。先在锁外析构依赖，再归还空数组。
+    objects.clear();
     std::lock_guard lock(budget->mutex);
+    if (budget->reusable_count && objects.capacity() == budget->reusable_count &&
+        !budget->spare.capacity())
+      objects.swap(budget->spare);
     --budget->stats.live;
     budget->stats.bytes -= bytes;
   }
@@ -95,14 +118,14 @@ snapshot_stats scene::stats() const noexcept {
   return data_->budget->stats;
 }
 bool scene::contains(object_id id) const noexcept { return data_->ids->get(id.value_) != nullptr; }
-scene_result<std::vector<object_id>> scene::replace(sync_point point,
-                                                    std::span<const object> items) {
+scene_result<caors::vector<object_id>> scene::replace(sync_point point,
+                                                      std::span<const object> items) {
   if (point.epoch <= data_->point.epoch)
     return caors::unexpected{invalid_epoch};
-  return guarded([&]() -> scene_result<std::vector<object_id>> {
+  return guarded([&]() -> scene_result<caors::vector<object_id>> {
     auto ids = std::make_unique<table>();
-    std::vector<object_id> created;
-    std::vector<snapshot_object> objects;
+    caors::vector<object_id> created;
+    caors::vector<snapshot_object> objects;
     created.reserve(items.size());
     objects.reserve(items.size());
     for (auto& item : items) {
@@ -115,21 +138,26 @@ scene_result<std::vector<object_id>> scene::replace(sync_point point,
     }
     data_->ids.swap(ids);
     data_->objects.swap(objects);
+    data_->budget->resize_cache(data_->objects.size());
     data_->point = point;
     return created;
   });
 }
-scene_result<std::vector<object_id>> scene::apply(sync_point point,
-                                                  std::span<const change> changes) {
+scene_result<caors::vector<object_id>> scene::apply(sync_point point,
+                                                    std::span<const change> changes) {
   if (!point.epoch || point.epoch != data_->point.epoch)
     return caors::unexpected{invalid_epoch};
   if (data_->point.sequence == UINT64_MAX || point.sequence != data_->point.sequence + 1)
     return caors::unexpected{invalid_sequence};
-  return guarded([&]() -> scene_result<std::vector<object_id>> {
+  return guarded([&]() -> scene_result<caors::vector<object_id>> {
     auto& ids = *data_->ids;
-    std::vector<const change*> edits(data_->objects.size());
+    auto& scratch = caors::thread_scratch();
+    caors::arena_scope scope(scratch);
+    caors::vector<const change*> edits(data_->objects.size(), scratch);
+    bool updates_only = true;
     std::size_t count = 0;
     for (auto& c : changes) {
+      updates_only &= c.op == operation::update;
       if (c.op != operation::remove && !valid(c.value))
         return caors::unexpected{invalid_object};
       if (c.op == operation::create) {
@@ -143,7 +171,22 @@ scene_result<std::vector<object_id>> scene::apply(sync_point point,
         edits[*index] = &c;
       }
     }
-    std::vector<snapshot_object> next;
+    if (updates_only) {
+      // 仅外层候选数组借用临时资源。成员容器复制到默认资源，全部复制成功后无抛提交。
+      static_assert(std::is_nothrow_move_constructible_v<object>);
+      caors::vector<object> candidates(scratch);
+      candidates.reserve(changes.size());
+      for (auto& c : changes)
+        candidates.push_back(c.value);
+      for (std::size_t i = 0; i < changes.size(); ++i) {
+        auto* target = &data_->objects[*ids.get(changes[i].id.value_)].value;
+        std::destroy_at(target);
+        std::construct_at(target, std::move(candidates[i]));
+      }
+      data_->point = point;
+      return caors::vector<object_id>{};
+    }
+    caors::vector<snapshot_object> next;
     next.reserve(edits.size() + count);
     for (std::size_t i = 0; i < edits.size(); ++i) {
       auto& current = data_->objects[i];
@@ -157,7 +200,7 @@ scene_result<std::vector<object_id>> scene::apply(sync_point point,
       if (c.op == operation::create)
         next.push_back({{}, c.value});
     // 首先完成所有可能失败的复制和插入；旧身份直到提交点才被撤销。
-    std::vector<object_id> created;
+    caors::vector<object_id> created;
     created.reserve(count);
     struct rollback {
       table& ids;
@@ -180,6 +223,7 @@ scene_result<std::vector<object_id>> scene::apply(sync_point point,
     for (std::size_t i = 0; i < base; ++i)
       *ids.get(next[i].id.value_) = i;
     data_->objects.swap(next);
+    data_->budget->resize_cache(data_->objects.size());
     data_->point = point;
     return created;
   });
@@ -210,6 +254,7 @@ scene_result<snapshot> scene::publish() {
       if (stats.live >= stats.capacity || bytes > SIZE_MAX - stats.bytes)
         return caors::unexpected{capacity};
       s->budget = data_->budget;
+      s->objects.swap(s->budget->spare);
       s->bytes = bytes;
       stats.bytes += bytes;
       ++stats.live;
@@ -239,8 +284,10 @@ scene_result<void> visibility::consume(snapshot source, caors::math::frustum f, 
       return caors::unexpected{invalid_view};
   }
   return guarded([&]() -> scene_result<void> {
-    std::vector<visible_object> visible;
-    std::vector<lod_demand> demands;
+    caors::vector<visible_object> visible;
+    caors::vector<lod_demand> demands;
+    // 按需起步，限制稀疏大场景的首次分配，后续按真实可见数量增长。
+    const auto initial = std::min<std::size_t>(source.objects().size(), 512);
     for (std::size_t i = 0; i < source.objects().size(); ++i) {
       auto& row = source.objects()[i];
       auto& item = row.value;
@@ -259,8 +306,11 @@ scene_result<void> visibility::consume(snapshot source, caors::math::frustum f, 
       std::size_t desired = 0;
       while (desired + 1 < levels.size() && distance >= levels[desired + 1].distance)
         ++desired;
-      if (!levels[desired].resident)
+      if (!levels[desired].resident) {
+        if (demands.empty())
+          demands.reserve(initial);
         demands.push_back({row.id, desired});
+      }
       std::optional<std::size_t> resident;
       for (auto j = desired; j < levels.size(); ++j)
         if (levels[j].resident) {
@@ -270,6 +320,8 @@ scene_result<void> visibility::consume(snapshot source, caors::math::frustum f, 
       for (auto j = desired; !resident && j; --j)
         if (levels[j - 1].resident)
           resident = j - 1;
+      if (visible.empty())
+        visible.reserve(initial);
       visible.push_back({i, desired, resident});
     }
     source_ = std::move(source);

@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <atomic>
 #include <bit>
+#include <caors/containers/vector.h>
 #include <granit/gpu/surface_source.h>
 
 #include <cstdio>
@@ -21,7 +22,7 @@ namespace granit::gpu::detail {
 
 struct frame_pool {
   std::uint32_t limit{};
-  std::vector<std::shared_ptr<frame_slot>> slots;
+  caors::vector<std::shared_ptr<frame_slot>> slots;
 
   bool live(frame_key key) const noexcept {
     return key.index < slots.size() && slots[key.index]->open &&
@@ -43,7 +44,7 @@ struct mapping_state {
   retained buffer;
   std::uint64_t offset{}, size{};
   std::byte* data{};
-  std::vector<initialized_range> committed, discarded;
+  caors::vector<initialized_range> committed, discarded;
 
   // 在交付前准备两套范围，归还和析构均不再分配。
   bool prepare() {
@@ -91,7 +92,7 @@ struct state {
   std::unique_ptr<frame_pool> frames;
   std::shared_ptr<resources> table;
   std::unique_ptr<pipeline_cache> pipelines;
-  std::vector<std::unique_ptr<recording>> recordings;
+  caors::vector<std::unique_ptr<recording>> recordings;
   std::shared_ptr<resource_record> creating;
   resource_owner<resource_record> owned;
   // root 为空且 is_root 为假时，该记录已脱离实例，仅保留结果和身份。
@@ -124,8 +125,8 @@ struct state {
   caors::error config_error{};
   surface_target source{};
   unsigned probes{};
-  std::vector<state*> dependencies;
-  std::vector<surface_target> targets;
+  caors::vector<state*> dependencies;
+  caors::vector<surface_target> targets;
   bool cancelled_target() const noexcept {
     for (auto* dependency : dependencies)
       if (dependency->closing)

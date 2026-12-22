@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Granit contributors
 
 #pragma once
+#include <caors/containers/vector.h>
 #include <granit/rendering/scene.h>
 
 namespace granit::rendering {
@@ -29,7 +30,7 @@ struct instance_layout {
 /** 单次绘制的 CPU 中间数据，不依赖原场景或视图的寿命。 */
 class draw_list {
   friend struct detail::draw_list_access;
-  std::vector<draw_packet> packets_;
+  caors::vector<draw_packet> packets_;
 
 public:
   /** 设备线程核验归属，无驻留级的对象仅在视图中保留需求。 */
@@ -39,9 +40,9 @@ public:
   /** 每个包一个键。空键保持原位并分隔可稳定排序的区间。 */
   [[nodiscard]] scene_result<void> sort(std::span<const std::optional<std::uint64_t>> keys);
   /** 同绘制条件下按连续兼容范围分批。排序后需重新取得批次。 */
-  [[nodiscard]] scene_result<std::vector<draw_batch>> batches(std::uint32_t max_instances) const;
+  [[nodiscard]] scene_result<caors::vector<draw_batch>> batches(std::uint32_t max_instances) const;
   /** 按单次绑定的字节预算分批，尾部不足一条记录的空间不计入容量。 */
-  [[nodiscard]] scene_result<std::vector<draw_batch>> batches(instance_layout layout) const;
+  [[nodiscard]] scene_result<caors::vector<draw_batch>> batches(instance_layout layout) const;
   /** 仅打包指定范围，首条矩阵从批内零号记录开始。排序后须重新取得批次。 */
   [[nodiscard]] scene_result<caors::shared_byte_buffer> pack_instances(instance_layout,
                                                                        draw_batch) const;

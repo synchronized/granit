@@ -5,6 +5,7 @@
 #include "pipeline/bindings.h"
 #include "resources.h"
 #include "window_chain.h"
+#include <caors/containers/vector.h>
 #ifdef GRANIT_GPU_TEST_RETIREMENT_TRACE
 #include <cstdio>
 #endif
@@ -74,7 +75,7 @@ caors::result<surface_caps> probe(selection& gpu, const surface_target& t, probe
     return unsupported;
   if (result)
     *result = caps;
-  auto list = [&]<class T>(auto query, std::vector<T>& values) {
+  auto list = [&]<class T>(auto query, caors::vector<T>& values) {
     std::uint32_t count{};
     if (query(gpu.physical, surface.handle, &count, nullptr) != VK_SUCCESS || !count)
       return false;
@@ -84,8 +85,8 @@ caors::result<surface_caps> probe(selection& gpu, const surface_target& t, probe
     values.resize(count);
     return true;
   };
-  std::vector<VkSurfaceFormatKHR> formats;
-  std::vector<VkPresentModeKHR> modes;
+  caors::vector<VkSurfaceFormatKHR> formats;
+  caors::vector<VkPresentModeKHR> modes;
   if (!list(api.vkGetPhysicalDeviceSurfaceFormatsKHR, formats) ||
       !list(api.vkGetPhysicalDeviceSurfacePresentModesKHR, modes))
     return unsupported;
@@ -149,7 +150,7 @@ caors::errc window_chain::open(const surface_target& t) {
     std::uint32_t count{};
     if (api.vkGetSwapchainImagesKHR(task.device, handle, &count, nullptr) != VK_SUCCESS || !count)
       return errc::backend_failure;
-    std::vector<VkImage> native(count);
+    caors::vector<VkImage> native(count);
     if (api.vkGetSwapchainImagesKHR(task.device, handle, &count, native.data()) != VK_SUCCESS)
       return errc::backend_failure;
     images.resize(count);

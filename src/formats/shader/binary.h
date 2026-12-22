@@ -4,14 +4,14 @@
 #pragma once
 #include <algorithm>
 #include <caors/base/sha256.h>
+#include <caors/containers/vector.h>
 #include <cstdint>
 #include <span>
 #include <string_view>
-#include <vector>
 
 namespace granit::detail::shader_codec {
 using bytes = std::span<const std::byte>;
-using buffer = std::vector<std::byte>;
+using buffer = caors::vector<std::byte>;
 
 // GRSH 和 GRSL 都按小端编码。空字符串及字符集限制由各自协议决定。
 struct reader {

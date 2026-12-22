@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Granit contributors
 
 #pragma once
+#include <caors/containers/vector.h>
 #include <granit/standard/lighting/lighting.h>
 
 namespace granit::rendering {
@@ -17,8 +18,8 @@ template <class T> using environment_result = caors::result<T, environment_issue
 /** 与设备无关的只读离线制品。副本共享自有字节。 */
 class environment_asset {
   friend class environment_request;
-  std::shared_ptr<const std::vector<std::byte>> bytes_;
-  explicit environment_asset(std::shared_ptr<const std::vector<std::byte>> bytes)
+  std::shared_ptr<const caors::vector<std::byte>> bytes_;
+  explicit environment_asset(std::shared_ptr<const caors::vector<std::byte>> bytes)
       : bytes_(std::move(bytes)) {}
 
 public:

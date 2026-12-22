@@ -5,6 +5,7 @@
 #include "../../shared/vector_checks.h"
 #include "../program.h"
 #include <algorithm>
+#include <caors/containers/vector.h>
 #include <cmath>
 #include <granit/standard/debug/debug_draw.h>
 #include <string>
@@ -67,8 +68,8 @@ struct batch {
   std::uint32_t first, count;
 };
 struct debug_geometry {
-  std::vector<vertex> vertices;
-  std::vector<batch> batches;
+  caors::vector<vertex> vertices;
+  caors::vector<batch> batches;
   std::size_t budget;
   bool append(debug_visibility mode, std::span<const vertex> data) {
     if (data.size() > UINT32_MAX - vertices.size() ||
@@ -144,7 +145,7 @@ struct debug_layer::data {
   gpu::texture_format format;
   gpu::buffer buffer;
   gpu::graphics_pipeline pipelines[2];
-  std::vector<rg::opaque_draw> draws;
+  caors::vector<rg::opaque_draw> draws;
 };
 struct debug_request::state {
   std::shared_ptr<debug_layer::data> output = std::make_shared<debug_layer::data>();

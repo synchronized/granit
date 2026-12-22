@@ -245,8 +245,8 @@ Definition IR 描述通道、属性、变体与状态。目标运行库只消费
 namespace tools = granit::shader_tools;
 auto shader = tools::compile_slang(
     {"sample.slang", source, tools::stage::fragment},
-    [&](std::string_view path) -> std::optional<std::string> {
-      auto it = sources.find(std::string(path));
+    [&](std::string_view path) -> std::optional<caors::string> {
+      auto it = sources.find(caors::string(path));
       if (it == sources.end()) return std::nullopt;
       return it->second;
     });

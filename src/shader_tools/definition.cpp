@@ -3,17 +3,18 @@
 
 #include "macro.h"
 #include <algorithm>
+#include <caors/containers/map.h>
+#include <caors/containers/string.h>
+#include <caors/containers/unordered_set.h>
 #include <granit/shader_tools/compiler.h>
-#include <map>
-#include <unordered_set>
 
 namespace granit::shader_tools {
 namespace {
-using names = std::unordered_set<std::string_view>;
+using names = caors::unordered_set<std::string_view>;
 using status = caors::result<void, diagnostic>;
-status fail(symbol item, std::string message) {
+status fail(symbol item, caors::string message) {
   return caors::unexpected{
-      diagnostic{std::string(item.location), message + " " + std::string(item.name)}};
+      diagnostic{caors::string(item.location), message + " " + caors::string(item.name)}};
 }
 status add(symbol s, names& seen) {
   if (s.name.empty() || s.name.find(char{}) != s.name.npos)
@@ -32,7 +33,7 @@ status references(std::span<const symbol> refs, const names& known, const char* 
   }
   return {};
 }
-using feature_table = std::map<caors::guid, const feature_definition*>;
+using feature_table = caors::map<caors::guid, const feature_definition*>;
 auto encoding(const feature_definition& feature, std::uint32_t value) {
   return std::ranges::find(feature.domain, value, &feature_encoding::value);
 }
@@ -55,8 +56,8 @@ status validate(definition input, feature_table& table) {
       return fail(feature.id, "无效的离线维度");
     auto [first, inserted] = table.emplace(feature.guid, &feature);
     if (!inserted)
-      return fail(feature.id, "重复 GUID，首次声明于 " + std::string(first->second->id.location));
-    std::unordered_set<std::uint32_t> values;
+      return fail(feature.id, "重复 GUID，首次声明于 " + caors::string(first->second->id.location));
+    caors::unordered_set<std::uint32_t> values;
     for (auto item : feature.domain)
       if (!values.insert(item.value).second)
         return fail(feature.id, "逻辑值存在重复编码");
@@ -101,23 +102,24 @@ project_variant(definition input, symbol program, std::span<const feature_input>
       std::ranges::find_if(input.programs, [&](auto& p) { return p.id.name == program.name; });
   if (selected == input.programs.end())
     return caors::unexpected{
-        diagnostic{std::string(program.location), "未知程序 " + std::string(program.name)}};
+        diagnostic{caors::string(program.location), "未知程序 " + caors::string(program.name)}};
   // 非当前程序使用的显式输入也必须合法，避免错误供值被投影静默丢弃。
-  std::map<caors::guid, const feature_input*> supplied;
+  caors::map<caors::guid, const feature_input*> supplied;
   for (auto& value : values) {
     auto pos = table.find(value.guid);
     if (pos == table.end())
-      return caors::unexpected{diagnostic{std::string(value.location), "未知离线维度 GUID"}};
+      return caors::unexpected{diagnostic{caors::string(value.location), "未知离线维度 GUID"}};
     auto& feature = *pos->second;
     if (feature.source != value.source || encoding(feature, value.value) == feature.domain.end())
-      return caors::unexpected{diagnostic{std::string(value.location),
-                                          "供值来源或取值不符 " + std::string(feature.id.name) +
-                                              "，声明于 " + std::string(feature.id.location)}};
+      return caors::unexpected{diagnostic{caors::string(value.location),
+                                          "供值来源或取值不符 " + caors::string(feature.id.name) +
+                                              "，声明于 " + caors::string(feature.id.location)}};
     auto [first, inserted] = supplied.emplace(value.guid, &value);
     if (!inserted)
-      return caors::unexpected{diagnostic{
-          std::string(value.location), "重复供值 " + std::string(feature.id.name) +
-                                           "，首次供值于 " + std::string(first->second->location)}};
+      return caors::unexpected{
+          diagnostic{caors::string(value.location), "重复供值 " + caors::string(feature.id.name) +
+                                                        "，首次供值于 " +
+                                                        caors::string(first->second->location)}};
   }
   projected_variant result;
   result.key.program = program.name;
@@ -128,14 +130,14 @@ project_variant(definition input, symbol program, std::span<const feature_input>
       value = pos->second->value;
     if (!value)
       return caors::unexpected{
-          diagnostic{std::string(ref.location),
-                     result.key.program + " 缺少必填维度 " + std::string(ref.name)}};
+          diagnostic{caors::string(ref.location),
+                     result.key.program + " 缺少必填维度 " + caors::string(ref.name)}};
     result.key.features.push_back({feature.guid, *value});
   }
   std::ranges::sort(result.key.features, {}, &feature_value::guid);
   for (auto [guid, value] : result.key.features) {
     auto& feature = *table.at(guid);
-    result.macros.push_back({std::string(feature.macro), encoding(feature, value)->macro_value});
+    result.macros.push_back({caors::string(feature.macro), encoding(feature, value)->macro_value});
   }
   return result;
 }

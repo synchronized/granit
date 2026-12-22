@@ -244,7 +244,7 @@ TEST_CASE("材质重发布按实际程序、附件和深度状态复用管线", 
       return leaf.current(d).value();
     };
     // 缓存持有弱引用，测试期间保留每份已交付的管线。
-    std::vector<graphics_pipeline> owners;
+    caors::vector<graphics_pipeline> owners;
     auto pipeline = [&](rd::material m, texture_format format, depth_state state) {
       auto request =
           rd::draw_pipeline_request::begin(d, m, lib, "vs", "main", format, state).value();
@@ -460,13 +460,13 @@ TEST_CASE("材质独立持有采样资源，混合修改失败回滚，最后一
     auto candidate = b.prepare(d).value();
     auto rejected = b.migrate(incompatible).value();
     CHECK_FALSE(rejected.applied);
-    CHECK(rejected.incompatible == std::vector<rd::parameter_id>{image_id});
-    CHECK(rejected.removed == std::vector<rd::parameter_id>{sampler_id});
+    CHECK(rejected.incompatible == caors::vector<rd::parameter_id>{image_id});
+    CHECK(rejected.removed == caors::vector<rd::parameter_id>{sampler_id});
     CHECK(b.revision() == original);
     CHECK(candidate.poll(d).ok());
     auto kept = b.migrate(compatible).value();
     REQUIRE(kept.applied);
-    CHECK(kept.retained == std::vector<rd::parameter_id>{image_id, sampler_id});
+    CHECK(kept.retained == caors::vector<rd::parameter_id>{image_id, sampler_id});
     CHECK(b.revision() == original + 1);
     CHECK(candidate.poll(d).error() == rd::material_issue::stale);
     CHECK(b.has_override(image_id).value());

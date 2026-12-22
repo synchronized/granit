@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Granit contributors
 
+#include <caors/containers/map.h>
+#include <caors/containers/vector.h>
 #ifdef CAORS_PROFILE_TRACY
 #include <caors/profiling/profiling.h>
 #endif
 #include "command/recording.h"
 #include <algorithm>
 #include <bit>
-#include <map>
 
 namespace granit::gpu::detail {
 void abandon(recording* op) noexcept {
@@ -579,8 +580,8 @@ caors::errc record_pass(recording* op, pass_action action, resource_id first, re
 
 // 按队列实际提交顺序构造候选。录制线程不访问设备的已调度范围。
 class access_candidate {
-  using ranges = std::vector<initialized_range>;
-  std::map<resource_record*, ranges> changed;
+  using ranges = caors::vector<initialized_range>;
+  caors::map<resource_record*, ranges> changed;
   bool readable(const retained& r, std::uint64_t start, std::uint64_t size) const {
     auto it = changed.find(r.get());
     const auto& valid = it == changed.end() ? r->scheduled : it->second;

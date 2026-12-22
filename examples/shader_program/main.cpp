@@ -11,10 +11,11 @@ int main(int argc, char** argv) {
     std::cerr << "granit_shader_program <spirv-val> <tint>\n";
     return 1;
   }
-  source_snapshot source{{}, [](std::string_view path) -> build_result<std::optional<std::string>> {
+  source_snapshot source{{},
+                         [](std::string_view path) -> build_result<std::optional<caors::string>> {
                            if (path != "color.slang")
-                             return std::optional<std::string>{};
-                           return std::optional<std::string>{R"(
+                             return std::optional<caors::string>{};
+                           return std::optional<caors::string>{R"(
       [shader("vertex")] float4 vs(uint i : SV_VertexID) : SV_Position {
         return float4(float(i & 1) * 2 - 1, float(i >> 1) * 2 - 1, 0, 1);
       }

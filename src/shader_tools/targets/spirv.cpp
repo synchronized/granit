@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Granit contributors
 
 #include "target.h"
+#include <caors/containers/vector.h>
 #include <cstring>
 
 namespace granit::shader_tools::detail {
@@ -17,7 +18,7 @@ bool extract(ISlangBlob& blob, entry_artifact::payload& out) {
   auto size = blob.getBufferSize();
   if (size < 20 || size % 4)
     return false;
-  auto& data = out.emplace<std::vector<std::uint32_t>>(size / 4);
+  auto& data = out.emplace<caors::vector<std::uint32_t>>(size / 4);
   std::memcpy(data.data(), blob.getBufferPointer(), size);
   return data.front() == 0x07230203u;
 }

@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Granit contributors
 
 #include "target.h"
+#include <caors/containers/string.h>
 #include <fstream>
 
 namespace granit::shader_tools::detail {
@@ -12,7 +13,8 @@ std::string_view text(gpu::shader_code code) {
 bool extract(ISlangBlob& blob, entry_artifact::payload& out) {
   if (!blob.getBufferSize())
     return false;
-  out.emplace<std::string>(static_cast<const char*>(blob.getBufferPointer()), blob.getBufferSize());
+  out.emplace<caors::string>(static_cast<const char*>(blob.getBufferPointer()),
+                             blob.getBufferSize());
   return true;
 }
 

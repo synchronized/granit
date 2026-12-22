@@ -3,6 +3,8 @@
 
 #include "pipeline.h"
 #include "shader.h"
+#include <caors/containers/string.h>
+#include <caors/containers/vector.h>
 
 namespace granit::gpu::detail {
 namespace {
@@ -38,7 +40,7 @@ WGPUBindGroupLayout get_layout(const retained& record) noexcept {
 native_resource* create_bindings(native_task& task, const resource_record& record) {
   auto& data = *record.bindings;
   if (record.kind == request_stage::bind_group_layout) {
-    std::vector<WGPUBindGroupLayoutEntry> fields;
+    caors::vector<WGPUBindGroupLayoutEntry> fields;
     for (auto& field : data.fields) {
       auto item = WGPU_BIND_GROUP_LAYOUT_ENTRY_INIT;
       item.binding = field.binding;
@@ -70,7 +72,7 @@ native_resource* create_bindings(native_task& task, const resource_record& recor
                           [&] { return wgpuDeviceCreateBindGroupLayout(task.device, &info); });
   }
   if (record.kind == request_stage::pipeline_layout) {
-    std::vector<WGPUBindGroupLayout> groups;
+    caors::vector<WGPUBindGroupLayout> groups;
     for (auto& layout : data.dependencies)
       groups.push_back(get_layout(layout));
     auto info = WGPU_PIPELINE_LAYOUT_DESCRIPTOR_INIT;
@@ -79,7 +81,7 @@ native_resource* create_bindings(native_task& task, const resource_record& recor
     return checked_create(task, new pipeline_object,
                           [&] { return wgpuDeviceCreatePipelineLayout(task.device, &info); });
   }
-  std::vector<WGPUBindGroupEntry> entries;
+  caors::vector<WGPUBindGroupEntry> entries;
   for (std::size_t i = 0; i < data.entries.size(); ++i) {
     auto& entry = data.entries[i];
     auto& obj = *data.dependencies[i];
@@ -172,8 +174,8 @@ native_resource* create_pipeline(native_task& task, const resource_record& recor
   info.vertex.module = module(1);
   info.vertex.entryPoint = entry;
   // 带数字 ID 的 WGSL override 使用十进制键。键字符串保留至异步创建调用返回。
-  std::vector<std::string> keys[2];
-  std::vector<WGPUConstantEntry> entries[2];
+  caors::vector<caors::string> keys[2];
+  caors::vector<WGPUConstantEntry> entries[2];
   auto specialize = [&](unsigned i, auto& stage) {
     auto& constants = record.bindings->pipeline->constants[i];
     keys[i].reserve(constants.size());

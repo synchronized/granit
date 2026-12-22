@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Granit contributors
 
 #include "host.h"
+#include <caors/containers/vector.h>
 #include <granit/standard/forward/forward.h>
 #include <granit/standard/material/surface.h>
 #include <standard.h>
@@ -65,7 +66,7 @@ void render(host& h, gpu::device& d) {
   auto source = get(world.publish());
   auto mapping = get(
       rd::post_request::begin(d, lib, rd::post_effect::tone_map, gpu::texture_format::rgba8_unorm));
-  std::vector<caors::vec3> sky(96, {.2f, .3f, .5f});
+  caors::vector<caors::vec3> sky(96, {.2f, .3f, .5f});
   rd::environment_request env(d, get(rd::environment_asset::bake(4, sky, 64)));
   auto tone = h.wait([&] { return mapping.try_take(d); });
   rd::environment_light light{h.wait([&] { return env.try_take(d); })};

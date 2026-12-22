@@ -40,9 +40,9 @@ struct reload_case {
          caors::vec4{0, 1, 0, 1}},
         {caors::guid::from_bytes({8}), "basis", "basis", basis},
         {caors::guid::from_bytes({9}), "transform", "transform", transform},
-        {caors::guid::from_bytes({10}), "bones", "bones", std::vector<caors::mat3>{basis, bone}},
+        {caors::guid::from_bytes({10}), "bones", "bones", caors::vector<caors::mat3>{basis, bone}},
         {caors::guid::from_bytes({11}), "frames", "frames",
-         std::vector<caors::mat4>{transform, frame}}};
+         caors::vector<caors::mat4>{transform, frame}}};
     return rd::material_template::create(select(update),
                                          {.family = slot ? "accent" : "base", .parameters = fields})
         .value();

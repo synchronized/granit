@@ -3,20 +3,25 @@
 
 #include "definition.h"
 #include <algorithm>
-#include <map>
+#include <caors/containers/map.h>
+#include <caors/containers/vector.h>
+#include <caors/memory/arena_resource.h>
 #include <queue>
 
 namespace granit::render_graph {
 namespace {
 struct edges {
-  std::map<std::size_t, bool> incoming;
-  std::vector<std::size_t> outgoing;
+  explicit edges(caors::memory_resource& mem) : incoming(mem), outgoing(mem) {}
+  caors::map<std::size_t, bool> incoming;
+  caors::vector<std::size_t> outgoing;
   bool live{}, output{}, feeds_data{};
 };
-using dag = std::vector<edges>;
+using dag = caors::vector<edges>;
 
 // 旧版本的读与后继写之间只有顺序约束，不能据此把无用读取拉回执行计划。
 void dependencies(const detail::definition& d, dag& nodes) {
+  // 两个区间数组交替使用，避免单调资源保留每次区间切分的中间副本。
+  detail::region needed(nodes.get_allocator()), workspace(nodes.get_allocator());
   for (std::size_t i = 0; i < nodes.size(); ++i) {
     auto& p = d.passes[i];
     auto& n = nodes[i];
@@ -25,7 +30,7 @@ void dependencies(const detail::definition& d, dag& nodes) {
       n.incoming[previous] = false;
     for (auto& a : p.accesses) {
       auto& r = d.resources[a.resource_index];
-      auto needed = a.ranges;
+      needed = a.ranges;
       for (auto j = a.input; j > 0; --j) {
         auto w = r.writers[j - 1];
         auto& prior = d.passes[w.pass_index].accesses[w.access_index];
@@ -36,7 +41,7 @@ void dependencies(const detail::definition& d, dag& nodes) {
         if (a.mode != write_mode::discard && detail::intersects(needed, prior.ranges)) {
           n.incoming[w.pass_index] = true;
           if (prior.extent == coverage::full)
-            detail::subtract(needed, prior.ranges);
+            detail::subtract(needed, prior.ranges, workspace);
         }
       }
       if (!a.mode) {
@@ -52,7 +57,7 @@ void dependencies(const detail::definition& d, dag& nodes) {
   for (auto& r : d.resources) {
     if (!r.output)
       continue;
-    auto needed = detail::normalize(r, {});
+    needed = detail::normalize(r, {});
     for (auto i = r.writers.size(); i && !needed.empty(); --i) {
       auto w = r.writers[i - 1];
       auto& a = d.passes[w.pass_index].accesses[w.access_index];
@@ -60,7 +65,7 @@ void dependencies(const detail::definition& d, dag& nodes) {
         continue;
       nodes[w.pass_index].output = nodes[w.pass_index].live = true;
       if (a.extent == coverage::full || a.mode == write_mode::discard)
-        detail::subtract(needed, a.ranges);
+        detail::subtract(needed, a.ranges, workspace);
     }
   }
   for (std::size_t i = 0; i < nodes.size(); ++i)
@@ -80,9 +85,11 @@ pass_reason explain(const edges& node, bool side_effect) noexcept {
     return pass_reason::consumers_culled;
   return node.outgoing.empty() ? pass_reason::unused : pass_reason::ordering_only;
 }
-std::vector<std::size_t> sort_nodes(const dag& nodes, bool live_only) {
-  std::vector<std::size_t> degree(nodes.size()), order;
-  std::priority_queue<std::size_t, std::vector<std::size_t>, std::greater<>> ready;
+void sort_nodes(const dag& nodes, bool live_only, caors::vector<std::size_t>& order) {
+  caors::vector<std::size_t> degree(nodes.size(), nodes.get_allocator());
+  order.reserve(nodes.size());
+  std::priority_queue<std::size_t, caors::vector<std::size_t>, std::greater<>> ready(
+      std::greater<>{}, caors::vector<std::size_t>(nodes.get_allocator()));
   for (std::size_t i = 0; i < nodes.size(); ++i) {
     if (live_only && !nodes[i].live)
       continue;
@@ -100,15 +107,21 @@ std::vector<std::size_t> sort_nodes(const dag& nodes, bool live_only) {
       if ((!live_only || nodes[next].live) && !--degree[next])
         ready.push(next);
   }
-  return order;
 }
 }
 caors::result<compiled_plan, issue> graph::compile() const {
   if (!data_)
     return caors::unexpected{issue::invalid_definition};
-  dag nodes(data_->passes.size());
+  // 仅同步编译的工作集借用当前线程。计划和最终调度表保留自己的分配器。
+  auto& scratch = caors::thread_scratch();
+  caors::arena_scope scope(scratch);
+  dag nodes(scratch);
+  nodes.reserve(data_->passes.size());
+  for (std::size_t i = 0; i < data_->passes.size(); ++i)
+    nodes.emplace_back(scratch);
   dependencies(*data_, nodes);
-  auto all = sort_nodes(nodes, false);
+  caors::vector<std::size_t> all(scratch);
+  sort_nodes(nodes, false, all);
   if (all.size() != nodes.size())
     return caors::unexpected{issue::cycle};
   for (auto it = all.rbegin(); it != all.rend(); ++it)
@@ -118,7 +131,7 @@ caors::result<compiled_plan, issue> graph::compile() const {
           nodes[prior].live = true;
   auto out = std::make_shared<detail::plan>();
   out->source = data_;
-  out->schedule = sort_nodes(nodes, true);
+  sort_nodes(nodes, true, out->schedule);
   out->decisions.reserve(nodes.size());
   for (std::size_t i = 0; i < nodes.size(); ++i) {
     auto& pass = data_->passes[i];
@@ -126,7 +139,8 @@ caors::result<compiled_plan, issue> graph::compile() const {
     if (!nodes[i].live)
       out->culled.push_back(pass.name);
   }
-  std::vector<std::optional<std::size_t>> slots(data_->resources.size());
+  caors::vector<std::optional<std::size_t>> slots(data_->resources.size(), scratch);
+  out->order.reserve(out->schedule.size());
   for (auto i : out->schedule) {
     auto& pass = data_->passes[i];
     auto pos = out->order.size();

@@ -5,7 +5,7 @@ struct window_pair {
   std::optional<gpu::surface> left, right;
 #ifdef GPU_TEST_SDL3
   SDL_Window* windows[2]{};
-#elif defined(_WIN32)
+#elif CAORS_PLATFORM_WINDOWS
   HWND windows[2]{};
 #elif defined(GPU_TEST_XCB)
   std::unique_ptr<xcb_connection_t, decltype(&xcb_disconnect)> connection{nullptr, xcb_disconnect};
@@ -27,7 +27,7 @@ struct window_pair {
   }
 #endif
   void create(gpu::instance& root) {
-#ifdef _WIN32
+#if CAORS_PLATFORM_WINDOWS
 #ifdef GPU_TEST_SDL3
     for (auto& handle : windows) {
       handle = SDL_CreateWindow("Granit", 160, 120, SDL_WINDOW_HIDDEN);
@@ -71,7 +71,7 @@ struct window_pair {
     CHECK_STEP(root.create_surface(gpu::surface_source::xcb(nullptr, windows[0])).failed());
     auto a = root.create_surface(gpu::surface_source::xcb(host, windows[0]));
     auto b = root.create_surface(gpu::surface_source::xcb(host, windows[1]));
-#elif defined(__EMSCRIPTEN__)
+#elif CAORS_PLATFORM_WEB
     CHECK_STEP(root.create_surface(gpu::surface_source::canvas("#missing")).failed());
     CHECK_STEP(root.create_surface(gpu::surface_source::canvas("[")).failed());
     char selector[] = "#left";
@@ -82,7 +82,7 @@ struct window_pair {
 #else
     (void)root;
 #endif
-#if defined(_WIN32) || defined(__EMSCRIPTEN__) || defined(GPU_TEST_XCB)
+#if CAORS_PLATFORM_WINDOWS || CAORS_PLATFORM_WEB || defined(GPU_TEST_XCB)
     CHECK_STEP(a.ok() && b.ok());
     left.emplace(std::move(a).value());
     right.emplace(std::move(b).value());
@@ -179,7 +179,7 @@ struct window_pair {
       CHECK_STEP(left_chain->try_acquire().error().issue == gpu::acquire_issue::paused);
       // 右窗已在左窗暂停期间完成呈现，此时让左侧宿主目标退出。
       if (presented) {
-#ifdef __EMSCRIPTEN__
+#if CAORS_PLATFORM_WEB
         EM_ASM({
           const old = document.querySelector('#left');
           old.replaceWith(old.cloneNode());
@@ -202,7 +202,7 @@ struct window_pair {
         SDL_DestroyWindow(windows[0]);
         windows[0] = nullptr;
       }
-#elif defined(_WIN32)
+#elif CAORS_PLATFORM_WINDOWS
       if (windows[0]) {
         CHECK_STEP(IsWindow(windows[0]) && DestroyWindow(windows[0]));
         windows[0] = nullptr;
@@ -236,7 +236,7 @@ struct window_pair {
       CHECK_STEP(actual.pixels.width == config.pixels.width &&
                  actual.pixels.height == config.pixels.height);
 #endif
-#ifdef __EMSCRIPTEN__
+#if CAORS_PLATFORM_WEB
       CHECK_STEP(actual.pixels.width == config.pixels.width &&
                  EM_ASM_INT({ return document.querySelector('#right').width; }) ==
                      static_cast<int>(actual.pixels.width));
@@ -270,7 +270,7 @@ struct window_pair {
         auto refused = q.submit(cmd);
         CHECK_STEP(refused.issue == gpu::submit_issue::expired_image && cmd.empty());
       } else {
-#ifdef __EMSCRIPTEN__
+#if CAORS_PLATFORM_WEB
         if (!tested_expiry) {
           tested_expiry = true;
           expired.emplace(std::move(image));
@@ -294,7 +294,7 @@ struct window_pair {
                    wrong.error.failed() && !image.empty());
         auto result = chain->present(image, point);
         CHECK_STEP(result.error.ok() && image.empty() && !owner.contains(ref));
-#ifdef __EMSCRIPTEN__
+#if CAORS_PLATFORM_WEB
         CHECK_STEP(result.disposition == gpu::present_disposition::consumed);
 #else
         CHECK_STEP(result.disposition == gpu::present_disposition::queued);
@@ -324,14 +324,14 @@ struct window_pair {
     SDL_DestroyWindow(windows[1]);
     SDL_Quit();
     std::puts("sdl-borrow-ok");
-#elif defined(_WIN32)
+#elif CAORS_PLATFORM_WINDOWS
     CHECK_STEP(!windows[0] && IsWindow(windows[1]) && DestroyWindow(windows[1]));
 #elif defined(GPU_TEST_XCB)
     CHECK_STEP(!windows[0] && windows[1]);
     destroy_window(1);
     connection.reset();
     std::puts("xcb-borrow-ok");
-#elif defined(__EMSCRIPTEN__)
+#elif CAORS_PLATFORM_WEB
     CHECK_STEP(EM_ASM_INT({ return document.querySelector('#right').isConnected; }));
 #endif
     std::puts("surface-pair-ok");

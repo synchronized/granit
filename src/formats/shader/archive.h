@@ -6,10 +6,10 @@
 #include "codec.h"
 #include <algorithm>
 #include <caors/base/sha256.h>
+#include <caors/containers/map.h>
+#include <caors/containers/vector.h>
 #include <granit/gpu/shader/archive.h>
-#include <map>
 #include <tuple>
-#include <vector>
 
 namespace granit::detail::archive {
 namespace wire = shader_codec;
@@ -91,7 +91,7 @@ struct stage_ref {
 };
 struct record {
   gpu::shader_program_key key;
-  std::vector<stage_ref> stages;
+  caors::vector<stage_ref> stages;
 };
 // 非空选择由排序后的 Feature 和各实际阶段的有序泛型实参组成。
 inline bool valid_selection(const record& r) {
@@ -134,8 +134,8 @@ inline bool valid_payload(bytes b, format fmt, const stage_ref& ref) {
          in.text() == ref.entry && in.ok;
 }
 
-inline bool parse(const gpu::shader_library_parts& parts, std::vector<record>& records,
-                  std::vector<caors::sha256_digest>* digests = nullptr) {
+inline bool parse(const gpu::shader_library_parts& parts, caors::vector<record>& records,
+                  caors::vector<caors::sha256_digest>* digests = nullptr) {
   if (parts.directory.size() > max_directory || parts.directory.size() < 48)
     return false;
   auto body = parts.directory.first(parts.directory.size() - 32);
@@ -163,8 +163,8 @@ inline bool parse(const gpu::shader_library_parts& parts, std::vector<record>& r
       std::ranges::copy(hash, digests->emplace_back().begin());
     previous = hash;
   }
-  std::vector<bool> referenced(size);
-  std::map<std::pair<std::string_view, format>, std::uint32_t> aliases;
+  caors::vector<bool> referenced(size);
+  caors::map<std::pair<std::string_view, format>, std::uint32_t> aliases;
   for (std::uint32_t i = 0; i < count; ++i) {
     record r{};
     r.key.shader = in.text();
@@ -204,7 +204,7 @@ inline bool parse(const gpu::shader_library_parts& parts, std::vector<record>& r
 }
 
 // 文件中的偏移必须紧邻，禁止填充、重叠、别名偏移和尾随字节。
-inline bool split(bytes file, gpu::shader_library_parts& parts, std::vector<bytes>& payloads) {
+inline bool split(bytes file, gpu::shader_library_parts& parts, caors::vector<bytes>& payloads) {
   reader in{file};
   if (in.u32() != magic || in.u32() != version || in.u64() != file.size() ||
       in.u64() != header_size)

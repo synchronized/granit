@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Granit contributors
 
 #include "target.h"
+#include <caors/containers/vector.h>
 #include <caors/platform/config.h>
 #include <fstream>
 #if CAORS_PLATFORM_WINDOWS
@@ -28,22 +29,22 @@ SlangInt target_slot(const compiler_target& target) noexcept {
   return it == targets.end() ? -1 : it - targets.begin();
 }
 // 直接传递参数，避免将宿主路径拼成 shell 命令。
-bool run(std::vector<fs::path> args) {
+bool run(caors::vector<fs::path> args) {
   if (!args.front().is_absolute() ||
       args.front().native().find(fs::path::value_type{}) != fs::path::string_type::npos ||
       !fs::is_regular_file(args.front()))
     return false;
 #if CAORS_PLATFORM_WINDOWS
-  std::vector<std::wstring> quoted;
+  caors::vector<std::wstring> quoted;
   for (auto& p : args)
     quoted.push_back(L"\"" + p.native() + L"\"");
-  std::vector<const wchar_t*> argv;
+  caors::vector<const wchar_t*> argv;
   for (auto& arg : quoted)
     argv.push_back(arg.c_str());
   argv.push_back(nullptr);
   return _wspawnv(_P_WAIT, args.front().c_str(), argv.data()) == 0;
 #else
-  std::vector<char*> argv;
+  caors::vector<char*> argv;
   for (auto& p : args)
     argv.push_back(const_cast<char*>(p.c_str()));
   argv.push_back(nullptr);

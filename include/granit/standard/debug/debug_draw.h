@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Granit contributors
 
 #pragma once
+#include <caors/containers/vector.h>
 #include <caors/math/matrix.h>
 #include <granit/standard/canvas/canvas.h>
 #include <variant>
@@ -40,9 +41,9 @@ template <class T> using debug_result = caors::result<T, debug_issue>;
 /** 宿主逐帧构建，外部同步。容量按图元数计，跨帧显示由宿主重发。 */
 class debug_list {
   friend class debug_request;
-  std::vector<world_primitive> world_;
+  caors::vector<world_primitive> world_;
   std::size_t capacity_;
-  std::vector<screen_primitive> screen_;
+  caors::vector<screen_primitive> screen_;
 
 public:
   explicit debug_list(std::size_t capacity) : capacity_(capacity) {}

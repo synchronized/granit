@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstring>
 #include <granit/rendering/material.h>
+#include <memory_resource>
 
 namespace granit::rendering {
 namespace {
@@ -185,7 +186,7 @@ TEST_CASE("资源参数映射验证命名、类型和完整覆盖，允许一源
   name.front() = 'D';
   resources[0].bindings.clear();
   CHECK(valid.resource_parameters()[0].name == "diffuse");
-  CHECK(valid.resource_parameters()[0].bindings == std::vector<std::uint32_t>{1, 3});
+  CHECK(valid.resource_parameters()[0].bindings == caors::vector<std::uint32_t>{1, 3});
   CHECK(create().failed());
   for (auto slot : {0u, 1u, 2u, 99u}) {
     resources[0].bindings = {1, slot};
@@ -400,8 +401,8 @@ TEST_CASE("迁移区分仅末字节不同的 GUID，重命名和布局变化不�
   auto revision = instance.revision();
   report = instance.migrate(next).value();
   CHECK_FALSE(report.applied);
-  CHECK(report.removed == std::vector<parameter_id>{color_id});
-  CHECK(report.incompatible == std::vector<parameter_id>{factor_id});
+  CHECK(report.removed == caors::vector<parameter_id>{color_id});
+  CHECK(report.incompatible == caors::vector<parameter_id>{factor_id});
   CHECK(instance.revision() == revision);
   CHECK(std::get<caors::vec4>(instance.get(color_id).value()) == tint);
   CHECK(instance.migrate(next, migration_policy::drop_incompatible).value().applied);
@@ -446,7 +447,7 @@ TEST_CASE("矩阵数组按反射主序写入，保留填充并拒绝不完整布
     gpu::shader_artifact artifacts[] = {
         {"f", portable::artifact("sample", gpu::target_shader_format()).code, info}};
     parameter_desc args[] = {{caors::guid::from_bytes({1}), "frames", "frames",
-                              std::vector<caors::mat3>(2, caors::mat3{0.f})}};
+                              caors::vector<caors::mat3>(2, caors::mat3{0.f})}};
     return material_template::create({.family = "m",
                                       .library = gpu::shader_library::load(artifacts).value(),
                                       .shader = "f",
@@ -455,9 +456,20 @@ TEST_CASE("矩阵数组按反射主序写入，保留填充并拒绝不完整布
         .value();
   };
   material_instance item(make());
-  std::vector<caors::mat3> values(2, caors::mat3{0.f});
+  caors::vector<caors::mat3> values(2, caors::mat3{0.f});
+  // 外部资源随本次编辑结束，成功提交后不得保留对该资源的借用。
+  {
+    std::pmr::monotonic_buffer_resource scratch;
+    caors::vector<caors::mat3> temporary(2, caors::mat3{0.f}, &scratch);
+    temporary[1][2][1] = 7;
+    auto before = item.revision();
+    REQUIRE(item.set(caors::guid::from_bytes({1}), std::move(temporary)).ok());
+    REQUIRE(item.revision() == before + 1);
+  }
   values[1][2][1] = 7;
+  auto unchanged = item.revision();
   REQUIRE(item.set(caors::guid::from_bytes({1}), values).ok());
+  CHECK(item.revision() == unchanged);
   auto check_bytes = [&](std::size_t offset) {
     std::array<std::byte, 128> expected{};
     float seven = 7;
@@ -467,8 +479,8 @@ TEST_CASE("矩阵数组按反射主序写入，保留填充并拒绝不完整布
   };
   check_bytes(64 + 16 + 8);
   auto revision = item.revision();
-  CHECK(
-      item.set(caors::guid::from_bytes({1}), std::vector<caors::mat3>{caors::mat3{1.f}}).failed());
+  CHECK(item.set(caors::guid::from_bytes({1}), caors::vector<caors::mat3>{caors::mat3{1.f}})
+            .failed());
   values[0][1][2] = NAN;
   CHECK(item.set(caors::guid::from_bytes({1}), values).failed());
   CHECK(item.revision() == revision);

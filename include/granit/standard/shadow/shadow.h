@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Granit contributors
 
 #pragma once
+#include <caors/containers/vector.h>
 #include <granit/rendering/pipeline.h>
 #include <granit/standard/lighting/lighting.h>
 
@@ -27,7 +28,7 @@ struct shadow_layer {
 class shadow_plan {
   friend class shadow_cache;
   caors::vec4 axis_{}, source_{}, direction_{}, cone_{};
-  std::vector<shadow_layer> layers_;
+  caors::vector<shadow_layer> layers_;
   std::uint32_t resolution_;
   float depth_bias_;
   explicit shadow_plan(shadow_settings s) : resolution_(s.resolution), depth_bias_(s.depth_bias) {}
@@ -51,11 +52,11 @@ class shadow_maps {
   friend class forward_opaque;
   struct prepared;
   struct data {
-    key<std::vector<render_graph::version>> output;
+    key<caors::vector<render_graph::version>> output;
     std::shared_ptr<prepared> passes;
     std::array<caors::vec4, 20> rows{};
     caors::vec4 source{}, direction{}, cone{};
-    std::vector<gpu::texture_view> views;
+    caors::vector<gpu::texture_view> views;
   };
   std::shared_ptr<const data> data_;
   explicit shadow_maps(std::shared_ptr<const data> d) : data_(std::move(d)) {}

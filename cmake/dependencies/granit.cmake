@@ -19,21 +19,26 @@ if(NOT PROJECT_IS_TOP_LEVEL)
 endif()
 granit_configure_build()
 caors_detect_platform(PREFIX granit_platform)
+# 在引入源码依赖前统一桌面运行目录，保留父工程和多配置生成器的布局。
+if(PROJECT_IS_TOP_LEVEL AND NOT granit_platform_SYSTEM STREQUAL "Emscripten"
+    AND NOT DEFINED CMAKE_RUNTIME_OUTPUT_DIRECTORY)
+  set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+endif()
 
 include("${CMAKE_CURRENT_LIST_DIR}/catalog.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/spirv.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/integrations.cmake")
 
-set(granit_components base identity)
+set(granit_components base identity containers)
 if(GRANIT_BUILD_RUNTIME)
-  list(APPEND granit_components core platform containers math diagnostics)
+  list(APPEND granit_components core platform math diagnostics)
 endif()
 
-function(granit_use_diagnostics target)
-  target_link_libraries(${target} PRIVATE caors::diagnostics)
+function(granit_use_caors_component target scope component)
+  target_link_libraries(${target} ${scope} caors::${component})
   # 源码依赖与安装包一样按外部头处理，Granit 源码仍启用严格警告。
   target_include_directories(${target} SYSTEM PRIVATE
-    "$<TARGET_PROPERTY:caors::diagnostics,INTERFACE_INCLUDE_DIRECTORIES>")
+    "$<TARGET_PROPERTY:caors::${component},INTERFACE_INCLUDE_DIRECTORIES>")
 endfunction()
 
 # 子工程没有宿主目标时使用父工程声明的来源，避免本机安装包抢先覆盖。

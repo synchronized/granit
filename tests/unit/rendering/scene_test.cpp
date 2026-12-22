@@ -1,11 +1,15 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Granit contributors
 
+#include <caors/config.h>
+#include <caors/memory/arena_resource.h>
 #include <catch2/catch_test_macros.hpp>
 #include <cmath>
+#include <cstdint>
 #include <granit/rendering/draw.h>
 #include <granit/rendering/view.h>
 #include <limits>
+#include <thread>
 namespace granit::rendering {
 namespace {
 object placeholder(float x) {
@@ -53,6 +57,102 @@ TEST_CASE("场景身份、增量强保证和全量替换拒绝旧代", "[renderi
   CHECK(world.apply({1, 8}, create).error() == scene_issue::invalid_epoch);
   CHECK(world.replace({2, 1}, {}).failed());
   CHECK(old.objects().size() == 2);
+}
+TEST_CASE("纯更新原子提交且新旧快照不借用线程临时存储", "[rendering_scene]") {
+  scene world(3);
+  object items[] = {placeholder(0), placeholder(1), placeholder(2)};
+  auto ids = world.replace({1, 0}, items).value();
+  auto old = world.publish().value();
+  auto& scratch = caors::thread_scratch();
+  caors::arena_scope outer(scratch);
+  const auto before = scratch.statistics().bytes_in_use;
+  change edits[] = {{operation::update, ids[2], placeholder(12)},
+                    {operation::update, ids[2], placeholder(10)}};
+  CHECK(world.apply({1, 1}, edits).error() == scene_issue::invalid_id);
+  CHECK(world.applied().sequence == 0);
+  CHECK(scratch.statistics().bytes_in_use == before);
+  CHECK(std::get<caors::math::sphere>(world.publish().value().objects()[2].value.bounds).center.x ==
+        2);
+  edits[1].id = ids[0];
+  edits[1].value.levels[1].distance = 20;
+  REQUIRE(world.apply({1, 1}, edits).value().empty());
+  CHECK(scratch.statistics().bytes_in_use == before);
+  caors::vector<int> overwrite(4096, -1, scratch);
+  auto next = world.publish().value();
+  REQUIRE(next.objects().size() == 3);
+  for (std::size_t i = 0; i < ids.size(); ++i)
+    CHECK(next.objects()[i].id == ids[i]);
+  CHECK(next.objects()[0].value.levels[1].distance == 20);
+  CHECK(old.objects()[0].value.levels[1].distance == 10);
+  CHECK(std::get<caors::math::sphere>(next.objects()[1].value.bounds).center.x == 1);
+  CHECK(std::get<caors::math::sphere>(next.objects()[2].value.bounds).center.x == 12);
+}
+TEST_CASE("可见列表支持全部裁剪和超出初始容量的需求", "[rendering_scene]") {
+  scene world(2);
+  caors::vector<object> items(600, placeholder(20));
+  REQUIRE(world.replace({1, 0}, items).ok());
+  visibility view;
+  REQUIRE(view.consume(world.publish().value(), box(), {}).ok());
+  CHECK(view.visible().empty());
+  CHECK(view.demands().empty());
+  items.assign(items.size(), placeholder(0));
+  auto ids = world.replace({2, 0}, items).value();
+  REQUIRE(view.consume(world.publish().value(), box(), {}).ok());
+  REQUIRE(view.visible().size() == items.size());
+  REQUIRE(view.demands().size() == items.size());
+  CHECK(view.demands().back().id == ids.back());
+}
+TEST_CASE("最后读者释放后才复用快照数组，空闲存储不占发布额度", "[rendering_scene]") {
+  scene world(2);
+  object items[]{placeholder(0), placeholder(1)};
+  auto ids = world.replace({1, 0}, items).value();
+  auto first = world.publish().value();
+  auto address = reinterpret_cast<std::uintptr_t>(first.objects().data());
+  auto bytes = world.stats().bytes;
+  {
+    auto reader = first;
+    first = world.publish().value();
+    CHECK(reader.objects().data() != first.objects().data());
+    CHECK(world.publish().error() == scene_issue::capacity);
+    CHECK(world.stats().bytes == 2 * bytes);
+#if !CAORS_PLATFORM_WEB || defined(__EMSCRIPTEN_PTHREADS__)
+    std::thread([](snapshot) {}, std::move(reader)).join();
+#endif
+  }
+  REQUIRE(world.stats().live == 1);
+  CHECK(world.stats().bytes == bytes);
+  change patch[] = {{operation::update, ids[0], placeholder(8)}};
+  REQUIRE(world.apply({1, 1}, patch).ok());
+  auto next = world.publish().value();
+  CHECK(reinterpret_cast<std::uintptr_t>(next.objects().data()) == address);
+  CHECK(next.revision() == 3);
+  CHECK(std::get<caors::math::sphere>(first.objects()[0].value.bounds).center.x == 0);
+  CHECK(std::get<caors::math::sphere>(next.objects()[0].value.bounds).center.x == 8);
+}
+TEST_CASE("场景缩容后旧读者归还数组不干扰新快照", "[rendering_scene]") {
+  scene world(2);
+  object items[]{placeholder(0), placeholder(1), placeholder(2)};
+  auto ids = world.replace({1, 0}, items).value();
+  {
+    auto old = world.publish().value();
+    REQUIRE(world.publish().ok());
+    change remove[] = {{operation::remove, ids[1]}, {operation::remove, ids[2]}};
+    REQUIRE(world.apply({1, 1}, remove).ok());
+    REQUIRE(old.objects().size() == 3);
+    CHECK(old.objects()[2].id == ids[2]);
+  }
+  CHECK(world.stats().live == 0);
+  CHECK(world.stats().bytes == 0);
+  {
+    auto small = world.publish().value();
+    REQUIRE(small.objects().size() == 1);
+    CHECK(small.objects().front().id == ids[0]);
+    CHECK(world.stats().bytes == sizeof(snapshot_object) + 2 * sizeof(lod_level));
+  }
+  REQUIRE(world.replace({2, 0}, {}).ok());
+  auto empty = world.publish().value();
+  CHECK(empty.objects().empty());
+  CHECK(world.stats().bytes == 0);
 }
 TEST_CASE("共享快照按版本计费，发布背压不回滚已应用序号", "[rendering_scene]") {
   scene world(2);

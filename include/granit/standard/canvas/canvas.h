@@ -2,12 +2,12 @@
 // Copyright (c) 2026 Granit contributors
 
 #pragma once
+#include <caors/containers/vector.h>
 #include <granit/rendering/material.h>
 #include <granit/rendering/pipeline.h>
 #include <memory>
 #include <optional>
 #include <span>
-#include <vector>
 
 namespace granit::rendering {
 /** 左上为原点，Y 向下。逻辑视口映射到整个物理目标。 */
@@ -37,9 +37,9 @@ class canvas_list {
     canvas_state state;
     std::uint32_t first, count;
   };
-  std::vector<canvas_vertex> vertices_;
-  std::vector<std::uint32_t> indices_;
-  std::vector<batch> batches_;
+  caors::vector<canvas_vertex> vertices_;
+  caors::vector<std::uint32_t> indices_;
+  caors::vector<batch> batches_;
 
 public:
   /** 复制三角列表并重定位局部索引。参数无效时原列表不变。 */

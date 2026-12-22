@@ -2,6 +2,8 @@
 // Copyright (c) 2026 Granit contributors
 
 #include "viewer.h"
+#include <caors/containers/string.h>
+#include <caors/containers/vector.h>
 
 namespace {
 struct window_output {
@@ -9,7 +11,7 @@ struct window_output {
     return get(out.encode.to_surface(color));
   }
   bool present(host& h, window_owner&, gpu::device& d, rg::execution& exec,
-               std::vector<display>& displays, unsigned index, unsigned) {
+               caors::vector<display>& displays, unsigned index, unsigned) {
     auto& out = displays[index];
     auto image = out.acquire(h);
     if (!image || !out.show(h, d, exec, *image))
@@ -25,7 +27,7 @@ struct window_output {
 
 int main(int argc, char** argv) {
   try {
-    auto path = argc > 1 ? std::string(argv[1]) : sample_path();
+    auto path = argc > 1 ? caors::string(argv[1]) : sample_path();
     auto parts = viewer::load(path.c_str());
     check(SDL_Init(SDL_INIT_VIDEO));
     window_owner window(SDL_CreateWindow("Granit", width, height, 0), SDL_DestroyWindow);
