@@ -30,6 +30,7 @@ GAF、GRO 等编号表达目标约束，不能据此推断所有路径都已实�
 | [提交、完成与安全回收](gpu/submission-retirement.md) | GSR |
 | [命令录制与资源状态](gpu/command-recording.md) | GCR |
 | [内存、上传与回读](gpu/memory-transfer.md) · [传输公共 API](gpu/transfer-api.md) | GMT |
+| [设备能力查询与光栅状态](gpu/capabilities-raster.md) | v0.85.0 阶段 1 候选 |
 | [绑定与管线对象](gpu/binding-pipeline.md) | GBP |
 | [帧与呈现](gpu/frame-presentation.md) | GFP |
 | [M3 呈现公共 API](gpu/presentation-api.md) | 050–062 调用方式与 [063 验收范围](../records/gpu-graph.md#063-跨平台呈现与关闭) |

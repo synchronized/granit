@@ -24,6 +24,8 @@
 
 ## 阶段 1 · 设备能力与光栅状态
 
+调用示例、错误分类和缓存约束见[公共 API 候选设计](../design/gpu/capabilities-raster.md)。
+
 1. **GPU-Q** 从[设备描述](../../include/granit/gpu/device.h)和[格式](../../include/granit/gpu/format.h)
    入手。写两个调用用例，分别在创建设备前判断最低要求、创建后选择可用的附件和采样路径。
    复用已有设备、绑定和管线限制，补纹理尺寸、层数、缓冲区绑定范围和偏移对齐。
