@@ -5,6 +5,7 @@
 
 from pathlib import Path
 import argparse
+import difflib
 import runpy
 import struct
 import subprocess
@@ -90,8 +91,24 @@ def report_difference(compiler, expected, actual):
             continue
         pos = next((i for i, (x, y) in enumerate(zip(a, b)) if x != y), min(len(a), len(b)))
         print(f"{key!r} 长度 {len(a)} -> {len(b)}，首处差异 {pos}", file=sys.stderr)
-        for data in (a, b):
-            print(repr(data[max(0, pos - 24):pos + 48]), file=sys.stderr)
+        # 阶段长度字段可能先变化，额外报告 SPIR-V 内部的指令差异。
+        magic = struct.pack("<I", 0x07230203)
+        if magic in a and magic in b:
+            def words(data):
+                code = data[data.index(magic):-32]
+                return struct.unpack(f"<{len(code) // 4}I", code)
+
+            left, right = words(a), words(b)
+            changes = difflib.SequenceMatcher(None, left, right, autojunk=False)
+            for op, i, j, k, n in changes.get_opcodes():
+                if op != "equal":
+                    print(f"SPIR-V word {i}: {left[i:min(j, i+16)]} -> {right[k:min(n, k+16)]}",
+                          file=sys.stderr)
+                    if i >= 5:
+                        break
+        else:
+            for data in (a, b):
+                print(repr(data[max(0, pos - 24):pos + 48]), file=sys.stderr)
 
 
 def publish(target, data):
