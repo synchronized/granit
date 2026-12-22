@@ -61,7 +61,7 @@ class program_plan {
   caors::vector<target_profile> targets_;
   caors::vector<entry_ref> entries_;
   caors::vector<caors::vector<generic_argument>> arguments_;
-  caors::sha256_digest fingerprint_{};
+  caors::sha256_digest fingerprint_{}, request_{};
 
 public:
   /** 仅包含本 Program 消费的离线逻辑维度。 */
@@ -70,7 +70,9 @@ public:
   /** 按格式排序的请求目标。 */
   std::span<const target_profile> targets() const& { return targets_; }
   std::span<const target_profile> targets() const&& = delete;
-  /** 规范化的物理构建输入摘要，不含会话身份，不代替制品摘要。 */
+  /** 入口、变体、特化、目标和工具链的摘要，复用前还须核对实际源码依赖。 */
+  caors::sha256_digest request_fingerprint() const { return request_; }
+  /** 含分析快照的计划摘要，不代替制品摘要。 */
   caors::sha256_digest fingerprint() const { return fingerprint_; }
 };
 } // namespace granit::shader_tools

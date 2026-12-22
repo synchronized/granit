@@ -129,8 +129,6 @@ struct validation_tools {
 /** 同步宿主会话。仅限创建线程，禁止从读取回调重入、移动或销毁会话。 */
 class build_session {
   friend class program_cache;
-  build_result<program_artifact> compile_impl(const program_plan& plan,
-                                              caors::vector<caors::string>* missing);
   std::shared_ptr<source_snapshot> snapshot_;
   std::thread::id thread_ = std::this_thread::get_id();
   bool active_{};

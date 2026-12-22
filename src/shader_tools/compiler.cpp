@@ -32,6 +32,7 @@ struct snapshot_reads {
       : snapshot(source), condition(key) {}
   // 记录缺失查询，避免不同根或宏条件在同一分析内看见相互矛盾的文件。
   caors::map<caors::string, std::optional<caors::string>, std::less<>> reads;
+  caors::vector<caors::string> order;
   std::optional<build_error> failure;
   std::optional<caors::string> query(std::string_view path) {
     if (failure)
@@ -57,8 +58,10 @@ struct snapshot_reads {
     if (failure)
       return {};
     auto [it, inserted] = reads.try_emplace(caors::string(path));
-    if (inserted)
+    if (inserted) {
+      order.push_back(it->first);
       it->second = query(path);
+    }
     return it->second;
   }
 };
@@ -495,11 +498,6 @@ build_result<source_catalog> build_session::analyze(std::span<const std::string_
   return result;
 }
 build_result<program_artifact> build_session::compile(const program_plan& plan) {
-  return compile_impl(plan, nullptr);
-}
-
-build_result<program_artifact> build_session::compile_impl(const program_plan& plan,
-                                                           caors::vector<caors::string>* missing) {
   auto fail = [&](step where, caors::string location, caors::string message) {
     return caors::unexpected{
         build_error{where,
@@ -679,12 +677,20 @@ build_result<program_artifact> build_session::compile_impl(const program_plan& p
     return fail(step::compile, plan.key().program,
                 output.error().location + " " + output.error().message);
   auto& artifact = output.value();
+  for (auto& path : batch.order) {
+    auto& value = inputs.at(path);
+    auto& lookup = artifact.lookups.emplace_back(source_lookup{path, {}});
+    if (value) {
+      auto digest = caors::sha256(std::as_bytes(std::span(*value)));
+      if (digest.failed())
+        return fail(step::compile, path, "依赖摘要失败");
+      lookup.content = digest.value();
+    }
+  }
   for (auto& [path, value] : inputs)
     if (value)
       artifact.dependencies.push_back({path, std::move(*value)});
-    else if (missing)
-      missing->push_back(path);
-  auto checked = detail::validate_artifact(artifact, tools_, plan.fingerprint(), witness);
+  auto checked = detail::validate_artifact(artifact, tools_, plan.request_fingerprint(), witness);
   if (checked.failed()) {
     checked.error().condition = plan.entries_.front().condition;
     return caors::unexpected{std::move(checked.error())};
@@ -698,17 +704,26 @@ build_result<program_build_result> program_cache::compile(build_session& session
     return caors::unexpected{build_error{
         step::compile, {plan.key().program, "缓存或会话不可用，或计划不属于当前会话"}, {}}};
   activity_guard busy(active_);
+  return compile_one(session, plan);
+}
 
+build_result<program_build_result> program_cache::compile_one(build_session& session,
+                                                              const program_plan& plan) {
   const auto& tools = session.tools_;
   const bool web = std::ranges::any_of(plan.targets(), [](const auto& profile) {
     return profile.format == gpu::shader_format::wgsl;
   });
-  auto found = std::ranges::find_if(entries_, [&](const entry& e) {
-    return e.plan == plan.fingerprint() && e.artifact->key == plan.key() &&
+  auto matches = [&](const entry& e) {
+    return e.request == plan.request_fingerprint() && e.artifact->key == plan.key() &&
            e.tools.spirv_val == tools.spirv_val && (!web || e.tools.tint == tools.tint) &&
            (e.creator.lock() == session.snapshot_ ||
             (tools.revision && tools.revision == e.tools.revision));
-  });
+  };
+  // 优先匹配相同分析快照。快照变化时旧记录只是候选，依赖不同必须冷构建。
+  auto found = std::ranges::find_if(
+      entries_, [&](const entry& e) { return e.plan == plan.fingerprint() && matches(e); });
+  if (found == entries_.end())
+    found = std::ranges::find_if(entries_, matches);
   if (found != entries_.end()) {
     activity_guard checking(session.active_);
     const auto& condition = found->artifact->targets.front().entries.front().source.condition;
@@ -719,34 +734,134 @@ build_result<program_build_result> program_cache::compile(build_session& session
           build_error{step::validate, {plan.key().program, "缺少已锁定的验证器"}, condition}};
     // 同一修订承诺路径集合与正文不变。若宿主违反承诺，要求重新分析，避免混用新旧输入。
     snapshot_reads batch{*session.snapshot_, condition};
-    auto verify = [&](const caors::string& path, const caors::string* expected) {
-      // 清单已按路径去重，逐文件释放复核用的文本。
-      auto value = batch.query(path);
-      if (!batch.failure && (expected ? !value || *value != *expected : value.has_value()))
-        batch.failure =
-            build_error{step::read, {path, "源码快照不一致，请更新修订并重新分析"}, condition};
-    };
-    for (const auto& file : found->artifact->dependencies)
-      verify(file.path, &file.text);
-    for (const auto& path : found->missing)
-      verify(path, nullptr);
-    if (batch.failure)
-      return caors::unexpected{std::move(*batch.failure)};
-    entries_.splice(entries_.begin(), entries_, found);
-    return program_build_result{entries_.front().artifact, true};
+    bool changed = false;
+    for (auto& lookup : found->artifact->lookups) {
+      auto value = batch.query(lookup.path);
+      if (batch.failure)
+        return caors::unexpected{std::move(*batch.failure)};
+      if (value.has_value() == lookup.content.has_value()) {
+        if (!value)
+          continue;
+        auto digest = caors::sha256(std::as_bytes(std::span(*value)));
+        if (digest.ok() && digest.value() == *lookup.content)
+          continue;
+      }
+      if (found->plan == plan.fingerprint() || found->creator.lock() == session.snapshot_)
+        return caors::unexpected{build_error{
+            step::read, {lookup.path, "源码快照不一致，请更新修订并重新分析"}, condition}};
+      changed = true;
+      break;
+    }
+    if (!changed) {
+      found->plan = plan.fingerprint();
+      found->creator = session.snapshot_;
+      entries_.splice(entries_.begin(), entries_, found);
+      return program_build_result{entries_.front().artifact, true};
+    }
   }
 
-  caors::vector<caors::string> missing;
-  auto result = session.compile_impl(plan, capacity_ ? &missing : nullptr);
+  auto result = session.compile(plan);
   if (result.failed())
     return caors::unexpected{std::move(result.error())};
   auto artifact = std::make_shared<const program_artifact>(std::move(result).value());
   if (capacity_) {
     entries_.push_front(
-        {plan.fingerprint(), session.snapshot_, tools, std::move(missing), artifact});
+        {plan.fingerprint(), session.snapshot_, tools, plan.request_fingerprint(), artifact});
     if (entries_.size() > capacity_)
       entries_.pop_back();
   }
   return program_build_result{std::move(artifact), false};
+}
+build_result<caors::vector<batch_item>>
+program_cache::compile_batch(build_session& session, const shader_definition& shader,
+                             std::span<const batch_request> requests,
+                             const batch_options& options) {
+  auto fail = [](const char* message) {
+    return caors::unexpected{build_error{step::plan, {"batch", message}, {}}};
+  };
+  if (thread_ != std::this_thread::get_id() || active_ || !session.snapshot_ ||
+      session.thread_ != thread_ || session.active_)
+    return fail("缓存或会话不可用");
+  activity_guard busy(active_);
+  caors::vector<std::size_t> sizes;
+  std::size_t total = 0;
+  for (auto& request : requests) {
+    if (std::ranges::any_of(request.axes, [](auto axis) { return axis.empty(); })) {
+      sizes.push_back(0);
+      continue;
+    }
+    std::size_t count = 1;
+    for (auto axis : request.axes) {
+      if (count > (options.limit - total) / axis.size())
+        return fail("展开数量超限");
+      count *= axis.size();
+    }
+    if (count > options.limit - total)
+      return fail("请求数量超限");
+    total += count;
+    sizes.push_back(count);
+  }
+  caors::vector<batch_item> results;
+  if (total > results.max_size())
+    return fail("结果数量超限");
+  results.reserve(total);
+  caors::map<caors::sha256_digest, std::size_t> unique;
+  bool stopped = false;
+  for (std::size_t i = 0; i < requests.size(); ++i) {
+    auto& request = requests[i];
+    auto base = request.base;
+    caors::vector<feature_input> inputs(base.inputs.begin(), base.inputs.end());
+    auto fixed = inputs.size();
+    inputs.resize(fixed + request.axes.size());
+    base.inputs = inputs;
+    for (std::size_t n = 0; n < sizes[i]; ++n) {
+      auto& item = results.emplace_back(batch_item{i, n});
+      if (stopped)
+        continue;
+      auto index = n;
+      for (auto j = request.axes.size(); j > 0; --j) {
+        auto axis = request.axes[j - 1];
+        inputs[fixed + j - 1] = axis[index % axis.size()];
+        index /= axis.size();
+      }
+      auto plan = session.plan(shader, base);
+      if (plan.failed()) {
+        item.status = batch_status::failed;
+        item.error = std::move(plan.error());
+        continue;
+      }
+      if (options.select) {
+        activity_guard checking(session.active_);
+        auto action = options.select(plan.value());
+        if (action == batch_action::stop) {
+          stopped = true;
+          continue;
+        }
+        if (action == batch_action::skip) {
+          item.status = batch_status::skipped;
+          continue;
+        }
+        if (action != batch_action::build)
+          return fail("未知筛选结果");
+      }
+      auto [prior, inserted] = unique.try_emplace(plan.value().fingerprint(), results.size() - 1);
+      if (!inserted) {
+        auto& first = results[prior->second];
+        item.artifact = first.artifact;
+        item.error = first.error;
+        item.status = item.error ? batch_status::failed : batch_status::duplicate;
+        continue;
+      }
+      auto result = compile_one(session, plan.value());
+      if (result.failed()) {
+        item.status = batch_status::failed;
+        item.error = std::move(result.error());
+        continue;
+      }
+      item.artifact = result.value().artifact;
+      item.status = result.value().reused ? batch_status::cached : batch_status::compiled;
+    }
+  }
+  return results;
 }
 } // namespace granit::shader_tools

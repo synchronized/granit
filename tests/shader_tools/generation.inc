@@ -241,7 +241,8 @@ void build_fixtures(const fs::path& root, const fs::path& headers, validation_to
   auto session = require(build_session::open({{}, source}, tools));
   target_profile profiles[] = {{shader_format::spirv, "portable"},
                                {shader_format::wgsl, "portable"}};
-  caors::vector<program_artifact> programs;
+  program_cache cache(0);
+  caors::vector<std::shared_ptr<const program_artifact>> programs;
   programs.reserve(std::size(cases));
   caors::vector<library_input> inputs;
   for (const auto& c : cases) {
@@ -259,13 +260,16 @@ void build_fixtures(const fs::path& root, const fs::path& headers, validation_to
     auto shader = require(session.resolve(
         catalog,
         {import_kind::initial, pairing_source::settings, selected, {}, {{}, {}, {}, {}, rules}}));
-    auto plan = require(session.plan(shader, {c.program, {}, profiles}));
-    programs.push_back(require(session.compile(plan)));
+    batch_request requests[] = {{{c.program, {}, profiles}}};
+    auto items = require(cache.compile_batch(session, shader, requests));
+    if (items.front().error)
+      throw std::runtime_error(items.front().error->detail.message.c_str());
+    programs.push_back(items.front().artifact);
     if (c.program == "sample_views") {
       std::ofstream single(output.parent_path() / "sampling.h");
       single.exceptions(std::ios::badbit | std::ios::failbit);
       single << "namespace single_sampling {";
-      library_input input[] = {{"test", programs.back()}};
+      library_input input[] = {{"test", *programs.back()}};
       for (auto target : {shader_format::spirv, shader_format::wgsl}) {
         auto subset = build_library(input, {&target, 1}).value();
         emit_bytes(single, target == shader_format::spirv ? "native" : "web",
@@ -274,7 +278,7 @@ void build_fixtures(const fs::path& root, const fs::path& headers, validation_to
       single << "}";
       single.close();
     }
-    inputs.push_back({"test", programs.back(), c.vertex, c.fragment, c.compute});
+    inputs.push_back({"test", *programs.back(), c.vertex, c.fragment, c.compute});
   }
   shader_format formats[] = {shader_format::spirv, shader_format::wgsl};
   auto archive = build_library(inputs, formats);

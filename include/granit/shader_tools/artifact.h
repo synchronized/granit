@@ -59,11 +59,17 @@ struct target_artifact {
   caors::vector<entry_artifact> entries;
   caors::sha256_digest digest;
 };
+/** 首次查询顺序。空摘要表示查找时该路径不存在。 */
+struct source_lookup {
+  caors::string path;
+  std::optional<caors::sha256_digest> content;
+};
 /** 所有请求目标共同成功后返回。代码、布局及实际读取的源码均由结果持有。 */
 struct program_artifact {
   variant_key key;
   caors::vector<target_artifact> targets;
   caors::vector<dependency> dependencies;
   caors::sha256_digest fingerprint;
+  caors::vector<source_lookup> lookups{};
 };
 } // namespace granit::shader_tools

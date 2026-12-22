@@ -173,6 +173,18 @@ import palette_color;
   };
   auto locked = cook(tools);
   check(!locked.reused && cook(tools).artifact == locked.artifact, "工作会话重建计划");
+  auto revision = caors::sha256_digest{};
+  revision[0] = std::byte{9};
+  auto unrelated = take(build_session::open({revision, reader}, tools));
+  auto next_plan = plan(unrelated, both);
+  auto reused = take(cache.compile(unrelated, next_plan));
+  check(reused.reused && reused.artifact == locked.artifact &&
+            take(unrelated.compile(next_plan)).fingerprint == locked.artifact->fingerprint,
+        "仅快照修订变化导致重编译或摘要漂移");
+  check(std::ranges::any_of(
+            locked.artifact->lookups,
+            [](auto& lookup) { return lookup.path == "palette_color.slang" && !lookup.content; }),
+        "缺少优先路径查询记录");
   auto worker = open(tools);
   auto current = plan(worker, both);
   check(!std::async(std::launch::async, [&] { return cache.compile(worker, current).ok(); }).get(),
@@ -245,4 +257,25 @@ import palette_color;
   check(!take(disabled.compile(fresh, uncached)).reused &&
             !take(disabled.compile(fresh, uncached)).reused,
         "零容量缓存");
+  auto shader = take(fresh.resolve(take(fresh.analyze(roots)), {}));
+  batch_request batch[] = {
+      {{"default", {}, both}}, {{"bad", {}, both}}, {{"default", {}, reversed}}};
+  check(disabled.compile_batch(fresh, shader, batch, {2}).failed(), "超限未拒绝");
+  auto outputs = take(disabled.compile_batch(fresh, shader, batch));
+  check(outputs.size() == 3 && outputs[0].status == batch_status::compiled && outputs[1].error &&
+            outputs[1].status == batch_status::failed && outputs[2].request == 2 &&
+            outputs[2].status == batch_status::duplicate &&
+            outputs[0].artifact == outputs[2].artifact &&
+            outputs[0].artifact->fingerprint == edited.artifact->fingerprint,
+        "批量结果不一致");
+  int seen = 0;
+  auto filtered = take(cache.compile_batch(
+      fresh, shader, batch,
+      {3, [&](const auto&) { return ++seen == 1 ? batch_action::skip : batch_action::stop; }}));
+  check(filtered[0].status == batch_status::skipped &&
+            filtered[2].status == batch_status::cancelled,
+        "筛选和取消");
+  std::span<const feature_input> empty[] = {{}};
+  batch[0].axes = empty;
+  check(take(cache.compile_batch(fresh, shader, std::span(batch).first(1))).empty(), "空候选域");
 }

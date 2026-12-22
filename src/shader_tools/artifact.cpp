@@ -242,7 +242,7 @@ build_result<void> validate_artifact(program_artifact& artifact, const validatio
     return fail(artifact.key.program, "无法创建验证目录");
   tmp.path = dir;
   input_hash digest;
-  if (!digest.text("granit.artifact.v1") || !digest.hash.update(plan).ok())
+  if (!digest.text("granit.artifact.v2") || !digest.hash.update(plan).ok())
     return fail({}, "制品摘要失败");
   // 按格式寻找配对依据，不能把任意两个目标当成 SPIR-V 与 WGSL。
   auto reference = std::ranges::find_if(artifact.targets, [](const auto& t) {
@@ -358,8 +358,9 @@ build_result<void> validate_artifact(program_artifact& artifact, const validatio
   }
   if (witness)
     artifact.targets.erase(reference);
-  for (auto& dep : artifact.dependencies)
-    if (!digest.text(dep.path) || !digest.text(dep.text))
+  for (auto& lookup : artifact.lookups)
+    if (!digest.text(lookup.path) || !digest.number(lookup.content.has_value()) ||
+        (lookup.content && !digest.hash.update(*lookup.content).ok()))
       return fail({}, "依赖摘要失败");
   artifact.fingerprint = digest.hash.digest();
   return {};

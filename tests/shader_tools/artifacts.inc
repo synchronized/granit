@@ -267,6 +267,14 @@ T select_value<T, let Channel : int, let Flip : bool>(T a, T b) {
     auto b = cache.compile(session, changed.value());
     require(b);
     const generic_argument expected[] = {0, generic_type::float32, false, 1u};
+    entry_specialization original[] = {{stage::fragment, expected}};
+    batch_request requests[] = {{{"default", {}, both, std::span(spec).first(1)}},
+                                {{"default", {}, both, original}}};
+    auto ordered = cache.compile_batch(session, shader.value(), requests);
+    require(ordered);
+    check(ordered.value()[0].artifact == b.value().artifact &&
+              ordered.value()[1].artifact == a.value().artifact,
+          "同键异参被合并");
     for (std::size_t i = 0; i < 2; ++i) {
       const auto& first = a.value().artifact->targets.at(i).entries;
       const auto& second = b.value().artifact->targets.at(i).entries;

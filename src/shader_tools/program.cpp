@@ -362,12 +362,17 @@ build_result<program_plan> build_session::plan(const shader_definition& shader,
   detail::input_hash hash;
   auto failed = [&] { return reject("无法计算计划指纹", key); };
   const char* version = spGetBuildTagString();
-  if (!version || !*version || !hash.text("granit.plan.v6/spirv_1_3/wgsl/entry/WX") ||
+  if (!version || !*version || !hash.text("granit.request.v7/spirv_1_3/wgsl/entry/WX") ||
       !hash.text(version) || !hash.number(tools_.revision.has_value()) ||
       (tools_.revision && !hash.hash.update(*tools_.revision).ok()) ||
-      !hash.hash.update(shader.revision()).ok() || !hash.hash.update(effective).ok() ||
       !hash.text(request.program) || !hash.number(result.key().features.size()))
     return failed();
+  if (!hash.number(result.entries_.size()))
+    return failed();
+  for (auto& e : result.entries_)
+    if (!hash.text(e.module) || !hash.text(e.function) || !hash.text(e.signature) ||
+        !hash.text(e.condition) || !hash.stage(e.execution))
+      return failed();
   for (auto& f : result.key().features)
     if (!hash.hash.update(std::as_bytes(std::span(f.guid.bytes()))).ok() || !hash.number(f.value))
       return failed();
@@ -389,7 +394,12 @@ build_result<program_plan> build_session::plan(const shader_definition& shader,
   for (auto& t : result.targets_)
     if (!hash.number(static_cast<unsigned>(t.format)) || !hash.text(t.profile))
       return failed();
-  result.fingerprint_ = hash.hash.digest();
+  result.request_ = hash.hash.digest();
+  detail::input_hash snapshot;
+  if (!snapshot.hash.update(result.request_).ok() ||
+      !snapshot.hash.update(shader.revision()).ok() || !snapshot.hash.update(effective).ok())
+    return failed();
+  result.fingerprint_ = snapshot.hash.digest();
   result.creator_ = snapshot_;
   return result;
 }

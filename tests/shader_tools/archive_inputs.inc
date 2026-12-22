@@ -60,6 +60,20 @@ struct Out { float4 position : SV_Position; float2 uv : TEXCOORD0; };
       throw std::runtime_error(bytes.error().message.c_str());
     return std::move(bytes.value());
   };
+  feature_input candidates[] = {{guid, feature_source::material, 0, "low"},
+                                {guid, feature_source::material, 1, "high"},
+                                {guid, feature_source::material, 0, "again"}};
+  std::span<const feature_input> axes[] = {candidates};
+  generic_argument arg[] = {0};
+  entry_specialization special[] = {{stage::fragment, arg}};
+  batch_request range[] = {{{"surface", {}, both, special}, axes}};
+  program_cache batch_cache(0);
+  check(batch_cache.compile_batch(session, shader, range, {2}).failed(), "候选域超限");
+  auto expanded = require(batch_cache.compile_batch(session, shader, range));
+  check(expanded.size() == 3 && expanded[0].artifact && expanded[1].artifact &&
+            expanded[2].artifact == expanded[0].artifact && expanded[2].ordinal == 2 &&
+            expanded[2].status == batch_status::duplicate,
+        "候选域展开或去重失败");
   auto pick = build({"pick", {}, both});
   caors::map<shader_format, caors::vector<std::byte>> vertices;
   for (const auto& target : pick.targets)
@@ -73,6 +87,8 @@ struct Out { float4 position : SV_Position; float2 uv : TEXCOORD0; };
       generic_argument args[] = {n};
       entry_specialization spec[] = {{stage::fragment, args}};
       auto result = build({"surface", input, both, spec});
+      if (n == 0)
+        check(result.fingerprint == expanded[value].artifact->fingerprint, "逐项和批量编译不一致");
       check(result.key.program == "surface" && result.key.features.size() == 1 &&
                 result.key.features[0] == feature_value{guid, value},
             "制品变体投影错误");

@@ -60,7 +60,21 @@
 
 [program_cache](../../include/granit/shader_tools/cache.h) 由宿主线程独占，调用
 `compile(session, plan)` 后检查 `reused`。容量为零时始终编译。缓存不保活会话或读取器，
-淘汰不影响已经返回的制品快照。单入口工具另见 [compiler.h](../../include/granit/shader_tools/compiler.h)。
+淘汰不影响已经返回的制品快照。
+
+`request_fingerprint()` 标识规范化入口、特化、变体、目标和工具链。
+`fingerprint()` 还包含计划的分析快照。跨会话需要锁定验证器修订。
+缓存按 `program_artifact::lookups` 的首次查询顺序复核文件摘要和未命中的路径。
+新快照只改无关文件时可复用。同一计划读到不一致内容则报错，须重新分析。
+制品摘要覆盖实际读取记录与生成的目标，不能用逻辑变体键代替。
+
+`compile_batch(session, shader, requests, options)` 接受显式请求或各轴候选值。
+无轴时每个请求构建一次，有空轴时该请求产生零项。总量默认限制为 1024，
+先校验展开量再运行。按输入顺序返回请求索引与展开序号，最后一轴变化最快。
+回调可跳过或停止，停止后尚未处理的项标为取消。单项诊断不阻塞其余请求。
+同批相同计划共享制品，容量为零也能去重。示例见[变体归档测试](../../tests/shader_tools/archive_inputs.inc)。
+
+单入口工具另见 [compiler.h](../../include/granit/shader_tools/compiler.h)。
 
 `program_artifact` 持有目标代码、布局和读取的源码。按目标格式和阶段选择入口，
 通过左值 `entry_artifact::arguments()` 取得按形参顺序保存的编译期泛型实参。
