@@ -34,11 +34,11 @@ if(GRANIT_BUILD_RUNTIME)
   list(APPEND granit_components core platform math diagnostics)
 endif()
 
-function(granit_use_diagnostics target)
-  target_link_libraries(${target} PRIVATE caors::diagnostics)
+function(granit_use_caors_component target scope component)
+  target_link_libraries(${target} ${scope} caors::${component})
   # 源码依赖与安装包一样按外部头处理，Granit 源码仍启用严格警告。
   target_include_directories(${target} SYSTEM PRIVATE
-    "$<TARGET_PROPERTY:caors::diagnostics,INTERFACE_INCLUDE_DIRECTORIES>")
+    "$<TARGET_PROPERTY:caors::${component},INTERFACE_INCLUDE_DIRECTORIES>")
 endfunction()
 
 # 子工程没有宿主目标时使用父工程声明的来源，避免本机安装包抢先覆盖。

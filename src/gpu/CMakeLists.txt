@@ -53,7 +53,7 @@ if(granit_platform_SYSTEM STREQUAL "Linux" AND linkage STREQUAL "SHARED")
 endif()
 target_include_directories(granit_gpu PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(granit_gpu PUBLIC caors::base caors::core PRIVATE caors::platform caors::containers)
-granit_use_diagnostics(granit_gpu)
+granit_use_caors_component(granit_gpu PRIVATE diagnostics)
 # 与 Caors C++ 探测独立核对。只传给库本身，不改动宿主工具链或下游定义。
 target_compile_definitions(granit_gpu PRIVATE GRANIT_GPU_TARGET_OS=${gpu_os})
 if(gpu_cxx_ID MATCHES "^(GNU|Clang|MSVC|AppleClang)$")
