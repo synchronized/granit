@@ -21,6 +21,12 @@ endif()
 add_test(NAME granit.dependencies.host COMMAND "${CMAKE_COMMAND}"
   -S "${root}/tests/packaging/ui_dependencies" -B "${CMAKE_CURRENT_BINARY_DIR}/ui-host")
 get_property(modules GLOBAL PROPERTY CAORS_BUILD_MODULE_DIR)
+set(archive_test_dir "${CMAKE_CURRENT_BINARY_DIR}/core-archives")
+file(MAKE_DIRECTORY "${archive_test_dir}")
+add_test(NAME granit.dependencies.archives COMMAND "${CMAKE_COMMAND}"
+  "-Dmodules=${modules}" -P "${root}/tests/packaging/check_core_archives.cmake"
+  WORKING_DIRECTORY "${archive_test_dir}")
+set_tests_properties(granit.dependencies.archives PROPERTIES LABELS packaging)
 include("${root}/tests/packaging/sdk_build.cmake")
 add_test(NAME granit.gpu.packaging COMMAND "${CMAKE_COMMAND}"
   "-Dhost_tools=${GRANIT_BUILD_SHADER_TOOLS}" "-Dslang_root=${GRANIT_SLANG_ROOT}"

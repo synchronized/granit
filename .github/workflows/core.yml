@@ -72,6 +72,10 @@ jobs:
         shell: bash
         # 容器与宿主 UID 不同，信任范围仅限这条命令和当前挂载目录。
         run: test "$(git -c safe.directory="$GITHUB_WORKSPACE" rev-parse HEAD)" = "$GITHUB_SHA"
+      - uses: ./.github/actions/core-archives
+        with:
+          profile: native
+          save: ${{ inputs.preset == 'linux-clang-release' }}
       - run: >-
           cmake "-Dpreset=$PRESET"
           -Dunit_only=${{ inputs.unit && 'ON' || 'OFF' }}
@@ -108,10 +112,14 @@ jobs:
       - name: 核对实际检出提交
         shell: bash
         run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-      - uses: synchronized/caors-ci/actions/setup-msvc@dbec1077960e0b88f635217a708ad9dd69022ab8 # v0.1.0
+      - uses: synchronized/caors-ci/actions/setup-msvc@89d4ef9c7edc9283bf8ee56114045e1c01f93025 # v0.1.1
         with:
           version: '14.41'
           install-if-missing: 'true'
+      - uses: ./.github/actions/core-archives
+        with:
+          profile: native
+          save: ${{ inputs.preset == 'windows-msvc-release' }}
       - run: cmake "-Dpreset=$env:PRESET" -P scripts/check_core.cmake
       - uses: actions/upload-artifact@v6
         if: inputs.candidate
@@ -136,7 +144,10 @@ jobs:
       - name: 核对实际检出提交
         shell: bash
         run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-      - uses: synchronized/caors-ci/actions/setup-emscripten@dbec1077960e0b88f635217a708ad9dd69022ab8 # v0.1.0
+      - uses: ./.github/actions/core-archives
+        with:
+          profile: web
+      - uses: synchronized/caors-ci/actions/setup-emscripten@89d4ef9c7edc9283bf8ee56114045e1c01f93025 # v0.1.1
         with:
           version: ${{ env.EMSCRIPTEN_VERSION }}
       - shell: bash

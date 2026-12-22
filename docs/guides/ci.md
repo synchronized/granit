@@ -34,14 +34,21 @@ python -m unittest discover -s tests/ci -p test_documentation.py
 - 后端共用场景见 `tests/backends/common/`，图像预期值见 `tests/regression/rendering/`。
   手动推进使用可控事件，原生实机轮询设截止时间，浏览器把控制交还事件循环。
 
-Windows 和 Web 作业复用 [caors-ci v0.1.0](https://github.com/synchronized/caors-ci/tree/v0.1.0)
+Windows 和 Web 作业复用 [caors-ci v0.1.1](https://github.com/synchronized/caors-ci/tree/v0.1.1)
 的工具链 Action，按完整提交固定。升级时同步核对 [Core](../../.github/workflows/core.yml)
 与 [Shader 工具链](../../.github/workflows/package-shader-toolchain.yml) 的引用。
 
 - Windows SDK 使用 MSVC 14.41，运行器缺少时允许安装。Shader 工具链选用已安装的
   最新 x64 工具集，按实际版本隔离 Tint 缓存。
-- Web 使用 Emscripten 5.0.6，Action 管理缓存和激活，预设读取导出的 `EMSDK`。
+- Web 使用 Emscripten 5.0.6，Action 校验 SDK 后仅在默认分支写入缓存。
+  PR 未命中时仍可安装，升级后可先在主线手动运行 Web 预热。预设读取导出的 `EMSDK`。
 - Linux SDK 保留包含 Vulkan、Mesa、Wayland 和 Xvfb 的固定镜像。
+
+Core 通过[归档准备步骤](../../.github/actions/core-archives/action.yml)按运行器系统和
+[源码清单标识](third-party-dependencies.md#core-归档缓存)精确恢复依赖。
+命中时逐项核验，缺失或损坏会中止。未命中时准备并核验归档，仅默认分支可保存。
+同一矩阵只允许 Linux Clang 共享、Windows MSVC 共享和 Web 各写入对应缓存。
+PR、其他分支和标签不写入，SDK Candidate 的安装与独立消费检查照常执行。
 
 [Quick Check](../../.github/workflows/quick-check.yml)在 PR 和手动运行时按改动范围选择检查。
 同一 PR 更新时取消过时的快速检查。所有 PR 运行差异、文档、规范锁文件和交付脚本测试。
@@ -51,12 +58,20 @@ Windows 和 Web 作业复用 [caors-ci v0.1.0](https://github.com/synchronized/c
 
 | 改动 | 自动增加的检查 |
 |---|---|
+| 仅更新工程版本号，可同时更新发布文档 | 文档作业追加版本与发布门禁 |
 | 普通实现和测试 | Linux Clang 共享构建与单元测试，GPU 共用代码追加 Web |
 | WebGPU 后端 | Emscripten 完整单配置 |
 | 公共头、依赖、安装和主要 CI 脚本 | Linux Clang 动静态、Windows MSVC 共享和 Emscripten 安装消费 |
 | 示例源码与测试、Shader Tools、ImGui、性能探针 | Linux 共享完整测试及桌面检查 |
 | 后端共用场景、图像回归、压力 | 跨平台消费及桌面检查 |
 | 未归类路径 | Linux 共享和 Emscripten 完整单配置 |
+
+自动检查比较共同祖先和来源提交的 `cmake/granit_version.cmake`。仅当唯一的
+`GRANIT_PROJECT_VERSION` 赋值只改动三段版本数字，且其他变更仅限根 README、
+CHANGELOG 和 `docs/` 下的 Markdown 时，才跳过平台构建。文档作业用新版本执行
+[发布门禁](../../scripts/check_release_docs.cmake)，核对 CMake 工程版本、版本页和变更记录。
+修改版本脚本逻辑、增删文件本身或混入源码时仍按完整构建输入处理。
+手动指定的检查范围和冻结提交的 [SDK Candidate](release.md) 验收保持不变。
 
 示例 README、`cmake/README.md`、`tests/cmake/check_documentation.cmake` 和
 `tests/ci/test_documentation.py` 单独变更只运行文档检查。混合改动仍合并源码检查范围。

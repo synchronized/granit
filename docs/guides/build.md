@@ -107,7 +107,7 @@ Windows 静态库使用 `windows-clang-static-debug`。Linux 可使用 `linux-cl
 安装整个 SDK 前仍需构建全部运行库。旧入口见[0.80.0 迁移指南](migrate-0.80.0.md)。
 
 根目录按所选目标初始化[依赖入口](../../cmake/dependencies/granit.cmake)。
-最外层加载 CaorsBuild 0.2.0，配置缓存并锁定源码。可用 `CaorsBuild_DIR` 指定已安装的工具；
+最外层加载 CaorsBuild 0.2.2，配置缓存并锁定源码。可用 `CaorsBuild_DIR` 指定已安装的工具；
 未提供时按 SHA256 校验并解包。下面用空缓存联网配置，再用同一缓存离线独立构建。
 
 ```sh
