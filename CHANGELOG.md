@@ -8,6 +8,9 @@
 
 ## Unreleased
 
+- 构建工具升级为 CaorsBuild 0.2.2，父工程和离线自举归档须同步更新。
+  Catch2 继续使用小写缓存名，Core 新增[归档清单与校验](docs/guides/third-party-dependencies.md#core-归档缓存)。
+
 ## 0.84.0 - 2026-12-22
 
 - 渲染图、场景、材质和着色器工具的动态集合与字符串改用 Caors 分配器。请重新编译所有

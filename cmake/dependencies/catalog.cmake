@@ -2,7 +2,8 @@
 # Copyright (c) 2026 Granit contributors
 
 # 仅最外层锁定全局来源。作为子工程时只提供目录默认值。
-caors_declare_dependency(Catch2 ${granit_defaults} VERSION 3.15.0 ${granit_catch_range}
+caors_declare_dependency(Catch2 CACHE_NAME catch2
+  ${granit_defaults} VERSION 3.15.0 ${granit_catch_range}
   URL "https://codeload.github.com/catchorg/Catch2/tar.gz/6ee0826dcae55ed1e06b2c5701981221e979e1e6"
   SHA256 1a89a8a42d387f8cd319b0c3ba94d9da02ce129c0e4f1b0b0aa35310f5397403)
 caors_declare_dependency(glm ${granit_defaults} VERSION 1.0.3

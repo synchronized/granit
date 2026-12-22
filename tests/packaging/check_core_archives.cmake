@@ -1,0 +1,36 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Granit contributors
+
+cmake_minimum_required(VERSION 3.23)
+
+# 复用当前配置的工具，不依赖系统包、下载或已经解包的源码。
+include("${modules}/CaorsBuild.cmake")
+set(CAORS_BUILD_CACHE_DIR "${CMAKE_CURRENT_BINARY_DIR}/cache")
+set(CAORS_BUILD_OFFLINE ON)
+set(mode plan)
+foreach(profile IN ITEMS web native)
+  include("${CMAKE_CURRENT_LIST_DIR}/../../scripts/core_archives.cmake")
+  file(READ "${manifest}" doc)
+  string(JSON count LENGTH "${doc}" archives)
+  math(EXPR last "${count}-1")
+  set(names "")
+  foreach(i RANGE 0 ${last})
+    string(JSON name GET "${doc}" archives ${i} cache_name)
+    list(APPEND names "${name}")
+  endforeach()
+  set(expected caors glm catch2)
+  if(profile STREQUAL "native")
+    list(APPEND expected Vulkan-Headers volk SPIRV-Headers SPIRV-Reflect)
+  endif()
+  list(SORT names)
+  list(SORT expected)
+  if(NOT names STREQUAL expected)
+    message(FATAL_ERROR "${profile} 归档集合异常：${names}")
+  endif()
+  list(REVERSE packages)
+  caors_export_dependency_manifest(OUTPUT "${profile}-reverse.json"
+    OUT_KEY reversed DEPENDENCIES ${packages})
+  if(NOT key STREQUAL reversed)
+    message(FATAL_ERROR "声明顺序改变了 ${profile} 缓存标识")
+  endif()
+endforeach()

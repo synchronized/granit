@@ -34,14 +34,21 @@ python -m unittest discover -s tests/ci -p test_documentation.py
 - 后端共用场景见 `tests/backends/common/`，图像预期值见 `tests/regression/rendering/`。
   手动推进使用可控事件，原生实机轮询设截止时间，浏览器把控制交还事件循环。
 
-Windows 和 Web 作业复用 [caors-ci v0.1.0](https://github.com/synchronized/caors-ci/tree/v0.1.0)
+Windows 和 Web 作业复用 [caors-ci v0.1.1](https://github.com/synchronized/caors-ci/tree/v0.1.1)
 的工具链 Action，按完整提交固定。升级时同步核对 [Core](../../.github/workflows/core.yml)
 与 [Shader 工具链](../../.github/workflows/package-shader-toolchain.yml) 的引用。
 
 - Windows SDK 使用 MSVC 14.41，运行器缺少时允许安装。Shader 工具链选用已安装的
   最新 x64 工具集，按实际版本隔离 Tint 缓存。
-- Web 使用 Emscripten 5.0.6，Action 管理缓存和激活，预设读取导出的 `EMSDK`。
+- Web 使用 Emscripten 5.0.6，Action 校验 SDK 后仅在默认分支写入缓存。
+  PR 未命中时仍可安装，升级后可先在主线手动运行 Web 预热。预设读取导出的 `EMSDK`。
 - Linux SDK 保留包含 Vulkan、Mesa、Wayland 和 Xvfb 的固定镜像。
+
+Core 通过[归档准备步骤](../../.github/actions/core-archives/action.yml)按运行器系统和
+[源码清单标识](third-party-dependencies.md#core-归档缓存)精确恢复依赖。
+命中时逐项核验，缺失或损坏会中止。未命中时准备并核验归档，仅默认分支可保存。
+同一矩阵只允许 Linux Clang 共享、Windows MSVC 共享和 Web 各写入对应缓存。
+PR、其他分支和标签不写入，SDK Candidate 的安装与独立消费检查照常执行。
 
 [Quick Check](../../.github/workflows/quick-check.yml)在 PR 和手动运行时按改动范围选择检查。
 同一 PR 更新时取消过时的快速检查。所有 PR 运行差异、文档、规范锁文件和交付脚本测试。

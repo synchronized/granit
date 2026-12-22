@@ -36,7 +36,7 @@ function(granit_prepare_gpu_catch2)
     endif()
   endif()
 
-  caors_cache_source(GRANIT_CATCH2_DIR NAME Catch2 CACHE_NAME catch2
+  caors_cache_source(GRANIT_CATCH2_DIR NAME Catch2
     MARKER extras/catch_amalgamated.cpp)
 
   set(CATCH_CONFIG_DEFAULT_REPORTER "console")

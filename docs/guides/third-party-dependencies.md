@@ -5,7 +5,7 @@
 
 ## 依赖来源
 
-[CaorsBuild v0.2.0](https://github.com/synchronized/caors-build/tree/v0.2.0)
+[CaorsBuild v0.2.2](https://github.com/synchronized/caors-build/tree/v0.2.2)
 为 MIT 许可的 CMake 工具，独立于 Caors 运行库版本，不增加链接依赖。
 使用方式见[构建指南](build.md#选择源码入口)。
 [Caors 0.20.0](https://github.com/synchronized/caors-core/releases/tag/v0.20.0)
@@ -38,6 +38,30 @@ WebGPU 使用 Emscripten Port。预编译宿主工具包保留独立验证流程
 `GRANIT_DEPENDENCY_CATCH2` 支持 auto、system、download。旧 SDK 的 commit 目录不能当作
 Caors 的 SHA256 完成凭证。只共享校验后的源码，各项目独立编译。
 
+### Core 归档缓存
+
+[清单脚本](../../scripts/core_archives.cmake)从现有依赖声明生成 Web 或原生 Core
+测试所用的源码回退清单。Web 包含 Caors、GLM 和 Catch2，原生另含 Vulkan-Headers、
+Volk、SPIRV-Headers 和 SPIRV-Reflect。逻辑包名 `Catch2` 在声明处指定缓存名
+`catch2`，消费时自动继承。父工程若锁定 Catch2，也需在声明中指定 `CACHE_NAME catch2`。
+SDK 实际依赖仍以安装验收记录为准。
+
+从仓库根目录执行下列命令生成 `native.json` 与 `native.key`，Web 改用 `web`。
+
+```sh
+cmake -E make_directory build/archives
+cd build/archives
+cmake -Dprofile=native -Dmode=plan -P ../../scripts/core_archives.cmake
+cmake -Dprofile=native -Dmode=prepare -P ../../scripts/core_archives.cmake
+cmake -Dprofile=native -Dmode=verify -DCAORS_BUILD_OFFLINE=ON -P ../../scripts/core_archives.cmake
+```
+
+`plan` 加载构建工具并导出清单，`prepare` 补齐归档并核验 SHA-256，`verify` 只核验归档。
+三者均从当前锁定声明重新生成清单。离线使用时提前准备[自举工具](#宿主工具缓存)，
+指定同一绝对路径 `CAORS_BUILD_CACHE_DIR` 和 `CAORS_BUILD_OFFLINE=ON`。
+CI 只缓存 Core 源码归档，排除自举工具、解包树、锁和临时文件。
+桌面示例和 Shader 工具链的额外依赖需另行准备。
+
 ### 平台选择
 
 源码配置加载 CaorsBuild 后，使用 `caors_detect_platform` 的 `SYSTEM` 和 `ARCH`
@@ -50,7 +74,7 @@ SDL 通过 `caors_detect_compiler` 同时检查编译器标识、前端风格和
 
 ### 宿主工具缓存
 
-父工程须在引入 Granit 前加载 CaorsBuild 0.2.0。已加载其他版本时配置会失败，
+父工程须在引入 Granit 前加载 CaorsBuild 0.2.2。已加载其他版本时配置会失败，
 请更新宿主工具或 `CaorsBuild_DIR`，用新构建目录重配。离线自举需要缓存根下的
 `archives/caors-build-<摘要>.tar.gz`，两个归档的版本和摘要见
 [Caors 版本锁](../../cmake/dependencies/caors_pin.cmake)。

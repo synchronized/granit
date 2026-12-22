@@ -36,7 +36,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - id: msvc
-        uses: synchronized/caors-ci/actions/setup-msvc@dbec1077960e0b88f635217a708ad9dd69022ab8 # v0.1.0
+        uses: synchronized/caors-ci/actions/setup-msvc@89d4ef9c7edc9283bf8ee56114045e1c01f93025 # v0.1.1
         with:
           arch: x64
       - name: 启用编译缓存
