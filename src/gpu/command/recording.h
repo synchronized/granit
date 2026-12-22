@@ -95,8 +95,9 @@ struct command_use {
       std::memcpy(dst, input, static_cast<std::size_t>(size));
       return;
     }
-    auto row = std::size_t(region.width) * texture_format_size(target->image.format);
-    for (std::size_t y = 0; y < region.height; ++y) {
+    auto info = format_info(target->image.format);
+    auto row = std::size_t(1 + (region.width - 1) / info.block_width) * info.bytes_per_block;
+    for (std::size_t y = 0; y < size / pitch; ++y) {
       std::memcpy(dst + y * pitch, input + y * stride, row);
       if (pitch > row)
         std::memset(dst + y * pitch + row, 0, pitch - row);

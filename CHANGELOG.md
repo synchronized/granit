@@ -8,6 +8,9 @@
 
 ## Unreleased
 
+- 增加 R8、RG8、RGBA8 sRGB 和 BC1/3/5/7、ASTC LDR、ETC2 纹理。
+  压缩纹理沿用现有上传与回读入口，按设备能力选择。计算数据范围使用
+  `compute_texture_layout`，压缩格式的 `texture_format_size` 返回零。
 - 增加设备限制与格式查询、面剔除、绕序、深度偏移、数组和 Cube 视图及二维深度比较。
   将 `binding_kind::texture_2d` 更新为 `binding_kind::texture` 并复制反射中的采样描述。
 - 可单独消费 `granit::material_layout`。Cook 和运行时共用 GUID 映射、布局校验和打包。

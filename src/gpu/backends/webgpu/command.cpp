@@ -272,7 +272,7 @@ batch make_probe() noexcept {
 bool command_execution::stage(command_use& use, const std::byte* input) noexcept {
   if (input) {
     stage_error = memory->upload(
-        use.slice, use.size, 4,
+        use.slice, use.size, use.kind == access_kind::upload_texture ? 16u : 4u,
         [&](std::uint64_t capacity, memory_account& account) -> native_resource* {
           auto page = std::unique_ptr<web_page>(new (std::nothrow) web_page);
           if (!page || capacity > SIZE_MAX || !page->charge.reserve(account, capacity * 2, 0))
@@ -296,12 +296,15 @@ bool command_execution::stage(command_use& use, const std::byte* input) noexcept
             src.buffer = page.handle;
             src.layout.offset = slice.offset;
             src.layout.bytesPerRow = static_cast<std::uint32_t>(use.pitch);
-            src.layout.rowsPerImage = use.region.height;
+            auto info = format_info(use.target->image.format);
+            src.layout.rowsPerImage = static_cast<std::uint32_t>(use.size / use.pitch);
             auto dst = WGPU_TEXEL_COPY_TEXTURE_INFO_INIT;
             dst.texture = static_cast<image_allocation&>(*use.target->native).handle;
             dst.mipLevel = use.region.mip;
             dst.origin = {use.region.x, use.region.y, use.region.layer};
-            WGPUExtent3D extent{use.region.width, use.region.height, 1};
+            // 小 mip 和边缘区域的物理复制范围须补到整块。
+            WGPUExtent3D extent{(1 + (use.region.width - 1) / info.block_width) * info.block_width,
+                                src.layout.rowsPerImage * info.block_height, 1};
             checked([&] { wgpuCommandEncoderCopyBufferToTexture(encoder, &src, &dst, &extent); });
             return !failed;
           }
@@ -341,8 +344,10 @@ bool command_execution::stage(command_use& use, const std::byte* input) noexcept
       auto dst = WGPU_TEXEL_COPY_BUFFER_INFO_INIT;
       dst.buffer = buffer->handle;
       dst.layout.bytesPerRow = static_cast<std::uint32_t>(output->pitch);
-      dst.layout.rowsPerImage = output->data.height;
-      WGPUExtent3D extent{output->data.width, output->data.height, 1};
+      auto info = format_info(use.target->image.format);
+      dst.layout.rowsPerImage = static_cast<std::uint32_t>(output->block_rows);
+      WGPUExtent3D extent{(1 + (output->data.width - 1) / info.block_width) * info.block_width,
+                          dst.layout.rowsPerImage * info.block_height, 1};
       wgpuCommandEncoderCopyTextureToBuffer(encoder, &src, &dst, &extent);
     } else {
       auto handle = static_cast<allocation&>(*use.target->native).handle;

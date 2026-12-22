@@ -285,9 +285,10 @@ caors::errc prepare_bindings(native_task& task, resources& table,
         (params.samples != 1 || params.blend > blend_mode::premultiplied_over ||
          params.depth.compare > compare_mode::always ||
          (params.depth.compare == compare_mode::disabled && params.depth.write) ||
-         (params.color == texture_format::none ? params.depth.compare == compare_mode::disabled ||
-                                                     params.blend != blend_mode::replace
-                                               : !is_color_format(params.color))))
+         (params.color == texture_format::none
+              ? params.depth.compare == compare_mode::disabled ||
+                    params.blend != blend_mode::replace
+              : !is_color_format(params.color) || format_info(params.color).compressed)))
       return errc::unsupported;
     auto layout = binding_access::get(table, params.layout);
     if (!layout)

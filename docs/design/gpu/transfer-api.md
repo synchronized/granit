@@ -91,7 +91,7 @@ bool enqueue(gpu::queue& queue, gpu::command_buffer& commands,
 首版每次写一个 mip 的一个数组层。坐标和尺寸以纹素计，相对该级左上角。
 按目标格式（RGBA8、BGRA8 每纹素 4 字节，RGBA16Float 每纹素 8 字节）输入，不转换颜色。层与 mip 先验界，再计算该级尺寸。
 宽高非零，检查 `width <= mip_width - x` 前先验证起点，高度同理。
-首版拒绝未支持的压缩格式，不能套用四字节公式。
+压缩格式按[块布局](texture-blocks.md)计算。以下公式仅适用于未压缩格式。
 
 `offset` 是源首字节位置。`bytes_per_row` 为零取紧密行长，否则不得小于行长。
 用检查过的整数乘加计算源末端，最后一行无需补齐。
@@ -216,7 +216,7 @@ caors::result<memory_stats> memory_usage() const noexcept;
 ```
 
 - 普通资源计入自有缓冲和纹理。视图、绑定引用和交换链借入图像不另计费。
-  Vulkan 使用内存需求大小，WebGPU 使用请求的缓冲字节或各层各级纹素字节总数。
+  Vulkan 使用内存需求大小，WebGPU 使用请求的缓冲字节或各层各级存储块字节总数。
   超预算时检查 `request_issue::budget_limit`，`required` 和 `available` 给出当时的字节数。
   上传和回读在录制阶段额度不足返回 `out_of_memory`，未追加操作，可继续录制其他命令。
 - 限额控制库实际申请并持有的底层分配容量。按分配唯一计费，申请前预留，失败归还，
@@ -247,7 +247,7 @@ caors::result<memory_stats> memory_usage() const noexcept;
   让宿主推进后重试。接纳不明时禁止重放。暂存预算耗尽仍按录制阶段的预算错误处理。
 - 同一批可交错上传多个层和 mip，每个子资源分别建立有效性。先完整写入该级再覆盖边缘。
   未完整初始化的级不能回读，提交返回 `uninitialized_read`，可在补齐内容后重试。
-  当前只接受未压缩 RGBA8、BGRA8 和 RGBA16Float，压缩块没有公共格式入口。
+  压缩子资源按完整存储块上传和回读，返回逻辑纹素尺寸。
 
 ## 验收要点
 

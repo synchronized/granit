@@ -6,6 +6,18 @@
 #include <granit/gpu/device.h>
 
 namespace granit::gpu::detail {
+enum class compression_family { none, bc, astc, etc2 };
+// 格式按特性族连续排列，两个后端共享分组，不依赖原生枚举数值。
+constexpr compression_family compression_of(texture_format f) noexcept {
+  using enum texture_format;
+  if (f >= bc1_rgba_unorm && f <= bc7_rgba_unorm_srgb)
+    return compression_family::bc;
+  if (f >= astc_4x4_unorm && f <= astc_12x12_unorm_srgb)
+    return compression_family::astc;
+  if (f >= etc2_rgb8_unorm && f <= etc2_rgba8_unorm_srgb)
+    return compression_family::etc2;
+  return compression_family::none;
+}
 // 建图和创建设备资源共用与设备上限、内存意图无关的描述约束。
 constexpr bool valid_buffer_shape(std::uint64_t bytes, buffer_usage usage) noexcept {
   constexpr auto known = static_cast<std::uint32_t>(
@@ -53,14 +65,16 @@ constexpr bool normalize_view(texture_desc d, texture_view_desc& view) noexcept 
 }
 inline std::uint64_t texture_bytes(texture_desc d) noexcept {
   std::uint64_t total{};
-  auto bytes = texture_format_size(d.format);
-  if (!bytes || !d.layers || d.mip_levels > 32)
+  auto info = format_info(d.format);
+  auto bytes = info.bytes_per_block;
+  if (!bytes || !d.width || !d.height || !d.layers || d.mip_levels > 32)
     return 0;
   for (std::uint32_t i = 0; i < d.mip_levels; ++i) {
-    auto pixels = std::uint64_t(d.width) * d.height;
-    if (pixels > (UINT64_MAX - total) / bytes / d.layers)
+    auto blocks = std::uint64_t(1 + (d.width - 1) / info.block_width) *
+                  (1 + (d.height - 1) / info.block_height);
+    if (blocks > (UINT64_MAX - total) / bytes / d.layers)
       return 0;
-    total += pixels * bytes * d.layers;
+    total += blocks * bytes * d.layers;
     d.width = d.width > 1 ? d.width / 2 : 1;
     d.height = d.height > 1 ? d.height / 2 : 1;
   }

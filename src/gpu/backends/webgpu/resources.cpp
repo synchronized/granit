@@ -34,7 +34,17 @@ native_resource* create_buffer(native_task& task, buffer_desc desc,
     info.usage |= WGPUBufferUsage_Index;
   return checked_create(task, out, [&] { return wgpuDeviceCreateBuffer(task.device, &info); });
 }
-texture_format_caps format_caps(native_task&, texture_format format) noexcept {
+texture_format_caps format_caps(native_task& task, texture_format format) noexcept {
+  if (format_info(format).compressed) {
+    auto family = compression_of(format);
+    auto feature = family == compression_family::bc     ? WGPUFeatureName_TextureCompressionBC
+                   : family == compression_family::astc ? WGPUFeatureName_TextureCompressionASTC
+                                                        : WGPUFeatureName_TextureCompressionETC2;
+    if (!wgpuDeviceHasFeature(task.device, feature))
+      return {};
+    return {texture_usage::sampled | texture_usage::copy_src | texture_usage::copy_dst, true, false,
+            false, 0};
+  }
   if (is_depth_format(format))
     return {texture_usage::render_attachment | texture_usage::sampled, false, true, false, 1};
   return {texture_usage::render_attachment | texture_usage::sampled | texture_usage::copy_src |
@@ -42,6 +52,9 @@ texture_format_caps format_caps(native_task&, texture_format format) noexcept {
           true, false, true, 1};
 }
 caors::errc check_image(native_task& task, texture_desc image) noexcept {
+  auto info = format_info(image.format);
+  if (!info.bytes_per_block || image.width % info.block_width || image.height % info.block_height)
+    return caors::errc::unsupported;
   const auto allowed = format_caps(task, image.format).usage;
   return (allowed | image.usage) == allowed ? caors::errc::success : caors::errc::unsupported;
 }

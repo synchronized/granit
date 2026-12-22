@@ -3,7 +3,7 @@
 
 # 纹理格式与压缩块传输
 
-调用方评审草案，尚未实现。扩展 GRANIT-074 和 GRANIT-078。
+[调用方接口](../../reference/gpu.md#压缩纹理与源布局)已接入。扩展 GRANIT-074 和 GRANIT-078。
 沿用[格式筛选与描述预检](capabilities-raster.md)和[传输公共 API](transfer-api.md)。
 下文 `gpu` 指 `granit::gpu`，示例中的错误处理与资产选择函数由调用方提供。
 
@@ -39,10 +39,10 @@ return no_usable_variant();
 不允许只换格式标签继续用原字节。数据纹理选择线性格式，颜色纹理按制品编码选 sRGB。
 设备重建后重新选择。查询错误、设备丢失和非法描述须上报，不能当作不支持跳过。
 
-- 新增候选为 `r8_unorm`、`rg8_unorm`、`rgba8_unorm_srgb`、BC1 RGBA、BC3 RGBA、
+- 本阶段增加 `r8_unorm`、`rg8_unorm`、`rgba8_unorm_srgb`、BC1 RGBA、BC3 RGBA、
   BC5 RG UNORM、BC7 RGBA、ASTC LDR 和 ETC2。彩色压缩格式区分线性与 sRGB，
   ASTC 块尺寸和 ETC2 的 RGB、RGB+A1、RGBA 由格式枚举区分。BC5 只提供线性数据。
-- 建议默认尝试启用设备支持的可选压缩族，缺少某族不影响普通设备创建。
+- 默认尝试启用设备支持的可选压缩族，缺少某族不影响普通设备创建。
   已知但未启用的格式返回空能力。只按当前设备报告采样、过滤和复制能力。
   压缩格式不允许作为附件、呈现格式或多采样目标。过滤能力不能代替用途组合预检。
 - 首版不要求 BC2、BC4、BC6H、EAC 或 ASTC HDR。压缩编码、生成 mip、转码、
@@ -50,7 +50,7 @@ return no_usable_variant();
 
 ## 无设备计算源布局
 
-建议新增两个纯查询函数，返回值不借用设备或输入数据。只需要上传时两者都可省略。
+使用两个纯查询函数，返回值不借用设备或输入数据。只需要上传时两者都可省略。
 
 ```cpp
 namespace granit::gpu {
@@ -71,7 +71,7 @@ compute_texture_layout(const texture_desc& desc, texture_region region,
 ```
 
 普通格式按 1×1 块描述。拒绝 `none` 和未知枚举。深度格式可描述，布局计算仍拒绝
-不支持传输的深度格式。现有 `texture_format_size` 仅表达每纹素字节数，建议压缩格式
+不支持传输的深度格式。现有 `texture_format_size` 仅表达每纹素字节数，压缩格式
 返回零，内部调用点统一迁到块布局，避免用零计费。布局计算只检查格式、几何、层级、
 源布局和整数范围，不判断设备能力、用途、预算或初始化状态。
 
@@ -102,7 +102,7 @@ Cube 面按已有层顺序处理。首写覆盖完整子资源，后续局部覆
   返回紧密块字节，宽高仍为逻辑纹素，不解码成 RGBA。
 
 [WebGPU 纹理创建](https://www.w3.org/TR/webgpu/#texture-creation)的基础尺寸限制
-由设备预检处理，未启用非整块尺寸能力时返回 `unsupported`，不偷偷放大逻辑纹理。
+由设备预检处理，本版基础尺寸未对齐时返回 `unsupported`，保留调用方指定的逻辑尺寸。
 小 mip 复制按 [WebGPU 物理子资源范围](https://www.w3.org/TR/webgpu/#copies)
 和 [Vulkan 边缘复制规则](https://docs.vulkan.org/spec/latest/chapters/copies.html)
 分别转换。上传和回读共享校验，后端独立计算暂存行距。

@@ -28,14 +28,18 @@ struct upload_page {
   bool dedicated{};
 
   // 活跃切片按偏移排序，归还不分配内存，也不需要按提交顺序退休。
-  bool insert(upload_slice& slice) noexcept {
+  bool insert(upload_slice& slice, std::uint64_t alignment) noexcept {
     std::uint64_t start{};
     auto** slot = &first;
-    while (*slot && (*slot)->offset - start < slice.reserved) {
+    while (*slot && ((*slot)->offset < start || (*slot)->offset - start < slice.reserved)) {
       start = (*slot)->offset + (*slot)->reserved;
+      // 同页可能混有 4 字节缓冲区和 16 字节压缩块。
+      if (start > UINT64_MAX - (alignment - 1))
+        return false;
+      start = (start + alignment - 1) & ~(alignment - 1);
       slot = &(*slot)->next;
     }
-    if (slice.reserved > capacity - start)
+    if (start > capacity || slice.reserved > capacity - start)
       return false;
     slice.page = this;
     slice.offset = start;
@@ -116,7 +120,7 @@ struct memory_pool {
     slice->reserved = (size + alignment - 1) & ~(alignment - 1);
     std::lock_guard guard(pages_lock);
     for (auto* p = pages; p; p = p->next)
-      if (!p->dedicated && p->insert(*slice))
+      if (!p->dedicated && p->insert(*slice, alignment))
         break;
     if (!slice->page) {
       trim(false);
@@ -145,7 +149,7 @@ struct memory_pool {
           *rejection = transfer_issue::budget_limit;
         return page->buffer->code;
       }
-      if (!page->insert(*slice))
+      if (!page->insert(*slice, alignment))
         return errc::backend_failure;
       page->next = pages;
       pages = page.release();

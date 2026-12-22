@@ -21,7 +21,7 @@ struct evidence {
 struct download_state {
   readback_data data{};
   bool abandoned{};
-  std::size_t pitch{}, size{}, row_bytes{};
+  std::size_t pitch{}, size{}, row_bytes{}, block_rows{1};
   caors::errc code{caors::errc::backend_failure};
   void copy(const void*) noexcept;
 };

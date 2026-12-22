@@ -242,7 +242,7 @@ bool command_execution::stage(command_use& use, const std::byte* input) noexcept
   allocation* buffer{};
   if (input) {
     // 所有暂存切片采用相同的最小对齐，避免紧随小缓冲区的半浮点纹素错位。
-    auto alignment = std::max<std::uint64_t>(8, owner->selected->atom);
+    auto alignment = std::max<std::uint64_t>(16, owner->selected->atom);
     stage_error = memory->upload(
         use.slice, use.size, alignment,
         [&](std::uint64_t capacity, memory_account& account) -> native_resource* {
@@ -304,12 +304,14 @@ bool command_execution::stage(command_use& use, const std::byte* input) noexcept
     image.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, mip, 1, layer, 1};
     api.vkCmdPipelineBarrier(commands, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
                              VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 1, &image);
+    // Vulkan 的行长按纹素表达，包括暂存对齐产生的整块填充。
+    const auto info = format_info(target.image.format);
     VkBufferImageCopy region{};
     region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, mip, layer, 1};
     if (input) {
       region.bufferOffset = use.slice->offset;
       region.bufferRowLength =
-          static_cast<std::uint32_t>(use.pitch / texture_format_size(target.image.format));
+          static_cast<std::uint32_t>(use.pitch / info.bytes_per_block * info.block_width);
       region.imageOffset = {static_cast<std::int32_t>(use.region.x),
                             static_cast<std::int32_t>(use.region.y), 0};
       region.imageExtent = {use.region.width, use.region.height, 1};
@@ -317,7 +319,7 @@ bool command_execution::stage(command_use& use, const std::byte* input) noexcept
                                  &region);
     } else {
       region.bufferRowLength =
-          static_cast<std::uint32_t>(output->pitch / texture_format_size(target.image.format));
+          static_cast<std::uint32_t>(output->pitch / info.bytes_per_block * info.block_width);
       region.imageExtent = {output->data.width, output->data.height, 1};
       api.vkCmdCopyImageToBuffer(commands, image.image, image.newLayout, buffer->handle, 1,
                                  &region);

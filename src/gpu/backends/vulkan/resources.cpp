@@ -69,6 +69,16 @@ VkImageCreateInfo image_info(texture_desc d) noexcept {
 } // namespace
 
 caors::errc check_image(native_task& task, texture_desc d) noexcept {
+  if (format_info(d.format).compressed) {
+    if ((d.usage | texture_usage::render_attachment) == d.usage)
+      return caors::errc::unsupported;
+    auto family = compression_of(d.format);
+    bool available = (family == compression_family::bc && task.bc) ||
+                     (family == compression_family::astc && task.astc) ||
+                     (family == compression_family::etc2 && task.etc2);
+    if (!available)
+      return caors::errc::unsupported;
+  }
   const auto info = image_info(d);
   auto& gpu = *task.selected;
   if (is_depth_format(d.format) && (d.usage | texture_usage::sampled) == d.usage) {

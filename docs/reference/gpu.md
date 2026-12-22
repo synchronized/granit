@@ -10,10 +10,10 @@
 
 单独包含 [format.h](../../include/granit/gpu/format.h) 即可在编译期查询格式，无需创建设备。
 `vertex_format_size`、`index_format_size`、`texture_format_size` 分别返回单个属性、
-索引和纹素的逻辑字节数。未知值和 `texture_format::none` 返回零。计算步长、行距或
-元素数量前先检查结果，纹素大小不包含传输行对齐。
+索引和纹素的逻辑字节数。未知值、`texture_format::none` 和压缩格式的纹素大小返回零。
+计算压缩数据长度应使用块布局，不能将零当作实际字节数。
 
-用 `is_color_format` 和 `is_depth_format` 区分附件类型。`is_present_format` 只判断
+用 `is_color_format` 和 `is_depth_format` 区分颜色与深度。颜色格式不一定能作为附件。`is_present_format` 只判断
 是否允许请求该窗口格式，实际支持范围取决于表面能力。RGBA16F 可用于离屏颜色附件。
 
 ### 设备可用范围
@@ -33,6 +33,35 @@
 创建前可用 `device.check_texture(desc)` 检查完整描述。零尺寸、无效 mip 范围和非法用途
 返回 `invalid_argument`，超出上限或组合不支持返回 `unsupported`。预检不会预留资源，
 仍须处理异步创建失败。两项查询在关闭期间返回 `cancelled`，设备丢失后保留故障。
+
+## 压缩纹理与源布局
+
+可选用 R8、RG8、RGBA8 sRGB、BC1/3/5/7、ASTC LDR 和 ETC2。
+设备创建时启用可用的压缩族。已知但未启用的格式返回空能力。
+压缩图只支持采样和复制。按 `query_format` 和 `check_texture` 的结果选择已有制品。
+WebGPU 要求基础尺寸整块对齐。若预检返回 `unsupported`，可选另一份匹配的制品，
+不能把同一串压缩字节改标成 RGBA8。重建设备后重新查询。
+
+无需设备即可用 `describe_texture_format(format)` 取得块宽高、块字节数、
+压缩和 sRGB 标记。普通格式为 1×1 块。上传时仍使用逻辑纹素坐标。
+下例检查 BC7 的 6×6 子资源，最后一行不带尾部填充。
+
+```cpp
+gpu::texture_desc desc{12, 12, 1, 2, gpu::texture_format::bc7_rgba_unorm,
+                       gpu::texture_usage::sampled | gpu::texture_usage::copy_dst};
+gpu::texture_region region{1, 0, 0, 0, 6, 6};
+gpu::data_layout source{8, 48};
+auto layout = gpu::compute_texture_layout(desc, region, source);
+if (!layout || bytes.size() < layout->required_bytes)
+  return reject_input();
+return batch.upload_texture(image.ref(), region, source, bytes);
+```
+
+这里 `row_bytes` 为 32，`rows` 为 2，`row_pitch` 为 48，
+`required_bytes` 为 88。布局检查不查询设备，也不分配暂存空间。
+直接调用 `upload_texture` 会执行相同检查，紧密数据可传 `{}`。
+首次写入须完整覆盖该层该级，局部写起点按块对齐，末端可到逻辑边缘。
+回读单层单级视图返回紧密块数据，尺寸保持为逻辑纹素。传输不做解码或颜色转换。
 
 ## 纹理采样
 

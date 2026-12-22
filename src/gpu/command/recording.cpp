@@ -81,13 +81,19 @@ caors::errc stage(recording* op, resource_id id, std::uint64_t offset, std::uint
         return false;
       output->data.width = std::max(1u, obj->image.width >> obj->view.base_mip);
       output->data.height = std::max(1u, obj->image.height >> obj->view.base_mip);
-      auto row = std::uint64_t(output->data.width) * texture_format_size(obj->image.format);
+      auto layout =
+          compute_texture_layout(obj->image, {obj->view.base_mip, obj->view.base_layer, 0, 0,
+                                              output->data.width, output->data.height});
+      if (!layout)
+        return false;
+      auto row = layout->row_bytes;
+      output->block_rows = static_cast<std::size_t>(layout->rows);
       const auto read_pitch = (row + 255) & ~std::uint64_t(255);
-      if (read_pitch > UINT32_MAX || read_pitch > SIZE_MAX / output->data.height)
+      if (read_pitch > UINT32_MAX || read_pitch > SIZE_MAX / output->block_rows)
         return false;
       output->pitch = static_cast<std::size_t>(read_pitch);
       output->row_bytes = static_cast<std::size_t>(row);
-      size = read_pitch * output->data.height;
+      size = read_pitch * output->block_rows;
       use.kind = access_kind::read_texture;
     } else {
       auto usage = input ? buffer_usage::copy_dst : buffer_usage::copy_src;
@@ -141,21 +147,20 @@ transfer_error append_upload(recording* op, resource_id id, std::uint64_t offset
   std::uint64_t logical = data.size(), size = logical, stride{}, pitch{};
   if (region) {
     auto ref = std::bit_cast<resources::ref>(id);
-    std::uint32_t bytes{};
+    texture_desc image{};
     if (!op->table->retain_pair(ref, ref, [&](const retained& obj, const retained&) {
           if (obj->kind != request_stage::texture)
             return false;
-          bytes = texture_format_size(obj->image.format);
+          image = obj->image;
           return true;
         }))
       return {invalid, errc::invalid_argument};
-    auto row = std::uint64_t(region->width) * bytes;
-    auto height = region->height;
-    stride = layout.bytes_per_row ? layout.bytes_per_row : row;
-    if (!height || !row || stride < row || layout.offset > data.size() ||
-        row > data.size() - layout.offset ||
-        height - 1 > (data.size() - layout.offset - row) / stride)
+    auto copy = compute_texture_layout(image, *region, layout);
+    if (!copy || copy->required_bytes > data.size())
       return {invalid, errc::invalid_argument};
+    auto row = copy->row_bytes;
+    auto height = copy->rows;
+    stride = copy->row_pitch;
     input += layout.offset;
     logical = row * height;
     pitch = (row + 255) & ~std::uint64_t(255);

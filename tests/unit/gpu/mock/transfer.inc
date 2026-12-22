@@ -1,6 +1,47 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Granit contributors
 
+TEST_CASE("块布局按逻辑区域检查边缘和末行，预算逐级取整", "[transfer]") {
+  using f = texture_format;
+  texture_desc desc{12, 12, 6, 4, f::bc7_rgba_unorm_srgb, texture_usage::copy_dst, true};
+  auto info = describe_texture_format(desc.format);
+  REQUIRE(info);
+  CHECK(info->compressed);
+  CHECK(info->srgb);
+  CHECK(texture_format_size(desc.format) == 0);
+  CHECK(impl::texture_bytes(desc) == (9 + 4 + 1 + 1) * 16 * 6);
+  auto layout = compute_texture_layout(desc, {1, 5, 0, 0, 6, 6}, {8, 48});
+  REQUIRE(layout);
+  CHECK(layout->row_bytes == 32);
+  CHECK(layout->rows == 2);
+  CHECK(layout->row_pitch == 48);
+  CHECK(layout->required_bytes == 88);
+  CHECK(compute_texture_layout(desc, {1, 0, 4, 4, 2, 2})->required_bytes == 16);
+  CHECK(compute_texture_layout(desc, {3, 0, 0, 0, 1, 1})->required_bytes == 16);
+  for (texture_region region : {texture_region{1, 0, 2, 0, 4, 4},
+                                {1, 0, 0, 0, 2, 4},
+                                {1, 0, 0, 1, 4, 4},
+                                {1, 0, 0, 0, 4, 3},
+                                {1, 6, 0, 0, 4, 4},
+                                {4, 0, 0, 0, 1, 1}})
+    CHECK_FALSE(compute_texture_layout(desc, region));
+  for (data_layout source : {data_layout{0, 31}, {UINT64_MAX, 0}, {1, UINT64_MAX}})
+    CHECK_FALSE(compute_texture_layout(desc, {1, 0, 0, 0, 6, 6}, source));
+  desc.format = f::astc_6x5_unorm;
+  CHECK(compute_texture_layout(desc, {0, 0, 0, 0, 12, 12})->required_bytes == 96);
+  desc.format = f::r8_unorm;
+  CHECK(compute_texture_layout(desc, {1, 0, 0, 0, 6, 6})->required_bytes == 36);
+  desc.format = f::rg8_unorm;
+  CHECK(compute_texture_layout(desc, {1, 0, 0, 0, 6, 6})->required_bytes == 72);
+  desc.format = f::depth32_float;
+  CHECK_FALSE(compute_texture_layout(desc, {1, 0, 0, 0, 6, 6}));
+  CHECK_FALSE(describe_texture_format(f::none));
+  CHECK_FALSE(describe_texture_format(static_cast<f>(255)));
+  desc = {UINT32_MAX, UINT32_MAX, 1, 1, f::rgba16_float};
+  CHECK_FALSE(compute_texture_layout(desc, {0, 0, 0, 0, UINT32_MAX, UINT32_MAX}));
+  CHECK(impl::texture_bytes(desc) == 0);
+}
+
 TEST_CASE("底层预算跟随分配寿命，多个提交共享同一资源只计一次", "[transfer]") {
   auto root = create_instance().value();
   device_desc options{};
@@ -75,6 +116,17 @@ TEST_CASE("暂存切片按实际使用归还，独立大块与空闲页分别释
   auto acquire = [&](std::unique_ptr<upload_slice>& slot, std::uint64_t bytes) {
     return pool.upload(slot, bytes, 256, create, [](const auto&) { return true; });
   };
+  {
+    std::unique_ptr<upload_slice> buffer, image, gap;
+    auto write = [](const auto&) { return true; };
+    REQUIRE(pool.upload(buffer, 4, 4, create, write) == caors::errc::success);
+    REQUIRE(pool.upload(image, 16, 16, create, write) == caors::errc::success);
+    REQUIRE(pool.upload(gap, 12, 4, create, write) == caors::errc::success);
+    CHECK(image->page == buffer->page);
+    CHECK(image->offset == 16);
+    CHECK(gap->page == image->page);
+    CHECK(gap->offset == 4);
+  }
   std::unique_ptr<upload_slice> slow, fast, next, large, denied;
   constexpr auto page = memory_pool::page_size;
   REQUIRE(acquire(fast, 4) == caors::errc::success);

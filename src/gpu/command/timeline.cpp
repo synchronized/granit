@@ -75,7 +75,7 @@ void download_state::copy(const void* source) noexcept {
   if (abandoned || !source)
     return;
   caors::byte_buffer bytes;
-  auto rows = data.height ? data.height : 1u;
+  auto rows = block_rows;
   auto stride = data.width ? row_bytes : size;
   if (!bytes.try_reserve(rows * stride)) {
     code = caors::errc::out_of_memory;

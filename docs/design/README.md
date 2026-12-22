@@ -32,7 +32,7 @@ GAF、GRO 等编号表达目标约束，不能据此推断所有路径都已实�
 | [内存、上传与回读](gpu/memory-transfer.md) · [传输公共 API](gpu/transfer-api.md) | GMT |
 | [设备能力查询与光栅状态](gpu/capabilities-raster.md) | v0.85.0 阶段 1 |
 | [纹理视图、采样与反射](gpu/texture-sampling.md) | v0.85.0 阶段 2 |
-| [纹理格式与压缩块传输草案](gpu/texture-blocks.md) | v0.85.0 阶段 7 |
+| [纹理格式与压缩块传输](gpu/texture-blocks.md) | v0.85.0 阶段 7 |
 | [绑定与管线对象](gpu/binding-pipeline.md) | GBP |
 | [帧与呈现](gpu/frame-presentation.md) | GFP |
 | [M3 呈现公共 API](gpu/presentation-api.md) | 050–062 调用方式与 [063 验收范围](../records/gpu-graph.md#063-跨平台呈现与关闭) |

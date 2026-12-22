@@ -194,6 +194,12 @@ VkResult native_task::create_device(VkDevice& created) {
   VkPhysicalDeviceFeatures enabled{};
   enabled.depthBiasClamp = features.features.depthBiasClamp;
   depth_bias_clamp = enabled.depthBiasClamp != 0;
+  enabled.textureCompressionBC = features.features.textureCompressionBC;
+  enabled.textureCompressionETC2 = features.features.textureCompressionETC2;
+  enabled.textureCompressionASTC_LDR = features.features.textureCompressionASTC_LDR;
+  bc = enabled.textureCompressionBC != 0;
+  etc2 = enabled.textureCompressionETC2 != 0;
+  astc = enabled.textureCompressionASTC_LDR != 0;
   info.pEnabledFeatures = &enabled;
   rendering = dynamic.dynamicRendering != 0;
   draw_parameters = draw.shaderDrawParameters != 0;

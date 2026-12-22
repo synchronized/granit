@@ -4,6 +4,7 @@
 #pragma once
 
 #include <array>
+#include <bit>
 #include <caors/base/result.h>
 #include <caors/core/byte_buffer.h>
 #include <chrono>
@@ -604,14 +605,49 @@ struct transfer_error {
   transfer_issue issue;
   caors::error reason;
 };
-/** 单个 mip 和数组层内的纹素区域。 */
+/** 单个 mip 和数组层内的逻辑纹素区域。压缩区域起点按块对齐，末端可达边缘。 */
 struct texture_region {
   std::uint32_t mip{}, layer{}, x{}, y{}, width{}, height{};
 };
-/** 源字节偏移和行距。行距为零表示紧密排列。 */
+/** 源字节偏移和行距。压缩格式按块行计，零表示紧密排列。 */
 struct data_layout {
   std::uint64_t offset{}, bytes_per_row{};
 };
+/** 行数按存储块计，最小源长度包含偏移但不含末行尾部填充。 */
+struct texture_copy_layout {
+  std::uint64_t row_bytes, rows, row_pitch, required_bytes;
+};
+
+/** 无设备检查单层区域和源布局。坐标为逻辑纹素，行距为字节。 */
+[[nodiscard]] inline caors::result<texture_copy_layout>
+compute_texture_layout(const texture_desc& desc, texture_region region,
+                       data_layout source = {}) noexcept {
+  const auto invalid = caors::unexpected{caors::error{caors::errc::invalid_argument}};
+  if (!is_color_format(desc.format) || !desc.width || !desc.height ||
+      desc.mip_levels > static_cast<unsigned>(std::bit_width(desc.width | desc.height)) ||
+      region.mip >= desc.mip_levels || region.layer >= desc.layers)
+    return invalid;
+  auto blocks = [](std::uint32_t base, std::uint32_t mip, std::uint32_t start, std::uint32_t length,
+                   std::uint32_t block) -> std::uint64_t {
+    auto extent = base >> mip;
+    if (!extent)
+      extent = 1;
+    if (!length || start >= extent || length > extent - start || start % block ||
+        (length % block && length != extent - start))
+      return 0;
+    return 1 + (length - 1) / block;
+  };
+  const auto info = detail::format_info(desc.format);
+  auto row = blocks(desc.width, region.mip, region.x, region.width, info.block_width) *
+             info.bytes_per_block;
+  auto rows = blocks(desc.height, region.mip, region.y, region.height, info.block_height);
+  auto pitch = source.bytes_per_row ? source.bytes_per_row : row;
+  if (!row || !rows || pitch < row || source.offset > UINT64_MAX - row ||
+      rows - 1 > (UINT64_MAX - source.offset - row) / pitch)
+    return invalid;
+  return texture_copy_layout{row, rows, pitch, source.offset + (rows - 1) * pitch + row};
+}
+
 struct upload_limits {
   std::uint64_t bytes{};
   std::uint32_t operations{};
