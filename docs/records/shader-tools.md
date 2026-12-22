@@ -5,6 +5,31 @@
 
 [阶段索引](acceptance.md) · 以下为各次验证当时的环境和结果。当前操作见[验证指南](../guides/ci.md)。
 
+## v0.85.0 材质布局、增量构建与效果复用
+
+2026-12-22，开发分支本地集成。GPU 状态与采样基础见[设备验收](device.md)。
+
+- `18bb0b3c` 将无设备材质布局作为独立安装目标。GRSH v5 保留字段类型，
+  对照离线和运行时的 GUID 映射、矩阵与数组写入及资源绑定。旧制品可读取，
+  缺少必要字段类型时拒绝布局解析。
+- `b3d467b0` 覆盖源码依赖命中、缺失路径变化、过期计划拒绝、变体筛选、去重、
+  取消与部分失败。批量生成单目标和双目标测试制品，检查 SPIR-V 和 WGSL。
+- `2f8972b5` 在自定义 Slang 中调用标准光照与颜色转换函数，读回 Alpha 与
+  CPU 参考值相差不超过一个 RGBA8 量化单位。自定义 Pass 验证阴影版本读取声明、
+  视图和投影参数，阴影像素由标准接收端回归覆盖。该声明本身不证明独立绘制执行。
+
+累计验证使用 Windows Clang，共享 Release 非压力测试 26/26，静态 Debug 27/27。
+宿主工具源码和安装消费各 4/4，交付脚本测试 27/27。父工程仅工具和工具与运行库
+组合构建通过。安装后独立导入布局、运行库优先和工具优先三种消费者均构建并运行，
+人为改变布局签名后配置按预期拒绝不兼容的运行库。
+
+Emscripten 单元测试 21/21，另行运行的安装消费测试通过。
+Windows Vulkan 开启验证层，Chrome 无头模式使用
+WebGPU，均取得 `array-cube-depth-ok`、`image-regression-ok`、`forward-pixels-ok`、
+`shader-update-ok`、`material-rebind-ok`、`device-rebuild-ok` 和 `gpu-live-ok`。
+本轮未运行压力测试、Linux 及远端发布矩阵。可选离线工具的评估结论见
+[版本计划](../plans/reusable-rendering.md)。
+
 ## 程序快照与材质消费
 
 2026-12-21，开发提交 `3660d5cc`，Windows Clang 与 Emscripten 分阶段本地验证。
