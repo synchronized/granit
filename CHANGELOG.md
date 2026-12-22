@@ -8,6 +8,10 @@
 
 ## Unreleased
 
+## 0.83.0 - 2026-12-22
+
+- GPU 故障接入 Caors 默认日志路由，宿主可通过 [granit.gpu 频道](docs/reference/gpu.md#后端诊断日志)
+  观察设备丢失和提交异常。原生生命周期测试超时后报告推进阶段和设备关闭阻塞原因。
 - 独立构建升级到 Caors 0.20.0 和 CaorsBuild 0.2.0。父工程须同步更新构建工具，
   在 0.20.x 内统一运行库版本，重编宿主和插件。离线构建请按
   [依赖指南](docs/guides/third-party-dependencies.md)更新两份归档。

@@ -6,7 +6,8 @@
 ## 当前阶段
 
 [v0.81.0](versions/v0.81.0.md) 已预发布，包含模块边界整理与[着色器归档](design/rendering/shader-library.md)。
-[v0.82.0](versions/v0.82.0.md) 已预发布。[生产诊断](records/diagnostics.md#007-生产诊断)已在后续源码接入，
+[v0.82.0](versions/v0.82.0.md) 已预发布。
+[v0.83.0](versions/v0.83.0.md) 接入 GPU 生产诊断并升级 Caors。
 GRANIT-216 等待新候选复验。
 待办见[实施计划](plans/implementation.md)，按编号查询[任务与前置](plans/task-catalog.md)。
 
