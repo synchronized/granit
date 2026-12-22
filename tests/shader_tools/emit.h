@@ -66,6 +66,14 @@ inline void emit(std::ostream& out, std::string_view name,
         if (f.matrix.dimension)
           out << ", {" << f.matrix.dimension << ", " << f.matrix.stride << ", gpu::matrix_major::"
               << (f.matrix.major == granit::gpu::matrix_major::rows ? "rows" : "columns") << "}";
+        else
+          out << ", {}";
+        using granit::gpu::scalar_kind;
+        out << ", gpu::scalar_kind::"
+            << (f.scalar == scalar_kind::float32 ? "float32"
+                : f.scalar == scalar_kind::int32 ? "int32"
+                                                 : "uint32")
+            << ", " << f.lanes;
         out << "},\n";
       }
     out << "};\n";

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Granit contributors
 
+#include "../support/shaders/matrix_material.h"
 #include "emit.h"
 #include <algorithm>
 #include <caors/containers/map.h>

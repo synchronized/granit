@@ -62,6 +62,7 @@ function(copy_consumer_fixture)
   file(COPY "${fixture}/../../support/drive.h" DESTINATION "${work}/fixture/tests/support")
   file(COPY "${fixture}/../../support/shaders/shaders.h"
     "${fixture}/../../support/shaders/library.h"
+    "${fixture}/../../support/shaders/matrix_material.h"
     "${fixture}/../../support/shaders/assets.cmake" DESTINATION "${work}/fixture/tests/support/shaders")
 endfunction()
 

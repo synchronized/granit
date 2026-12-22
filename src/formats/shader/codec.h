@@ -3,8 +3,8 @@
 
 #pragma once
 #include <array>
-#include <granit/gpu/shader/binding.h>
 #include <granit/gpu/shader/format.h>
+#include <granit/gpu/shader/reflection.h>
 #include <optional>
 
 namespace granit::detail::shader_codec {
@@ -13,8 +13,9 @@ inline constexpr std::uint32_t magic = 0x48535247; // GRSH
 inline constexpr std::uint32_t version = 2;
 inline constexpr std::uint32_t matrix_version = 3;
 inline constexpr std::uint32_t sampling_version = 4;
+inline constexpr std::uint32_t typed_version = 5;
 constexpr bool supported_version(std::uint32_t v) {
-  return v == version || v == matrix_version || v == sampling_version;
+  return v == version || v == matrix_version || v == sampling_version || v == typed_version;
 }
 enum constant_type : std::uint32_t { int32 = 1 };
 
@@ -38,6 +39,8 @@ template <typename T, std::size_t N> struct code_table {
 };
 
 // v4 为每个资源追加一个编号。保留旧阶段的默认采样语义。
+inline constexpr code_table scalars{
+    std::array{gpu::scalar_kind::float32, gpu::scalar_kind::int32, gpu::scalar_kind::uint32}};
 inline constexpr code_table sampling{
     std::array{gpu::sampling_layout{}, gpu::sampling_layout{gpu::view_dimension::d2_array},
                gpu::sampling_layout{gpu::view_dimension::cube},

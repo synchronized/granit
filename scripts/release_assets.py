@@ -69,6 +69,11 @@ def components(preset, version):
     for target in ("GPU", "Rendering", "Standard"):
         required.add(f"granit/lib/cmake/{package}/Granit{target}Targets.cmake")
     libraries = ("granit_gpu", "granit_render_graph", "granit_rendering", "granit_standard", "caors")
+    if tuple(map(int, version.split("."))) >= (0, 85, 0):
+        libraries += ("granit_material_layout",)
+        required.add("granit/include/granit/rendering/material_layout.h")
+        for suffix in ("Config", "Targets"):
+            required.add(f"granit/lib/cmake/GranitMaterialLayout/GranitMaterialLayout{suffix}.cmake")
     for name in libraries:
         root = "caors" if name == "caors" else "granit"
         dynamic = shared and name in ("caors", "granit_gpu")

@@ -11,6 +11,61 @@
 
 namespace granit::rendering {
 namespace {
+TEST_CASE("离线布局区分值、字节和采样槽的兼容性，释放输入后可按 GUID 打包",
+          "[rendering_material]") {
+  const auto id = caors::guid::from_bytes({1}), image = caors::guid::from_bytes({2});
+  auto resolve = [&](gpu::shader_format target, unsigned offset, unsigned slot,
+                     gpu::scalar_kind scalar = gpu::scalar_kind::float32) {
+    std::string name = offset ? "moved" : "gain";
+    gpu::shader_binding bindings[] = {
+        {2, 0, gpu::binding_kind::uniform_buffer, gpu::shader_stage::fragment, 16},
+        {2,
+         slot,
+         gpu::binding_kind::texture,
+         gpu::shader_stage::fragment,
+         0,
+         {gpu::view_dimension::cube}}};
+    gpu::shader_member field{
+        name, 2, 0, offset, 4, 4, 0, 1, {}, scalar, scalar == gpu::scalar_kind::unknown ? 0u : 1u};
+    parameter_desc p{id, name, name, 0.5f};
+    resource_parameter_desc r{
+        image, "sky", gpu::binding_kind::texture, {slot}, {gpu::view_dimension::cube}};
+    return material_layout::resolve(target,
+                                    {"fs", gpu::shader_stage::fragment, bindings, {&field, 1}},
+                                    {"surface", {&p, 1}, {&r, 1}, {}, 2, 0});
+  };
+  auto a = resolve(gpu::shader_format::spirv, 0, 1).value();
+  auto b = resolve(gpu::shader_format::wgsl, 4, 1).value();
+  auto c = resolve(gpu::shader_format::wgsl, 0, 2).value();
+  REQUIRE(a.field(id));
+  CHECK(a.field(id)->name == "gain");
+  CHECK(a.resource(image)->bindings[0] == 1);
+  CHECK_FALSE(a.resource(id));
+  CHECK_FALSE(a.field(image));
+  CHECK(a.compare(b).values);
+  CHECK_FALSE(a.compare(b).bytes);
+  CHECK(a.compare(b).bindings);
+  CHECK(a.compare(c).bytes);
+  CHECK_FALSE(a.compare(c).bindings);
+  parameter_edit edits[] = {{id, 2.0f}, {id, 3.0f}};
+  CHECK(b.pack(edits).failed());
+  auto packed = b.pack({edits, 1}).value();
+  std::array<float, 4> expected{0, 2, 0, 0};
+  CHECK(std::ranges::equal(packed, std::as_bytes(std::span(expected))));
+  edits[0].value = 1u;
+  CHECK(b.pack({edits, 1}).failed());
+  auto mismatch = resolve(gpu::shader_format::spirv, 0, 1, gpu::scalar_kind::uint32);
+  REQUIRE(mismatch.failed());
+  CHECK(mismatch.error().id == id);
+  CHECK(mismatch.error().field == "gain");
+  CHECK(mismatch.error().issue == material_issue::incompatible);
+  auto legacy = resolve(gpu::shader_format::wgsl, 0, 1, gpu::scalar_kind::unknown);
+  REQUIRE(legacy.failed());
+  CHECK(legacy.error().issue == material_issue::missing_type);
+  CHECK(resolve(gpu::shader_format::spirv, 16, 1).failed());
+  CHECK(resolve(gpu::shader_format::invalid, 0, 1).failed());
+}
+
 // 单元测试构造不同布局的反射样本，只用于 CPU 打包，不交给驱动。
 gpu::shader_library fixture(std::uint64_t offset = 16) {
   gpu::shader_binding bindings[] = {

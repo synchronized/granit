@@ -92,6 +92,23 @@ auto opaque = opaque_request::begin(device, items, format);
 独立阶段项提供顶点库、名称和入口。不能再给程序材质指定另一份顶点代码。
 `begin_lit` 仍显式指定光照片元和顶点。需要几何顶点流的 `mesh_unlit` 不适用于上例。
 
+## 离线材质布局
+
+只做 CPU 布局检查时使用 `find_package(GranitMaterialLayout CONFIG REQUIRED)`，
+链接 `granit::material_layout` 并包含 [material_layout.h](../../include/granit/rendering/material_layout.h)。
+仅宿主工具和仅运行库安装均包含此包。两者一起消费时必须使用匹配的布局库与 Caors。
+[独立消费者](../../tests/packaging/layout/main.cpp)无需设备、窗口、Slang 或 GPU 后端。
+
+- Cook 对每个目标调用 `shader_tools::resolve_material_layout(format, interface, desc)`。
+  选用交付接口，存在 `paired_layout` 时优先使用它。由调用方指定各目标的成员名和槽号。
+- 已有反射时调用 `rendering::material_layout::resolve(format, entry, desc)`。
+  严格校验需要类型信息，缺失时返回 `missing_type`，请重建对应旧阶段。
+  运行时可通过 `material_template::layout()` 取得同一布局。旧模板保留按字节检查的能力。
+- `field(id)` 和 `resource(id)` 返回借用的物理字段或资源声明。布局持有名称、初值与映射。
+  `pack(edits)` 对本次参数覆盖打包，空值使用默认值，未写入字节为零。
+- `compare(next)` 分别判断同一组显式值能否迁移、相同逻辑值能否沿用字节、
+  组和绑定能否沿用。变更初值后要重新计算未覆盖的参数。设备代和资源寿命另由运行时校验。
+
 ## 材质发布
 
 `parameter_id` 是 `caors::guid`。自定义参数由调用方提供并保存非空 GUID，同族内唯一。

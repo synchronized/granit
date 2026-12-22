@@ -2,7 +2,8 @@
 // Copyright (c) 2026 Granit contributors
 
 #include "../gpu/sample_access.h"
-#include "../shared/vector_checks.h"
+#include "../material_layout/layout.h"
+#include "../shared/reflected_entry.h"
 #include "draw_access.h"
 #include <algorithm>
 #include <caors/containers/deque.h>
@@ -17,110 +18,18 @@
 namespace granit::rendering {
 namespace {
 using enum material_issue;
-static_assert(sizeof(caors::vec2) == 8 && sizeof(caors::vec3) == 12 && sizeof(caors::vec4) == 16);
-static_assert(std::is_trivially_copyable_v<caors::vec2> &&
-              std::is_trivially_copyable_v<caors::vec3> &&
-              std::is_trivially_copyable_v<caors::vec4>);
-bool valid_name(std::string_view s) { return !s.empty() && s.find(char{}) == s.npos; }
-template <class T>
-constexpr bool matrix_array =
-    std::is_same_v<T, caors::vector<caors::mat3>> || std::is_same_v<T, caors::vector<caors::mat4>>;
-template <class T>
-constexpr bool matrix_value = std::is_same_v<T, caors::mat3> || std::is_same_v<T, caors::mat4>;
-
-bool finite(const parameter_value& v) {
-  if (v.valueless_by_exception())
-    return false;
-  auto matrix_finite = [](const auto& m) {
-    for (int i = 0; i < m.length(); ++i)
-      if (!detail::finite_components(m[i]))
-        return false;
-    return true;
-  };
-  return std::visit(
-      [&]<class T>(const T& x) {
-        if constexpr (matrix_array<T>)
-          return !x.empty() && std::ranges::all_of(x, matrix_finite);
-        else if constexpr (matrix_value<T>)
-          return matrix_finite(x);
-        else if constexpr (std::is_arithmetic_v<T>)
-          return std::isfinite(x);
-        else
-          return detail::finite_components(x);
-      },
-      v);
+using detail::finite;
+using detail::locate;
+using detail::matrix_array;
+using detail::pack_field;
+using detail::same_type;
+using gpu::detail::valid_name;
 }
-bool same_type(const parameter_value& a, const parameter_value& b) {
-  if (a.valueless_by_exception() || a.index() != b.index())
-    return false;
-  return std::visit(
-      [&]<class T>(const T& x) {
-        if constexpr (matrix_array<T>)
-          return x.size() == std::get<T>(b).size();
-        return true;
-      },
-      a);
-}
-bool matches_layout(const gpu::shader_member& f, const parameter_value& value) {
-  return std::visit(
-      [&]<class T>(const T& x) {
-        if constexpr (matrix_array<T>)
-          return std::cmp_equal(f.matrix.dimension, T::value_type::length()) && f.stride &&
-                 f.count == x.size();
-        else if constexpr (matrix_value<T>)
-          return std::cmp_equal(f.matrix.dimension, T::length()) && !f.stride && f.count == 1;
-        else {
-          constexpr auto align = sizeof(T) == 12 ? 16u : sizeof(T);
-          return !f.matrix.dimension && f.count == 1 && f.size == sizeof(T) &&
-                 f.offset % align == 0 && f.alignment >= align;
-        }
-      },
-      value);
-}
-void pack_field(std::byte* dst, const gpu::shader_member& f, const parameter_value& value) {
-  auto matrix = [&](const auto& m, std::size_t index) {
-    for (int i = 0; i < m.length(); ++i)
-      for (int j = 0; j < m.length(); ++j) {
-        float element = f.matrix.major == gpu::matrix_major::rows ? m[j][i] : m[i][j];
-        std::memcpy(dst + index * f.stride + static_cast<unsigned>(i) * f.matrix.stride +
-                        static_cast<unsigned>(j) * sizeof(float),
-                    &element, sizeof(float));
-      }
-  };
-  std::visit(
-      [&]<class T>(const T& x) {
-        if constexpr (matrix_array<T>) {
-          for (std::size_t i = 0; i < x.size(); ++i)
-            matrix(x[i], i);
-        } else if constexpr (matrix_value<T>)
-          matrix(x, 0);
-        else
-          std::memcpy(dst, &x, sizeof x);
-      },
-      value);
-}
-std::size_t locate(std::span<const parameter_desc> params, parameter_id id) {
-  auto it = std::ranges::find(params, id, &parameter_desc::id);
-  return static_cast<std::size_t>(it - params.begin());
-}
-}
-struct material_template::data {
-  caors::string family;
+struct material_template::data : detail::layout_data {
   gpu::shader_library library;
   gpu::shader_program program;
   const gpu::shader_artifact* artifact{};
   const gpu::reflected_entry* entry{};
-  std::uint32_t binding{}, group{};
-  std::size_t bytes{};
-  caors::deque<caors::string> names;
-  caors::vector<parameter_desc> parameters;
-  caors::vector<resource_parameter_desc> resources;
-  const resource_parameter_desc* resource(parameter_id id) const noexcept {
-    auto it = std::ranges::find(resources, id, &resource_parameter_desc::id);
-    return it == resources.end() ? nullptr : &*it;
-  }
-  caors::vector<gpu::shader_member> fields;
-  std::optional<alpha_parameters> alpha;
 };
 struct material_template::programs {
   caors::vector<std::pair<caors::string, material_template>> entries;
@@ -183,7 +92,6 @@ material_result<material_template> material_template::create_impl(gpu::shader_pr
   if (!valid_name(family) || parameters.empty())
     return caors::unexpected{invalid_definition};
   auto d = std::make_shared<data>();
-  d->family = family;
   d->library = std::move(library);
   d->program = std::move(program);
   d->artifact = d->program ? d->program->fragment : d->library.find(shader);
@@ -193,81 +101,17 @@ material_result<material_template> material_template::create_impl(gpu::shader_pr
   if (d->program)
     entry = d->artifact->reflection.entries().front().name;
   d->entry = d->artifact->reflection.find(entry, gpu::shader_stage::fragment);
-  if (!d->entry || std::ranges::count(d->entry->members, group, &gpu::shader_member::group) !=
-                       static_cast<std::ptrdiff_t>(parameters.size()))
+  if (!d->entry)
     return caors::unexpected{incompatible};
-  d->group = group;
-  d->binding = binding;
-  for (auto& b : d->entry->bindings) {
-    if (b.group != group)
-      continue;
-    if (b.binding == binding) {
-      if (b.kind != gpu::binding_kind::uniform_buffer || !b.min_size || b.min_size % 4 ||
-          b.min_size > SIZE_MAX)
-        return caors::unexpected{incompatible};
-      d->bytes = static_cast<std::size_t>(b.min_size);
-    } else if (b.kind != gpu::binding_kind::texture && b.kind != gpu::binding_kind::sampler)
-      return caors::unexpected{incompatible};
-  }
-  if (!d->bytes)
-    return caors::unexpected{incompatible};
-  for (auto p : parameters) {
-    if (!p.id || !valid_name(p.name) || !finite(p.initial) ||
-        std::ranges::any_of(d->parameters, [&](auto& prev) {
-          return prev.id == p.id || prev.name == p.name || prev.member == p.member;
-        }))
-      return caors::unexpected{invalid_parameter};
-    auto fields = d->entry->members;
-    auto f = std::ranges::find_if(
-        fields, [&](const auto& field) { return field.group == group && field.name == p.member; });
-    if (f == fields.end() || f->binding != binding || !matches_layout(*f, p.initial))
-      return caors::unexpected{incompatible};
-    p.name = d->names.emplace_back(p.name);
-    p.member = f->name;
-    d->parameters.push_back(p);
-    d->fields.push_back(*f);
-  }
-  // 每个实际采样槽恰好一个来源，一个逻辑参数可展开到多个槽。
-  const auto bindings = d->entry->bindings;
-  caors::vector<bool> mapped(bindings.size());
-  std::size_t targets = 0;
-  for (const auto& r : resources) {
-    if (!r.id || !valid_name(r.name) || r.bindings.empty() ||
-        (r.kind != gpu::binding_kind::texture && r.kind != gpu::binding_kind::sampler) ||
-        std::ranges::any_of(parameters,
-                            [&](auto& f) { return f.id == r.id || f.name == r.name; }) ||
-        std::ranges::any_of(d->resources,
-                            [&](auto& f) { return f.id == r.id || f.name == r.name; }))
-      return caors::unexpected{invalid_parameter};
-    for (auto slot : r.bindings) {
-      auto b = std::ranges::find_if(bindings, [&](const auto& field) {
-        return field.group == group && field.binding == slot;
-      });
-      auto index = static_cast<std::size_t>(b - bindings.begin());
-      if (b == bindings.end() || b->kind != r.kind || b->sampling != r.sampling || mapped[index])
-        return caors::unexpected{incompatible};
-      mapped[index] = true;
-      ++targets;
-    }
-    d->resources.push_back({r.id, d->names.emplace_back(r.name), r.kind, r.bindings, r.sampling});
-  }
-  if (static_cast<std::ptrdiff_t>(targets + 1) !=
-      std::ranges::count(bindings, group, &gpu::shader_binding::group))
-    return caors::unexpected{incompatible};
-  if (alpha) {
-    for (auto id : {alpha->opacity, alpha->cutoff}) {
-      auto index = locate(parameters, id);
-      if (index == parameters.size() ||
-          !std::holds_alternative<caors::vec4>(parameters[index].initial))
-        return caors::unexpected{invalid_parameter};
-    }
-    d->alpha = alpha;
-  }
+  if (auto error = d->initialize(d->artifact->code.format(), *d->entry,
+                                 {family, parameters, resources, alpha, group, binding}, false))
+    return caors::unexpected{error->issue};
   return material_template(std::move(d));
 }
 const gpu::reflected_entry* detail::draw_access::reflection(const material_template& t) noexcept {
   return t.data_ ? t.data_->entry : nullptr;
 }
+material_layout material_template::layout() const noexcept { return material_layout(data_); }
 std::uint32_t material_template::group_index() const noexcept { return data_->group; }
 std::string_view material_template::family() const noexcept { return data_->family; }
 std::span<const parameter_desc> material_template::parameters() const noexcept {

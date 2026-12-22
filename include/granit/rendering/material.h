@@ -2,56 +2,15 @@
 // Copyright (c) 2026 Granit contributors
 
 #pragma once
-#include <caors/containers/vector.h>
-#include <caors/identity/guid.h>
-#include <caors/math/types.h>
 #include <granit/gpu/device.h>
 #include <granit/gpu/shader_library.h>
+#include <granit/rendering/material_layout.h>
 #include <variant>
 
 namespace granit::rendering {
 namespace detail {
 struct draw_access;
 }
-/** 矩阵按 Caors 的列索引访问，打包时按反射主序转换。向量容器表示定长矩阵数组。 */
-using parameter_value =
-    std::variant<float, caors::vec2, caors::vec3, caors::vec4, std::int32_t, std::uint32_t,
-                 caors::mat3, caors::mat4, caors::vector<caors::mat3>, caors::vector<caors::mat4>>;
-/** 由模板提供的族内稳定身份，禁止 nil。重命名和重新打包不改变身份。 */
-using parameter_id = caors::guid;
-/** 逻辑类型由默认值确定。名称与成员名只借用到创建返回。 */
-struct parameter_desc {
-  parameter_id id;
-  std::string_view name, member;
-  parameter_value initial;
-};
-/** 资源参数与数值参数共用族内 ID 和名称。每个目标绑定必须唯一并与类型匹配。 */
-struct resource_parameter_desc {
-  parameter_id id;
-  std::string_view name;
-  gpu::binding_kind kind;
-  caors::vector<std::uint32_t> bindings;
-  /** 同一逻辑资源的所有物理槽必须使用相同的采样接口。 */
-  gpu::sampling_layout sampling{};
-};
-enum class material_issue {
-  invalid_definition,
-  invalid_parameter,
-  incompatible,
-  invalid_resource,
-  stale,
-  not_ready,
-  allocation_failed,
-  upload_failed,
-  device_mismatch
-};
-template <class T> using material_result = caors::result<T, material_issue>;
-
-/** 以两个 caors::vec4 参数的第四分量分别提供透明度和裁剪阈值。 */
-struct alpha_parameters {
-  parameter_id opacity, cutoff;
-};
-
 /** 创建期间借用名称和声明，返回后可释放输入。binding 和 group 默认使用零号槽和组。 */
 struct material_template_desc {
   std::string_view family;
@@ -81,6 +40,8 @@ class material_template {
                                                         material_template_desc);
 
 public:
+  /** 获取共享的 CPU 布局，释放模板后仍可使用。 */
+  [[nodiscard]] material_layout layout() const noexcept;
   /** 持有当前目标的完整图形程序。描述中的 library、shader、entry 须留空。 */
   [[nodiscard]] static material_result<material_template> create(gpu::shader_program program,
                                                                  material_template_desc desc);
@@ -109,11 +70,6 @@ struct migration_report {
 struct material_resources {
   parameter_id id;
   std::variant<gpu::texture_view_ref, gpu::sampler_ref> resource;
-};
-/** 批量编辑中的数值参数，空值恢复模板默认值。 */
-struct parameter_edit {
-  parameter_id id;
-  std::optional<parameter_value> value;
 };
 /** 网格的覆盖方式。混合材质参与透明排序，不投射阴影。 */
 enum class alpha_mode { opaque, mask, blend };

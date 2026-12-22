@@ -91,6 +91,10 @@ if(sdk_binary AND EXISTS "${sdk}/${libdir}/cmake/Tracy/TracyConfig.cmake")
 endif()
 include("${CMAKE_CURRENT_LIST_DIR}/../../cmake/dependencies/caors_pin.cmake")
 list(APPEND args "-Dcaors_DIR=${runtime_dir}")
+set(layout_dir "${prefix}/${libdir}/cmake/GranitMaterialLayout")
+run("${CMAKE_COMMAND}" -S "${CMAKE_CURRENT_LIST_DIR}/layout" -B "${work}/layout"
+  ${args} "-DGranitMaterialLayout_DIR=${layout_dir}")
+run("${CMAKE_COMMAND}" --build "${work}/layout" ${configuration})
 foreach(mode IN ITEMS installed parent)
   set(dir "${work}/${mode}")
   set(client "${fixture}")
@@ -99,7 +103,7 @@ foreach(mode IN ITEMS installed parent)
     set(client "${work}/fixture/tests/packaging/gpu")
     set(dir "${work}/isolated")
     copy_consumer_fixture()
-    set(inputs "-DGranit_DIR=${prefix}/${libdir}/cmake/Granit"
+    set(inputs "-DGranitMaterialLayout_DIR=${layout_dir}" "-DGranit_DIR=${prefix}/${libdir}/cmake/Granit"
       "-DEXPECTED_CAORS_BUILD=${granit_caors_build_version}"
       -DCMAKE_FIND_USE_PACKAGE_REGISTRY=OFF -DCMAKE_FIND_USE_SYSTEM_PACKAGE_REGISTRY=OFF)
   else()

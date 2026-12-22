@@ -148,7 +148,7 @@ if(NOT DEFINED GPU_SOURCE)
   # 场景和材质组件必须带齐公共数学类型及 GUID 依赖。
   find_package(Granit CONFIG REQUIRED COMPONENTS rendering)
   get_target_property(rendering_links granit::rendering INTERFACE_LINK_LIBRARIES)
-  foreach(component IN ITEMS caors::math caors::identity)
+  foreach(component IN ITEMS caors::math caors::identity granit::material_layout)
     if(NOT TARGET ${component} OR NOT component IN_LIST rendering_links)
       message(FATAL_ERROR "通用渲染未公开依赖 ${component}")
     endif()

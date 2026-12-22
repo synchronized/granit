@@ -1,6 +1,25 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Granit contributors
 
+# 两个独立 SDK 可以安装到不同前缀。按接口与实现内容识别布局库，防止混装。
+set(layout_signature "${granit_caors_version}/${caors_linkage}")
+foreach(file IN ITEMS include/granit/rendering/material_layout.h
+    include/granit/gpu/shader/reflection.h include/granit/gpu/shader/binding.h
+    src/material_layout/layout.cpp src/material_layout/layout.h src/shared/reflected_entry.h)
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${root}/${file}")
+  file(SHA256 "${root}/${file}" digest)
+  string(APPEND layout_signature "/${digest}")
+endforeach()
+string(SHA256 layout_signature "${layout_signature}")
+set_target_properties(granit_material_layout PROPERTIES
+  GRANIT_LAYOUT_SIGNATURE "${layout_signature}" EXPORT_PROPERTIES GRANIT_LAYOUT_SIGNATURE)
+set(package_dir "${CMAKE_INSTALL_LIBDIR}/cmake/GranitMaterialLayout")
+configure_file("${CMAKE_CURRENT_LIST_DIR}/GranitMaterialLayoutConfig.cmake.in"
+  GranitMaterialLayoutConfig.cmake @ONLY)
+install(FILES "${CMAKE_CURRENT_BINARY_DIR}/GranitMaterialLayoutConfig.cmake" DESTINATION "${package_dir}")
+install(EXPORT GranitMaterialLayout NAMESPACE granit:: DESTINATION "${package_dir}"
+  FILE GranitMaterialLayoutTargets.cmake)
+
 if(GRANIT_BUILD_RUNTIME)
   set(package_dir "${CMAKE_INSTALL_LIBDIR}/cmake/Granit")
   install(FILES LICENSE DESTINATION "${CMAKE_INSTALL_DATADIR}/licenses/Granit")

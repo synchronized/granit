@@ -25,6 +25,7 @@ target_link_libraries(app PRIVATE granit::standard)
 默认组件也可显式写成 `COMPONENTS gpu render_graph`。`standard` 同时加载 `rendering`。
 未知必需组件使查找失败，错误信息包含组件名。未知 `OPTIONAL_COMPONENTS` 的
 `Granit_<组件>_FOUND` 为假，不影响其他组件。Shader Tools 使用独立包。
+两者共享[离线材质布局](rendering.md#离线材质布局)，也可只查找 `GranitMaterialLayout`。
 
 标准层传递通用渲染层。公共 C++ 命名空间与安装目录并非一一对应，例如标准绘制沿用
 `granit::rendering`。查看[材质消费者](../../tests/regression/rendering/material_case.h)

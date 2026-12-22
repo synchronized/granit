@@ -73,7 +73,11 @@ def classify(paths):
         ):
             checks.add("desktop")
         if path.startswith(("tools/", "include/granit/standard/slang/",
-                            "src/shader_tools/")):
+                            "src/shader_tools/",
+                            "include/granit/rendering/material_layout.h",
+                            "cmake/packaging/GranitMaterialLayoutConfig.cmake.in",
+                            "src/shared/reflected_entry.h", "src/shared/sampling.h",
+                            "tests/support/shaders/matrix_material.h")):
             checks.add("desktop")
         if path.endswith("/progress.cpp") and path.startswith("tests/"):
             checks.update(("static", "webgpu"))
@@ -83,7 +87,7 @@ def classify(paths):
             checks.update(("native", "webgpu"))
         if path == "src/formats/shader/spirv_storage.h":
             checks.add("desktop")
-        elif path.startswith(("src/formats/shader/", "include/granit/gpu/shader/")):
+        elif path.startswith(("src/material_layout/", "src/formats/shader/", "include/granit/gpu/shader/")):
             checks.update(FULL)
             checks.add("desktop")
         if path.startswith(("tests/backends/common/", "tests/backends/internal/",

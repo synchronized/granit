@@ -53,7 +53,7 @@ caors::result<shader_artifact> detail::decode_stage_body(encoded_shader shader,
     if (!kind)
       return fail();
     bindings.push_back({group, binding, *kind, *stage, in.u32()});
-    if (version == wire::sampling_version) {
+    if (version >= wire::sampling_version) {
       auto sampling = wire::sampling.decode(in.u32());
       if (!sampling)
         return fail();
@@ -75,6 +75,13 @@ caors::result<shader_artifact> detail::decode_stage_body(encoded_shader shader,
         m.major = order == 0   ? matrix_major::none
                   : order == 1 ? matrix_major::rows
                                : matrix_major::columns;
+      }
+      if (version >= wire::typed_version) {
+        auto scalar = wire::scalars.decode(in.u32());
+        if (!scalar)
+          return fail();
+        members.back().scalar = *scalar;
+        members.back().lanes = in.u32();
       }
       if (!in.ok)
         return fail();

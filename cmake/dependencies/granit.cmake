@@ -29,9 +29,9 @@ include("${CMAKE_CURRENT_LIST_DIR}/catalog.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/spirv.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/integrations.cmake")
 
-set(granit_components base identity containers)
+set(granit_components base identity containers math)
 if(GRANIT_BUILD_RUNTIME)
-  list(APPEND granit_components core platform math diagnostics)
+  list(APPEND granit_components core platform diagnostics)
 endif()
 
 function(granit_use_caors_component target scope component)

@@ -10,7 +10,8 @@ add_library(granit_rendering STATIC
   view.cpp)
 add_library(granit::rendering ALIAS granit_rendering)
 set_target_properties(granit_rendering PROPERTIES EXPORT_NAME rendering POSITION_INDEPENDENT_CODE ON)
-target_link_libraries(granit_rendering PUBLIC granit::render_graph granit::gpu caors::math caors::identity)
+target_link_libraries(granit_rendering PUBLIC granit::render_graph granit::gpu
+  granit::material_layout caors::math caors::identity)
 granit_use_caors_component(granit_rendering PUBLIC containers)
 caors_target_warnings(granit_rendering LEVEL STRICT WARNINGS_AS_ERRORS ON)
 target_sources(granit_rendering PUBLIC FILE_SET HEADERS BASE_DIRS "${root}/include"

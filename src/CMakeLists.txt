@@ -9,6 +9,7 @@ set(granit_shader_headers
   "${root}/include/granit/gpu/shader/binding.h"
   "${root}/include/granit/gpu/shader/reflection.h"
   "${root}/include/granit/gpu/shader/artifact.h")
+add_subdirectory(material_layout)
 if(GRANIT_BUILD_RUNTIME)
   add_subdirectory(gpu)
   add_subdirectory(render_graph)

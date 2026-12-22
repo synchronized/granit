@@ -302,4 +302,18 @@ reflect_portable_pair(std::span<const std::uint32_t> native, std::span<const std
   }
   return a;
 }
+caors::result<rendering::material_layout, rendering::layout_error>
+resolve_material_layout(gpu::shader_format target, const portable_interface& layout,
+                        rendering::material_layout_desc desc) {
+  caors::vector<gpu::shader_binding> bindings;
+  caors::vector<gpu::shader_member> fields;
+  for (auto& r : layout.resources) {
+    bindings.push_back({r.group, r.binding, r.kind, layout.execution, r.min_size, r.sampling});
+    for (auto& f : r.fields)
+      fields.push_back({f.name, r.group, r.binding, f.offset, f.element_size(), f.alignment(),
+                        f.stride, f.count, f.matrix, f.scalar, f.lanes});
+  }
+  return rendering::material_layout::resolve(
+      target, {layout.entry, layout.execution, bindings, fields}, desc);
+}
 } // namespace granit::shader_tools

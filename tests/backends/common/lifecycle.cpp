@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Granit contributors
 
 #include "../../support/drive.h"
+#include "../../support/shaders/matrix_material.h"
 #include <caors/platform/detection.h>
 #if !CAORS_PLATFORM_WEB
 #include "lifecycle_timeout.h"

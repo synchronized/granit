@@ -5,11 +5,12 @@
 #include <caors/containers/string.h>
 #include <caors/containers/vector.h>
 #include <granit/gpu/shader/reflection.h>
+#include <granit/rendering/material_layout.h>
 #include <granit/shader_tools/source.h>
 
 namespace granit::shader_tools {
 /** 物理字段类型。逻辑参数身份和类型转换由材质定义决定。 */
-enum class scalar_kind { float32, int32, uint32 };
+using gpu::scalar_kind;
 /** size 为整个字段的字节数。count 为零表示计算 Storage 运行时数组，此时 size 为步长。 */
 struct field_layout {
   std::uint32_t offset, size, count, stride;
@@ -59,4 +60,8 @@ reflect_portable(std::span<const std::uint32_t> words);
  */
 [[nodiscard]] caors::result<portable_interface, diagnostic>
 reflect_portable_pair(std::span<const std::uint32_t> native, std::span<const std::uint32_t> web);
+/** 将实际交付的目标接口映射为 CPU 布局。双目标配对时传入 paired_layout。 */
+[[nodiscard]] caors::result<rendering::material_layout, rendering::layout_error>
+resolve_material_layout(gpu::shader_format target, const portable_interface& layout,
+                        rendering::material_layout_desc desc);
 } // namespace granit::shader_tools

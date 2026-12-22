@@ -77,6 +77,14 @@ struct Params {
               "特化项跨阶段泄漏或默认值错误");
         if (!vertex) {
           auto& layout = entry.paired_layout ? *entry.paired_layout : entry.layout;
+          auto parameters = granit_tests::matrix_parameters(version != old.artifact);
+          auto resolved =
+              resolve_material_layout(target.profile.format, layout, {"base", parameters});
+          check(resolved.ok(), "宿主材质布局解析失败");
+          if (version == old.artifact)
+            emit_bytes(
+                out, target.profile.format == shader_format::spirv ? "native_layout" : "web_layout",
+                resolved.value().pack().value());
           auto& fields = layout.resources.at(0).fields;
           using granit::gpu::matrix_major;
           check(fields.size() == 5 && fields[1].matrix.major == matrix_major::rows &&

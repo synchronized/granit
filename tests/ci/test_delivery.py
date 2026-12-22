@@ -136,7 +136,8 @@ class Scope(unittest.TestCase):
                 self.assertFalse(any(ci_scope.select([path], "auto").values()))
                 self.assertEqual(ci_scope.select([path, "CMakeLists.txt"], "auto"),
                                  ci_scope.select(["CMakeLists.txt"], "auto"))
-        for path in ("include/granit/shader_tools/compiler.h", "cmake/dependencies/slang.cmake",
+        for path in ("include/granit/rendering/material_layout.h", "src/material_layout/layout.cpp",
+                     "include/granit/shader_tools/compiler.h", "cmake/dependencies/slang.cmake",
                      "cmake/toolchain/download_shader_toolchain.cmake", "cmake/granit_imgui.cmake",
                      "cmake/dependencies/spirv.cmake", "CMakeLists.txt", "src/CMakeLists.txt",
                      "cmake/packaging/install.cmake", "cmake/dependencies/granit.cmake",

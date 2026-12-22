@@ -29,23 +29,16 @@ struct reload_case {
   }
 
   static rd::material_template definition(bool update, unsigned slot) {
-    caors::mat3 basis{0.f}, bone{0.f};
-    caors::mat4 transform{0.f}, frame{0.f};
-    basis[2][1] = 2;
-    transform[1][2] = 3;
-    bone[2][0] = 4;
-    frame[3][1] = 5;
-    rd::parameter_desc fields[] = {
-        {caors::guid::from_bytes({7}), update ? "renamed" : "color", "tint",
-         caors::vec4{0, 1, 0, 1}},
-        {caors::guid::from_bytes({8}), "basis", "basis", basis},
-        {caors::guid::from_bytes({9}), "transform", "transform", transform},
-        {caors::guid::from_bytes({10}), "bones", "bones", caors::vector<caors::mat3>{basis, bone}},
-        {caors::guid::from_bytes({11}), "frames", "frames",
-         caors::vector<caors::mat4>{transform, frame}}};
-    return rd::material_template::create(select(update),
-                                         {.family = slot ? "accent" : "base", .parameters = fields})
-        .value();
+    auto fields = granit_tests::matrix_parameters(update);
+    auto result = rd::material_template::create(
+                      select(update), {.family = slot ? "accent" : "base", .parameters = fields})
+                      .value();
+    auto packed = result.layout().pack().value();
+    auto expected = gpu::target_shader_format() == gpu::shader_format::spirv
+                        ? std::as_bytes(std::span(reload_stages::native_layout)).subspan(0)
+                        : std::as_bytes(std::span(reload_stages::web_layout)).subspan(0);
+    CHECK_STEP(std::ranges::equal(packed, expected));
+    return result;
   }
   rd::material_instance instances[2]{rd::material_instance{definition(false, 0)},
                                      rd::material_instance{definition(false, 1)}};

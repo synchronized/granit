@@ -20,6 +20,8 @@ struct matrix_layout {
            (major == matrix_major::rows || major == matrix_major::columns);
   }
 };
+/** 旧归档与未声明类型的手写反射使用 unknown，不能据此推断逻辑类型。 */
+enum class scalar_kind : std::uint8_t { float32, int32, uint32, unknown };
 /** 缓冲区成员的目标布局。偏移、单元素大小、对齐和步长均以字节计。
  * 单元素步长可为零。数组须指定非零步长。count 为零仅用于计算可写 Storage 的
  * 唯一成员，偏移为零，大小、对齐和步长一致，最小范围至少容纳一个元素。
@@ -29,6 +31,16 @@ struct shader_member {
   std::uint32_t group{}, binding{};
   std::uint64_t offset{}, size{}, alignment{1}, stride{}, count{1};
   matrix_layout matrix{};
+  scalar_kind scalar{scalar_kind::unknown};
+  std::uint32_t lanes{};
+  /** 标量及向量以分量数核对大小，矩阵以主向量长度核对。 */
+  [[nodiscard]] constexpr bool valid_type() const noexcept {
+    if (scalar == scalar_kind::unknown)
+      return !lanes;
+    return scalar <= scalar_kind::uint32 && lanes && lanes <= 4 &&
+           (matrix.dimension ? scalar == scalar_kind::float32 && lanes == matrix.dimension
+                             : size == lanes * 4);
+  }
 };
 
 /** 该入口使用的有符号 32 位特化项。编号仅对当前目标和阶段有效。 */

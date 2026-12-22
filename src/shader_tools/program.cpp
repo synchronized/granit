@@ -362,7 +362,7 @@ build_result<program_plan> build_session::plan(const shader_definition& shader,
   detail::input_hash hash;
   auto failed = [&] { return reject("无法计算计划指纹", key); };
   const char* version = spGetBuildTagString();
-  if (!version || !*version || !hash.text("granit.plan.v5/spirv_1_3/wgsl/entry/WX") ||
+  if (!version || !*version || !hash.text("granit.plan.v6/spirv_1_3/wgsl/entry/WX") ||
       !hash.text(version) || !hash.number(tools_.revision.has_value()) ||
       (tools_.revision && !hash.hash.update(*tools_.revision).ok()) ||
       !hash.hash.update(shader.revision()).ok() || !hash.hash.update(effective).ok() ||

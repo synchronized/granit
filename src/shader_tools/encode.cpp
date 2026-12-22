@@ -27,14 +27,12 @@ caors::result<caors::vector<std::byte>, diagnostic> encode_stage(const entry_art
     return fail();
   wire::writer out;
   out.u32(wire::magic);
-  // 无矩阵的既有阶段保持 v2 编码和摘要。
-  bool matrices = std::ranges::any_of(layout.resources, [](const auto& r) {
-    return std::ranges::any_of(r.fields,
-                               [](const auto& f) { return f.matrix != gpu::matrix_layout{}; });
-  });
+  // 只有带字段的阶段需要编码标量类型和分量数。
+  bool typed =
+      std::ranges::any_of(layout.resources, [](const auto& r) { return !r.fields.empty(); });
   bool sampling = std::ranges::any_of(
       layout.resources, [](const auto& r) { return r.sampling != gpu::sampling_layout{}; });
-  out.u32(sampling ? wire::sampling_version : matrices ? wire::matrix_version : wire::version);
+  out.u32(typed ? wire::typed_version : sampling ? wire::sampling_version : wire::version);
   auto format = wire::formats.encode(code.format());
   auto execution = wire::stages.encode(layout.execution);
   if (!format || !execution)
@@ -54,7 +52,7 @@ caors::result<caors::vector<std::byte>, diagnostic> encode_stage(const entry_art
       return fail();
     out.u32(kind);
     out.u32(r.min_size);
-    if (sampling) {
+    if (typed || sampling) {
       auto tag = wire::sampling.encode(r.sampling);
       if (!tag || !gpu::detail::valid_sampling(r.kind, r.sampling))
         return fail();
@@ -69,7 +67,7 @@ caors::result<caors::vector<std::byte>, diagnostic> encode_stage(const entry_art
       out.u32(f.alignment());
       out.u32(f.stride);
       out.u32(f.count);
-      if (matrices || sampling) {
+      {
         auto m = f.matrix;
         if (m != gpu::matrix_layout{} &&
             (!m.valid() || r.kind != gpu::binding_kind::uniform_buffer || !f.count ||
@@ -79,9 +77,14 @@ caors::result<caors::vector<std::byte>, diagnostic> encode_stage(const entry_art
              f.size != std::uint64_t(f.count) * (f.stride ? f.stride : f.element_size()) ||
              std::uint64_t(f.offset) + f.size > r.min_size))
           return fail();
+        auto scalar = wire::scalars.encode(f.scalar);
+        if (!scalar)
+          return fail();
         out.u32(m.dimension);
         out.u32(m.stride);
         out.u32(!m.dimension ? 0 : m.major == gpu::matrix_major::rows ? 1 : 2);
+        out.u32(scalar);
+        out.u32(f.lanes);
       }
     }
   }
