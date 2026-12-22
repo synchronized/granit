@@ -1,9 +1,11 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Granit contributors
 
+include("${CMAKE_CURRENT_LIST_DIR}/caors_pin.cmake")
+
 # 工具自身尚未加载，只在这里处理自举归档。与 Caors 共用内容键和锁。
 function(granit_load_build cache offline timeout)
-  set(required_version "0.2.0")
+  set(required_version "${granit_caors_build_version}")
   get_property(origin GLOBAL PROPERTY CAORS_BUILD_MODULE_ORIGIN)
   if(NOT origin)
     if(CaorsBuild_DIR)
@@ -13,7 +15,7 @@ function(granit_load_build cache offline timeout)
       find_package(CaorsBuild ${required_version} EXACT QUIET CONFIG NO_CMAKE_FIND_ROOT_PATH)
     endif()
     if(NOT CaorsBuild_FOUND)
-      set(sha ae2b31bee69abd5a06d21f7ac6ca27fe926f1ec093bce9f01c03e5010d8bd459)
+      set(sha "${granit_caors_build_sha256}")
       set(archive "${cache}/archives/caors-build-${sha}.tar.gz")
       if(NOT EXISTS "${archive}")
         if(offline)

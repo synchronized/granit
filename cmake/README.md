@@ -10,7 +10,7 @@
 - [工具](../tools/CMakeLists.txt)、[示例](../examples/CMakeLists.txt)和
   [测试](../tests/CMakeLists.txt)分别组织。安装消费检查见[测试注册](../tests/packaging/register.cmake)。
 - [dependencies/granit.cmake](dependencies/granit.cmake) 统一解析运行库和源码锁。
-  [Caors 发布包](dependencies/caors_pin.cmake)供主工程和父工程测试共用。
+  [Caors 版本锁](dependencies/caors_pin.cmake)统一维护运行库与 CaorsBuild 的版本和归档摘要。
   [自举模块](dependencies/caors_build.cmake) 负责加载工具和配置缓存。
 - [源码清单](dependencies/catalog.cmake)集中声明第三方源码的版本、地址和摘要。
   [反射对象](dependencies/spirv.cmake)供 GPU 和 Shader Tools 共用。

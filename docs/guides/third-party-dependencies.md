@@ -52,7 +52,10 @@ SDL 通过 `caors_detect_compiler` 同时检查编译器标识、前端风格和
 
 父工程须在引入 Granit 前加载 CaorsBuild 0.2.0。已加载其他版本时配置会失败，
 请更新宿主工具或 `CaorsBuild_DIR`，用新构建目录重配。离线自举需要缓存根下的
-`archives/caors-build-<摘要>.tar.gz`，摘要见[自举脚本](../../cmake/dependencies/caors_build.cmake)。
+`archives/caors-build-<摘要>.tar.gz`，两个归档的版本和摘要见
+[Caors 版本锁](../../cmake/dependencies/caors_pin.cmake)。
+独立基准和宿主工具测试从安装包的 `Granit_CAORS_BUILD_VERSION` 或
+`GranitShaderTools_CAORS_BUILD_VERSION` 读取工具版本并精确查找。普通消费无需加载工具。
 
 [Slang SDK](../../cmake/dependencies/slang.cmake) 使用 `caors_cache_source(LAYOUT AS_IS)`
 保留 ZIP 顶层布局。已有 `archives/slang-sdk-<摘要>.zip` 可直接离线复用，

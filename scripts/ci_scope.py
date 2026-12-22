@@ -48,7 +48,9 @@ def classify(paths):
             "cmake/dependencies/slang.cmake", "cmake/dependencies/spirv.cmake",
             "cmake/granit_imgui.cmake", "CMakeLists.txt", "src/CMakeLists.txt",
             "cmake/packaging/install.cmake", "cmake/packaging/GranitShaderToolsConfig.cmake.in",
-            "cmake/dependencies/granit.cmake", "tests/CMakeLists.txt",
+            "cmake/dependencies/caors_pin.cmake", "cmake/dependencies/caors_build.cmake",
+            "cmake/dependencies/caors_consumer.cmake.in", "cmake/dependencies/granit.cmake",
+            "tests/CMakeLists.txt",
         ):
             checks.add("desktop")
         if path.startswith(("tools/", "include/granit/standard/slang/",
