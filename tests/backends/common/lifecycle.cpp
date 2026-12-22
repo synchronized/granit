@@ -2,7 +2,8 @@
 // Copyright (c) 2026 Granit contributors
 
 #include "../../support/drive.h"
-#ifndef __EMSCRIPTEN__
+#include <caors/platform/detection.h>
+#if !CAORS_PLATFORM_WEB
 #include "lifecycle_timeout.h"
 #endif
 #ifdef CAORS_PROFILE_TRACY
@@ -23,7 +24,7 @@
 #include <granit/integrations/sdl3/gpu_surface.h>
 namespace sdl = granit::integration::sdl3;
 #endif
-#ifdef _WIN32
+#if CAORS_PLATFORM_WINDOWS
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
@@ -47,7 +48,7 @@ namespace sdl = granit::integration::sdl3;
 #include <utility>
 #include <vector>
 
-#ifdef __EMSCRIPTEN__
+#if CAORS_PLATFORM_WEB
 #include <emscripten.h>
 #else
 #include <thread>
@@ -170,7 +171,7 @@ struct session {
   } step = phase::initial;
   const char* milestone = nullptr;
 
-#ifndef __EMSCRIPTEN__
+#if !CAORS_PLATFORM_WEB
   static const char* phase_name(int index) {
     static constexpr const char* names[] = {"initial",
                                             "stressing",
@@ -260,7 +261,7 @@ struct session {
     opening = root.request_device();
   }
 
-#ifdef __EMSCRIPTEN__
+#if CAORS_PLATFORM_WEB
   std::optional<gpu::surface> incompatible;
   gpu::adapter_request incompatible_request;
 #endif
@@ -268,11 +269,11 @@ struct session {
     windows.create(root);
     gpu::surface_ref refs[] = {windows.left->ref(), windows.right->ref()};
     gpu::device_desc desc{.required_surfaces = refs};
-#ifdef __EMSCRIPTEN__
+#if CAORS_PLATFORM_WEB
     desc.request_timestamps = !EM_ASM_INT({ return location.search.includes("no-timestamps"); });
 #endif
     opening = root.request_device(desc);
-#ifdef __EMSCRIPTEN__
+#if CAORS_PLATFORM_WEB
     incompatible.emplace(root.create_surface(gpu::surface_source::canvas("#occupied")).value());
     refs[1] = incompatible->ref();
     incompatible_request = root.request_adapter({.required_surfaces = refs});
@@ -280,7 +281,7 @@ struct session {
   }
   bool startup{};
   bool external_event{};
-#ifdef __EMSCRIPTEN__
+#if CAORS_PLATFORM_WEB
   bool holding_window{};
 #endif
   void exit_during_startup() {
@@ -292,7 +293,7 @@ struct session {
     CHECK_STEP(cancelled && cancelled->failed());
     CHECK_STEP(cancelled->error().reason.code() == caors::make_error_code(caors::errc::cancelled));
     CHECK_STEP(!root.close_status().drained());
-#ifdef __EMSCRIPTEN__
+#if CAORS_PLATFORM_WEB
     // 不依赖绘制帧。用无关定时器确认请求关闭后宿主仍能运行。
     emscripten_async_call(
         [](void* data) {
@@ -312,7 +313,7 @@ struct session {
   }
 
   bool tick() {
-#ifdef __EMSCRIPTEN__
+#if CAORS_PLATFORM_WEB
     // 末帧后暂停库推进，等待独立宿主事件。真实队列完成通知此时仍被测试页保留。
     if (holding_window && !EM_ASM_INT({ return Module["windowEvent"] ? 1 : 0; }))
       return false;
@@ -322,7 +323,7 @@ struct session {
     root.poll();
     switch (step) {
     case phase::initial: {
-#ifdef __EMSCRIPTEN__
+#if CAORS_PLATFORM_WEB
       if (incompatible) {
         auto denied = incompatible_request.try_take();
         if (!denied)
@@ -831,7 +832,7 @@ struct session {
         CHECK_STEP(encoder.draw(pipeline, 3, offsets).ok());
         CHECK_STEP(encoder.end_pass().ok());
         auto commands = std::move(encoder).finish().value();
-#ifdef __EMSCRIPTEN__
+#if CAORS_PLATFORM_WEB
         holding_window = true;
         std::puts("hold-window-progress");
 #endif
@@ -860,7 +861,7 @@ struct session {
     }
     case phase::returning:
       CHECK_STEP(!first->close_status().drained());
-#ifdef __EMSCRIPTEN__
+#if CAORS_PLATFORM_WEB
       if (holding_window) {
         CHECK_STEP(!windows.chain->close_status().drained());
         holding_window = false;
@@ -870,7 +871,7 @@ struct session {
 #endif
       if (first->close_status().blocked_on() != gpu::close_blocker::recording)
         return false;
-#ifndef __EMSCRIPTEN__
+#if !CAORS_PLATFORM_WEB
       std::thread([work = std::move(recordings.held)]() mutable { work.reset(); }).join();
 #else
       recordings.held.reset();
@@ -882,7 +883,7 @@ struct session {
         auto result = duplicate.try_take();
         if (!result)
           return false;
-#ifdef __EMSCRIPTEN__
+#if CAORS_PLATFORM_WEB
         if (!reselected) {
           CHECK_STEP(result->failed() &&
                      result->error().issue == gpu::request_issue::adapter_consumed);
@@ -1008,7 +1009,7 @@ struct session {
   }
   gpu::device_request duplicate;
   bool checked_duplicate = false;
-#ifdef __EMSCRIPTEN__
+#if CAORS_PLATFORM_WEB
   bool reselected = false;
 #endif
   gpu::device_request rejected;
@@ -1024,9 +1025,9 @@ bool tick_async_gpu();
 int main(int argc, char** argv) {
   gpu::instance_desc config;
   bool surfaces = false;
-#if defined(_WIN32) || defined(__EMSCRIPTEN__) || defined(GPU_TEST_XCB)
+#if CAORS_PLATFORM_WINDOWS || CAORS_PLATFORM_WEB || defined(GPU_TEST_XCB)
   surfaces = argc > 2 && std::string_view(argv[2]) == "surfaces";
-#ifdef _WIN32
+#if CAORS_PLATFORM_WINDOWS
   gpu::surface_kind kinds[] = {gpu::surface_kind::win32};
 #ifdef GPU_TEST_SDL3
   if (surfaces) {
@@ -1048,7 +1049,7 @@ int main(int argc, char** argv) {
   const bool live = argc > 1 && std::string_view(argv[1]) == "--live";
   const auto mode = live && argc > 2 ? std::string_view(argv[2]) : std::string_view{};
   const unsigned batches = mode == "stress" ? 256 : mode == "stress-long" ? 4096 : 0;
-#ifdef __EMSCRIPTEN__
+#if CAORS_PLATFORM_WEB
   if (live) {
     static std::optional<session> app;
 #ifdef GRANIT_TEST_ASYNC
@@ -1084,7 +1085,7 @@ int main(int argc, char** argv) {
     app_local.open_windows();
   if (startup)
     app_local.exit_during_startup();
-#ifdef __EMSCRIPTEN__
+#if CAORS_PLATFORM_WEB
   // 无设备用例必须在第一轮完成，不得阻塞浏览器。
   if (!app_local.tick())
     return 1;
@@ -1096,7 +1097,7 @@ int main(int argc, char** argv) {
     if (app_local.tick())
       return true;
     progress.observe(int(before), int(app_local.step), clock::now);
-#ifdef _WIN32
+#if CAORS_PLATFORM_WINDOWS
 #ifdef GPU_TEST_SDL3
     if (surfaces)
       SDL_PumpEvents();

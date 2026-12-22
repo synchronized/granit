@@ -2,13 +2,13 @@
 // Copyright (c) 2026 Granit contributors
 
 #pragma once
+#include <caors/containers/vector.h>
 #include <caors/core/byte_buffer.h>
 #include <granit/gpu/shader/artifact.h>
-#include <vector>
 
 namespace granit::gpu::detail {
 struct decode_storage {
-  std::vector<std::uint32_t> words;
+  caors::vector<std::uint32_t> words;
 };
 
 template <shader_format> struct shader_backend;
@@ -22,7 +22,7 @@ template <> struct shader_backend<shader_format::spirv> {
   std::span<const std::byte> bytes() const noexcept;
 
 private:
-  std::vector<std::uint32_t> words;
+  caors::vector<std::uint32_t> words;
 };
 
 template <> struct shader_backend<shader_format::wgsl> {

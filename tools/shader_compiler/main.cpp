@@ -3,13 +3,15 @@
 
 #include "../../src/formats/shader/standard_program.h"
 #include <algorithm>
+#include <caors/containers/map.h>
+#include <caors/containers/string.h>
+#include <caors/containers/vector.h>
 #include <filesystem>
 #include <fstream>
 #include <granit/shader_tools/compiler.h>
 #include <granit/shader_tools/library.h>
 #include <iomanip>
 #include <iostream>
-#include <map>
 #include <stdexcept>
 
 namespace {
@@ -49,7 +51,7 @@ const char* stage_name(stage value) {
   throw std::runtime_error("未知程序阶段");
 }
 
-std::string read(const fs::path& path) {
+caors::string read(const fs::path& path) {
   std::ifstream input(path, std::ios::binary);
   if (!input.good())
     throw std::runtime_error("无法读取着色器 " + path.string());
@@ -72,7 +74,7 @@ void embed(std::span<const std::byte> bytes, const fs::path& header) {
 void inspect(std::span<const std::byte> bytes, const char* header) {
   auto index = inspect_library(bytes);
   if (index.failed())
-    throw std::runtime_error(index.error().message);
+    throw std::runtime_error(index.error().message.c_str());
   if (header)
     return embed(bytes, header);
   auto hex = [](auto& data) {
@@ -96,8 +98,8 @@ void inspect(std::span<const std::byte> bytes, const char* header) {
 enum class output_mode { archive, embedded, fixtures };
 void standard_programs(const fs::path& headers, const fs::path& output, validation_tools tools,
                        std::string_view target, output_mode mode) {
-  std::vector<target_profile> targets;
-  std::vector<shader_format> formats;
+  caors::vector<target_profile> targets;
+  caors::vector<shader_format> formats;
   for (auto& item : supported) {
     if (target != "all" && target != item.name)
       continue;
@@ -107,7 +109,7 @@ void standard_programs(const fs::path& headers, const fs::path& output, validati
   }
   check(!targets.empty(), "目标无效");
   struct combination {
-    std::string vertex, fragment;
+    caors::string vertex, fragment;
   };
   const combination programs[] = {{"mesh", "forward"},
                                   {"mesh", "forward_blend"},
@@ -127,7 +129,7 @@ void standard_programs(const fs::path& headers, const fs::path& output, validati
                                   {"canvas_vertex", "canvas_solid"},
                                   {"canvas_world", "canvas_solid"},
                                   {"pick_vertex", "canvas_solid"}};
-  std::map<std::string, std::string, std::less<>> sources;
+  caors::map<caors::string, caors::string, std::less<>> sources;
   auto directory = headers / "granit/standard/slang";
   for (auto& p : programs) {
     for (auto& name : {p.vertex, p.fragment}) {
@@ -137,7 +139,7 @@ void standard_programs(const fs::path& headers, const fs::path& output, validati
     }
   }
   for (auto name : {"environment", "shadow_filter", "ibl", "surface", "lighting", "pbr"}) {
-    auto file = std::string("granit/standard/slang/") + name + ".slangh";
+    auto file = caors::string("granit/standard/slang/") + name + ".slangh";
     sources.emplace(file, read(headers / file));
   }
   caors::sha256_hasher hash;
@@ -146,29 +148,30 @@ void standard_programs(const fs::path& headers, const fs::path& output, validati
               hash.update(std::as_bytes(std::span(text.c_str(), text.size() + 1))).ok(),
           "标准源码摘要");
   }
-  auto opened =
-      build_session::open({hash.digest(),
-                           [&](std::string_view path) -> build_result<std::optional<std::string>> {
-                             auto found = sources.find(path);
-                             if (found == sources.end())
-                               return std::optional<std::string>{};
-                             return std::optional{found->second};
-                           }},
-                          tools);
+  auto opened = build_session::open(
+      {hash.digest(),
+       [&](std::string_view path) -> build_result<std::optional<caors::string>> {
+         auto found = sources.find(path);
+         if (found == sources.end())
+           return std::optional<caors::string>{};
+         return std::optional{found->second};
+       }},
+      tools);
   check(opened.ok(), "标准着色器会话");
   auto& session = opened.value();
-  std::vector<program_artifact> artifacts;
+  caors::vector<program_artifact> artifacts;
   artifacts.reserve(std::size(programs));
-  std::vector<library_input> records;
-  std::map<std::string, const entry_artifact*> generated;
-  std::map<std::string, std::size_t> dependencies;
+  caors::vector<library_input> records;
+  caors::map<caors::string, const entry_artifact*> generated;
+  caors::map<caors::string, std::size_t> dependencies;
   for (auto& p : programs) {
     auto vs = p.vertex + ".slang", fs_name = p.fragment + ".slang";
     auto key = standard::name(p.vertex, p.fragment);
     auto require = [&](auto& result) -> auto& {
       if (result.failed())
-        throw std::runtime_error(key + " " + result.error().detail.location + " " +
-                                 result.error().detail.message);
+        throw std::runtime_error(
+            (key + " " + result.error().detail.location + " " + result.error().detail.message)
+                .c_str());
       return result.value();
     };
     std::string_view roots[] = {vs, fs_name};
@@ -201,10 +204,10 @@ void standard_programs(const fs::path& headers, const fs::path& output, validati
   }
   auto archive = build_library(records, formats);
   if (archive.failed())
-    throw std::runtime_error(archive.error().message);
+    throw std::runtime_error(archive.error().message.c_str());
   auto file_bytes = encode_library(archive.value());
   if (file_bytes.failed())
-    throw std::runtime_error(file_bytes.error().message);
+    throw std::runtime_error(file_bytes.error().message.c_str());
   fs::create_directories(output);
   std::ofstream binary(output / "standard.grshlib.tmp", std::ios::binary);
   binary.exceptions(std::ios::badbit | std::ios::failbit);

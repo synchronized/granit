@@ -2,16 +2,17 @@
 // Copyright (c) 2026 Granit contributors
 
 #include "viewer.h"
+#include <caors/containers/vector.h>
 
 namespace {
 struct regression {
-  std::vector<std::byte> previous;
+  caors::vector<std::byte> previous;
   auto encode_surface(display& out, rd::post_filter& tone, auto color) {
     check(tone.to_surface(color).failed());
     return get(out.encode.to_surface(color));
   }
   bool present(host& h, window_owner& window, gpu::device& d, rg::execution& exec,
-               std::vector<display>& displays, unsigned index, unsigned frame) {
+               caors::vector<display>& displays, unsigned index, unsigned frame) {
     auto& out = displays[index];
     auto image = out.acquire(h);
     check(image.has_value());

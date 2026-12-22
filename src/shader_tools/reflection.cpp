@@ -3,6 +3,7 @@
 
 #include "../formats/shader/spirv_storage.h"
 #include <algorithm>
+#include <caors/containers/string.h>
 #include <granit/shader_tools/compiler.h>
 #include <spirv_reflect.h>
 
@@ -66,12 +67,12 @@ bool equivalent(const resource_layout& a, const resource_layout& b) {
 }
 }
 caors::result<void, diagnostic> validate_portable_budget(const portable_interface& layout) {
-  auto reject = [&](std::string message) {
+  auto reject = [&](caors::string message) {
     return caors::unexpected{diagnostic{layout.entry, std::move(message)}};
   };
   auto excess = [](std::string_view field, std::uint64_t actual, std::uint64_t limit) {
-    return std::string(field) + " " + std::to_string(actual) + " 超过 portable 上限 " +
-           std::to_string(limit);
+    return caors::string(field) + " " + caors::string(std::to_string(actual)) +
+           " 超过 portable 上限 " + caors::string(std::to_string(limit));
   };
   const bool compute = layout.execution == stage::compute;
   if (compute) {
@@ -93,9 +94,10 @@ caors::result<void, diagnostic> validate_portable_budget(const portable_interfac
 
   unsigned uniforms = 0, storage = 0, textures = 0, samplers = 0;
   for (auto& r : layout.resources) {
-    auto fail = [&](std::string message) {
-      return caors::unexpected{diagnostic{layout.entry + " [" + std::to_string(r.group) + "][" +
-                                              std::to_string(r.binding) + "]",
+    auto fail = [&](caors::string message) {
+      return caors::unexpected{diagnostic{layout.entry + " [" +
+                                              caors::string(std::to_string(r.group)) + "][" +
+                                              caors::string(std::to_string(r.binding)) + "]",
                                           std::move(message)}};
     };
     if (r.group >= 4)
@@ -139,7 +141,7 @@ caors::result<void, diagnostic> validate_portable_budget(const portable_interfac
 
 caors::result<portable_interface, diagnostic>
 reflect_portable(std::span<const std::uint32_t> words) {
-  auto fail = [](std::string message, std::string where = "SPIR-V") {
+  auto fail = [](caors::string message, caors::string where = "SPIR-V") {
     return caors::unexpected{diagnostic{std::move(where), std::move(message)}};
   };
   reflected owner;
@@ -172,8 +174,8 @@ reflect_portable(std::span<const std::uint32_t> words) {
     auto& set = e.descriptor_sets[i];
     for (unsigned j = 0; j < set.binding_count; ++j) {
       auto& b = *set.bindings[j];
-      auto location =
-          out.entry + " [" + std::to_string(b.set) + "][" + std::to_string(b.binding) + "]";
+      auto location = out.entry + " [" + caors::string(std::to_string(b.set)) + "][" +
+                      caors::string(std::to_string(b.binding)) + "]";
       if (b.count != 1 || b.array.dims_count)
         return fail("仅支持单资源绑定", location);
       resource_layout item{b.set, b.binding, gpu::binding_kind::uniform_buffer, {}};
@@ -277,8 +279,8 @@ reflect_portable_pair(std::span<const std::uint32_t> native, std::span<const std
     return caors::unexpected{diagnostic{x.entry, "双目标入口、阶段、工作组或绑定数量不一致"}};
   for (std::size_t i = 0; i < x.resources.size(); ++i) {
     auto& item = x.resources[i];
-    auto location =
-        x.entry + " [" + std::to_string(item.group) + "][" + std::to_string(item.binding) + "]";
+    auto location = x.entry + " [" + caors::string(std::to_string(item.group)) + "][" +
+                    caors::string(std::to_string(item.binding)) + "]";
     if (!equivalent(item, y.resources[i]))
       return caors::unexpected{diagnostic{location, "双目标资源类型或字段布局不一致"}};
     for (std::size_t j = 0; j < item.fields.size(); ++j) {

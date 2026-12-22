@@ -4,17 +4,19 @@
 #include "input_hash.h"
 #include "targets/target.h"
 #include <algorithm>
-#include <deque>
+#include <caors/containers/deque.h>
+#include <caors/containers/string.h>
+#include <caors/containers/vector.h>
 #include <granit/shader_tools/compiler.h>
 #include <slang.h>
 
 namespace granit::shader_tools {
 namespace {
-auto fail(std::string location, std::string message, std::string condition = {}) {
+auto fail(caors::string location, caors::string message, caors::string condition = {}) {
   return caors::unexpected{
       build_error{step::resolve, {std::move(location), std::move(message)}, std::move(condition)}};
 }
-using selections = std::vector<program_selection>;
+using selections = caors::vector<program_selection>;
 build_result<selections> normalize(std::span<const program_selection> input,
                                    const source_catalog& catalog, pairing_source authority) {
   if (input.empty())
@@ -51,13 +53,13 @@ struct shader_definition::storage {
   pairing_source authority;
   selections programs;
   caors::sha256_digest revision, snapshot_revision;
-  std::vector<source_catalog::condition_input> conditions;
-  std::deque<std::string> strings;
-  std::deque<std::vector<symbol>> lists;
-  std::deque<std::vector<feature_encoding>> domains;
-  std::vector<feature_definition> features;
-  std::vector<pass_definition> passes;
-  std::vector<program_definition> scopes;
+  caors::vector<source_catalog::condition_input> conditions;
+  caors::deque<caors::string> strings;
+  caors::deque<caors::vector<symbol>> lists;
+  caors::deque<caors::vector<feature_encoding>> domains;
+  caors::vector<feature_definition> features;
+  caors::vector<pass_definition> passes;
+  caors::vector<program_definition> scopes;
   definition rules;
 
   // 深拷贝 IR，追加字符串和列表时保持此前建立的视图有效。
@@ -269,9 +271,9 @@ bool build_session::owns(const program_plan& plan) const noexcept {
 
 build_result<program_plan> build_session::plan(const shader_definition& shader,
                                                program_request request) {
-  auto reject = [&](std::string reason, std::string condition = {}) {
+  auto reject = [&](caors::string reason, caors::string condition = {}) {
     return caors::unexpected{build_error{
-        step::plan, {std::string(request.program), std::move(reason)}, std::move(condition)}};
+        step::plan, {caors::string(request.program), std::move(reason)}, std::move(condition)}};
   };
   if (!snapshot_ || thread_ != std::this_thread::get_id() || active_)
     return reject("会话失效、跨线程或重入");
@@ -329,8 +331,8 @@ build_result<program_plan> build_session::plan(const shader_definition& shader,
   }
   caors::sha256_digest effective = shader.revision();
   if (macros.size() != found->macros.size()) {
-    std::vector<std::string_view> roots;
-    std::vector<entry_request> explicit_entries;
+    caors::vector<std::string_view> roots;
+    caors::vector<entry_request> explicit_entries;
     for (auto& entry : result.entries_) {
       if (std::ranges::find(roots, entry.module) == roots.end())
         roots.push_back(entry.module);

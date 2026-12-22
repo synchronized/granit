@@ -5,16 +5,18 @@
 #include "input_hash.h"
 #include "targets/target.h"
 #include <algorithm>
+#include <caors/containers/map.h>
+#include <caors/containers/set.h>
+#include <caors/containers/string.h>
+#include <caors/containers/vector.h>
 #include <cstring>
-#include <map>
 #include <random>
-#include <set>
 #include <spirv_reflect.h>
 namespace granit::shader_tools {
 gpu::shader_code entry_artifact::code_view() const& noexcept {
-  if (auto* words = std::get_if<std::vector<std::uint32_t>>(&code_); words && !words->empty())
+  if (auto* words = std::get_if<caors::vector<std::uint32_t>>(&code_); words && !words->empty())
     return gpu::shader_code::from_native<gpu::shader_format::spirv>(*words);
-  if (auto* text = std::get_if<std::string>(&code_); text && !text->empty())
+  if (auto* text = std::get_if<caors::string>(&code_); text && !text->empty())
     return gpu::shader_code::from_native<gpu::shader_format::wgsl>(*text);
   return {};
 }
@@ -31,7 +33,7 @@ struct workspace {
       fs::remove_all(path, ec);
   }
 };
-auto fail(std::string location, std::string message) {
+auto fail(caors::string location, caors::string message) {
   return caors::unexpected{
       build_error{step::validate, {std::move(location), std::move(message)}, {}}};
 }
@@ -41,14 +43,15 @@ struct varying {
   unsigned sampling;
   bool operator==(const varying&) const = default;
 };
-using locations = std::map<uint32_t, varying>;
+using locations = caors::map<uint32_t, varying>;
 struct reflected {
   SpvReflectShaderModule module{};
   ~reflected() { spvReflectDestroyShaderModule(&module); }
 };
 // 只读已由 spirv-val 验证的单入口模块。SPIRV-Reflect 不提供工作组存储总量。
 // 对普通 32 位类型按自然对齐排布，独立变量按 16 字节规划。只在实际使用时拒绝未知类型。
-build_result<void> check_shared_storage(std::span<const uint32_t> words, const std::string& where) {
+build_result<void> check_shared_storage(std::span<const uint32_t> words,
+                                        const caors::string& where) {
   struct shape {
     uint32_t size{}, alignment{};
   };
@@ -56,8 +59,8 @@ build_result<void> check_shared_storage(std::span<const uint32_t> words, const s
   auto aligned = [](uint32_t value, uint32_t alignment) {
     return (value + alignment - 1) / alignment * alignment;
   };
-  std::map<uint32_t, shape> types;
-  std::map<uint32_t, uint32_t> constants;
+  caors::map<uint32_t, shape> types;
+  caors::map<uint32_t, uint32_t> constants;
   uint32_t total = 0;
   for (auto rest = words.subspan(5); !rest.empty();) {
     auto count = rest.front() >> 16;
@@ -131,7 +134,8 @@ build_result<void> check_shared_storage(std::span<const uint32_t> words, const s
   return {};
 }
 bool inspect(std::span<const uint32_t> words, stage execution, locations& vars,
-             const std::vector<specialization_constant>* native_constants, std::string& reason) {
+             const caors::vector<specialization_constant>* native_constants,
+             caors::string& reason) {
   if (execution == stage::compute)
     return true;
   reflected owner;
@@ -167,7 +171,8 @@ bool inspect(std::span<const uint32_t> words, stage execution, locations& vars,
       if (v.decoration_flags & SPV_REFLECT_DECORATION_BUILT_IN)
         continue;
       if (v.location >= 16) {
-        reason = "顶点输入位置 " + std::to_string(v.location) + " 超过 portable 上限 15";
+        reason =
+            "顶点输入位置 " + caors::string(std::to_string(v.location)) + " 超过 portable 上限 15";
         return false;
       }
       if ((occupied & (1u << v.location)) || v.member_count || v.array.dims_count ||
@@ -183,7 +188,7 @@ bool inspect(std::span<const uint32_t> words, stage execution, locations& vars,
   auto list = vertex ? e.output_variables : e.input_variables;
   auto count = vertex ? e.output_variable_count : e.input_variable_count;
   // SPIRV-Reflect 不暴露 centroid 和 sample。仅在验证过的单入口模块中读取直接修饰。
-  std::map<uint32_t, unsigned> sampling;
+  caors::map<uint32_t, unsigned> sampling;
   for (std::size_t offset = 5; offset < words.size();) {
     auto count = words[offset] >> 16;
     if (!count || count > words.size() - offset)
@@ -261,15 +266,15 @@ build_result<void> validate_artifact(program_artifact& artifact, const validatio
         !hash.text(output.profile.profile) || !hash.number(output.entries.size()))
       return fail({}, "目标摘要失败");
     locations outputs, inputs;
-    std::map<std::pair<uint32_t, uint32_t>,
-             std::pair<const resource_layout*, const entry_artifact*>>
+    caors::map<std::pair<uint32_t, uint32_t>,
+               std::pair<const resource_layout*, const entry_artifact*>>
         slots;
     for (std::size_t i = 0; i < output.entries.size(); ++i) {
       auto& entry = output.entries[i];
       auto where = artifact.key.program + " " + target->name + " " + entry.source.function;
       if (!hash.number(entry.constants.size()))
         return fail(where, "特化项摘要失败");
-      std::set<std::uint32_t> ids;
+      caors::set<std::uint32_t> ids;
       std::string_view prior_name;
       for (auto& c : entry.constants) {
         if (c.name <= prior_name || !ids.insert(c.id).second)
@@ -303,7 +308,7 @@ build_result<void> validate_artifact(program_artifact& artifact, const validatio
         if (shared.failed())
           return shared;
       }
-      std::string reason = "阶段、顶点位置或接口类型不支持";
+      caors::string reason = "阶段、顶点位置或接口类型不支持";
       if (entry.layout.execution != execution ||
           !inspect(words, execution, execution == stage::vertex ? outputs : inputs,
                    native ? &entry.constants : nullptr, reason))
@@ -316,7 +321,7 @@ build_result<void> validate_artifact(program_artifact& artifact, const validatio
             }))
           return fail(where, "双目标特化项声明或默认值不一致");
         auto pair = reflect_portable_pair(
-            std::get<std::vector<std::uint32_t>>(reference->entries[i].code()), words);
+            std::get<caors::vector<std::uint32_t>>(reference->entries[i].code()), words);
         if (pair.failed())
           return fail(where, pair.error().location + " " + pair.error().message);
         entry.paired_layout = std::move(pair.value());
@@ -330,7 +335,8 @@ build_result<void> validate_artifact(program_artifact& artifact, const validatio
         auto [it, added] = slots.try_emplace({r.group, r.binding}, &r, &entry);
         if (!added && !compatible(*it->second.first, r))
           return fail(where, "与 " + it->second.second->source.function + " 绑定冲突 [" +
-                                 std::to_string(r.group) + "][" + std::to_string(r.binding) + "]");
+                                 caors::string(std::to_string(r.group)) + "][" +
+                                 caors::string(std::to_string(r.binding)) + "]");
       }
     }
     for (auto& [location, type] : inputs) {
@@ -338,7 +344,7 @@ build_result<void> validate_artifact(program_artifact& artifact, const validatio
       if (it == outputs.end() || it->second != type)
         return fail(output.entries.front().source.function + " / " +
                         output.entries.back().source.function,
-                    "阶段接口不匹配 location " + std::to_string(location));
+                    "阶段接口不匹配 location " + caors::string(std::to_string(location)));
     }
     if (native) {
       reference_ready = true;

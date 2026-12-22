@@ -81,7 +81,7 @@ TEST_CASE("满池停止后，交付与扣减间不能读到半更新统计", "[p
     CHECK(p.stats.ready_samples == 1);
     CHECK(p.stats.pending_scopes == p.block_limit);
     // 单线程 Web 只能检查同一交付点的计数，线程竞争由原生契约测试覆盖。
-#if !defined(__EMSCRIPTEN__) || defined(__EMSCRIPTEN_PTHREADS__)
+#if !CAORS_PLATFORM_WEB || defined(__EMSCRIPTEN_PTHREADS__)
     bool acquired = true;
     std::thread([&] {
       acquired = p.mutex.try_lock();

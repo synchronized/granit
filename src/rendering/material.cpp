@@ -5,9 +5,11 @@
 #include "../shared/vector_checks.h"
 #include "draw_access.h"
 #include <algorithm>
+#include <caors/containers/deque.h>
+#include <caors/containers/string.h>
+#include <caors/containers/vector.h>
 #include <cmath>
 #include <cstring>
-#include <deque>
 #include <granit/rendering/material.h>
 #include <string>
 #include <utility>
@@ -22,7 +24,7 @@ static_assert(std::is_trivially_copyable_v<caors::vec2> &&
 bool valid_name(std::string_view s) { return !s.empty() && s.find(char{}) == s.npos; }
 template <class T>
 constexpr bool matrix_array =
-    std::is_same_v<T, std::vector<caors::mat3>> || std::is_same_v<T, std::vector<caors::mat4>>;
+    std::is_same_v<T, caors::vector<caors::mat3>> || std::is_same_v<T, caors::vector<caors::mat4>>;
 template <class T>
 constexpr bool matrix_value = std::is_same_v<T, caors::mat3> || std::is_same_v<T, caors::mat4>;
 
@@ -103,25 +105,25 @@ std::size_t locate(std::span<const parameter_desc> params, parameter_id id) {
 }
 }
 struct material_template::data {
-  std::string family;
+  caors::string family;
   gpu::shader_library library;
   gpu::shader_program program;
   const gpu::shader_artifact* artifact{};
   const gpu::reflected_entry* entry{};
   std::uint32_t binding{}, group{};
   std::size_t bytes{};
-  std::deque<std::string> names;
-  std::vector<parameter_desc> parameters;
-  std::vector<resource_parameter_desc> resources;
+  caors::deque<caors::string> names;
+  caors::vector<parameter_desc> parameters;
+  caors::vector<resource_parameter_desc> resources;
   const resource_parameter_desc* resource(parameter_id id) const noexcept {
     auto it = std::ranges::find(resources, id, &resource_parameter_desc::id);
     return it == resources.end() ? nullptr : &*it;
   }
-  std::vector<gpu::shader_member> fields;
+  caors::vector<gpu::shader_member> fields;
   std::optional<alpha_parameters> alpha;
 };
 struct material_template::programs {
-  std::vector<std::pair<std::string, material_template>> entries;
+  caors::vector<std::pair<caors::string, material_template>> entries;
   const material_template* find(std::string_view usage) const {
     for (auto& [name, layout] : entries)
       if (name == usage)
@@ -227,7 +229,7 @@ material_result<material_template> material_template::create_impl(gpu::shader_pr
   }
   // 每个实际采样槽恰好一个来源，一个逻辑参数可展开到多个槽。
   const auto bindings = d->entry->bindings;
-  std::vector<bool> mapped(bindings.size());
+  caors::vector<bool> mapped(bindings.size());
   std::size_t targets = 0;
   for (const auto& r : resources) {
     if (!r.id || !valid_name(r.name) || r.bindings.empty() ||
@@ -281,7 +283,7 @@ struct material_instance::selection {
     std::optional<decltype(material_resources::resource)> original;
     gpu::detail::sample_access dependency;
   };
-  std::vector<entry> entries;
+  caors::vector<entry> entries;
 
   bool valid_for(const gpu::device& d) const {
     return std::ranges::all_of(entries, [&](const entry& e) {
@@ -353,7 +355,15 @@ material_instance::validate_edits(std::span<const parameter_edit> parameters) co
 void material_instance::commit_edits(std::span<const parameter_edit> parameters) {
   auto fields = definition_.parameters();
   // 矩阵数组复制可能分配，先完成全部复制，再用不抛异常的移动提交。
-  static_assert(std::is_nothrow_move_assignable_v<std::optional<parameter_value>>);
+  // 不同资源间的容器移动赋值可能再分配。原位移动构造只接管已准备的存储。
+  static_assert(std::is_nothrow_move_constructible_v<parameter_value>);
+  auto commit = [&](parameter_id id, std::optional<parameter_value>& value) noexcept {
+    auto& target = overrides_[locate(fields, id)];
+    if (value)
+      target.emplace(std::move(*value));
+    else
+      target.reset();
+  };
   auto needs_copy = [](const auto& item) {
     return item.value && std::visit([]<class T>(const T&) { return matrix_array<T>; }, *item.value);
   };
@@ -362,11 +372,11 @@ void material_instance::commit_edits(std::span<const parameter_edit> parameters)
       overrides_[locate(fields, item.id)] = item.value;
   } else if (parameters.size() == 1) {
     auto value = parameters.front().value;
-    overrides_[locate(fields, parameters.front().id)] = std::move(value);
+    commit(parameters.front().id, value);
   } else {
-    std::vector<parameter_edit> staged(parameters.begin(), parameters.end());
+    caors::vector<parameter_edit> staged(parameters.begin(), parameters.end());
     for (auto& item : staged)
-      overrides_[locate(fields, item.id)] = std::move(item.value);
+      commit(item.id, item.value);
   }
   ++revision_;
   pending_.reset();
@@ -465,8 +475,8 @@ void material_instance::detach_device() noexcept {
       item.dependency = {};
     }
 }
-std::vector<parameter_id> material_instance::pending_resources() const {
-  std::vector<parameter_id> ids;
+caors::vector<parameter_id> material_instance::pending_resources() const {
+  caors::vector<parameter_id> ids;
   if (selected_)
     for (const auto& item : selected_->entries)
       if (!item.original)
@@ -582,7 +592,7 @@ struct material::data {
   gpu::buffer parameters;
   alpha_mode alpha;
   bool discarded;
-  std::vector<material> projections;
+  caors::vector<material> projections;
 };
 material_result<material> material::program(std::string_view usage) const {
   auto& list = data_->definition.programs_;
@@ -628,7 +638,7 @@ struct prepared_material::state {
     std::uint32_t binding;
     decltype(material_resources::resource) resource;
   };
-  std::vector<resolved_resource> resources;
+  caors::vector<resolved_resource> resources;
   caors::shared_byte_buffer bytes;
   std::uint32_t binding{};
   gpu::bind_group_layout_request layout_request;
@@ -638,7 +648,7 @@ struct prepared_material::state {
   gpu::buffer buffer;
   gpu::bind_group group;
   std::optional<gpu::submission> submission;
-  std::vector<std::unique_ptr<state>> projections;
+  caors::vector<std::unique_ptr<state>> projections;
   bool ready{};
   material_result<bool> advance(const gpu::device& d) {
     if (ticket.expired())
@@ -657,7 +667,7 @@ struct prepared_material::state {
     if (b.failed() || !b.value())
       return b;
     if (!group_request) {
-      std::vector<gpu::binding> entries;
+      caors::vector<gpu::binding> entries;
       entries.emplace_back(binding, buffer.ref(), 0, bytes.view().size());
       for (auto& r : resources)
         std::visit([&](auto ref) { entries.emplace_back(r.binding, ref); }, r.resource);
@@ -715,7 +725,7 @@ material_instance::prepare(const gpu::device& d, std::span<const material_resour
   auto count = selected_ ? selected_->entries.size() : 0;
   if (inputs.size() != schema.resources.size() - count)
     return caors::unexpected{invalid_resource};
-  std::vector<const material_resources*> sources;
+  caors::vector<const material_resources*> sources;
   for (const auto& field : schema.resources) {
     const material_resources* source = nullptr;
     if (selected_) {
@@ -760,7 +770,7 @@ material_instance::prepare(const gpu::device& d, std::span<const material_resour
       for (auto slot : field.bindings)
         part->resources.push_back({slot, resource});
     }
-    std::vector<gpu::binding_layout> layout;
+    caors::vector<gpu::binding_layout> layout;
     for (const auto& b : program.entry->bindings)
       if (b.group == program.group)
         layout.push_back({b.binding, b.kind, b.visibility, b.min_size});
@@ -839,10 +849,10 @@ material_result<void> material_instance::publish_impl(const gpu::device& d,
 }
 struct draw_pipeline_request::state {
   std::optional<material> snapshot;
-  std::string vertex_entry, fragment_entry;
-  std::vector<gpu::pipeline_constant> vertex_constants, fragment_constants;
-  std::vector<gpu::vertex_stream_layout> streams;
-  std::vector<gpu::vertex_attribute> attributes;
+  caors::string vertex_entry, fragment_entry;
+  caors::vector<gpu::pipeline_constant> vertex_constants, fragment_constants;
+  caors::vector<gpu::vertex_stream_layout> streams;
+  caors::vector<gpu::vertex_attribute> attributes;
   gpu::texture_format format;
   gpu::depth_state depth;
   gpu::blend_mode blend{};
@@ -918,7 +928,7 @@ material_result<draw_pipeline_request> detail::draw_access::prepare(
     s->layout = d.request_pipeline_layout({&layout, fs.bindings.empty() ? 0u : 1u}, fs.bindings);
   } else {
     // 同一槽可能被两个阶段读取，分别核对阶段可见性和最小范围。
-    std::vector<gpu::shader_binding> required(info->bindings.begin(), info->bindings.end());
+    caors::vector<gpu::shader_binding> required(info->bindings.begin(), info->bindings.end());
     required.insert(required.end(), fs.bindings.begin(), fs.bindings.end());
     s->layout = d.request_pipeline_layout(groups, required);
   }

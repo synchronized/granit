@@ -2,14 +2,16 @@
 // Copyright (c) 2026 Granit contributors
 
 #pragma once
+#include <caors/containers/string.h>
+#include <caors/containers/vector.h>
 #include <granit/shader_tools/definition.h>
 #include <granit/shader_tools/source.h>
 
 namespace granit::shader_tools {
 /** Shader 内的局部键和完整阶段组合。持久化时连同配对来源一起保存。 */
 struct program_selection {
-  std::string key;
-  std::vector<entry_ref> entries;
+  caors::string key;
+  caors::vector<entry_ref> entries;
   bool operator==(const program_selection&) const = default;
 };
 enum class pairing_source { automatic, settings };

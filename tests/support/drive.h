@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <caors/platform/detection.h>
 #include <chrono>
 #include <thread>
 
@@ -21,7 +22,7 @@ bool drive_until(Tick tick, Now now, Pause pause, decltype(now()) deadline) {
   }
 }
 
-#ifndef __EMSCRIPTEN__
+#if !CAORS_PLATFORM_WEB
 template <class Tick> bool drive(Tick tick, std::chrono::seconds budget) {
   using clock = std::chrono::steady_clock;
   return drive_until(tick, clock::now, std::this_thread::yield, clock::now() + budget);

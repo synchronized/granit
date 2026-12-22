@@ -3,6 +3,7 @@
 
 #pragma once
 #include <array>
+#include <caors/containers/vector.h>
 #include <caors/core/unique_function.h>
 #include <granit/gpu/device.h>
 #include <memory>
@@ -10,7 +11,6 @@
 #include <span>
 #include <string_view>
 #include <variant>
-#include <vector>
 
 namespace granit::render_graph {
 namespace detail {
@@ -106,7 +106,7 @@ struct opaque_draw {
   gpu::graphics_pipeline_ref pipeline;
   gpu::bind_group_ref inputs;
   std::uint32_t vertices;
-  std::vector<gpu::vertex_source> streams{};
+  caors::vector<gpu::vertex_source> streams{};
   std::optional<gpu::index_source> indices{};
   std::uint32_t first{}, count{}, instances = 1;
   std::optional<gpu::scissor_rect> clip{};
@@ -223,7 +223,7 @@ class compiled_plan {
   friend class graph;
   friend class execution;
   std::shared_ptr<const detail::plan> data_;
-  caors::result<void, issue> record(std::vector<detail::command>&) const;
+  caors::result<void, issue> record(caors::vector<detail::command>&) const;
   explicit compiled_plan(std::shared_ptr<const detail::plan> p) : data_(std::move(p)) {}
 
 public:
@@ -259,7 +259,7 @@ class execution {
                                                         const gpu::acquired_image*);
   compiled_plan plan_;
   std::unique_ptr<state> state_;
-  std::optional<std::vector<allocation_decision>> decisions_;
+  std::optional<caors::vector<allocation_decision>> decisions_;
   void abandon() noexcept;
 
 public:

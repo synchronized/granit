@@ -3,17 +3,18 @@
 
 #include "definition.h"
 #include <algorithm>
-#include <map>
+#include <caors/containers/map.h>
+#include <caors/containers/vector.h>
 #include <queue>
 
 namespace granit::render_graph {
 namespace {
 struct edges {
-  std::map<std::size_t, bool> incoming;
-  std::vector<std::size_t> outgoing;
+  caors::map<std::size_t, bool> incoming;
+  caors::vector<std::size_t> outgoing;
   bool live{}, output{}, feeds_data{};
 };
-using dag = std::vector<edges>;
+using dag = caors::vector<edges>;
 
 // 旧版本的读与后继写之间只有顺序约束，不能据此把无用读取拉回执行计划。
 void dependencies(const detail::definition& d, dag& nodes) {
@@ -80,9 +81,9 @@ pass_reason explain(const edges& node, bool side_effect) noexcept {
     return pass_reason::consumers_culled;
   return node.outgoing.empty() ? pass_reason::unused : pass_reason::ordering_only;
 }
-std::vector<std::size_t> sort_nodes(const dag& nodes, bool live_only) {
-  std::vector<std::size_t> degree(nodes.size()), order;
-  std::priority_queue<std::size_t, std::vector<std::size_t>, std::greater<>> ready;
+caors::vector<std::size_t> sort_nodes(const dag& nodes, bool live_only) {
+  caors::vector<std::size_t> degree(nodes.size()), order;
+  std::priority_queue<std::size_t, caors::vector<std::size_t>, std::greater<>> ready;
   for (std::size_t i = 0; i < nodes.size(); ++i) {
     if (live_only && !nodes[i].live)
       continue;
@@ -126,7 +127,7 @@ caors::result<compiled_plan, issue> graph::compile() const {
     if (!nodes[i].live)
       out->culled.push_back(pass.name);
   }
-  std::vector<std::optional<std::size_t>> slots(data_->resources.size());
+  caors::vector<std::optional<std::size_t>> slots(data_->resources.size());
   for (auto i : out->schedule) {
     auto& pass = data_->passes[i];
     auto pos = out->order.size();

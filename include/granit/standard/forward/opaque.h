@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Granit contributors
 
 #pragma once
+#include <caors/containers/vector.h>
 #include <granit/rendering/draw.h>
 #include <granit/rendering/pipeline.h>
 #include <granit/standard/environment/environment.h>
@@ -41,7 +42,7 @@ public:
 /** 单设备线程串行推进。未完成时不发布部分管线。 */
 class opaque_request {
   std::shared_ptr<forward_opaque::data> data_;
-  std::vector<draw_pipeline_request> requests_;
+  caors::vector<draw_pipeline_request> requests_;
   struct lighting_job;
   std::shared_ptr<lighting_job> lighting_;
   material_result<bool> prepare_lighting(const gpu::device&);

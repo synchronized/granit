@@ -47,6 +47,9 @@ GPU Core 私有链接 `caors::platform`、`caors::containers` 和 `caors::diagno
   C++ 编译器并解析链接方式。[编译期检查](../../src/gpu/core/runtime.cpp)用 Caors C++ 的
   `target_os` 和 `target_compiler` 核对系统与已映射的编译器。后端用 Caors 配置检查
   后台线程和动态库等前提。窗口系统头文件、驱动与设备扩展仍需分别检查。
+- **公共容器**。渲染图、渲染层和 Shader Tools 的拥有型集合使用 `caors::containers`。
+  依赖随对应目标传递。仅构建宿主工具仍无需目标设备、图形后端或数学库。
+  分配器和探测规则见[开发指南](../guides/development.md#caors-基础设施)。
 - **容器与内存**。[资源表](../../src/gpu/core/resource_table.h)用 `caors::slot_map` 管理槽位和代数，
   支持注入 `caors::memory_resource`。Granit 负责并发访问和在途资源保活。
   [暂存空间](../../src/gpu/memory/staging.h)的对齐、预算和回收取决于 GPU 提交进度，

@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Granit contributors
 
 #include "model.h"
+#include <caors/containers/vector.h>
 #define CGLTF_IMPLEMENTATION
 #include <algorithm>
 #include <cgltf.h>
@@ -16,14 +17,14 @@ void require(bool ok) {
     throw std::runtime_error("无效或不支持的静态 glTF 网格");
 }
 }
-std::vector<part> load(const char* path) {
+caors::vector<part> load(const char* path) {
   cgltf_options options{};
   cgltf_data* raw = nullptr;
   require(cgltf_parse_file(&options, path, &raw) == cgltf_result_success);
   std::unique_ptr<cgltf_data, decltype(&cgltf_free)> doc(raw, cgltf_free);
   require(cgltf_load_buffers(&options, raw, path) == cgltf_result_success);
   require(cgltf_validate(raw) == cgltf_result_success && !raw->extensions_required_count);
-  std::vector<part> parts;
+  caors::vector<part> parts;
   float low[3]{INFINITY, INFINITY, INFINITY}, high[3]{-INFINITY, -INFINITY, -INFINITY};
   auto* scene = raw->scene ? raw->scene : raw->scenes;
   require(raw->scenes_count > 0 && scene->nodes_count > 0);

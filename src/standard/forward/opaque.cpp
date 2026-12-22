@@ -6,6 +6,8 @@
 #include "../program.h"
 #include <algorithm>
 #include <bit>
+#include <caors/containers/string.h>
+#include <caors/containers/vector.h>
 #include <cmath>
 #include <granit/standard/forward/forward.h>
 #include <granit/standard/material/surface.h>
@@ -20,12 +22,12 @@ struct forward_opaque::data {
   std::optional<environment_light> environment;
   bool sky{};
   std::shared_ptr<const data> foreground, background;
-  std::vector<material> materials;
-  std::vector<geometry> meshes;
+  caors::vector<material> materials;
+  caors::vector<geometry> meshes;
   gpu::buffer instances;
-  std::vector<gpu::bind_group> groups;
-  std::vector<gpu::graphics_pipeline> pipelines;
-  std::vector<rg::opaque_draw> draws;
+  caors::vector<gpu::bind_group> groups;
+  caors::vector<gpu::graphics_pipeline> pipelines;
+  caors::vector<rg::opaque_draw> draws;
 };
 namespace {
 constexpr std::size_t light_bytes = forward_lighting::rows * sizeof(caors::vec4);
@@ -83,12 +85,12 @@ bool compatible(const gpu::reflected_entry& entry, std::span<const gpu::binding_
 struct opaque_request::lighting_job {
   struct vertex_source {
     gpu::shader_library library;
-    std::string vertex, entry;
-    std::vector<gpu::vertex_stream_layout> streams{};
-    std::vector<gpu::vertex_attribute> fields{};
+    caors::string vertex, entry;
+    caors::vector<gpu::vertex_stream_layout> streams{};
+    caors::vector<gpu::vertex_attribute> fields{};
   };
-  std::vector<vertex_source> vertices;
-  std::vector<caors::vec4> transforms;
+  caors::vector<vertex_source> vertices;
+  caors::vector<caors::vec4> transforms;
   std::optional<gpu::buffer_request> instance_request;
   std::optional<forward_lighting> lights;
   std::optional<shadow_maps> maps;
@@ -110,7 +112,7 @@ struct opaque_request::lighting_job {
   gpu::bind_group_layout layout;
   gpu::buffer buffer;
   std::optional<gpu::submission> upload;
-  std::vector<gpu::bind_group_request> groups;
+  caors::vector<gpu::bind_group_request> groups;
   lighting_job(const gpu::device& d, const forward_lighting* l, gpu::shader_library lib,
                const gpu::shader_artifact* fs, const gpu::reflected_entry* info,
                std::span<const gpu::binding_layout> bindings, const shadow_maps* images,
@@ -158,7 +160,7 @@ opaque_request::start(const gpu::device& d, std::span<const opaque_item> items,
         return caors::unexpected{material_issue::device_mismatch};
   }
   bool sky = env && !lights;
-  std::vector<gpu::binding_layout> layout;
+  caors::vector<gpu::binding_layout> layout;
   if (images)
     layout.assign(std::begin(shadow_layout), std::end(shadow_layout));
   else if (lights)
@@ -237,7 +239,7 @@ opaque_request::start(const gpu::device& d, std::span<const opaque_item> items,
   if (lights && std::ranges::any_of(
                     items, [](auto& item) { return item.surface.alpha() == alpha_mode::blend; })) {
     auto& job = *out.lighting_;
-    auto blended = detail::standard_stages(job.library, vertex, std::string(fragment) + "_blend");
+    auto blended = detail::standard_stages(job.library, vertex, caors::string(fragment) + "_blend");
     job.blend_vertex = blended.vertex;
     job.blended = blended.fragment;
     job.blend_entry = job.blended ? job.blended->reflection.find(entry, fragment_stage) : nullptr;
@@ -247,7 +249,7 @@ opaque_request::start(const gpu::device& d, std::span<const opaque_item> items,
   out.lighting_->paired_vertex = pair.vertex;
   for (auto& item : items) {
     out.lighting_->vertices.push_back(
-        {item.library, std::string(item.vertex), std::string(item.entry)});
+        {item.library, caors::string(item.vertex), caors::string(item.entry)});
     data.materials.push_back(item.surface);
     data.draws.push_back({{}, {}, item.vertices});
   }
@@ -325,7 +327,7 @@ opaque_request::scene_impl(const gpu::device& d, const draw_list& list, gpu::tex
   auto batches = (ordered ? *ordered : list).batches(UINT32_MAX);
   if (batches.failed())
     return caors::unexpected{material_issue::incompatible};
-  std::vector<opaque_item> items;
+  caors::vector<opaque_item> items;
   for (auto batch : batches.value()) {
     auto& packet = packets[batch.first];
     auto& mesh = packet.part.source;
@@ -476,7 +478,7 @@ material_result<bool> opaque_request::prepare_lighting(const gpu::device& d) {
         m = data_->materials[i];
       auto& vs = job.vertices[i];
       if (job.lights || data_->sky) {
-        std::vector<gpu::binding> entries;
+        caors::vector<gpu::binding> entries;
         if (job.lights)
           entries = {{0, detail::draw_access::parameters(*m), 0, 48},
                      {1, job.buffer.ref(), 0, light_bytes}};

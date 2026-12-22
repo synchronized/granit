@@ -4,11 +4,12 @@
 #include "../../support/drive.h"
 #include "../../support/shaders/library.h"
 #include <caors/diagnostics/log_route.h>
+#include <caors/platform/detection.h>
 #include <cstdio>
 #include <cstdlib>
 #include <granit/gpu/device.h>
 #include <optional>
-#ifdef __EMSCRIPTEN__
+#if CAORS_PLATFORM_WEB
 #include <emscripten.h>
 #endif
 
@@ -107,7 +108,7 @@ struct probe {
 
 int main() {
   static probe app;
-#ifdef __EMSCRIPTEN__
+#if CAORS_PLATFORM_WEB
   emscripten_set_main_loop(
       [] {
         if (app.tick()) {

@@ -2,8 +2,8 @@
 // Copyright (c) 2026 Granit contributors
 
 #include <algorithm>
+#include <caors/containers/vector.h>
 #include <granit/rendering/geometry.h>
-#include <vector>
 
 namespace granit::rendering {
 namespace {
@@ -12,12 +12,12 @@ bool has(gpu::buffer_usage usage, gpu::buffer_usage flag) { return (usage | flag
 }
 struct geometry::data {
   std::uint32_t vertices{};
-  std::vector<vertex_stream> streams;
-  std::vector<vertex_attribute> attributes;
+  caors::vector<vertex_stream> streams;
+  caors::vector<vertex_attribute> attributes;
   std::optional<index_stream> indices;
 };
 struct mesh::data {
-  std::vector<primitive> parts;
+  caors::vector<primitive> parts;
   std::uint32_t slots{};
 };
 caors::result<geometry_buffer> geometry_buffer::adopt(const gpu::device& device,
@@ -36,7 +36,7 @@ caors::result<geometry> geometry::create(const gpu::device& device, std::uint32_
                                          std::optional<index_stream> indices) {
   if (!vertices || streams.empty() || attrs.empty())
     return invalid();
-  std::vector<std::uint32_t> ends(streams.size());
+  caors::vector<std::uint32_t> ends(streams.size());
   for (std::size_t i = 0; i < attrs.size(); ++i) {
     auto& a = attrs[i];
     auto bytes = gpu::vertex_format_size(a.format);

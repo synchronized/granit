@@ -8,11 +8,12 @@
 #include "module_source.h"
 #include <algorithm>
 #include <bit>
-#include <deque>
+#include <caors/containers/deque.h>
+#include <caors/containers/map.h>
+#include <caors/containers/string.h>
+#include <caors/containers/vector.h>
 #include <granit/gpu/shader_library.h>
-#include <map>
 #include <string>
-#include <vector>
 
 namespace granit::gpu {
 namespace {
@@ -82,13 +83,13 @@ constexpr auto invalid = caors::errc::invalid_argument;
 
 struct shader_reflection::storage {
   struct interface {
-    std::vector<shader_binding> bindings;
-    std::vector<shader_member> members;
-    std::vector<reflected_constant> constants;
+    caors::vector<shader_binding> bindings;
+    caors::vector<shader_member> members;
+    caors::vector<reflected_constant> constants;
   };
-  std::deque<std::string> names;
-  std::deque<interface> interfaces;
-  std::vector<reflected_entry> entries;
+  caors::deque<caors::string> names;
+  caors::deque<interface> interfaces;
+  caors::vector<reflected_entry> entries;
 };
 
 caors::result<shader_reflection>
@@ -145,11 +146,11 @@ shader_format target_shader_format() noexcept { return detail::shader_target(); 
 namespace ar = granit::detail::archive;
 struct shader_library::storage {
   ar::buffer directory;
-  std::vector<std::pair<shader_program_key, shader_program::stages>> programs;
-  std::map<std::pair<std::string_view, shader_format>, shader_artifact> aliases;
-  std::deque<std::string> names;
-  std::deque<detail::module_source> sources;
-  std::vector<shader_artifact> items;
+  caors::vector<std::pair<shader_program_key, shader_program::stages>> programs;
+  caors::map<std::pair<std::string_view, shader_format>, shader_artifact> aliases;
+  caors::deque<caors::string> names;
+  caors::deque<detail::module_source> sources;
+  caors::vector<shader_artifact> items;
 };
 
 caors::result<shader_library>
@@ -186,7 +187,7 @@ shader_library::load_archive(std::span<const std::byte> file) noexcept {
   try {
 #endif
     shader_library_parts parts;
-    std::vector<ar::bytes> payloads;
+    caors::vector<ar::bytes> payloads;
     if (!ar::split(file, parts, payloads))
       return caors::unexpected{caors::error{invalid}};
     return load_parts(parts);
@@ -208,7 +209,7 @@ shader_library::load_parts(const shader_library_parts& parts) noexcept {
     auto data = std::make_shared<storage>();
     // 目录中的名称和选择键借用快照自身的字节，阶段只解码一次。
     data->directory.assign(parts.directory.begin(), parts.directory.end());
-    std::vector<ar::record> records;
+    caors::vector<ar::record> records;
     if (!ar::parse({data->directory, parts.payloads}, records))
       return fail();
     data->items.reserve(parts.payloads.size());

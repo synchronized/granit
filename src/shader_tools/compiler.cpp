@@ -6,12 +6,14 @@
 #include "macro.h"
 #include "targets/target.h"
 #include <algorithm>
+#include <caors/containers/map.h>
+#include <caors/containers/string.h>
+#include <caors/containers/unordered_set.h>
+#include <caors/containers/vector.h>
 #include <cstring>
 #include <granit/shader_tools/compiler.h>
-#include <map>
 #include <slang-com-ptr.h>
 #include <slang.h>
-#include <unordered_set>
 
 namespace granit::shader_tools {
 namespace {
@@ -25,13 +27,13 @@ struct activity_guard {
 
 struct snapshot_reads {
   const source_snapshot& snapshot;
-  const std::string& condition;
-  snapshot_reads(const source_snapshot& source, const std::string& key)
+  const caors::string& condition;
+  snapshot_reads(const source_snapshot& source, const caors::string& key)
       : snapshot(source), condition(key) {}
   // 记录缺失查询，避免不同根或宏条件在同一分析内看见相互矛盾的文件。
-  std::map<std::string, std::optional<std::string>, std::less<>> reads;
+  caors::map<caors::string, std::optional<caors::string>, std::less<>> reads;
   std::optional<build_error> failure;
-  std::optional<std::string> query(std::string_view path) {
+  std::optional<caors::string> query(std::string_view path) {
     if (failure)
       return {};
     try {
@@ -42,19 +44,19 @@ struct snapshot_reads {
         failure->condition = condition;
         if (failure->detail.location.empty())
           failure->detail.location = path;
-      } else if (r.value() && r.value()->find('\0') != std::string::npos) {
-        failure = build_error{step::read, {std::string(path), "源码含空字符"}, condition};
+      } else if (r.value() && r.value()->find('\0') != caors::string::npos) {
+        failure = build_error{step::read, {caors::string(path), "源码含空字符"}, condition};
       } else
         return std::move(r.value());
     } catch (...) {
-      failure = build_error{step::read, {std::string(path), "快照读取异常"}, condition};
+      failure = build_error{step::read, {caors::string(path), "快照读取异常"}, condition};
     }
     return {};
   }
-  std::optional<std::string> operator()(std::string_view path) {
+  std::optional<caors::string> operator()(std::string_view path) {
     if (failure)
       return {};
-    auto [it, inserted] = reads.try_emplace(std::string(path));
+    auto [it, inserted] = reads.try_emplace(caors::string(path));
     if (inserted)
       it->second = query(path);
     return it->second;
@@ -69,7 +71,7 @@ bool logical(std::string_view path) {
 // 会话及其所有编译对象都在本次调用内释放，文件系统借用至会话销毁。
 struct sources final : ISlangFileSystem {
   const include_resolver& resolve;
-  std::vector<dependency> files;
+  caors::vector<dependency> files;
   bool failed{};
   explicit sources(const include_resolver& r) : resolve(r) {}
   uint32_t SLANG_MCALL addRef() noexcept override { return 1; }
@@ -87,7 +89,7 @@ struct sources final : ISlangFileSystem {
   SlangResult SLANG_MCALL loadFile(const char* path, ISlangBlob** out) noexcept override {
     *out = nullptr;
     try {
-      std::string name(path);
+      caors::string name(path);
       std::ranges::replace(name, '\\', '/');
       while (name.starts_with("./"))
         name.erase(0, 2);
@@ -110,7 +112,7 @@ struct sources final : ISlangFileSystem {
     }
   }
 };
-std::string text(ISlangBlob* blob) {
+caors::string text(ISlangBlob* blob) {
   if (!blob || !blob->getBufferSize())
     return {};
   return {static_cast<const char*>(blob->getBufferPointer()), blob->getBufferSize()};
@@ -135,18 +137,18 @@ thread_local ComPtr<slang::IGlobalSession> global;
 template <class T, class Action>
 caors::result<T, diagnostic> with_module(module_input input, const include_resolver& resolve,
                                          Action action) {
-  auto fail = [&](std::string message) {
-    return caors::unexpected{diagnostic{std::string(input.path), std::move(message)}};
+  auto fail = [&](caors::string message) {
+    return caors::unexpected{diagnostic{caors::string(input.path), std::move(message)}};
   };
-  std::unordered_set<std::string_view> seen;
-  std::vector<std::string> values;
-  std::vector<slang::PreprocessorMacroDesc> macros;
+  caors::unordered_set<std::string_view> seen;
+  caors::vector<caors::string> values;
+  caors::vector<slang::PreprocessorMacroDesc> macros;
   values.reserve(input.macros.size());
   for (auto& macro : input.macros) {
     if (!detail::valid_macro(macro.name) || !seen.insert(macro.name).second)
       return fail("无效或重复的宏名称 " + macro.name);
-    macros.push_back(
-        {macro.name.c_str(), values.emplace_back(std::to_string(macro.value)).c_str()});
+    macros.push_back({macro.name.c_str(),
+                      values.emplace_back(caors::string(std::to_string(macro.value))).c_str()});
   }
 
   // 仅复用线程内的编译器基础状态。独立会话隔离宏、导入和失败结果。
@@ -180,7 +182,7 @@ caors::result<T, diagnostic> with_module(module_input input, const include_resol
     auto message = text(log);
     return fail(message.empty() ? "Slang 编译失败" : std::move(message));
   };
-  std::string path(input.path), source(input.source);
+  caors::string path(input.path), source(input.source);
   auto* module = session->loadModuleFromSourceString("granit_input", path.c_str(), source.c_str(),
                                                      log.writeRef());
   if (!module || files.failed)
@@ -190,8 +192,8 @@ caors::result<T, diagnostic> with_module(module_input input, const include_resol
 }
 caors::result<compiled_shader, diagnostic> compile_slang(compile_input input,
                                                          const include_resolver& resolve) {
-  auto fail = [&](std::string message) {
-    return caors::unexpected{diagnostic{std::string(input.path), std::move(message)}};
+  auto fail = [&](caors::string message) {
+    return caors::unexpected{diagnostic{caors::string(input.path), std::move(message)}};
   };
   if (!logical(input.path) || !detail::valid_macro(input.entry) || input.source.empty() ||
       input.source.find('\0') != input.source.npos)
@@ -203,7 +205,7 @@ caors::result<compiled_shader, diagnostic> compile_slang(compile_input input,
       {input.path, input.source, input.macros}, resolve,
       [&](slang::IModule* module, slang::ISession* session, ComPtr<slang::IBlob>& log,
           sources& files, auto error) -> caors::result<compiled_shader, diagnostic> {
-        std::string entry(input.entry);
+        caors::string entry(input.entry);
         ComPtr<slang::IEntryPoint> point;
         if (SLANG_FAILED(module->findAndCheckEntryPoint(entry.c_str(), stage_id, point.writeRef(),
                                                         log.writeRef())))
@@ -234,10 +236,10 @@ caors::result<compiled_shader, diagnostic> compile_slang(compile_input input,
         entry_artifact::payload payload;
         if (!binary || !web || !detail::spirv_target.extract(*binary.get(), payload))
           return fail("双目标输出无效");
-        output.spirv = std::get<std::vector<std::uint32_t>>(std::move(payload));
+        output.spirv = std::get<caors::vector<std::uint32_t>>(std::move(payload));
         if (!detail::wgsl_target.extract(*web.get(), payload))
           return fail("双目标输出无效");
-        output.wgsl = std::get<std::string>(std::move(payload));
+        output.wgsl = std::get<caors::string>(std::move(payload));
         output.includes = std::move(files.files);
         return output;
       });
@@ -245,7 +247,8 @@ caors::result<compiled_shader, diagnostic> compile_slang(compile_input input,
 
 namespace {
 // 类型和值参数的分组反射会丢失混排顺序，沿声明树读取实际槽位。
-std::optional<std::string> argument_text(slang::DeclReflection* slot, const generic_argument& arg) {
+std::optional<caors::string> argument_text(slang::DeclReflection* slot,
+                                           const generic_argument& arg) {
   auto* value = slot->asVariable();
   if (!value) {
     constexpr const char* names[] = {"float", "float2", "float3", "float4", "int", "uint"};
@@ -260,11 +263,11 @@ std::optional<std::string> argument_text(slang::DeclReflection* slot, const gene
   switch (type->getScalarType()) {
   case scalar::Int32:
     if (auto* v = std::get_if<std::int32_t>(&arg))
-      return std::to_string(*v);
+      return caors::string(std::to_string(*v));
     break;
   case scalar::UInt32:
     if (auto* v = std::get_if<std::uint32_t>(&arg))
-      return std::to_string(*v) + "u";
+      return caors::string(std::to_string(*v)) + "u";
     break;
   case scalar::Bool:
     if (auto* v = std::get_if<bool>(&arg))
@@ -276,8 +279,8 @@ std::optional<std::string> argument_text(slang::DeclReflection* slot, const gene
   return {};
 }
 
-std::string signature(slang::FunctionReflection* fn) {
-  std::string result;
+caors::string signature(slang::FunctionReflection* fn) {
+  caors::string result;
   auto append = [&](slang::TypeReflection* type) {
     ComPtr<slang::IBlob> name;
     if (!type || SLANG_FAILED(type->getFullName(name.writeRef())) || !name)
@@ -316,8 +319,8 @@ std::optional<declaration_kind> classify(slang::DeclReflection::Kind kind) {
 }
 caors::result<void, diagnostic> discover(module_input input, const include_resolver& resolve,
                                          const analysis_case& item,
-                                         std::vector<declaration>& declarations,
-                                         std::vector<entry_ref>& entries) {
+                                         caors::vector<declaration>& declarations,
+                                         caors::vector<entry_ref>& entries) {
   return with_module<void>(
       input, resolve,
       [&](slang::IModule* module, slang::ISession*, ComPtr<slang::IBlob>& log, sources& files,
@@ -332,7 +335,7 @@ caors::result<void, diagnostic> discover(module_input input, const include_resol
           auto kind = classify(child->getKind());
           if (kind && child->getName())
             declarations.push_back(
-                {*kind, std::string(input.path), child->getName(), std::string(item.key)});
+                {*kind, caors::string(input.path), child->getName(), caors::string(item.key)});
         }
         auto record = [&](slang::IEntryPoint* point,
                           const entry_request* request) -> caors::result<void, diagnostic> {
@@ -353,13 +356,13 @@ caors::result<void, diagnostic> discover(module_input input, const include_resol
             execution = stage::compute;
             break;
           default:
-            return caors::unexpected{diagnostic{std::string(input.path), "不支持的入口阶段"}};
+            return caors::unexpected{diagnostic{caors::string(input.path), "不支持的入口阶段"}};
           }
           auto types = signature(fn);
           if (types.empty())
-            return caors::unexpected{diagnostic{std::string(input.path), "无法读取入口签名"}};
-          entry_ref entry{std::string(input.path), fn->getName(), std::move(types),
-                          std::string(item.key), execution};
+            return caors::unexpected{diagnostic{caors::string(input.path), "无法读取入口签名"}};
+          entry_ref entry{caors::string(input.path), fn->getName(), std::move(types),
+                          caors::string(item.key), execution};
           if (request && (execution != request->execution || entry.function != request->function))
             return caors::unexpected{diagnostic{entry.module, "显式入口与实际阶段或函数不符"}};
           if (std::ranges::find(entries, entry) == entries.end())
@@ -378,7 +381,7 @@ caors::result<void, diagnostic> discover(module_input input, const include_resol
           if (request.module != input.path)
             continue;
           ComPtr<slang::IEntryPoint> point;
-          std::string name(request.function);
+          caors::string name(request.function);
           if (SLANG_FAILED(module->findAndCheckEntryPoint(name.c_str(),
                                                           native_stage(request.execution),
                                                           point.writeRef(), log.writeRef())) ||
@@ -404,10 +407,10 @@ build_result<build_session> build_session::open(source_snapshot snapshot, valida
 
 build_result<source_catalog> build_session::analyze(std::span<const std::string_view> roots,
                                                     std::span<const analysis_case> cases) {
-  std::string condition;
-  auto fail = [&](std::string_view path, std::string message) {
+  caors::string condition;
+  auto fail = [&](std::string_view path, caors::string message) {
     return caors::unexpected{
-        build_error{step::analyze, {std::string(path), std::move(message)}, condition}};
+        build_error{step::analyze, {caors::string(path), std::move(message)}, condition}};
   };
   if (!snapshot_ || thread_ != std::this_thread::get_id() || active_)
     return fail({}, "会话失效、跨线程或重入");
@@ -416,7 +419,7 @@ build_result<source_catalog> build_session::analyze(std::span<const std::string_
     return fail({}, "缺少根模块");
   source_catalog result;
   result.snapshot_revision_ = snapshot_->revision;
-  std::unordered_set<std::string_view> unique;
+  caors::unordered_set<std::string_view> unique;
   for (auto root : roots) {
     if (!logical(root) || root.starts_with("./") || root.ends_with('/') || root == "." ||
         root.ends_with("/.") || root.find("/./") != root.npos || root.find("//") != root.npos ||
@@ -462,7 +465,8 @@ build_result<source_catalog> build_session::analyze(std::span<const std::string_
       if (std::ranges::find(roots, e.module) == roots.end() || !detail::valid_macro(e.function) ||
           native_stage(e.execution) == SLANG_STAGE_NONE)
         return fail(e.module, "无效显式入口");
-      retained.requests.push_back({std::string(e.module), std::string(e.function), e.execution});
+      retained.requests.push_back(
+          {caors::string(e.module), caors::string(e.function), e.execution});
       if (!digest.text(e.module) || !digest.text(e.function) || !digest.stage(e.execution))
         return bad_hash;
     }
@@ -472,7 +476,7 @@ build_result<source_catalog> build_session::analyze(std::span<const std::string_
         return caors::unexpected{std::move(*failure)};
       if (!source)
         return caors::unexpected{
-            build_error{step::read, {std::string(root), "根模块不存在"}, condition}};
+            build_error{step::read, {caors::string(root), "根模块不存在"}, condition}};
       auto r =
           discover({root, *source, item.macros}, read, item, result.declarations_, result.entries_);
       if (failure)
@@ -495,12 +499,12 @@ build_result<program_artifact> build_session::compile(const program_plan& plan) 
 }
 
 build_result<program_artifact> build_session::compile_impl(const program_plan& plan,
-                                                           std::vector<std::string>* missing) {
-  auto fail = [&](step where, std::string location, std::string message) {
+                                                           caors::vector<caors::string>* missing) {
+  auto fail = [&](step where, caors::string location, caors::string message) {
     return caors::unexpected{
         build_error{where,
                     {std::move(location), std::move(message)},
-                    plan.entries_.empty() ? std::string{} : plan.entries_.front().condition}};
+                    plan.entries_.empty() ? caors::string{} : plan.entries_.front().condition}};
   };
   if (!owns(plan) || active_)
     return fail(step::compile, plan.key().program, "计划不属于当前可用会话");
@@ -527,8 +531,8 @@ build_result<program_artifact> build_session::compile_impl(const program_plan& p
       [&](slang::IModule* first, slang::ISession* session, ComPtr<slang::IBlob>& log,
           sources& files, auto error) -> caors::result<program_artifact, diagnostic> {
         // 所有模块与入口共用一次链接，阶段顺序沿用规范化的 Program。
-        std::vector<slang::IComponentType*> parts{first};
-        std::vector<ComPtr<slang::IEntryPoint>> points;
+        caors::vector<slang::IComponentType*> parts{first};
+        caors::vector<ComPtr<slang::IEntryPoint>> points;
         for (auto& e : plan.entries_) {
           auto* module = first;
           if (e.module != root) {
@@ -552,7 +556,7 @@ build_result<program_artifact> build_session::compile_impl(const program_plan& p
             return caors::unexpected{diagnostic{e.function, "计划入口签名失效"}};
         }
         // parts 借用特化结果到组合链接结束，仅为实际特化的入口保活。
-        std::vector<ComPtr<slang::IComponentType>> specialized;
+        caors::vector<ComPtr<slang::IComponentType>> specialized;
         specialized.reserve(points.size());
         for (std::size_t i = 0; i < points.size(); ++i) {
           auto& point = points[i];
@@ -560,8 +564,8 @@ build_result<program_artifact> build_session::compile_impl(const program_plan& p
           auto& name = plan.entries_[i].function;
           auto count = point->getSpecializationParamCount();
           if (count != static_cast<SlangInt>(args.size()))
-            return caors::unexpected{
-                diagnostic{name, "入口泛型实参数量不符，期望 " + std::to_string(count)}};
+            return caors::unexpected{diagnostic{name, "入口泛型实参数量不符，期望 " +
+                                                          caors::string(std::to_string(count))}};
           if (args.empty()) {
             parts.push_back(point.get());
             continue;
@@ -571,7 +575,7 @@ build_result<program_artifact> build_session::compile_impl(const program_plan& p
           if (!decl ||
               generic->getTypeParameterCount() + generic->getValueParameterCount() != args.size())
             return caors::unexpected{diagnostic{name, "不支持的入口泛型声明"}};
-          std::vector<std::string> expressions;
+          caors::vector<caors::string> expressions;
           for (unsigned j = 0; j < decl->getChildrenCount(); ++j) {
             auto* slot = decl->getChild(j);
             // Slang 将匿名类型约束列在形参之间，约束由 specialize 检查。
@@ -582,12 +586,12 @@ build_result<program_artifact> build_session::compile_impl(const program_plan& p
             auto expr = argument_text(slot, args[expressions.size()]);
             if (!expr)
               return caors::unexpected{
-                  diagnostic{name, "泛型实参类型不符，形参 " + std::string(slot->getName())}};
+                  diagnostic{name, "泛型实参类型不符，形参 " + caors::string(slot->getName())}};
             expressions.push_back(std::move(*expr));
           }
           if (expressions.size() != args.size())
             return caors::unexpected{diagnostic{name, "入口泛型槽位缺失"}};
-          std::vector<slang::SpecializationArg> inputs;
+          caors::vector<slang::SpecializationArg> inputs;
           for (auto& expr : expressions)
             inputs.push_back(slang::SpecializationArg::fromExpr(expr.c_str()));
           auto& component = specialized.emplace_back();
@@ -664,7 +668,7 @@ build_result<program_artifact> build_session::compile_impl(const program_plan& p
             std::ranges::sort(entry.constants, {}, &specialization_constant::name);
             if (!target->extract(*code.get(), entry.code_))
               return caors::unexpected{
-                  diagnostic{e.function, std::string(target->name) + " 输出无效"}};
+                  diagnostic{e.function, caors::string(target->name) + " 输出无效"}};
           }
         }
         return result;
@@ -715,7 +719,7 @@ build_result<program_build_result> program_cache::compile(build_session& session
           build_error{step::validate, {plan.key().program, "缺少已锁定的验证器"}, condition}};
     // 同一修订承诺路径集合与正文不变。若宿主违反承诺，要求重新分析，避免混用新旧输入。
     snapshot_reads batch{*session.snapshot_, condition};
-    auto verify = [&](const std::string& path, const std::string* expected) {
+    auto verify = [&](const caors::string& path, const caors::string* expected) {
       // 清单已按路径去重，逐文件释放复核用的文本。
       auto value = batch.query(path);
       if (!batch.failure && (expected ? !value || *value != *expected : value.has_value()))
@@ -732,7 +736,7 @@ build_result<program_build_result> program_cache::compile(build_session& session
     return program_build_result{entries_.front().artifact, true};
   }
 
-  std::vector<std::string> missing;
+  caors::vector<caors::string> missing;
   auto result = session.compile_impl(plan, capacity_ ? &missing : nullptr);
   if (result.failed())
     return caors::unexpected{std::move(result.error())};

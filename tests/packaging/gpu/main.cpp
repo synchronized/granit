@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Granit contributors
 
+#include <caors/platform/detection.h>
 #include <granit/gpu/format.h>
 
 static_assert(granit::gpu::vertex_format_size(granit::gpu::vertex_format::float3) == 12);
@@ -47,7 +48,7 @@ static_assert(shader_code::from_native<shader_format::wgsl>({}).format() == shad
 }
 
 int main() {
-#ifdef __EMSCRIPTEN__
+#if CAORS_PLATFORM_WEB
   constexpr auto expected = granit::gpu::backend::webgpu;
 #else
   constexpr auto expected = granit::gpu::backend::vulkan;

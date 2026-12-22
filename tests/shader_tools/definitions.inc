@@ -9,8 +9,8 @@ struct Block { float4 value; };
 [vk::binding(0, 1)] ConstantBuffer<Block> light;
 float4 paint() : SV_Target0 { return shade(material.value * light.value); }
 )";
-  std::string module = "public float4 shade(float4 v) { return v; }";
-  auto resolve = [&](std::string_view name) -> std::optional<std::string> {
+  caors::string module = "public float4 shade(float4 v) { return v; }";
+  auto resolve = [&](std::string_view name) -> std::optional<caors::string> {
     if (name == "palette.slang")
       return module;
     return {};
@@ -19,7 +19,7 @@ float4 paint() : SV_Target0 { return shade(material.value * light.value); }
   compile_input input{"shade.slang", source, stage::fragment, "paint"};
   auto result = cache.compile(input, resolve);
   if (result.failed())
-    throw std::runtime_error(result.error().message);
+    throw std::runtime_error(result.error().message.c_str());
   auto& shader = result.value().build->shader;
   check(shader.includes.size() == 1 && shader.includes.front().path == "palette.slang",
         "未跟踪 import");
@@ -41,12 +41,12 @@ float4 paint() : SV_Target0 { return shade(material.value * light.value); }
 }
 void cache_contract() {
   slang_cache cache(2);
-  std::string source = "#include \"parent.slangh\"\n[shader(\"fragment\")] float4 main() : "
-                       "SV_Target0 { return shade(); }";
-  std::string parent = "#include \"nested.slangh\"";
-  std::optional<std::string> nested = "float4 shade() { return 1; }";
+  caors::string source = "#include \"parent.slangh\"\n[shader(\"fragment\")] float4 main() : "
+                         "SV_Target0 { return shade(); }";
+  caors::string parent = "#include \"nested.slangh\"";
+  std::optional<caors::string> nested = "float4 shade() { return 1; }";
   unsigned calls = 0;
-  auto read_file = [&](std::string_view name) -> std::optional<std::string> {
+  auto read_file = [&](std::string_view name) -> std::optional<caors::string> {
     ++calls;
     if (name == "parent.slangh")
       return parent;
@@ -70,7 +70,7 @@ void cache_contract() {
   check(build().value().build == first.build, "失败覆盖了旧制品");
   check(cache.compile(input).failed(), "未提供解析器时使用了旧依赖");
   auto broken =
-      cache.compile(input, [](std::string_view) -> std::optional<std::string> { throw 1; });
+      cache.compile(input, [](std::string_view) -> std::optional<caors::string> { throw 1; });
   check(broken.failed() && broken.error().location == "parent.slangh", "解析异常缺少依赖位置");
   nested = "float4 shade() { return 0; }";
   calls = 0;
@@ -124,15 +124,15 @@ void definitions(const fs::path& root, const fs::path& output) {
   unsigned reads = 0;
   auto source = read(root / "leaf.slang");
   auto include = read(root / "mask.slangh");
-  auto resolve = [&](std::string_view name) -> std::optional<std::string> {
+  auto resolve = [&](std::string_view name) -> std::optional<caors::string> {
     if (name == "mask.slangh") {
       ++reads;
       return include;
     }
     return {};
   };
-  std::vector<variant_key> seen;
-  std::vector<std::uint32_t> previous_color;
+  caors::vector<variant_key> seen;
+  caors::vector<std::uint32_t> previous_color;
   for (unsigned a : {0u, 1u}) {
     values[1].value = a;
     for (unsigned d : {0u, 1u}) {
@@ -154,7 +154,7 @@ void definitions(const fs::path& root, const fs::path& output) {
         auto artifact = cache.compile(
             {"leaf.slang", source, stage::fragment, program.id.name, selection.macros}, resolve);
         if (artifact.failed())
-          throw std::runtime_error(artifact.error().message);
+          throw std::runtime_error(artifact.error().message.c_str());
         bool repeated = std::ranges::find(seen, key) != seen.end();
         check(artifact.value().reused == repeated, "重复投影没有复用实际编译");
         if (repeated)

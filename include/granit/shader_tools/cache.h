@@ -2,8 +2,10 @@
 // Copyright (c) 2026 Granit contributors
 
 #pragma once
+#include <caors/containers/list.h>
+#include <caors/containers/string.h>
+#include <caors/containers/vector.h>
 #include <granit/shader_tools/artifact.h>
-#include <list>
 
 namespace granit::shader_tools {
 /** 自持有的成功制品。淘汰、关闭会话或销毁缓存均不影响已返回的快照。 */
@@ -19,10 +21,10 @@ class program_cache {
     caors::sha256_digest plan;
     std::weak_ptr<const source_snapshot> creator;
     validation_tools tools;
-    std::vector<std::string> missing;
+    caors::vector<caors::string> missing;
     std::shared_ptr<const program_artifact> artifact;
   };
-  std::list<entry> entries_;
+  caors::list<entry> entries_;
   std::size_t capacity_;
   std::thread::id thread_ = std::this_thread::get_id();
   bool active_{};

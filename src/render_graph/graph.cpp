@@ -4,6 +4,7 @@
 #include "../shared/resource_shape.h"
 #include "definition.h"
 #include <algorithm>
+#include <caors/containers/string.h>
 #include <string>
 #include <type_traits>
 #include <vector>
@@ -29,14 +30,14 @@ caors::result<buffer_slot, issue> builder::import_buffer(std::string_view name, 
   if (!data_ || !available(data_->resources, name) ||
       !gpu::detail::valid_buffer_shape(bytes, usage))
     return caors::unexpected{issue::invalid_resource};
-  data_->resources.push_back({std::string(name), gpu::buffer_desc{bytes, usage}});
+  data_->resources.push_back({caors::string(name), gpu::buffer_desc{bytes, usage}});
   return buffer_slot(version(data_, data_->resources.size() - 1));
 }
 caors::result<texture_slot, issue> builder::import_texture(std::string_view name,
                                                            gpu::texture_desc desc) {
   if (!data_ || !available(data_->resources, name) || !gpu::detail::valid_texture_shape(desc))
     return caors::unexpected{issue::invalid_resource};
-  data_->resources.push_back({std::string(name), desc});
+  data_->resources.push_back({caors::string(name), desc});
   return texture_slot(version(data_, data_->resources.size() - 1));
 }
 caors::result<texture_slot, issue>
@@ -60,7 +61,7 @@ caors::result<void, issue> builder::observe(pass p, const pass_observer& observe
 caors::result<pass, issue> builder::add_pass(std::string_view name) {
   if (!data_ || !available(data_->passes, name))
     return caors::unexpected{issue::invalid_pass};
-  data_->passes.emplace_back(std::string(name));
+  data_->passes.emplace_back(caors::string(name));
   return pass(data_, data_->passes.size() - 1);
 }
 caors::result<version, issue> builder::create_buffer(std::string_view name, std::uint64_t bytes,

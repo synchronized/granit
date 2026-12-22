@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Granit contributors
 
+#include <caors/containers/set.h>
+#include <caors/containers/string.h>
 #include <future>
 #include <granit/shader_tools/compiler.h>
 #include <iostream>
@@ -19,9 +21,9 @@ void check(bool ok, const char* message) {
 }
 
 // 同一模块名在不同条件下重新加载，检查 SDK 会话是否隔离入口。
-std::set<std::string> discover(slang::IGlobalSession& global, const char* flag,
-                               bool expand = false) {
-  std::string source = R"(
+caors::set<caors::string> discover(slang::IGlobalSession& global, const char* flag,
+                                   bool expand = false) {
+  caors::string source = R"(
 #if MODE != 0
 [shader("vertex")] float4 vs() : SV_Position { return 0; }
 #endif
@@ -40,7 +42,7 @@ float4 plain() : SV_Target { return 0; }
   check(SLANG_SUCCEEDED(global.createSession(desc, session.writeRef())), "session");
   auto* module = session->loadModuleFromSourceString("probe", "probe.slang", source.c_str());
   check(module != nullptr, "module");
-  std::set<std::string> names;
+  caors::set<caors::string> names;
   for (SlangInt32 i = 0; i < module->getDefinedEntryPointCount(); ++i) {
     ComPtr<slang::IEntryPoint> point;
     check(SLANG_SUCCEEDED(module->getDefinedEntryPoint(i, point.writeRef())), "enumerate");
@@ -55,17 +57,17 @@ float4 plain() : SV_Target { return 0; }
 
 // 固定一个模块、一个 Program 键和无重载签名。只核对同一条件的入口与历史配对。
 struct pairing {
-  std::string vertex, fragment;
+  caors::string vertex, fragment;
   bool operator==(const pairing&) const = default;
 };
-bool accepts(const std::set<std::string>& visible, const pairing& selected,
+bool accepts(const caors::set<caors::string>& visible, const pairing& selected,
              const std::optional<pairing>& previous = {}) {
   return visible.contains(selected.vertex) && visible.contains(selected.fragment) &&
          (!previous || selected == *previous);
 }
 
 struct request {
-  std::string source, entry;
+  caors::string source, entry;
   std::uint32_t value;
   bool operator==(const request&) const = default;
 };
@@ -100,7 +102,7 @@ public:
     auto result = st::compile_slang(
         {"probe.slang", p.input.source, st::stage::fragment, p.input.entry, macros});
     if (result.failed())
-      throw std::runtime_error(result.error().message);
+      throw std::runtime_error(result.error().message.c_str());
     return std::move(result.value());
   }
 };
@@ -140,7 +142,7 @@ int main() try {
   check(SLANG_SUCCEEDED(slang::createGlobalSession(global.writeRef())), "global");
   const pairing saved{"vs", "fs"};
   auto vertex = discover(*global.get(), "1"), fragment = discover(*global.get(), "0");
-  check(vertex == std::set<std::string>{"vs"} && fragment == std::set<std::string>{"fs"} &&
+  check(vertex == caors::set<caors::string>{"vs"} && fragment == caors::set<caors::string>{"fs"} &&
             !accepts(vertex, saved) && !accepts(fragment, saved),
         "conditional");
   check(accepts(discover(*global.get(), "2"), saved), "initial");

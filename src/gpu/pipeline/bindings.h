@@ -7,8 +7,9 @@
 #include "shader/module_source.h"
 #include <array>
 #include <atomic>
+#include <caors/containers/string.h>
+#include <caors/containers/vector.h>
 #include <string>
-#include <vector>
 
 namespace granit::gpu::detail {
 struct binding_limits {
@@ -29,22 +30,22 @@ struct dynamic_slot {
   std::uint64_t alignment, maximum;
 };
 struct pipeline_state {
-  std::string entry, fragment;
-  std::array<std::vector<pipeline_constant>, 2> constants;
+  caors::string entry, fragment;
+  std::array<caors::vector<pipeline_constant>, 2> constants;
   std::uint32_t samples{};
   depth_state depth{};
   blend_mode blend{};
-  std::vector<vertex_stream_layout> streams;
-  std::vector<vertex_attribute> attributes;
+  caors::vector<vertex_stream_layout> streams;
+  caors::vector<vertex_attribute> attributes;
   std::array<std::uint32_t, 8> ends{};
   bool operator==(const pipeline_state&) const = default;
 };
 struct binding_data {
   std::unique_ptr<pipeline_state> pipeline;
-  std::vector<dynamic_slot> dynamic;
-  std::vector<binding_layout> fields;
-  std::vector<binding> entries;
-  std::vector<retained> dependencies;
+  caors::vector<dynamic_slot> dynamic;
+  caors::vector<binding_layout> fields;
+  caors::vector<binding> entries;
+  caors::vector<retained> dependencies;
 };
 struct initialized_range {
   std::uint64_t begin, end;
@@ -59,7 +60,7 @@ struct resource_record : publication_count {
   std::atomic<bool> expired{}, mapping{};
   std::optional<completion_point> rendered;
   // 只在宿主提交时访问。缓冲区用字节，纹理用展平后的层和 mip 编号。
-  std::vector<initialized_range> scheduled;
+  caors::vector<initialized_range> scheduled;
   request_stage kind{};
   buffer_desc desc{};
   texture_desc image{};

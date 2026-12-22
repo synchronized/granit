@@ -8,6 +8,7 @@
 #include "memory/staging.h"
 #include "pipeline/bindings.h"
 #include <atomic>
+#include <caors/containers/vector.h>
 #include <cstring>
 
 namespace granit::gpu::detail {
@@ -29,17 +30,17 @@ struct draw_range {
 };
 struct command_use {
   // 单组沿用 source，只有多组通道分配数组。
-  std::vector<retained> groups;
+  caors::vector<retained> groups;
   std::span<const retained> inputs() const noexcept {
     if (source)
       return {&source, 1};
     return groups;
   }
-  std::vector<draw_range> streams;
+  caors::vector<draw_range> streams;
   draw_range indices;
   index_format index_type{};
   scissor_rect clip{};
-  std::vector<std::uint32_t> offsets;
+  caors::vector<std::uint32_t> offsets;
   std::unique_ptr<upload_slice> slice;
   bool in_flight{};
   command_use() = default;
@@ -109,7 +110,7 @@ struct recorded_work : execution {
   memory_pool* memory{};
   caors::errc stage_error{};
   transfer_issue rejection{transfer_issue::failed};
-  std::vector<command_use> uses;
+  caors::vector<command_use> uses;
   void admitted() noexcept override {
     for (auto& use : uses)
       use.flight(true);

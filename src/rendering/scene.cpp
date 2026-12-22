@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Granit contributors
 
 #include <algorithm>
+#include <caors/containers/vector.h>
 #include <cmath>
 #include <granit/rendering/scene.h>
 #include <mutex>
@@ -57,14 +58,14 @@ template <class F> auto guarded(F fn) -> decltype(fn()) {
 }
 struct scene::state {
   std::unique_ptr<table> ids = std::make_unique<table>();
-  std::vector<snapshot_object> objects;
+  caors::vector<snapshot_object> objects;
   sync_point point{};
   std::uint64_t revision{};
   std::shared_ptr<accounting> budget = std::make_shared<accounting>();
 };
 struct snapshot::data {
   std::shared_ptr<accounting> budget;
-  std::vector<snapshot_object> objects;
+  caors::vector<snapshot_object> objects;
   sync_point point{};
   std::uint64_t revision{};
   std::size_t bytes{};
@@ -95,14 +96,14 @@ snapshot_stats scene::stats() const noexcept {
   return data_->budget->stats;
 }
 bool scene::contains(object_id id) const noexcept { return data_->ids->get(id.value_) != nullptr; }
-scene_result<std::vector<object_id>> scene::replace(sync_point point,
-                                                    std::span<const object> items) {
+scene_result<caors::vector<object_id>> scene::replace(sync_point point,
+                                                      std::span<const object> items) {
   if (point.epoch <= data_->point.epoch)
     return caors::unexpected{invalid_epoch};
-  return guarded([&]() -> scene_result<std::vector<object_id>> {
+  return guarded([&]() -> scene_result<caors::vector<object_id>> {
     auto ids = std::make_unique<table>();
-    std::vector<object_id> created;
-    std::vector<snapshot_object> objects;
+    caors::vector<object_id> created;
+    caors::vector<snapshot_object> objects;
     created.reserve(items.size());
     objects.reserve(items.size());
     for (auto& item : items) {
@@ -119,15 +120,15 @@ scene_result<std::vector<object_id>> scene::replace(sync_point point,
     return created;
   });
 }
-scene_result<std::vector<object_id>> scene::apply(sync_point point,
-                                                  std::span<const change> changes) {
+scene_result<caors::vector<object_id>> scene::apply(sync_point point,
+                                                    std::span<const change> changes) {
   if (!point.epoch || point.epoch != data_->point.epoch)
     return caors::unexpected{invalid_epoch};
   if (data_->point.sequence == UINT64_MAX || point.sequence != data_->point.sequence + 1)
     return caors::unexpected{invalid_sequence};
-  return guarded([&]() -> scene_result<std::vector<object_id>> {
+  return guarded([&]() -> scene_result<caors::vector<object_id>> {
     auto& ids = *data_->ids;
-    std::vector<const change*> edits(data_->objects.size());
+    caors::vector<const change*> edits(data_->objects.size());
     std::size_t count = 0;
     for (auto& c : changes) {
       if (c.op != operation::remove && !valid(c.value))
@@ -143,7 +144,7 @@ scene_result<std::vector<object_id>> scene::apply(sync_point point,
         edits[*index] = &c;
       }
     }
-    std::vector<snapshot_object> next;
+    caors::vector<snapshot_object> next;
     next.reserve(edits.size() + count);
     for (std::size_t i = 0; i < edits.size(); ++i) {
       auto& current = data_->objects[i];
@@ -157,7 +158,7 @@ scene_result<std::vector<object_id>> scene::apply(sync_point point,
       if (c.op == operation::create)
         next.push_back({{}, c.value});
     // 首先完成所有可能失败的复制和插入；旧身份直到提交点才被撤销。
-    std::vector<object_id> created;
+    caors::vector<object_id> created;
     created.reserve(count);
     struct rollback {
       table& ids;
@@ -239,8 +240,8 @@ scene_result<void> visibility::consume(snapshot source, caors::math::frustum f, 
       return caors::unexpected{invalid_view};
   }
   return guarded([&]() -> scene_result<void> {
-    std::vector<visible_object> visible;
-    std::vector<lod_demand> demands;
+    caors::vector<visible_object> visible;
+    caors::vector<lod_demand> demands;
     for (std::size_t i = 0; i < source.objects().size(); ++i) {
       auto& row = source.objects()[i];
       auto& item = row.value;

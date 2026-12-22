@@ -3,9 +3,10 @@
 
 #include "../../shared/vector_checks.h"
 #include <algorithm>
+#include <caors/containers/map.h>
+#include <caors/containers/vector.h>
 #include <cmath>
 #include <granit/standard/text/text.h>
-#include <map>
 
 namespace granit::rendering {
 namespace {
@@ -45,9 +46,9 @@ struct shelf {
 struct page {
   shelf placement;
   std::shared_ptr<storage> gpu_page = std::make_shared<storage>();
-  std::vector<std::byte> pixels;
+  caors::vector<std::byte> pixels;
 };
-using table = std::map<glyph_key, slot>;
+using table = caors::map<glyph_key, slot>;
 bool valid(const glyph_bitmap& b) {
   if (!b.key.font_key || bool(b.width) != bool(b.height))
     return false;
@@ -64,12 +65,12 @@ struct text_atlas::state {
   gpu::sampler sampler;
   bool busy{};
   table glyphs;
-  std::vector<std::shared_ptr<page>> pages;
+  caors::vector<std::shared_ptr<page>> pages;
 };
 struct glyph_upload::state {
   std::shared_ptr<text_atlas::state> atlas;
   table added;
-  std::vector<std::shared_ptr<page>> pages;
+  caors::vector<std::shared_ptr<page>> pages;
   std::optional<gpu::sampler_request> sampling;
   std::optional<gpu::texture_request> image;
   std::optional<gpu::texture_view_request> view;
@@ -232,7 +233,7 @@ std::optional<text_result<void>> glyph_upload::try_take(const gpu::device& d) {
     if (batch.failed())
       return fail(upload_failed);
     // 整页初始化包括透明边界，已有字形的每个采样像素保持不变。
-    std::vector<std::byte> rgba(p.pixels.size() * 4, std::byte{255});
+    caors::vector<std::byte> rgba(p.pixels.size() * 4, std::byte{255});
     for (std::size_t j = 0; j < p.pixels.size(); ++j)
       rgba[j * 4 + 3] = p.pixels[j];
     if (batch.value().upload_texture(target.image.ref(), {0, 0, 0, 0, w, h}, {}, rgba).failed())
@@ -266,7 +267,7 @@ text_result<void> text_atlas::append_to(canvas_list& list, std::span<const posit
     canvas_vertex vertices[4];
     canvas_state style;
   };
-  std::vector<quad> quads;
+  caors::vector<quad> quads;
   auto available =
       std::min((UINT32_MAX - list.vertices_.size()) / 4, (UINT32_MAX - list.indices_.size()) / 6);
   for (auto& item : glyphs) {

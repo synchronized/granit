@@ -8,6 +8,7 @@
 #include <caors/diagnostics/log_buffer.h>
 #include <caors/diagnostics/log_route.h>
 #include <caors/execution/manual_executor.h>
+#include <caors/platform/detection.h>
 #include <granit/gpu/shader_library.h>
 #include <granit/gpu/surface_source.h>
 #include <granit/integrations/caors/gpu_async.h>

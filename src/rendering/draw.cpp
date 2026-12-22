@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Granit contributors
 
 #include <algorithm>
+#include <caors/containers/vector.h>
 #include <cstring>
 #include <granit/rendering/draw.h>
 #include <numeric>
@@ -36,7 +37,7 @@ scene_result<draw_list> draw_list::collect(const gpu::device& device, const visi
 scene_result<void> draw_list::sort(std::span<const std::optional<std::uint64_t>> keys) {
   if (keys.size() != packets_.size())
     return caors::unexpected{scene_issue::invalid_object};
-  std::vector<std::size_t> order(keys.size());
+  caors::vector<std::size_t> order(keys.size());
   std::iota(order.begin(), order.end(), std::size_t{});
   for (auto it = order.begin(); it != order.end();) {
     if (!keys[*it]) {
@@ -47,17 +48,17 @@ scene_result<void> draw_list::sort(std::span<const std::optional<std::uint64_t>>
     std::stable_sort(it, end, [&](auto a, auto b) { return *keys[a] < *keys[b]; });
     it = end;
   }
-  std::vector<draw_packet> next;
+  caors::vector<draw_packet> next;
   next.reserve(order.size());
   for (auto i : order)
     next.push_back(std::move(packets_[i]));
   packets_.swap(next);
   return {};
 }
-scene_result<std::vector<draw_batch>> draw_list::batches(std::uint32_t max_instances) const {
+scene_result<caors::vector<draw_batch>> draw_list::batches(std::uint32_t max_instances) const {
   if (!max_instances)
     return caors::unexpected{scene_issue::capacity};
-  std::vector<draw_batch> result;
+  caors::vector<draw_batch> result;
   for (std::size_t i = 0; i < packets_.size(); ++i) {
     if (!result.empty() && result.back().count < max_instances) {
       auto& a = packets_[result.back().first];
@@ -106,7 +107,7 @@ scene_result<caors::shared_byte_buffer> pack(std::span<const draw_packet> packet
   return std::move(packed).value();
 }
 } // namespace
-scene_result<std::vector<draw_batch>> draw_list::batches(instance_layout layout) const {
+scene_result<caors::vector<draw_batch>> draw_list::batches(instance_layout layout) const {
   if (!valid(layout))
     return caors::unexpected{scene_issue::invalid_object};
   return batches(

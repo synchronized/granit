@@ -19,14 +19,19 @@ if(NOT PROJECT_IS_TOP_LEVEL)
 endif()
 granit_configure_build()
 caors_detect_platform(PREFIX granit_platform)
+# 在引入源码依赖前统一桌面运行目录，保留父工程和多配置生成器的布局。
+if(PROJECT_IS_TOP_LEVEL AND NOT granit_platform_SYSTEM STREQUAL "Emscripten"
+    AND NOT DEFINED CMAKE_RUNTIME_OUTPUT_DIRECTORY)
+  set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+endif()
 
 include("${CMAKE_CURRENT_LIST_DIR}/catalog.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/spirv.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/integrations.cmake")
 
-set(granit_components base identity)
+set(granit_components base identity containers)
 if(GRANIT_BUILD_RUNTIME)
-  list(APPEND granit_components core platform containers math diagnostics)
+  list(APPEND granit_components core platform math diagnostics)
 endif()
 
 function(granit_use_diagnostics target)

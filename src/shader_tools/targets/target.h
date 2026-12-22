@@ -4,6 +4,8 @@
 #pragma once
 #include "../../formats/shader/binary.h"
 #include "../input_hash.h"
+#include <caors/containers/string.h>
+#include <caors/containers/vector.h>
 #include <granit/shader_tools/artifact.h>
 #include <slang.h>
 
@@ -17,9 +19,9 @@ struct validation_input {
   const validation_tools& tools;
   const std::filesystem::path& directory;
   std::size_t index;
-  const std::string& where;
+  const caors::string& where;
   input_hash& hash;
-  std::vector<std::uint32_t> converted{};
+  caors::vector<std::uint32_t> converted{};
 };
 
 struct compiler_target {
@@ -39,10 +41,10 @@ inline constexpr std::array targets{&spirv_target, &wgsl_target};
 const compiler_target* find_target(shader_format format) noexcept;
 SlangInt target_slot(const compiler_target& target) noexcept;
 
-bool run(std::vector<std::filesystem::path> args);
+bool run(caors::vector<std::filesystem::path> args);
 bool write(const std::filesystem::path& path, std::span<const std::byte> data);
 bool validate_spirv_file(const validation_tools& tools, const std::filesystem::path& path);
-inline auto validation_failure(const validation_input& in, std::string message) {
+inline auto validation_failure(const validation_input& in, caors::string message) {
   return caors::unexpected{build_error{step::validate, {in.where, std::move(message)}, {}}};
 }
 } // namespace granit::shader_tools::detail

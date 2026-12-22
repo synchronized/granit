@@ -2,6 +2,8 @@
 // Copyright (c) 2026 Granit contributors
 
 #pragma once
+#include <caors/containers/string.h>
+#include <caors/containers/vector.h>
 #include <granit/gpu/shader/reflection.h>
 #include <granit/shader_tools/source.h>
 
@@ -11,7 +13,7 @@ enum class scalar_kind { float32, int32, uint32 };
 /** size 为整个字段的字节数。count 为零表示计算 Storage 运行时数组，此时 size 为步长。 */
 struct field_layout {
   std::uint32_t offset, size, count, stride;
-  std::string name{};
+  caors::string name{};
   scalar_kind scalar{};
   std::uint32_t lanes{1};
   gpu::matrix_layout matrix{};
@@ -27,16 +29,16 @@ struct field_layout {
 struct resource_layout {
   std::uint32_t group, binding;
   gpu::binding_kind kind;
-  std::vector<field_layout> fields;
-  std::string name{};
+  caors::vector<field_layout> fields;
+  caors::string name{};
   std::uint32_t min_size{};
   bool operator==(const resource_layout&) const = default;
 };
 struct portable_interface {
-  std::string entry;
+  caors::string entry;
   stage execution = stage::vertex;
   std::uint32_t workgroup[3]{};
-  std::vector<resource_layout> resources;
+  caors::vector<resource_layout> resources;
   bool operator==(const portable_interface&) const = default;
 };
 /** 按 portable 配置核对单阶段反射的组号、资源数量、最小范围和工作组大小。

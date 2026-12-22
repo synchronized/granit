@@ -5,6 +5,8 @@
 #include "../../../formats/shader/spirv_storage.h"
 #include "shader.h"
 #include <algorithm>
+#include <caors/containers/string.h>
+#include <caors/containers/vector.h>
 
 namespace granit::gpu::detail {
 namespace {
@@ -265,12 +267,12 @@ native_resource* create_pipeline(native_task& task, const resource_record& recor
   }
   VkPhysicalDeviceProperties properties{};
   task.selected->functions.vkGetPhysicalDeviceProperties(task.selected->physical, &properties);
-  std::string names[] = {std::string(params.entry.name), std::string(params.fragment.name)};
+  caors::string names[] = {caors::string(params.entry.name), caors::string(params.fragment.name)};
   const SpvReflectEntryPoint* producer = nullptr;
   VkPipelineShaderStageCreateInfo stages[2]{};
   VkSpecializationInfo specialization[2]{};
-  std::vector<VkSpecializationMapEntry> maps[2];
-  std::vector<std::int32_t> values[2];
+  caors::vector<VkSpecializationMapEntry> maps[2];
+  caors::vector<std::int32_t> values[2];
   for (unsigned i = 0; i < (compute ? 1u : 2u); ++i) {
     auto& module = static_cast<module_allocation&>(*deps[i + 1]->native);
     auto stage = compute ? shader_stage::compute

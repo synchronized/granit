@@ -83,14 +83,14 @@ struct transfer_case {
                                         gpu::texture_usage::copy_src});
       source_request =
           d.request_buffer({64, gpu::buffer_usage::copy_src, gpu::memory_intent::upload, true});
-#ifndef __EMSCRIPTEN__
+#if !CAORS_PLATFORM_WEB
       target_request =
           d.request_buffer({64, gpu::buffer_usage::copy_dst, gpu::memory_intent::readback, true});
 #endif
     } else if (step == 1) {
       if (!collect(creating, image))
         return false;
-#ifdef __EMSCRIPTEN__
+#if CAORS_PLATFORM_WEB
       auto unsupported = source_request.try_take();
       if (!unsupported)
         return false;
@@ -111,7 +111,7 @@ struct transfer_case {
       if (!collect(viewing, view) || !collect(base_request, base) || !collect(last_request, last) ||
           !collect(untouched_request, untouched))
         return false;
-#ifndef __EMSCRIPTEN__
+#if !CAORS_PLATFORM_WEB
       auto ready = mapping.try_take();
       if (!ready)
         return false;
@@ -149,7 +149,7 @@ struct transfer_case {
       CHECK_STEP(result->value().width == 3 && result->value().height == 2 && bytes.size() == 24);
       for (unsigned i = 0; i < 24; ++i)
         CHECK_STEP(bytes[i] == std::byte(i < 12 ? i + 4 : i < 20 ? i + 8 : i + 230));
-#ifndef __EMSCRIPTEN__
+#if !CAORS_PLATFORM_WEB
       if (!copied->status())
         return false;
       CHECK_STEP(copied->status()->ok());
@@ -159,7 +159,7 @@ struct transfer_case {
       pixels.reset();
       base_pixels.reset();
       last_pixels.reset();
-#ifndef __EMSCRIPTEN__
+#if !CAORS_PLATFORM_WEB
       auto result = mapping.try_take();
       if (!result)
         return false;

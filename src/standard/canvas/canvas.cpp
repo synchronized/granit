@@ -5,6 +5,7 @@
 #include "../../shared/vector_checks.h"
 #include "../program.h"
 #include <algorithm>
+#include <caors/containers/vector.h>
 #include <cmath>
 #include <granit/standard/canvas/canvas.h>
 #include <limits>
@@ -83,9 +84,9 @@ struct canvas_layer::data {
   canvas_viewport viewport;
   gpu::buffer geometry;
   gpu::graphics_pipeline solid, image;
-  std::vector<gpu::bind_group> groups;
-  std::vector<rg::opaque_draw> draws;
-  std::vector<std::optional<canvas_rect>> clips;
+  caors::vector<gpu::bind_group> groups;
+  caors::vector<rg::opaque_draw> draws;
+  caors::vector<std::optional<canvas_rect>> clips;
 };
 struct canvas_request::state {
   std::shared_ptr<canvas_layer::data> result = std::make_shared<canvas_layer::data>();
@@ -95,7 +96,7 @@ struct canvas_request::state {
   std::optional<gpu::bind_group_layout_request> layout;
   gpu::bind_group_layout bindings;
   std::optional<draw_pipeline_request> solid, image;
-  std::vector<gpu::bind_group_request> groups;
+  caors::vector<gpu::bind_group_request> groups;
   std::optional<gpu::submission> upload;
 };
 canvas_request::canvas_request(std::unique_ptr<state> s) : state_(std::move(s)) {}
@@ -322,7 +323,7 @@ bool canvas_layer::build(const feature_input& ctx, blackboard& board, rg::builde
          graph
              .record(pass.value(), out.value(),
                      [data = data_, width, height](const auto& v, rg::recorder& r) {
-                       std::vector<rg::opaque_draw> draws;
+                       caors::vector<rg::opaque_draw> draws;
                        for (std::size_t i = 0; i < data->draws.size(); ++i) {
                          auto draw = data->draws[i];
                          if (data->clips[i]) {

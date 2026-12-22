@@ -66,3 +66,5 @@ target_sources(granit_standard PUBLIC FILE_SET HEADERS BASE_DIRS "${root}/includ
 install(TARGETS granit_standard EXPORT GranitStandard
   ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}"
   FILE_SET HEADERS DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
+
+caors_set_target_folder(granit_standard "Granit")

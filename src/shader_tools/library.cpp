@@ -2,6 +2,9 @@
 // Copyright (c) 2026 Granit contributors
 
 #include "../formats/shader/archive.h"
+#include <caors/containers/map.h>
+#include <caors/containers/string.h>
+#include <caors/containers/vector.h>
 #include <granit/shader_tools/library.h>
 
 namespace granit::shader_tools {
@@ -11,8 +14,8 @@ namespace wire = ar::wire;
 using ar::buffer;
 using gpu::shader_format;
 using wire::writer;
-auto fail(std::string_view location, std::string message) {
-  return caors::unexpected{diagnostic{std::string(location), std::move(message)}};
+auto fail(std::string_view location, caors::string message) {
+  return caors::unexpected{diagnostic{caors::string(location), std::move(message)}};
 }
 bool arguments(writer& out, const target_artifact& target) {
   bool used = false;
@@ -88,11 +91,11 @@ caors::result<library_archive, diagnostic> build_library(std::span<const library
   for (auto format : targets)
     if (!wire::formats.encode(format) || std::ranges::count(targets, format) != 1)
       return fail({}, "未知或重复的制品目标");
-  std::vector<buffer> keys;
+  caors::vector<buffer> keys;
   keys.reserve(inputs.size());
-  std::vector<ar::record> records;
+  caors::vector<ar::record> records;
   // 字节作为摘要相同时的次序和相等性依据。先记录临时编号，排序后再分配文件编号。
-  std::map<std::pair<caors::sha256_digest, buffer>, std::uint32_t> unique;
+  caors::map<std::pair<caors::sha256_digest, buffer>, std::uint32_t> unique;
   for (auto& input : inputs) {
     auto& program = input.artifact;
     const auto& name = program.key.program;
@@ -149,7 +152,7 @@ caors::result<library_archive, diagnostic> build_library(std::span<const library
   out.u32(static_cast<std::uint32_t>(records.size()));
   out.u32(static_cast<std::uint32_t>(unique.size()));
   library_archive result;
-  std::vector<std::uint32_t> ids(unique.size());
+  caors::vector<std::uint32_t> ids(unique.size());
   while (!unique.empty()) {
     auto node = unique.extract(unique.begin());
     auto& [hash, data] = node.key();
@@ -179,16 +182,16 @@ caors::result<library_archive, diagnostic> build_library(std::span<const library
     return fail({}, "目录摘要失败");
   out.append(hash.value());
   result.directory = std::move(out.data);
-  std::vector<ar::record> checked;
-  std::vector<ar::bytes> views;
+  caors::vector<ar::record> checked;
+  caors::vector<ar::bytes> views;
   if (!ar::parse(result.view(views), checked))
     return fail({}, "重复程序键、冲突别名或无效阶段组合");
   return result;
 }
 
 caors::result<buffer, diagnostic> encode_library(const library_archive& archive) {
-  std::vector<ar::record> records;
-  std::vector<ar::bytes> views;
+  caors::vector<ar::record> records;
+  caors::vector<ar::bytes> views;
   if (!ar::parse(archive.view(views), records))
     return fail({}, "无效着色器库");
   writer out;
@@ -215,25 +218,25 @@ caors::result<buffer, diagnostic> encode_library(const library_archive& archive)
     out.append(b);
   return std::move(out.data);
 }
-caors::result<std::vector<library_program_info>, diagnostic>
+caors::result<caors::vector<library_program_info>, diagnostic>
 inspect_library(std::span<const std::byte> file) {
   gpu::shader_library_parts parts;
-  std::vector<ar::record> records;
-  std::vector<ar::bytes> views;
-  std::vector<caors::sha256_digest> digests;
+  caors::vector<ar::record> records;
+  caors::vector<ar::bytes> views;
+  caors::vector<caors::sha256_digest> digests;
   if (!ar::split(file, parts, views) || !ar::parse(parts, records, &digests))
     return fail({}, "着色器库格式或摘要错误，请重新构建");
-  std::vector<library_program_info> result;
+  caors::vector<library_program_info> result;
   for (const auto& r : records) {
     const auto& k = r.key;
-    library_program_info item{std::string(k.shader),
-                              std::string(k.program),
+    library_program_info item{caors::string(k.shader),
+                              caors::string(k.program),
                               k.format,
                               {k.selection.begin(), k.selection.end()},
                               {}};
     for (const auto& ref : r.stages) {
       item.stages.push_back(
-          {ref.stage, std::string(ref.alias), std::string(ref.entry), ref.id, digests[ref.id]});
+          {ref.stage, caors::string(ref.alias), caors::string(ref.entry), ref.id, digests[ref.id]});
     }
     result.push_back(std::move(item));
   }

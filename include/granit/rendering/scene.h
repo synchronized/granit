@@ -3,6 +3,7 @@
 
 #pragma once
 #include <caors/containers/slot_map.h>
+#include <caors/containers/vector.h>
 #include <caors/math/geometry.h>
 #include <caors/math/matrix.h>
 #include <granit/rendering/geometry.h>
@@ -30,8 +31,8 @@ struct lod_level {
 struct object {
   caors::math::mat4_t<float> world{1.0f};
   std::variant<caors::math::sphere, caors::math::aabb> bounds{};
-  std::vector<lod_level> levels;
-  std::vector<material> materials;
+  caors::vector<lod_level> levels;
+  caors::vector<material> materials;
 };
 enum class operation { create, update, remove };
 struct change {
@@ -85,9 +86,9 @@ public:
   scene& operator=(scene&&) noexcept;
   ~scene();
   /** 安装更高 Epoch 的完整基线。成功才废弃旧身份。 */
-  [[nodiscard]] scene_result<std::vector<object_id>> replace(sync_point, std::span<const object>);
+  [[nodiscard]] scene_result<caors::vector<object_id>> replace(sync_point, std::span<const object>);
   /** 原子应用下一批，按创建顺序返回新身份。验证失败时允许修正后重试。 */
-  [[nodiscard]] scene_result<std::vector<object_id>> apply(sync_point, std::span<const change>);
+  [[nodiscard]] scene_result<caors::vector<object_id>> apply(sync_point, std::span<const change>);
   /** 返回完整版本。槽满时保留已应用进度，释放旧读者后可重试。 */
   [[nodiscard]] scene_result<snapshot> publish();
   [[nodiscard]] sync_point applied() const noexcept;
@@ -108,8 +109,8 @@ struct lod_demand {
 /** 单视图持有当前快照。每个视图独立推进，失败保留先前结果。 */
 class visibility {
   std::optional<snapshot> source_;
-  std::vector<visible_object> visible_;
-  std::vector<lod_demand> demands_;
+  caors::vector<visible_object> visible_;
+  caors::vector<lod_demand> demands_;
 
 public:
   /** 六个面向内的世界空间裁剪平面，自动归一化。 */
@@ -131,8 +132,8 @@ class feedback {
   feedback_kind kind_{};
   sync_point point_{};
   std::uint64_t revision_{}, serial_{};
-  std::vector<object_id> scope_;
-  std::vector<lod_demand> entries_;
+  caors::vector<object_id> scope_;
+  caors::vector<lod_demand> entries_;
   feedback() = default;
 
 public:

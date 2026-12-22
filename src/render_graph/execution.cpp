@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Granit contributors
 
+#include <caors/containers/vector.h>
 #ifdef CAORS_PROFILE_TRACY
 #include <caors/profiling/profiling.h>
 #endif
@@ -50,7 +51,7 @@ caors::result<bool, issue> collect(std::optional<gpu::request<T>>& pending, T& o
   return true;
 }
 bool encode(gpu::command_encoder& encoder, const detail::command& c,
-            const std::vector<allocation>& objects, const attachment& view,
+            const caors::vector<allocation>& objects, const attachment& view,
             gpu::texture_view_ref surface) {
   auto src = objects[c.resource].bytes;
   switch (c.op) {
@@ -111,10 +112,10 @@ bool encode(gpu::command_encoder& encoder, const detail::command& c,
 }
 struct execution::state {
   gpu::queue queue;
-  std::vector<binding> inputs;
-  std::vector<allocation> objects;
-  std::vector<detail::command> operations;
-  std::vector<attachment> views;
+  caors::vector<binding> inputs;
+  caors::vector<allocation> objects;
+  caors::vector<detail::command> operations;
+  caors::vector<attachment> views;
   std::optional<gpu::command_buffer> commands;
   std::optional<gpu::submission> submitted;
   std::size_t reused{};
@@ -252,7 +253,7 @@ caors::result<void, issue> execution::begin(const gpu::device& device,
   if (batch->queue.check(device, gpu::queue_operation::transfer).failed())
     return caors::unexpected{issue::invalid_execution};
   auto& resources = plan.source->resources;
-  std::vector<bool> required(resources.size());
+  caors::vector<bool> required(resources.size());
   if (decisions_) {
     decisions_->clear();
     decisions_->reserve(resources.size());

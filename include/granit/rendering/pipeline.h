@@ -2,9 +2,10 @@
 // Copyright (c) 2026 Granit contributors
 
 #pragma once
+#include <caors/containers/unordered_map.h>
+#include <caors/containers/vector.h>
 #include <granit/render_graph/graph.h>
 #include <granit/rendering/view.h>
-#include <unordered_map>
 
 namespace granit::rendering {
 /** 副本指向同一个键。不同构造产生独立身份。 */
@@ -14,7 +15,7 @@ template <class T> class key {
 };
 /** 仅在单次构建内有效。键与值均由表保活，借用至构建结束。 */
 class blackboard {
-  std::unordered_map<std::shared_ptr<const void>, std::shared_ptr<const void>> values_;
+  caors::unordered_map<std::shared_ptr<const void>, std::shared_ptr<const void>> values_;
 
 public:
   blackboard() = default;
@@ -75,13 +76,13 @@ class built_frame {
   std::shared_ptr<const void> token_;
   gpu::texture previous_;
   built_frame(gpu::texture previous, std::shared_ptr<const void> token,
-              render_graph::compiled_plan p, std::vector<skipped_feature> s)
+              render_graph::compiled_plan p, caors::vector<skipped_feature> s)
       : token_(std::move(token)), previous_(std::move(previous)), plan(std::move(p)),
         skipped(std::move(s)) {}
 
 public:
   render_graph::compiled_plan plan;
-  std::vector<skipped_feature> skipped;
+  caors::vector<skipped_feature> skipped;
 };
 namespace detail {
 using feature = caors::unique_function<std::optional<readiness>(const feature_input&, blackboard&,
@@ -91,7 +92,7 @@ using feature = caors::unique_function<std::optional<readiness>(const feature_in
 class pipeline {
   friend class pipeline_definition;
   gpu::queue queue_;
-  std::vector<std::pair<requirement, detail::feature>> features_;
+  caors::vector<std::pair<requirement, detail::feature>> features_;
   frame last_{};
   std::shared_ptr<const void> token_;
   gpu::texture history_;
@@ -107,7 +108,7 @@ public:
 /** 保存配置和工厂。每次实例化按登记顺序初始化独立状态。 */
 class pipeline_definition {
   using factory = caors::unique_function<detail::feature(const gpu::device&)>;
-  std::vector<std::pair<requirement, factory>> factories_;
+  caors::vector<std::pair<requirement, factory>> factories_;
 
 public:
   /** 工厂返回拥有状态的对象。prepare 只读输入，build 返回成功标志，析构时释放状态。 */

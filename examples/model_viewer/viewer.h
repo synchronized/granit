@@ -6,6 +6,8 @@
 #include "model.h"
 #include <SDL3/SDL.h>
 #include <algorithm>
+#include <caors/containers/string.h>
+#include <caors/containers/vector.h>
 #include <caors/profiling/profiling.h>
 #include <cmath>
 #include <cstdio>
@@ -242,7 +244,7 @@ SDL_Surface* update_window(SDL_Window* window, std::span<const std::byte> bytes)
   return surface;
 }
 
-void run(host& h, window_owner& window, const std::vector<viewer::part>& parts, bool direct,
+void run(host& h, window_owner& window, const caors::vector<viewer::part>& parts, bool direct,
          auto& output, SDL_Window* second = nullptr) {
   auto& orbit = h.orbit;
   // 加载器已将整个场景居中。按变换后的顶点计算实际包围球。
@@ -258,8 +260,8 @@ void run(host& h, window_owner& window, const std::vector<viewer::part>& parts, 
   }
   check(orbit.radius > 0 && std::isfinite(orbit.radius));
   orbit.focus(float(width) / height);
-  std::vector<gpu::surface> surfaces;
-  std::vector<gpu::surface_ref> targets;
+  caors::vector<gpu::surface> surfaces;
+  caors::vector<gpu::surface_ref> targets;
   if (direct) {
     for (auto* w : {window.get(), second}) {
       if (!w)
@@ -271,7 +273,7 @@ void run(host& h, window_owner& window, const std::vector<viewer::part>& parts, 
   auto opening = h.root.request_device({.required_surfaces = targets});
   auto d = h.wait([&] { return opening.try_take(); });
   auto lib = get(gpu::shader_library::load_archive(standard_shaders::archive()));
-  std::vector<rd::object> objects;
+  caors::vector<rd::object> objects;
   size_t triangles = 0;
   bool textures = false;
   for (auto& part : parts) {
@@ -290,7 +292,7 @@ void run(host& h, window_owner& window, const std::vector<viewer::part>& parts, 
   std::optional<rd::post_filter> encode;
   if (!direct)
     encode = filter(rd::post_effect::encode_srgb);
-  std::vector<display> displays;
+  caors::vector<display> displays;
   for (auto& surface : surfaces) {
     auto caps = get(d.query_surface(surface.ref()));
     auto size = displays.empty() ? gpu::pixel_extent{width, height} : secondary_size;
@@ -301,7 +303,7 @@ void run(host& h, window_owner& window, const std::vector<viewer::part>& parts, 
     displays.push_back({std::move(surface), std::move(chain), config,
                         filter(rd::post_effect::encode_srgb, actual.color.format)});
   }
-  std::vector<caors::vec3> pixels(96, {.24f, .32f, .46f});
+  caors::vector<caors::vec3> pixels(96, {.24f, .32f, .46f});
   std::fill_n(pixels.begin() + 32, 16, caors::vec3{1, .94f, .8f});
   rd::environment_request env(d, get(rd::environment_asset::bake(4, pixels, 64)));
   rd::environment_light lighting{h.wait([&] { return env.try_take(d); }), .7f};
@@ -417,9 +419,9 @@ void run(host& h, window_owner& window, const std::vector<viewer::part>& parts, 
   }
 }
 
-std::string sample_path() {
+caors::string sample_path() {
   const char* base = SDL_GetBasePath();
   check(base != nullptr);
-  return std::string(base) + "assets/Suzanne/Suzanne.gltf";
+  return caors::string(base) + "assets/Suzanne/Suzanne.gltf";
 }
 } // namespace

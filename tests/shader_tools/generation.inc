@@ -4,7 +4,7 @@
 auto read_words(const fs::path& path) {
   auto bytes = read(path);
   check(bytes.size() % 4 == 0, "未对齐的 SPIR-V");
-  std::vector<std::uint32_t> words(bytes.size() / 4);
+  caors::vector<std::uint32_t> words(bytes.size() / 4);
   std::memcpy(words.data(), bytes.data(), bytes.size());
   return words;
 }
@@ -20,8 +20,8 @@ void compare(const fs::path& root) {
                     "mask_probe",    "unlit",          "lit",          "custom",
                     "empty",         "strides",        "unsupported",  "dynamic",
                     "mixed"}) {
-    auto native = read_words(root / (std::string(name) + ".spv"));
-    auto web = read_words(root / (std::string(name) + ".rt.spv"));
+    auto native = read_words(root / (caors::string(name) + ".spv"));
+    auto web = read_words(root / (caors::string(name) + ".rt.spv"));
     auto paired = reflect_portable_pair(native, web);
     if (std::string_view(name) == "unsupported") {
       auto b = reflect_portable(web);
@@ -31,8 +31,9 @@ void compare(const fs::path& root) {
       continue;
     }
     if (paired.failed())
-      throw std::runtime_error(std::string(name) + " " + paired.error().location + ": " +
-                               paired.error().message);
+      throw std::runtime_error(
+          (caors::string(name) + " " + paired.error().location + ": " + paired.error().message)
+              .c_str());
     auto& info = paired.value();
     if (std::string_view(name) == "mixed") {
       check(info.resources.size() == 3 && info.resources[0].group == 1 &&
@@ -43,12 +44,12 @@ void compare(const fs::path& root) {
       auto& r = info.resources[2];
       check(r.group == 2 && r.binding == 3 && r.min_size == 80 && r.name == "surface" &&
                 r.fields ==
-                    std::vector<field_layout>{{0, 16, 1, 0, "tint", scalar_kind::float32, 4},
-                                              {16, 4, 1, 0, "roughness", scalar_kind::float32, 1},
-                                              {20, 4, 1, 0, "mode", scalar_kind::int32, 1},
-                                              {24, 8, 1, 0, "flags", scalar_kind::uint32, 2},
-                                              {32, 32, 2, 16, "layers", scalar_kind::float32, 4},
-                                              {64, 4, 1, 0, "metallic", scalar_kind::float32, 1}},
+                    caors::vector<field_layout>{{0, 16, 1, 0, "tint", scalar_kind::float32, 4},
+                                                {16, 4, 1, 0, "roughness", scalar_kind::float32, 1},
+                                                {20, 4, 1, 0, "mode", scalar_kind::int32, 1},
+                                                {24, 8, 1, 0, "flags", scalar_kind::uint32, 2},
+                                                {32, 32, 2, 16, "layers", scalar_kind::float32, 4},
+                                                {64, 4, 1, 0, "metallic", scalar_kind::float32, 1}},
             "混合材质字段布局错误");
       check(r.fields[1].alignment() == 4 && r.fields[3].alignment() == 8 &&
                 r.fields[4].element_size() == 16 && r.fields[4].alignment() == 16,
@@ -70,8 +71,8 @@ void compare(const fs::path& root) {
     bool shadow = id == "shadowed" || id == "shadow_ibl";
     bool lit = ibl || shadow || id == "lit" || id == "forward";
     if (id == "canvas_image") {
-      std::vector<resource_layout> expected = {{0, 0, binding_kind::texture_2d, {}},
-                                               {0, 1, binding_kind::sampler, {}}};
+      caors::vector<resource_layout> expected = {{0, 0, binding_kind::texture_2d, {}},
+                                                 {0, 1, binding_kind::sampler, {}}};
       check(info.execution == stage::fragment && info.resources == expected, "画布采样布局不匹配");
     }
     if (id == "pick_vertex" || id == "canvas_world" || id == "canvas_vertex" ||
@@ -80,13 +81,13 @@ void compare(const fs::path& root) {
                 info.execution == (id != "canvas_solid" ? stage::vertex : stage::fragment),
             "画布接口不匹配");
     if (id == "filmic" || id == "fxaa" || id == "encode_srgb") {
-      std::vector<resource_layout> expected = {
+      caors::vector<resource_layout> expected = {
           {0, 0, binding_kind::texture_2d, {}},
           {0, 1, binding_kind::uniform_buffer, {{0, 16, 1, 16}}}};
       check(info.resources == expected && info.execution == stage::fragment, "色调映射布局不匹配");
     }
     if (lit || id == "unlit" || id == "custom" || id == "sky") {
-      std::vector<resource_layout> expected;
+      caors::vector<resource_layout> expected;
       if (id != "sky")
         expected.push_back(
             {0, 0, binding_kind::uniform_buffer, {{0, 16, 1, 0}, {16, 16, 1, 0}, {32, 16, 1, 0}}});
@@ -106,7 +107,7 @@ void compare(const fs::path& root) {
       continue;
     }
     if (id.starts_with("mask_")) {
-      std::vector<resource_layout> expected = {
+      caors::vector<resource_layout> expected = {
           {0, 0, binding_kind::uniform_buffer, {{0, 16, 1, 0}}}};
       if (id != "mask_probe") {
         expected[0].fields.push_back({16, 16, 1, 0});
@@ -127,20 +128,20 @@ void compare(const fs::path& root) {
                 info.workgroup[1] == 1 && info.workgroup[2] == 1,
             "计算接口不匹配");
     if (std::string_view(name) == "strides") {
-      std::vector<resource_layout> expected = {
+      caors::vector<resource_layout> expected = {
           {0, 0, binding_kind::storage_buffer, {{0, 4, 0, 4}}},
           {0, 1, binding_kind::storage_buffer, {{0, 8, 0, 8}}}};
       check(info.resources == expected, "标量或二分量向量步长不匹配");
     }
     if (std::string_view(name) == "dynamic") {
-      std::vector<resource_layout> expected = {
+      caors::vector<resource_layout> expected = {
           {0, 0, binding_kind::storage_buffer, {{0, 16, 0, 16}}}};
       check(info.execution == stage::compute && info.workgroup[0] == 8 && info.workgroup[1] == 1 &&
                 info.workgroup[2] == 1 && info.resources == expected,
             "运行时数组接口不匹配");
     }
     if (id == "sample_moved") {
-      std::vector<resource_layout> expected = {
+      caors::vector<resource_layout> expected = {
           {0, 0, binding_kind::uniform_buffer, {{0, 16, 1, 16}}},
           {0, 3, binding_kind::texture_2d, {}},
           {0, 4, binding_kind::texture_2d, {}},
@@ -149,7 +150,7 @@ void compare(const fs::path& root) {
     }
     if (std::string_view(name) == "sample") {
       check(info.execution == stage::fragment, "片元阶段不匹配");
-      std::vector<resource_layout> expected = {
+      caors::vector<resource_layout> expected = {
           {0, 0, binding_kind::uniform_buffer, {{0, 16, 1, 16}}},
           {0, 1, binding_kind::texture_2d, {}},
           {0, 2, binding_kind::sampler, {}}};
@@ -168,13 +169,13 @@ void compare(const fs::path& root) {
 }
 void object_table_contract() {
   auto table = [](std::string_view type) {
-    std::string source = "struct Object { " + std::string(type) + R"( data; };
+    caors::string source = "struct Object { " + caors::string(type) + R"( data; };
 [vk::binding(0, 3)] StructuredBuffer<Object> objects;
 float4 main() : SV_Position { return float4(objects[0].data); }
 )";
     auto result = compile_slang({"objects.slang", source, stage::vertex});
     if (result.failed())
-      throw std::runtime_error(result.error().message);
+      throw std::runtime_error(result.error().message.c_str());
     return reflect_portable(result.value().spirv);
   };
   auto valid = table("float4");
@@ -205,28 +206,28 @@ void build_fixtures(const fs::path& root, const fs::path& headers, validation_to
                                {"empty", {}, {}, "empty"},
                                {"dynamic", {}, {}, "dynamic"},
                                {"fixed", {}, {}, "fixed"}};
-  auto source = [&](std::string_view key) -> build_result<std::optional<std::string>> {
+  auto source = [&](std::string_view key) -> build_result<std::optional<caors::string>> {
     auto path = key == "fullscreen.slang" ? headers / "granit/standard/slang/fullscreen.slang"
                                           : (key.starts_with("granit/") ? headers : root) / key;
     if (!fs::is_regular_file(path))
-      return std::optional<std::string>{};
+      return std::optional<caors::string>{};
     return std::optional{read(path)};
   };
   auto require = [](auto result) {
     if (result.failed())
-      throw std::runtime_error(result.error().detail.location + " " +
-                               result.error().detail.message);
+      throw std::runtime_error(
+          (result.error().detail.location + " " + result.error().detail.message).c_str());
     return std::move(result.value());
   };
   auto session = require(build_session::open({{}, source}, tools));
   target_profile profiles[] = {{shader_format::spirv, "portable"},
                                {shader_format::wgsl, "portable"}};
-  std::vector<program_artifact> programs;
+  caors::vector<program_artifact> programs;
   programs.reserve(std::size(cases));
-  std::vector<library_input> inputs;
+  caors::vector<library_input> inputs;
   for (const auto& c : cases) {
-    auto first = std::string(c.compute.empty() ? c.vertex : c.compute) + ".slang";
-    auto second = std::string(c.fragment) + ".slang";
+    auto first = caors::string(c.compute.empty() ? c.vertex : c.compute) + ".slang";
+    auto second = caors::string(c.fragment) + ".slang";
     std::string_view roots[] = {first, second};
     entry_request entries[] = {{first, "main", c.compute.empty() ? stage::vertex : stage::compute},
                                {second, "main", stage::fragment}};
@@ -234,7 +235,7 @@ void build_fixtures(const fs::path& root, const fs::path& headers, validation_to
     analysis_case analysis[] = {{"fixture", {}, {entries, n}}};
     auto catalog = require(session.analyze({roots, n}, analysis));
     auto points = catalog.entries();
-    program_selection selected[] = {{std::string(c.program), {points.begin(), points.end()}}};
+    program_selection selected[] = {{caors::string(c.program), {points.begin(), points.end()}}};
     program_definition rules[] = {{{c.program, c.program}, {}, feature_scope::exact}};
     auto shader = require(session.resolve(
         catalog,
@@ -246,7 +247,7 @@ void build_fixtures(const fs::path& root, const fs::path& headers, validation_to
   shader_format formats[] = {shader_format::spirv, shader_format::wgsl};
   auto archive = build_library(inputs, formats);
   if (archive.failed())
-    throw std::runtime_error(archive.error().message);
+    throw std::runtime_error(archive.error().message.c_str());
   auto file = encode_library(archive.value()).value();
   std::ofstream out(output, std::ios::binary);
   out.exceptions(std::ios::badbit | std::ios::failbit);
