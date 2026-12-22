@@ -3,6 +3,7 @@
 
 #include "../../support/drive.h"
 #include "../../support/shaders/library.h"
+#include <caors/diagnostics/log_route.h>
 #include <cstdio>
 #include <cstdlib>
 #include <granit/gpu/device.h>
@@ -20,7 +21,19 @@ using namespace granit::gpu;
 }
 
 // 故障输入与有效模块并发请求，防止异步诊断串到相邻请求。
+struct shader_log final : caors::log_sink {
+  unsigned count{};
+  void write(const caors::log_record& entry) override {
+    if (entry.channel == "granit.gpu" && entry.source == "invalid_shader" &&
+        entry.category == entry.channel && entry.level == caors::log_level::error &&
+        entry.context.trace && entry.context.span)
+      ++count;
+  }
+};
 struct probe {
+  std::shared_ptr<shader_log> logs = std::make_shared<shader_log>();
+  std::shared_ptr<caors::log_route> route = std::make_shared<caors::log_route>(logs);
+  probe() { caors::set_default_log_route(route); }
   instance root = create_instance().value();
   device_request opening = root.request_device();
   std::optional<device> gpu;
@@ -81,6 +94,10 @@ struct probe {
         return false;
       if (root.close_status().error().failed())
         fail("着色器错误影响了设备关闭");
+      if (logs->count != 1 || !route->close())
+        fail("错误模块未产生唯一的结构化诊断");
+      caors::set_default_log_route({});
+      std::puts("shader-log-ok");
       return true;
     }
     std::abort();

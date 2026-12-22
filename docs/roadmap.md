@@ -6,7 +6,8 @@
 ## 当前阶段
 
 [v0.81.0](versions/v0.81.0.md) 已预发布，包含模块边界整理与[着色器归档](design/rendering/shader-library.md)。
-[v0.82.0](versions/v0.82.0.md) 提供基准采集和隔离消费验收工具，GRANIT-216 仍待签发。
+[v0.82.0](versions/v0.82.0.md) 已预发布。[生产诊断](records/diagnostics.md#007-生产诊断)已在后续源码接入，
+GRANIT-216 等待新候选复验。
 待办见[实施计划](plans/implementation.md)，按编号查询[任务与前置](plans/task-catalog.md)。
 
 ## 已交付基线

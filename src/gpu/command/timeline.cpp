@@ -99,7 +99,7 @@ void download_state::copy(const void* source) noexcept {
   }
 #endif
 }
-receipt timeline::admit(native_task& task, batch& command) noexcept {
+receipt timeline::admit(native_task& task, batch& command, operation_id operation) noexcept {
   if (!command || !*command)
     return {{admission::rejected, false}, {}, submit_issue::empty_command};
   if (isolated || gap)
@@ -124,6 +124,7 @@ receipt timeline::admit(native_task& task, batch& command) noexcept {
       return {{admission::rejected, false}, {}, submit_issue::allocation_failed};
     record->output = (*command)->output;
     submission reserved(record);
+    entry.operation = operation;
     entry.retired = false;
     entry.streaming = (*command)->streaming;
     auto decision = submit_once(submission_check::ready, command, entry.work,
@@ -172,8 +173,14 @@ bool timeline::poll(bool failed) noexcept {
       record->published = false;
     if (record && !record->code) {
       record->code = failed ? caors::errc::backend_failure : progress.outcome;
-      if (record->code && *record->code != caors::errc::success && (!gap || record->serial < gap))
-        gap = record->serial;
+      if (record->code && *record->code != caors::errc::success) {
+        if (!gap || record->serial < gap)
+          gap = record->serial;
+        // 仅在首次确定失败时投递，等待安全证明和迟到回调不会重复记录。
+        backend_error{entry.operation,
+                      failed ? backend_failure::submission_lost : backend_failure::delivery_failed}
+            .emit();
+      }
     }
     if (record && record->code) {
       notification::send(record->submissions);

@@ -19,9 +19,14 @@ struct operation_id {
 
 enum class backend_failure {
   rejected,
+  invalid_shader,
+  resource_failed,
+  initialization_failed,
+  device_failure,
   admission_unknown,
   registration_failed,
   delivery_failed,
+  submission_lost,
   device_lost,
 };
 
@@ -31,6 +36,14 @@ struct backend_error {
 
   [[nodiscard]] constexpr std::string_view name() const noexcept {
     switch (reason) {
+    case backend_failure::invalid_shader:
+      return "invalid_shader";
+    case backend_failure::resource_failed:
+      return "resource_failed";
+    case backend_failure::initialization_failed:
+      return "initialization_failed";
+    case backend_failure::device_failure:
+      return "device_failure";
     case backend_failure::rejected:
       return "submission_rejected";
     case backend_failure::admission_unknown:
@@ -39,10 +52,19 @@ struct backend_error {
       return "registration_failed";
     case backend_failure::delivery_failed:
       return "delivery_failed";
+    case backend_failure::submission_lost:
+      return "submission_lost";
     case backend_failure::device_lost:
       return "device_lost";
     }
     return "unknown";
+  }
+
+  // 由 Caors 在每次发射期间保活宿主路由。耗尽后放弃诊断，不复用身份。
+  void emit() const noexcept {
+    static constinit caors::logger channel{"granit.gpu"};
+    if (id.device && id.operation)
+      log_to(&channel);
   }
 
   // 仅在业务结果已保存后尝试投递。上下文复制数值，日志不持有设备或执行记录。

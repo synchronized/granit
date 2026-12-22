@@ -65,11 +65,11 @@ TEST_CASE("先安全后交付、拒绝回滚和不明隔离", "[lifecycle]") {
   line.domain = 1;
   auto cmd = record(input);
   input.admission = impl::submission_evidence::rejected_reusable;
-  CHECK_FALSE(line.admit(task, cmd).observer);
+  CHECK_FALSE(line.admit(task, cmd, {}).observer);
   CHECK(cmd.has_value());
   CHECK(line.issued == 0);
   input.admission = impl::submission_evidence::accepted;
-  auto observed = line.admit(task, cmd).observer;
+  auto observed = line.admit(task, cmd, {}).observer;
   REQUIRE(observed);
   input.update.safe = true;
   CHECK(line.poll(false));
@@ -83,12 +83,12 @@ TEST_CASE("先安全后交付、拒绝回滚和不明隔离", "[lifecycle]") {
   input.admission = impl::submission_evidence::indeterminate;
   input.update = {};
   cmd = record(input);
-  CHECK_FALSE(line.admit(task, cmd).observer);
+  CHECK_FALSE(line.admit(task, cmd, {}).observer);
   CHECK_FALSE(cmd);
   CHECK(line.issued == 1);
   CHECK(line.poll(false));
   cmd = record(input);
-  CHECK_FALSE(line.admit(task, cmd).observer);
+  CHECK_FALSE(line.admit(task, cmd, {}).observer);
   CHECK(input.calls == 3);
   input.update.safe = true;
   CHECK_FALSE(line.poll(false));
@@ -102,17 +102,17 @@ TEST_CASE("耗尽前拒绝且不消费命令", "[lifecycle]") {
   line.prefix = line.issued = UINT64_MAX - line.entries.size() - 1;
   for (std::size_t i = 0; i < line.entries.size(); ++i) {
     auto cmd = record(input);
-    REQUIRE(line.admit(task, cmd).observer);
+    REQUIRE(line.admit(task, cmd, {}).observer);
   }
   auto extra = record(input);
-  CHECK_FALSE(line.admit(task, extra).observer);
+  CHECK_FALSE(line.admit(task, extra, {}).observer);
   input.update = {caors::errc::success, true};
   CHECK_FALSE(line.poll(false));
-  REQUIRE(line.admit(task, extra).observer);
+  REQUIRE(line.admit(task, extra, {}).observer);
   CHECK_FALSE(line.poll(false));
   extra = record(input);
   CHECK(line.prefix == UINT64_MAX);
-  CHECK_FALSE(line.admit(task, extra).observer);
+  CHECK_FALSE(line.admit(task, extra, {}).observer);
   CHECK(extra.has_value());
   CHECK(input.calls == 33);
 }
@@ -276,4 +276,110 @@ TEST_CASE("同轮丢失优先于尚未交付的成功，关闭后仍推进安全
     CHECK(observed->status()->failed());
     CHECK(loss.retired == 1);
   }
+}
+
+struct restore_route {
+  std::shared_ptr<caors::log_route> previous = caors::default_log_route();
+  ~restore_route() { caors::set_default_log_route(previous); }
+};
+
+TEST_CASE("生产提交的诊断路由不影响拒绝重试、失败交付和延迟退休", "[diagnostics]") {
+  restore_route restore;
+  struct capture final : caors::log_sink {
+    std::vector<impl::operation_id> ids;
+    void write(const caors::log_record& entry) override {
+      CHECK(entry.channel == "granit.gpu");
+      CHECK(entry.category == entry.channel);
+      CHECK(entry.level == caors::log_level::error);
+      CHECK(entry.source == (ids.empty() ? "submission_rejected" : "delivery_failed"));
+      ids.push_back({entry.context.trace, entry.context.span});
+    }
+  };
+  enum class mode { normal, disabled, closed, full, expired };
+  for (auto state : {mode::normal, mode::disabled, mode::closed, mode::full, mode::expired}) {
+    CAPTURE(static_cast<int>(state));
+    auto buffer = std::make_shared<caors::log_buffer>(state == mode::full ? 1 : 4, 1024);
+    auto route = std::make_shared<caors::log_route>(buffer);
+    caors::set_default_log_route(state == mode::disabled ? nullptr : route);
+    if (state == mode::closed)
+      REQUIRE(route->close());
+    signal input;
+    auto root = create_instance().value();
+    auto owner = open_ready(root);
+    auto target = owner.default_queue();
+    auto command = record(input);
+    input.admission = impl::submission_evidence::rejected_reusable;
+    REQUIRE(impl::timeline::submit(target, command).issue == submit_issue::backend_failure);
+    REQUIRE(command);
+    input.admission = impl::submission_evidence::accepted;
+    auto accepted = impl::timeline::submit(target, command).observer;
+    REQUIRE(accepted);
+    if (state == mode::expired)
+      route.reset();
+    root.request_close();
+    input.update = {caors::errc::backend_failure, false, false, false};
+    root.poll();
+    REQUIRE(accepted->status());
+    CHECK(accepted->status()->failed());
+    CHECK(input.retired == 0);
+    CHECK(owner.close_status().blocked_on() == close_blocker::safety);
+    input.update.safe = true;
+    root.poll();
+    CHECK(input.retired == 1);
+    CHECK(input.destroyed == 0);
+    input.update.quiet = true;
+    for (int i = 0; i < 5 && !root.close_status().drained(); ++i)
+      root.poll();
+    CHECK(root.close_status().drained());
+    CHECK(root.close_status().first_fault() == close_fault::completion_failed);
+    CHECK(input.retired == 1);
+    CHECK(input.destroyed == 1);
+    capture sink;
+    const auto count = buffer->drain(sink);
+    CHECK(buffer->dropped(caors::log_drop::full) == (state == mode::full ? 1 : 0));
+    if (state == mode::normal) {
+      REQUIRE(count == 2);
+      REQUIRE(sink.ids.size() == 2);
+      CHECK(sink.ids[0].device != 0);
+      CHECK(sink.ids[0].device == sink.ids[1].device);
+      CHECK(sink.ids[0].operation != 0);
+      CHECK(sink.ids[0].operation < sink.ids[1].operation);
+    } else {
+      CHECK(count == (state == mode::full || state == mode::expired ? 1 : 0));
+    }
+  }
+}
+
+TEST_CASE("接纳不明的操作号按设备代区分，反复推进只报告一次", "[diagnostics]") {
+  restore_route restore;
+  struct capture final : caors::log_sink {
+    std::vector<impl::operation_id> ids;
+    void write(const caors::log_record& entry) override {
+      if (entry.source == "admission_unknown")
+        ids.push_back({entry.context.trace, entry.context.span});
+    }
+  };
+  auto sink = std::make_shared<capture>();
+  auto route = std::make_shared<caors::log_route>(sink);
+  caors::set_default_log_route(route);
+  for (int i = 0; i < 2; ++i) {
+    signal input;
+    auto root = create_instance().value();
+    auto owner = open_ready(root);
+    input.admission = impl::submission_evidence::indeterminate;
+    auto command = record(input);
+    auto result = impl::timeline::submit(owner.default_queue(), command);
+    REQUIRE(result.issue == submit_issue::admission_unknown);
+    root.request_close();
+    root.poll();
+    CHECK(input.retired == 0);
+    input.update.safe = true;
+    for (int j = 0; j < 5 && !root.close_status().drained(); ++j)
+      root.poll();
+    REQUIRE(root.close_status().drained());
+    CHECK(input.retired == 1);
+  }
+  REQUIRE(sink->ids.size() == 2);
+  CHECK(sink->ids[0].device != sink->ids[1].device);
+  CHECK(sink->ids[0].operation == sink->ids[1].operation);
 }
