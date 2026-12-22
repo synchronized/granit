@@ -1,11 +1,11 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Granit contributors
 
-set(granit_caors_version "0.19.1")
+set(granit_caors_version "0.20.0")
 set(granit_caors_release "https://github.com/synchronized/caors-core/releases/download")
 set(granit_caors_url
   "${granit_caors_release}/v${granit_caors_version}/caors-${granit_caors_version}.tar.gz")
-set(granit_caors_sha256 "1ba55d3341b943b9f534c39f8143fb59b98b1182c4639187ddcf55921c37be4f")
+set(granit_caors_sha256 "57b327edc56aa61e68f1f199d4055a6b4a93ee77b96d4228c5365aa4fa6357bc")
 
 function(granit_declare_caors)
   caors_declare_dependency(caors ${ARGN} VERSION "${granit_caors_version}"

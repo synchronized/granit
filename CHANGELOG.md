@@ -8,6 +8,10 @@
 
 ## Unreleased
 
+- 独立构建升级到 Caors 0.20.0 和 CaorsBuild 0.2.0。父工程须同步更新构建工具，
+  在 0.20.x 内统一运行库版本，重编宿主和插件。离线构建请按
+  [依赖指南](docs/guides/third-party-dependencies.md)更新两份归档。
+
 ## 0.82.0 - 2026-12-21
 
 - 原生安装探针随运行目录部署着色器归档，支持[隔离复验](docs/guides/ci.md#独立复核候选-sdk)。
