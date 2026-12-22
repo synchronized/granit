@@ -61,7 +61,7 @@ Windows 和 Web 作业复用 [caors-ci v0.1.0](https://github.com/synchronized/c
 示例 README、`cmake/README.md`、`tests/cmake/check_documentation.cmake` 和
 `tests/ci/test_documentation.py` 单独变更只运行文档检查。混合改动仍合并源码检查范围。
 根工程、库和测试的 CMake 入口、宿主包安装配置、Shader Tools 公共头、
-Slang 与 SPIR-V 依赖脚本、Tint 工具链和 ImGui 构建模块
+Caors 版本锁、自举和消费校验、Slang 与 SPIR-V 依赖脚本、Tint 工具链和 ImGui 构建模块
 在跨平台消费之外追加 Linux 桌面专项，覆盖实际宿主工具和示例。
 手动 `headers` 走跨平台消费，`core` 走 Linux 共享完整配置。纯文档无需另外派发
 Documentation。含 Shader Tools 的变更还需按[宿主工具指南](build.md#宿主着色器工具)
@@ -98,7 +98,7 @@ bash scripts/check_wayland.sh
 
 [桌面脚本](../../scripts/check_desktop.cmake)要求根工程通过源码依赖构建 Caors。
 它合并安装并迁移 Granit 和 Caors，检查两个消费工程实际解析的三个包路径。
-[查看器](../../examples/model_viewer/README.md)只复制示例及三个依赖模块。ImGui 独立消费者检查绘制转换、
+[查看器](../../examples/model_viewer/README.md)只复制示例及四个依赖模块。ImGui 独立消费者检查绘制转换、
 错误处理和真实离屏像素。Windows Clang 共享 Release 构建完成后使用
 `cmake -Dpreset=windows-clang-release -P scripts/check_desktop.cmake`。缓存完整时
 可在 `-P` 前加 `-Doffline=ON`。

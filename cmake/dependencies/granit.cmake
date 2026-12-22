@@ -3,7 +3,6 @@
 
 include_guard(DIRECTORY)
 include("${CMAKE_CURRENT_LIST_DIR}/caors_build.cmake")
-include("${CMAKE_CURRENT_LIST_DIR}/caors_pin.cmake")
 set(granit_defaults "")
 set(granit_core_range "")
 set(granit_catch_range "")

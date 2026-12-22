@@ -89,6 +89,7 @@ if(sdk_binary AND EXISTS "${sdk}/${libdir}/cmake/Tracy/TracyConfig.cmake")
   # 每次迁移到新前缀后都使用本次安装的 Tracy，避免消费工程沿用缓存中的旧路径。
   list(APPEND args "-DTracy_DIR=${sdk}/${libdir}/cmake/Tracy")
 endif()
+include("${CMAKE_CURRENT_LIST_DIR}/../../cmake/dependencies/caors_pin.cmake")
 list(APPEND args "-Dcaors_DIR=${runtime_dir}")
 foreach(mode IN ITEMS installed parent)
   set(dir "${work}/${mode}")
@@ -99,6 +100,7 @@ foreach(mode IN ITEMS installed parent)
     set(dir "${work}/isolated")
     copy_consumer_fixture()
     set(inputs "-DGranit_DIR=${prefix}/${libdir}/cmake/Granit"
+      "-DEXPECTED_CAORS_BUILD=${granit_caors_build_version}"
       -DCMAKE_FIND_USE_PACKAGE_REGISTRY=OFF -DCMAKE_FIND_USE_SYSTEM_PACKAGE_REGISTRY=OFF)
   else()
     set(inputs -DHOST_RUNTIME=ON -DHOST_TOOLS=OFF "-DCHECK_MATH=ON" "-DGPU_SOURCE=${parent_source}" "-DMODULES=${modules}")
@@ -159,7 +161,6 @@ endif()
 file(MAKE_DIRECTORY "${work}/wrong-version/cmake")
 file(WRITE "${work}/wrong-version/cmake/caors_version.cmake" "set(CAORS_PROJECT_VERSION 0.0.0)")
 file(WRITE "${work}/wrong-version/cmake/CaorsBuild.cmake" "message(FATAL_ERROR bad-module)")
-include("${CMAKE_CURRENT_LIST_DIR}/../../cmake/dependencies/caors_pin.cmake")
 expect_failure(version "Caors ${granit_caors_version}" "${dependency}"
   "-DGRANIT_CAORS_SOURCE_DIR=${work}/wrong-version")
 expect_failure(runtime_missing "caors" "${dependency}" "-DCMAKE_DISABLE_FIND_PACKAGE_caors=ON")

@@ -63,6 +63,8 @@ class Scope(unittest.TestCase):
                      "cmake/toolchain/download_shader_toolchain.cmake", "cmake/granit_imgui.cmake",
                      "cmake/dependencies/spirv.cmake", "CMakeLists.txt", "src/CMakeLists.txt",
                      "cmake/packaging/install.cmake", "cmake/dependencies/granit.cmake",
+                     "cmake/dependencies/caors_pin.cmake", "cmake/dependencies/caors_build.cmake",
+                     "cmake/dependencies/caors_consumer.cmake.in",
                      "cmake/packaging/GranitShaderToolsConfig.cmake.in", "tests/CMakeLists.txt"):
             with self.subTest(path=path):
                 plan = ci_scope.select([path], "auto")
