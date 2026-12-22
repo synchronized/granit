@@ -109,7 +109,7 @@ foreach(prop IN ITEMS INTERFACE_COMPILE_OPTIONS INTERFACE_LINK_LIBRARIES
           list(REMOVE_ITEM value "$<LINK_ONLY:caors::profiling>")
         endif()
       endif()
-      foreach(component IN ITEMS platform containers)
+      foreach(component IN ITEMS platform containers diagnostics)
         set(private_dep "$<LINK_ONLY:caors::${component}>")
         if(NOT private_dep IN_LIST value)
           message(FATAL_ERROR "静态 GPU 缺少私有链接声明 ${private_dep}")

@@ -32,8 +32,8 @@
 [包配置](../../cmake/packaging/GranitConfig.cmake.in)解析固定版本和链接方式。
 [目标检查](../../tests/packaging/gpu/CMakeLists.txt)要求公开传递 Base 和 Core，
 拒绝聚合目标、无关组件、后端 SDK 和私有警告选项。
-GPU Core 私有链接 `caors::platform` 和 `caors::containers`。静态包通过
-`LINK_ONLY` 为最终链接解析这两个直接依赖，共享包不导出这两项直接依赖。
+GPU Core 私有链接 `caors::platform`、`caors::containers` 和 `caors::diagnostics`。
+静态包通过 `LINK_ONLY` 为最终链接解析这三个直接依赖，共享包不导出这些私有依赖。
 [消费程序](../../tests/packaging/gpu/main.cpp)按 Caors 实际链接模式检查
 `CAORS_STATIC_DEFINE`，并检查没有无关的 GLM 配置。
 
