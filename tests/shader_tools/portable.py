@@ -127,7 +127,7 @@ def main():
             "triangle", "pick_vertex", "canvas_world", "canvas_vertex", "canvas_image",
             "canvas_solid", "fullscreen", "fxaa", "encode_srgb", "filmic", "mesh", "forward",
             "forward_blend", "shadowed_blend", "ibl_blend", "shadow_ibl_blend", "cast",
-            "sky_vertex", "sky", "ibl", "shadow_ibl", "shadowed", "distant", "sample",
+            "sky_vertex", "sky", "ibl", "shadow_ibl", "shadowed", "distant", "mirrored_slope", "sample",
             "sample_moved", "mask_color", "mask_depth", "mask_shadow", "mask_probe", "unlit",
             "lit", "custom", "empty", "mixed", "strides", "unsupported", "dynamic",
         ):

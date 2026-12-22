@@ -69,6 +69,13 @@ struct pipeline_case {
     if (format == gpu::texture_format::bgra8_unorm)
       std::swap(red[0], red[2]);
     CHECK_STEP(pixel(8, 12) == red && pixel(8, 3) == black && pixel(31, 15) == black);
+    // 镜像斜面只覆盖右侧采样点。深度斜率为 1/32，偏移 4 倍后从第 20 列通过，
+    // 钳制在 1/32 后从第 23 列通过。两次均不写深度，与清除值 0.75 比较。
+    auto blue = red;
+    std::swap(blue[0], blue[2]);
+    CHECK_STEP(pixel(18, 8) == black && pixel(21, 8) == blue);
+    CHECK_STEP(pixel(23, 8) == (has_clamp ? red : blue));
+    std::puts(has_clamp ? "raster-slope-clamp-ok" : "raster-slope-ok");
     CHECK_STEP(second->ok() && second->value().bytes.view().size() == 32 * 16 * 4);
     auto green = second->value().bytes.view().subspan(4 * (12 * 32 + 8), 4);
     CHECK_STEP(green[0] == std::byte{} && green[1] == std::byte{255} && green[2] == std::byte{} &&
@@ -111,6 +118,11 @@ struct pipeline_case {
   gpu::texture_view depth_view;
   gpu::graphics_pipeline_request visible_request, hidden_request, bias_request;
   gpu::graphics_pipeline visible, hidden, biased;
+  gpu::shader_module_request mirrored_request;
+  gpu::shader_module mirrored;
+  gpu::graphics_pipeline_request slope_request, clamp_request;
+  gpu::graphics_pipeline slope, clamped;
+  bool has_clamp{};
   gpu::graphics_pipeline mismatch;
   gpu::graphics_pipeline graphics, extra_graphics;
   gpu::compute_pipeline kernel, extra_kernel, empty_kernel;
@@ -128,6 +140,7 @@ struct pipeline_case {
         {32, 16, 1, 1, gpu::texture_format::depth32_float, gpu::texture_usage::render_attachment});
     auto draw_program = portable::program("distant");
     simple = d.request_shader_module(portable::program("empty")->compute->code);
+    mirrored_request = d.request_shader_module(portable::program("mirrored_slope")->vertex->code);
     vs = d.request_shader_module(draw_program->vertex->code);
     fs = d.request_shader_module(draw_program->fragment->code);
     auto* selected = portable::program("dynamic")->compute;
@@ -216,6 +229,8 @@ struct pipeline_case {
     return true;
   }
   bool create(gpu::device& d, gpu::device& peer) {
+    if (!collect(mirrored_request, mirrored))
+      return false;
     if (!collect(vs, vertex) || !collect(fs, fragment) || !collect(cs, compute))
       return false;
     for (unsigned i = 0; i < 3; ++i)
@@ -293,8 +308,19 @@ struct pipeline_case {
     if (d.pipeline_limits().depth_bias_clamp)
       desc.raster.bias.clamp = 0.25f;
     bias_request = d.request_graphics_pipeline(desc);
+    desc.vertex.module = mirrored.ref();
+    desc.depth = {gpu::compare_mode::greater, false};
+    desc.raster.front = gpu::front_face::clockwise;
+    desc.raster.bias = {0, 4, 0};
+    slope_request = d.request_graphics_pipeline(desc);
+    has_clamp = d.pipeline_limits().depth_bias_clamp;
+    if (has_clamp) {
+      desc.raster.bias.clamp = 1.0f / 32;
+      clamp_request = d.request_graphics_pipeline(desc);
+    }
     desc.samples = 4;
     CHECK_STEP(d.request_graphics_pipeline(desc).try_take()->failed());
+    mirrored.reset();
     name[0] = 'X';
     for (auto& owner : owners)
       owner.reset();
@@ -313,6 +339,8 @@ struct pipeline_case {
     }
     if (!collect(sampling_requests[0], sampling[0]) ||
         !collect(sampling_requests[1], sampling[1]) || !collect(binding_request, binding))
+      return false;
+    if (!collect(slope_request, slope) || (has_clamp && !collect(clamp_request, clamped)))
       return false;
     if (!collect(depth_view_request, depth_view))
       return false;
@@ -410,6 +438,11 @@ struct pipeline_case {
                                             {depth_view.ref(), gpu::attachment_load::clear, 0.75f})
                          .ok());
           CHECK_STEP(encoder.draw(biased.ref(), 3, offsets).ok());
+          CHECK_STEP(encoder.draw(slope.ref(), 3, offsets).ok());
+          if (has_clamp) {
+            offsets[0] = tint_offset[0];
+            CHECK_STEP(encoder.draw(clamped.ref(), 3, offsets).ok());
+          }
           CHECK_STEP(encoder.end_pass().ok());
         }
       }
@@ -420,6 +453,8 @@ struct pipeline_case {
     };
     auto read = render(target, gpu::attachment_load::load);
     biased.reset();
+    slope.reset();
+    clamped.reset();
     depth_view.reset();
     depth.reset();
     auto init = d.create_command_encoder().value();

@@ -126,6 +126,7 @@ int main(int argc, char** argv) try {
   };
   for (auto [name, target] : {std::pair{"triangle", stage::vertex},
                               {"distant", stage::vertex},
+                              {"mirrored_slope", stage::vertex},
                               {"sample", stage::fragment},
                               {"sample_moved", stage::fragment},
                               {"mask_color", stage::fragment},

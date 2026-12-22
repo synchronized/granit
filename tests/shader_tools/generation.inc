@@ -15,11 +15,11 @@ void compare(const fs::path& root) {
                     "fullscreen",    "fxaa",           "encode_srgb",  "filmic",
                     "forward_blend", "shadowed_blend", "ibl_blend",    "shadow_ibl_blend",
                     "cast",          "sky_vertex",     "sky",          "ibl",
-                    "shadow_ibl",    "shadowed",       "distant",      "sample",
-                    "sample_moved",  "mask_color",     "mask_depth",   "mask_shadow",
-                    "mask_probe",    "unlit",          "lit",          "custom",
-                    "empty",         "strides",        "unsupported",  "dynamic",
-                    "mixed"}) {
+                    "shadow_ibl",    "shadowed",       "distant",      "mirrored_slope",
+                    "sample",        "sample_moved",   "mask_color",   "mask_depth",
+                    "mask_shadow",   "mask_probe",     "unlit",        "lit",
+                    "custom",        "empty",          "strides",      "unsupported",
+                    "dynamic",       "mixed"}) {
     auto native = read_words(root / (caors::string(name) + ".spv"));
     auto web = read_words(root / (caors::string(name) + ".rt.spv"));
     auto paired = reflect_portable_pair(native, web);
@@ -121,7 +121,7 @@ void compare(const fs::path& root) {
       continue;
     }
     if (std::string_view(name) == "mesh" || std::string_view(name) == "triangle" ||
-        std::string_view(name) == "distant")
+        std::string_view(name) == "distant" || std::string_view(name) == "mirrored_slope")
       check(info.execution == stage::vertex && info.resources.empty(), "顶点接口不匹配");
     if (std::string_view(name) == "empty")
       check(info.execution == stage::compute && info.resources.empty() && info.workgroup[0] == 1 &&
@@ -197,6 +197,7 @@ void build_fixtures(const fs::path& root, const fs::path& headers, validation_to
   constexpr fixture cases[] = {{"sample", "triangle", "sample", {}},
                                {"sample_moved", "triangle", "sample_moved", {}},
                                {"distant", "distant", "sample", {}},
+                               {"mirrored_slope", "mirrored_slope", "sample", {}},
                                {"lit", "triangle", "lit", {}},
                                {"custom", "triangle", "custom", {}},
                                {"mask_color", "fullscreen", "mask_color", {}},
