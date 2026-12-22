@@ -658,7 +658,7 @@ acquire_error link::acquire(resource_id& id) const noexcept {
                                          1,
                                          desc.color.format,
                                          texture_usage::render_attachment};
-    view->view = {0, 1, 0, 1};
+    view->view = {0, 1, 0, 1, view_dimension::d2};
     view->chain = item.generation.get();
     item.owned = resource_owner<resource_record>::create(device.table, view);
 #if defined(__cpp_exceptions)
@@ -900,17 +900,9 @@ link link::allocate(request_stage kind, const resource_params& params,
     else {
       image = parent->image;
       const auto usage = static_cast<std::uint32_t>(image.usage);
-      auto range = [](std::uint32_t base, std::uint32_t& count, std::uint32_t limit) {
-        if (base >= limit)
-          return false;
-        if (!count)
-          count = limit - base;
-        return count <= limit - base;
-      };
       if (!(usage & static_cast<std::uint32_t>(texture_usage::sampled |
                                                texture_usage::render_attachment)) ||
-          !range(view.base_mip, view.mip_count, image.mip_levels) ||
-          !range(view.base_layer, view.layer_count, image.layers))
+          !normalize_view(image, view))
         code = caors::errc::invalid_argument;
     }
   } else if (!binding_object)
@@ -1008,9 +1000,10 @@ retained lookup(const state* device, resource_id ref, request_stage kind) noexce
   return item;
 }
 }
-caors::errc link::retain_sample(resource_id ref, request_stage kind, link& out) const noexcept {
+caors::errc link::retain_sample(resource_id ref, request_stage kind, sampling_layout sampling,
+                                link& out) const noexcept {
   auto record = lookup(ptr_, ref, kind);
-  if (!record || !valid_sample(*record, kind))
+  if (!record || !valid_sample(*record, kind, sampling))
     return caors::errc::invalid_argument;
   auto held = std::unique_ptr<state>(new (std::nothrow) state);
   if (!held)

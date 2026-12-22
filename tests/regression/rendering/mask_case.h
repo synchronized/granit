@@ -25,7 +25,7 @@ inline rd::material_template definition() {
       {caors::guid::from_bytes({1}), "opacity", "opacity", caors::vec4{1, 1, 1, 1}},
       {caors::guid::from_bytes({2}), "cutoff", "cutoff", caors::vec4{0, 0, 0, 0.5f}}};
   rd::resource_parameter_desc image[] = {
-      {caors::guid::from_bytes({3}), "coverage", gpu::binding_kind::texture_2d, {1}}};
+      {caors::guid::from_bytes({3}), "coverage", gpu::binding_kind::texture, {1}}};
   auto make = [&](std::string_view name) {
     return rd::material_template::create(
                portable::program(name),
@@ -42,7 +42,7 @@ inline rd::material_template definition() {
       {caors::guid::from_bytes({2}), "limit", "threshold", caors::vec4{0}},
       {caors::guid::from_bytes({1}), "strength", "density", caors::vec4{0}}};
   rd::resource_parameter_desc depth_image[] = {
-      {caors::guid::from_bytes({3}), "mask", gpu::binding_kind::texture_2d, {3}}};
+      {caors::guid::from_bytes({3}), "mask", gpu::binding_kind::texture, {3}}};
   auto depth =
       rd::material_template::create(portable::program("mask_depth"),
                                     {.family = "leaf",

@@ -134,7 +134,7 @@ Caors 错误，`issue` 指明调用方下一步要检查的条件。错队列用
 边缘钳制。超出最近点与线性、边缘钳制与两种重复模式的枚举值在本地拒绝。
 通过 `instance.poll()` 推进后再取值，保持 Owner 至绑定建立。
 `sampler_desc::compare` 默认关闭。比较采样器可以创建，普通颜色采样器槽会拒绝它。
-当前颜色纹理用例不覆盖深度比较。
+深度比较使用[专用采样槽](texture-sampling.md)。
 
 ```cpp
 gpu::sampler_desc filtering{};
@@ -146,10 +146,10 @@ auto pending_sampler = device.request_sampler(filtering);
 
 ## 从纹理创建视图
 
-首版为二维、单采样 `rgba8_unorm` 或 `bgra8_unorm` 纹理，层数与 mip 级数默认均为 1。
+二维单采样纹理的层数与 mip 级数默认均为 1。
 视图沿用原格式。用途至少包含 `sampled` 或 `render_attachment` 才能创建视图。
 `base_mip` 和 `base_layer` 从零开始，两项计数为零时分别选到末尾。
-一层对应二维视图，多层对应二维数组视图。跨设备、失效引用与越界范围都会被拒绝。
+省略维度时一层对应二维视图，多层对应二维数组视图。跨设备、失效引用与越界范围都会被拒绝。
 
 以下各段按宿主事件分步执行，应用保留请求，在每次事件开始时调用 `instance.poll()`。
 `report` 为宿主错误处理函数。

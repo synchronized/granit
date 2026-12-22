@@ -19,7 +19,7 @@ void compare(const fs::path& root) {
                     "sample",        "sample_moved",   "mask_color",   "mask_depth",
                     "mask_shadow",   "mask_probe",     "unlit",        "lit",
                     "custom",        "empty",          "strides",      "unsupported",
-                    "dynamic",       "mixed"}) {
+                    "dynamic",       "mixed",          "sample_views"}) {
     auto native = read_words(root / (caors::string(name) + ".spv"));
     auto web = read_words(root / (caors::string(name) + ".rt.spv"));
     auto paired = reflect_portable_pair(native, web);
@@ -35,10 +35,20 @@ void compare(const fs::path& root) {
           (caors::string(name) + " " + paired.error().location + ": " + paired.error().message)
               .c_str());
     auto& info = paired.value();
+    if (std::string_view(name) == "sample_views") {
+      namespace gpu = granit::gpu;
+      const auto& r = info.resources;
+      check(r.size() == 5 && r[0].sampling.dimension == gpu::view_dimension::d2_array &&
+                r[1].sampling.dimension == gpu::view_dimension::cube &&
+                r[2].sampling.sample_type == gpu::texture_sample_type::depth &&
+                r[3].sampling.sampler == gpu::sampler_kind::ordinary &&
+                r[4].sampling.sampler == gpu::sampler_kind::comparison,
+            "采样接口不匹配");
+    }
     if (std::string_view(name) == "mixed") {
       check(info.resources.size() == 3 && info.resources[0].group == 1 &&
                 info.resources[0].name == "image" &&
-                info.resources[0].kind == binding_kind::texture_2d &&
+                info.resources[0].kind == binding_kind::texture &&
                 info.resources[1].kind == binding_kind::sampler,
             "跨组纹理或采样器错误");
       auto& r = info.resources[2];
@@ -71,7 +81,7 @@ void compare(const fs::path& root) {
     bool shadow = id == "shadowed" || id == "shadow_ibl";
     bool lit = ibl || shadow || id == "lit" || id == "forward";
     if (id == "canvas_image") {
-      caors::vector<resource_layout> expected = {{0, 0, binding_kind::texture_2d, {}},
+      caors::vector<resource_layout> expected = {{0, 0, binding_kind::texture, {}},
                                                  {0, 1, binding_kind::sampler, {}}};
       check(info.execution == stage::fragment && info.resources == expected, "画布采样布局不匹配");
     }
@@ -82,7 +92,7 @@ void compare(const fs::path& root) {
             "画布接口不匹配");
     if (id == "filmic" || id == "fxaa" || id == "encode_srgb") {
       caors::vector<resource_layout> expected = {
-          {0, 0, binding_kind::texture_2d, {}},
+          {0, 0, binding_kind::texture, {}},
           {0, 1, binding_kind::uniform_buffer, {{0, 16, 1, 16}}}};
       check(info.resources == expected && info.execution == stage::fragment, "色调映射布局不匹配");
     }
@@ -96,11 +106,11 @@ void compare(const fs::path& root) {
       if (shadow) {
         expected.push_back({0, 2, binding_kind::uniform_buffer, {{0, 320, 20, 16}}});
         for (unsigned i = 3; i <= 6; ++i)
-          expected.push_back({0, i, binding_kind::texture_2d, {}});
+          expected.push_back({0, i, binding_kind::texture, {}});
       }
       if (ibl || id == "sky") {
         expected.push_back({0, 7, binding_kind::uniform_buffer, {{0, 96, 6, 16}}});
-        expected.push_back({0, 8, binding_kind::texture_2d, {}});
+        expected.push_back({0, 8, binding_kind::texture, {}});
       }
       check(info.execution == stage::fragment && info.resources == expected,
             "标准材质的布局不匹配");
@@ -111,7 +121,7 @@ void compare(const fs::path& root) {
           {0, 0, binding_kind::uniform_buffer, {{0, 16, 1, 0}}}};
       if (id != "mask_probe") {
         expected[0].fields.push_back({16, 16, 1, 0});
-        expected.push_back({0, 1, binding_kind::texture_2d, {}});
+        expected.push_back({0, 1, binding_kind::texture, {}});
       }
       if (id == "mask_depth") {
         expected[0].binding = 2;
@@ -143,8 +153,8 @@ void compare(const fs::path& root) {
     if (id == "sample_moved") {
       caors::vector<resource_layout> expected = {
           {0, 0, binding_kind::uniform_buffer, {{0, 16, 1, 16}}},
-          {0, 3, binding_kind::texture_2d, {}},
-          {0, 4, binding_kind::texture_2d, {}},
+          {0, 3, binding_kind::texture, {}},
+          {0, 4, binding_kind::texture, {}},
           {0, 5, binding_kind::sampler, {}}};
       check(info.execution == stage::fragment && info.resources == expected, "迁移采样布局不匹配");
     }
@@ -152,7 +162,7 @@ void compare(const fs::path& root) {
       check(info.execution == stage::fragment, "片元阶段不匹配");
       caors::vector<resource_layout> expected = {
           {0, 0, binding_kind::uniform_buffer, {{0, 16, 1, 16}}},
-          {0, 1, binding_kind::texture_2d, {}},
+          {0, 1, binding_kind::texture, {}},
           {0, 2, binding_kind::sampler, {}}};
       check(info.resources == expected, "颜色、纹理或采样器不匹配");
     }
@@ -189,6 +199,13 @@ float4 main() : SV_Position { return float4(objects[0].data); }
 }
 
 // 交付真实绘制组合。单入口回译比较与不支持的布局仍独立验证。
+void emit_bytes(std::ostream& out, const caors::string& id, const auto& bytes) {
+  out << "inline constexpr unsigned char " << id << "[] = {";
+  for (std::size_t i = 0; i < bytes.size(); ++i)
+    out << (i % 24 ? " " : "\n") << std::to_integer<unsigned>(bytes[i]) << ",";
+  out << "};\n";
+}
+
 void build_fixtures(const fs::path& root, const fs::path& headers, validation_tools tools,
                     const fs::path& output) {
   struct fixture {
@@ -196,6 +213,7 @@ void build_fixtures(const fs::path& root, const fs::path& headers, validation_to
   };
   constexpr fixture cases[] = {{"sample", "triangle", "sample", {}},
                                {"sample_moved", "triangle", "sample_moved", {}},
+                               {"sample_views", "fullscreen", "sample_views", {}},
                                {"distant", "distant", "sample", {}},
                                {"mirrored_slope", "mirrored_slope", "sample", {}},
                                {"lit", "triangle", "lit", {}},
@@ -243,6 +261,19 @@ void build_fixtures(const fs::path& root, const fs::path& headers, validation_to
         {import_kind::initial, pairing_source::settings, selected, {}, {{}, {}, {}, {}, rules}}));
     auto plan = require(session.plan(shader, {c.program, {}, profiles}));
     programs.push_back(require(session.compile(plan)));
+    if (c.program == "sample_views") {
+      std::ofstream single(output.parent_path() / "sampling.h");
+      single.exceptions(std::ios::badbit | std::ios::failbit);
+      single << "namespace single_sampling {";
+      library_input input[] = {{"test", programs.back()}};
+      for (auto target : {shader_format::spirv, shader_format::wgsl}) {
+        auto subset = build_library(input, {&target, 1}).value();
+        emit_bytes(single, target == shader_format::spirv ? "native" : "web",
+                   encode_library(subset).value());
+      }
+      single << "}";
+      single.close();
+    }
     inputs.push_back({"test", programs.back(), c.vertex, c.fragment, c.compute});
   }
   shader_format formats[] = {shader_format::spirv, shader_format::wgsl};

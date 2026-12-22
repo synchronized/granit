@@ -72,7 +72,7 @@ TEST_CASE("材质仅映射指定组，同名成员和同号资源不能跨组补
   constexpr auto fs = gpu::shader_stage::fragment;
   using kind = gpu::binding_kind;
   gpu::shader_binding slots[] = {{1, 0, kind::uniform_buffer, fs, 16},
-                                 {1, 1, kind::texture_2d, fs},
+                                 {1, 1, kind::texture, fs},
                                  {2, 0, kind::uniform_buffer, fs, 32},
                                  {2, 1, kind::sampler, fs}};
   gpu::shader_member members[] = {{"color", 1, 0, 0, 16, 16}, {"color", 2, 0, 16, 16, 16}};
@@ -110,7 +110,7 @@ TEST_CASE("材质仅映射指定组，同名成员和同号资源不能跨组补
   float red{};
   std::memcpy(&red, bytes.view().data() + 16, 4);
   CHECK(red == 1.f);
-  resources[0].kind = kind::texture_2d;
+  resources[0].kind = kind::texture;
   CHECK(create(2).failed());
   CHECK(create(1).ok());
 }
@@ -158,9 +158,9 @@ TEST_CASE("资源参数映射验证命名、类型和完整覆盖，允许一源
   using kind = gpu::binding_kind;
   constexpr auto stage = gpu::shader_stage::fragment;
   gpu::shader_binding bindings[] = {{0, 0, kind::uniform_buffer, stage, 16},
-                                    {0, 1, kind::texture_2d, stage},
+                                    {0, 1, kind::texture, stage},
                                     {0, 2, kind::sampler, stage},
-                                    {0, 3, kind::texture_2d, stage}};
+                                    {0, 3, kind::texture, stage}};
   gpu::shader_member members[] = {{"tint", 0, 0, 0, 16, 16}};
   gpu::reflected_entry entries[] = {{"main", stage, bindings, members}};
   auto reflection = gpu::shader_reflection::create(entries).value();
@@ -171,7 +171,7 @@ TEST_CASE("资源参数映射验证命名、类型和完整覆盖，允许一源
   parameter_desc fields[] = {{caors::guid::from_bytes({1}), "color", "tint", caors::vec4{}}};
   std::string name = "diffuse";
   resource_parameter_desc resources[] = {
-      {caors::guid::from_bytes({101}), name, kind::texture_2d, {1, 3}},
+      {caors::guid::from_bytes({101}), name, kind::texture, {1, 3}},
       {caors::guid::from_bytes({202}), "filter", kind::sampler, {2}}};
   auto create = [&] {
     return material_template::create({.family = "surface",
@@ -182,6 +182,12 @@ TEST_CASE("资源参数映射验证命名、类型和完整覆盖，允许一源
                                       .parameters = fields,
                                       .resources = resources});
   };
+  resources[0].sampling.dimension = gpu::view_dimension::cube;
+  CHECK(create().failed());
+  resources[0].sampling = {};
+  resources[1].sampling.sampler = gpu::sampler_kind::comparison;
+  CHECK(create().failed());
+  resources[1].sampling = {};
   auto valid = create().value();
   name.front() = 'D';
   resources[0].bindings.clear();

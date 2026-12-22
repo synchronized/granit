@@ -27,7 +27,7 @@ auto pipeline_request = device.request_pipeline_layout(groups);
 `device.binding_limits()` 给出组数、每组上限、Uniform 和 Storage 的偏移对齐、
 最大绑定范围和动态绑定数量。偏移和大小以字节计。创建时检查静态基址与范围，
 录制时检查动态偏移。首版支持普通 Uniform、只读及读写 Storage、
-可过滤的二维颜色视图和普通采样器。读写 Storage 不接受顶点可见性。
+[采样纹理与采样器](texture-sampling.md)。读写 Storage 不接受顶点可见性。
 
 `request_pipeline_layout(groups, requirements)` 的第二项可选，使用 `shader_binding`
 逐项核对组号、编号、类型、可见阶段和最小范围。调用方提供显式声明，
@@ -302,7 +302,7 @@ if (encoder.end_pass().failed()) return;
 
 `none` 仅表示管线不绑定颜色附件，不能用于纹理创建。仍需提供无颜色输出的片元入口，
 可按阈值丢弃片元。必须启用深度比较并保持默认混合模式。仅颜色、颜色加深度与纯深度
-管线互不兼容。纯深度结果可在下一通道加载，当前不支持将深度纹理作为采样输入。
+管线互不兼容。纯深度结果可在下一通道加载，也可通过二维深度视图进行比较采样。
 标准阴影仍使用[编码颜色的阴影图](../rendering/render-pipeline.md)。
 
 ## 顶点流、索引与实例

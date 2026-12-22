@@ -2,8 +2,8 @@
 // Copyright (c) 2026 Granit contributors
 
 #pragma once
+#include "../../shared/sampling.h"
 #include <array>
-#include <granit/gpu/shader/binding.h>
 
 namespace granit::gpu::detail {
 inline constexpr std::array stages{shader_stage::vertex, shader_stage::fragment,
@@ -25,7 +25,7 @@ constexpr unsigned category(binding_kind kind) {
   case read_only_storage:
   case storage_buffer:
     return 1;
-  case texture_2d:
+  case texture:
     return 2;
   case sampler:
     return 3;

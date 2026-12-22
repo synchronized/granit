@@ -19,10 +19,37 @@ constexpr bool valid_texture_shape(texture_desc d) noexcept {
       static_cast<std::uint32_t>(texture_usage::copy_src | texture_usage::copy_dst |
                                  texture_usage::render_attachment | texture_usage::sampled);
   auto bits = static_cast<std::uint32_t>(d.usage);
+  if (d.cube_compatible && (d.width != d.height || d.layers < 6 || !is_color_format(d.format)))
+    return false;
   return d.width && d.height && d.layers && d.mip_levels &&
          d.mip_levels <= static_cast<unsigned>(std::bit_width(d.width | d.height)) &&
-         (is_depth_format(d.format) ? d.usage == texture_usage::render_attachment
-                                    : is_color_format(d.format) && bits && !(bits & ~known));
+         (is_depth_format(d.format)
+              ? bits && !(bits & ~static_cast<std::uint32_t>(texture_usage::render_attachment |
+                                                             texture_usage::sampled))
+              : is_color_format(d.format) && bits && !(bits & ~known));
+}
+constexpr bool normalize_view(texture_desc d, texture_view_desc& view) noexcept {
+  auto range = [](std::uint32_t base, std::uint32_t& count, std::uint32_t limit) {
+    if (base >= limit)
+      return false;
+    if (!count)
+      count = limit - base;
+    return count <= limit - base;
+  };
+  if (!range(view.base_mip, view.mip_count, d.mip_levels) ||
+      !range(view.base_layer, view.layer_count, d.layers))
+    return false;
+  if (!view.dimension)
+    view.dimension = view.layer_count == 1 ? view_dimension::d2 : view_dimension::d2_array;
+  switch (*view.dimension) {
+  case view_dimension::d2:
+    return view.layer_count == 1;
+  case view_dimension::d2_array:
+    return true;
+  case view_dimension::cube:
+    return d.cube_compatible && view.layer_count == 6;
+  }
+  return false;
 }
 inline std::uint64_t texture_bytes(texture_desc d) noexcept {
   std::uint64_t total{};

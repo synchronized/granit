@@ -36,6 +36,7 @@ bool valid_entry(const reflected_entry& entry) {
   for (std::size_t i = 0; i < entry.bindings.size(); ++i) {
     auto& b = entry.bindings[i];
     if (b.visibility != entry.stage || !detail::valid_binding(b.kind) ||
+        !detail::valid_sampling(b.kind, b.sampling) ||
         (!detail::buffer_binding(b.kind) && b.min_size))
       return false;
     for (auto& prior : entry.bindings.first(i))

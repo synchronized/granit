@@ -36,7 +36,7 @@ native_resource* create_buffer(native_task& task, buffer_desc desc,
 }
 texture_format_caps format_caps(native_task&, texture_format format) noexcept {
   if (is_depth_format(format))
-    return {texture_usage::render_attachment, false, false, false, 1};
+    return {texture_usage::render_attachment | texture_usage::sampled, false, true, false, 1};
   return {texture_usage::render_attachment | texture_usage::sampled | texture_usage::copy_src |
               texture_usage::copy_dst,
           true, false, true, 1};
@@ -78,8 +78,9 @@ native_resource* create_view(native_task& task, native_resource& image,
   if (!out)
     return nullptr;
   auto info = WGPU_TEXTURE_VIEW_DESCRIPTOR_INIT;
-  info.dimension =
-      d.layer_count == 1 ? WGPUTextureViewDimension_2D : WGPUTextureViewDimension_2DArray;
+  info.dimension = d.dimension == view_dimension::cube       ? WGPUTextureViewDimension_Cube
+                   : d.dimension == view_dimension::d2_array ? WGPUTextureViewDimension_2DArray
+                                                             : WGPUTextureViewDimension_2D;
   info.baseMipLevel = d.base_mip;
   info.mipLevelCount = d.mip_count;
   info.baseArrayLayer = d.base_layer;

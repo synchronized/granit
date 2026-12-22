@@ -24,7 +24,7 @@ struct binding_case {
     CHECK_STEP(limits.uniform_offset_alignment && limits.storage_offset_alignment);
     uniform_offset = limits.uniform_offset_alignment;
     gpu::binding_layout fields[] = {
-        {3, gpu::binding_kind::texture_2d, gpu::shader_stage::fragment},
+        {3, gpu::binding_kind::texture, gpu::shader_stage::fragment},
         {0, gpu::binding_kind::uniform_buffer, gpu::shader_stage::vertex, 64, true},
         {1, gpu::binding_kind::sampler, gpu::shader_stage::fragment}};
     first_request = device.request_bind_group_layout(fields);

@@ -230,6 +230,8 @@ batch make_probe() noexcept {
 namespace {
 // 无颜色附件用途的纹理不能切换到附件布局。录制顺序独立，统一在操作后恢复。
 VkImageLayout resting_layout(const texture_desc& desc) noexcept {
+  if (is_depth_format(desc.format))
+    return VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
   return (desc.usage | texture_usage::render_attachment) == desc.usage
              ? VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL
              : VK_IMAGE_LAYOUT_GENERAL;
@@ -370,7 +372,7 @@ void command_execution::render_barrier(bool entering) noexcept {
                              VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
                              shaders, 0, 1, &barrier, 0, nullptr, 0, nullptr);
   }
-  // 在动态渲染外完成采样转换，结束后恢复队列约定的颜色附件布局。
+  // 在动态渲染外完成采样转换，结束后恢复队列约定的布局。
   auto inputs = render_inputs();
   for (std::size_t g = 0; g < inputs.size(); ++g) {
     auto& deps = inputs[g]->bindings->dependencies;
@@ -381,42 +383,53 @@ void command_execution::render_barrier(bool entering) noexcept {
       auto& view = resource->view;
       VkImageMemoryBarrier image{};
       image.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
-      image.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+      const bool depth = is_depth_format(resource->image.format);
+      const VkImageAspectFlags aspect =
+          depth ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT;
+      image.srcAccessMask = depth ? VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT
+                                  : VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
       image.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
       image.oldLayout = resting_layout(resource->image);
       image.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
       image.srcQueueFamilyIndex = image.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
       image.image = static_cast<image_allocation&>(*resource->parent->native).handle;
-      VkPipelineStageFlags src = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, dst = shaders;
+      VkPipelineStageFlags src = depth ? VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT |
+                                             VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT
+                                       : VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+      VkPipelineStageFlags dst = shaders;
       if (!entering) {
         std::swap(image.oldLayout, image.newLayout);
         std::swap(src, dst);
         image.srcAccessMask = VK_ACCESS_SHADER_READ_BIT;
         image.dstAccessMask =
-            VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_COLOR_ATTACHMENT_READ_BIT;
+            depth ? VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT |
+                        VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT
+                  : VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_COLOR_ATTACHMENT_READ_BIT;
       }
       // 只读视图可能部分重叠。按层和级别去重，避免重复转换同一子资源。
-      auto begin = view.base_mip;
-      const auto end = begin + view.mip_count;
-      for (auto mip = begin; mip <= end; ++mip) {
-        // 遇到先前绑定或范围末尾才提交，连续多级共用一次转换。
-        auto overlaps = [&](const auto& other) {
-          auto& prior = other->view;
-          return other->kind == request_stage::texture_view && other->parent == resource->parent &&
-                 prior.base_layer == view.base_layer && mip >= prior.base_mip &&
-                 mip - prior.base_mip < prior.mip_count;
-        };
-        if (mip != end && !(std::any_of(deps.begin(), it, overlaps) ||
-                            std::ranges::any_of(inputs.first(g), [&](const auto& prior) {
-                              return std::ranges::any_of(prior->bindings->dependencies, overlaps);
-                            })))
-          continue;
-        if (begin < mip) {
-          image.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, begin, mip - begin, view.base_layer,
-                                    1};
-          api.vkCmdPipelineBarrier(commands, src, dst, 0, 0, nullptr, 0, nullptr, 1, &image);
+      for (auto layer = view.base_layer; layer < view.base_layer + view.layer_count; ++layer) {
+        auto begin = view.base_mip;
+        const auto end = begin + view.mip_count;
+        for (auto mip = begin; mip <= end; ++mip) {
+          // 遇到先前绑定或范围末尾才提交，连续多级共用一次转换。
+          auto overlaps = [&](const auto& other) {
+            auto& prior = other->view;
+            return other->kind == request_stage::texture_view &&
+                   other->parent == resource->parent && layer >= prior.base_layer &&
+                   layer - prior.base_layer < prior.layer_count && mip >= prior.base_mip &&
+                   mip - prior.base_mip < prior.mip_count;
+          };
+          if (mip != end && !(std::any_of(deps.begin(), it, overlaps) ||
+                              std::ranges::any_of(inputs.first(g), [&](const auto& prior) {
+                                return std::ranges::any_of(prior->bindings->dependencies, overlaps);
+                              })))
+            continue;
+          if (begin < mip) {
+            image.subresourceRange = {aspect, begin, mip - begin, layer, 1};
+            api.vkCmdPipelineBarrier(commands, src, dst, 0, 0, nullptr, 0, nullptr, 1, &image);
+          }
+          begin = mip + 1;
         }
-        begin = mip + 1;
       }
     }
   }

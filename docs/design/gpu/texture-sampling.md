@@ -3,7 +3,7 @@
 
 # 纹理视图、采样与反射
 
-[阶段 2](../../plans/reusable-rendering.md)候选设计，尚未接入运行库。
+[阶段 2](../../plans/reusable-rendering.md)的视图与采样契约。
 现有接口见[资源描述](../../../include/granit/gpu/device.h)和
 [着色器绑定](../../../include/granit/gpu/shader/binding.h)。
 
@@ -38,11 +38,11 @@ auto sky = device.request_texture_view(image.ref(), {0, 1, 0, 6, gpu::view_dimen
 
 ## 统一绑定契约
 
-建议将 `binding_kind::texture_2d` 改为 `binding_kind::texture`，保留独立的 `sampler`。
+将 `binding_kind::texture_2d` 改为 `binding_kind::texture`，保留独立的 `sampler`。
 在 GPU 着色器公共头定义一个共享的值描述，供 `shader_binding`、`binding_layout` 和
 Shader Tools 的 `resource_layout` 使用。缓冲区仍走现有范围与对齐规则。
 
-候选公共类型如下，在三个描述尾部追加同一类型的 `sampling` 字段。
+公共类型如下，在三个描述尾部追加同一类型的 `sampling` 字段。
 视图创建允许省略维度，着色器绑定始终持有明确维度。
 
 ```cpp
@@ -68,8 +68,7 @@ struct sampling_layout {
 布局创建、跨阶段合并、材质映射、缓存哈希和相等比较共享判断。采样器比较函数属于
 采样器实例，无需写入着色器接口。保留按组和绑定号定位资源的方式。
 
-该命名调整会影响显式枚举调用和公共结构尺寸。实施时一次迁移运行库、宿主工具、
-标准效果、测试与示例，给出旧写法和新写法对照。仅使用归档的消费者不应被迫重编译旧着色器。
+该命名调整会影响显式枚举调用和公共结构尺寸。调用方按[迁移说明](../../reference/gpu.md#纹理采样)重新编译。
 
 ## Slang 与双目标核对
 
@@ -95,7 +94,7 @@ float4 main() : SV_Target0 {
 2. 原生 SPIR-V 与 WGSL 分别验证。Tint 回译用于比对，保留原始 WGSL 的深度与比较声明
    作为证据。仅 WGSL 交付也要独立检查，禁止要求消费者同时打包另一端。
    Vulkan 的模块校验和工具端复用同一绑定判定，运行库不链接 Slang 或 Tint。
-3. 为新增采样信息预留 GRSH 新版本，保持 v2、v3 旧编号、默认语义和字节基准。
+3. 新增采样信息使用 GRSH v4，保持 v2、v3 旧编号、默认语义和字节基准。
    只有用到扩展字段的阶段升级。先检查 GRSL 目录能否沿用，验证新旧阶段混装、
    单目标加载、未知编码拒绝和接口摘要变化。禁止忽略未知字段后按 2D 绑定。
 

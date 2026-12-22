@@ -32,6 +32,7 @@ struct resource_layout {
   caors::vector<field_layout> fields;
   caors::string name{};
   std::uint32_t min_size{};
+  gpu::sampling_layout sampling{};
   bool operator==(const resource_layout&) const = default;
 };
 struct portable_interface {

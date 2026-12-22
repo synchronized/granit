@@ -127,7 +127,7 @@ def main():
             "triangle", "pick_vertex", "canvas_world", "canvas_vertex", "canvas_image",
             "canvas_solid", "fullscreen", "fxaa", "encode_srgb", "filmic", "mesh", "forward",
             "forward_blend", "shadowed_blend", "ibl_blend", "shadow_ibl_blend", "cast",
-            "sky_vertex", "sky", "ibl", "shadow_ibl", "shadowed", "distant", "mirrored_slope", "sample",
+            "sky_vertex", "sky", "ibl", "shadow_ibl", "shadowed", "distant", "mirrored_slope", "sample", "sample_views",
             "sample_moved", "mask_color", "mask_depth", "mask_shadow", "mask_probe", "unlit",
             "lit", "custom", "empty", "mixed", "strides", "unsupported", "dynamic",
         ):
@@ -144,6 +144,7 @@ def main():
         run(host, "--compare", temp)
         fixtures = Path(temp, "test.grshlib")
         run(host, "--fixtures", source, headers, validator, tint, fixtures)
+        encoded += Path(temp, "sampling.h").read_bytes()
         # 输入验证通过后让 Tint 启动失败，既有交付文件仍须可用。
         saved = wgsl.read_bytes()
         try:

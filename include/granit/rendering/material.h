@@ -31,6 +31,8 @@ struct resource_parameter_desc {
   std::string_view name;
   gpu::binding_kind kind;
   caors::vector<std::uint32_t> bindings;
+  /** 同一逻辑资源的所有物理槽必须使用相同的采样接口。 */
+  gpu::sampling_layout sampling{};
 };
 enum class material_issue {
   invalid_definition,

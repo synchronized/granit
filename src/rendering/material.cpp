@@ -144,7 +144,7 @@ material_template::with_program(std::string_view usage, const material_template&
   }
   for (auto& field : layout.resource_parameters()) {
     auto* source = data_->resource(field.id);
-    if (!source || source->kind != field.kind)
+    if (!source || source->kind != field.kind || source->sampling != field.sampling)
       return caors::unexpected{incompatible};
   }
   auto list = std::make_shared<programs>();
@@ -206,7 +206,7 @@ material_result<material_template> material_template::create_impl(gpu::shader_pr
           b.min_size > SIZE_MAX)
         return caors::unexpected{incompatible};
       d->bytes = static_cast<std::size_t>(b.min_size);
-    } else if (b.kind != gpu::binding_kind::texture_2d && b.kind != gpu::binding_kind::sampler)
+    } else if (b.kind != gpu::binding_kind::texture && b.kind != gpu::binding_kind::sampler)
       return caors::unexpected{incompatible};
   }
   if (!d->bytes)
@@ -233,7 +233,7 @@ material_result<material_template> material_template::create_impl(gpu::shader_pr
   std::size_t targets = 0;
   for (const auto& r : resources) {
     if (!r.id || !valid_name(r.name) || r.bindings.empty() ||
-        (r.kind != gpu::binding_kind::texture_2d && r.kind != gpu::binding_kind::sampler) ||
+        (r.kind != gpu::binding_kind::texture && r.kind != gpu::binding_kind::sampler) ||
         std::ranges::any_of(parameters,
                             [&](auto& f) { return f.id == r.id || f.name == r.name; }) ||
         std::ranges::any_of(d->resources,
@@ -244,12 +244,12 @@ material_result<material_template> material_template::create_impl(gpu::shader_pr
         return field.group == group && field.binding == slot;
       });
       auto index = static_cast<std::size_t>(b - bindings.begin());
-      if (b == bindings.end() || b->kind != r.kind || mapped[index])
+      if (b == bindings.end() || b->kind != r.kind || b->sampling != r.sampling || mapped[index])
         return caors::unexpected{incompatible};
       mapped[index] = true;
       ++targets;
     }
-    d->resources.push_back({r.id, d->names.emplace_back(r.name), r.kind, r.bindings});
+    d->resources.push_back({r.id, d->names.emplace_back(r.name), r.kind, r.bindings, r.sampling});
   }
   if (static_cast<std::ptrdiff_t>(targets + 1) !=
       std::ranges::count(bindings, group, &gpu::shader_binding::group))
@@ -426,7 +426,7 @@ material_result<void> material_instance::edit(const gpu::device& d,
     auto* field = definition_.data_->resource(input.id);
     if (!field || std::ranges::find(before, input.id, &material_resources::id) != before.end() ||
         std::holds_alternative<gpu::texture_view_ref>(input.resource) !=
-            (field->kind == gpu::binding_kind::texture_2d))
+            (field->kind == gpu::binding_kind::texture))
       return caors::unexpected{invalid_resource};
     auto matches = [&](const auto& old) { return old.input.id == input.id; };
     if (selected_) {
@@ -444,7 +444,8 @@ material_result<void> material_instance::edit(const gpu::device& d,
       next = selected_ ? std::make_unique<selection>(*selected_) : std::make_unique<selection>();
     selection::entry item{input, input.resource, {}};
     auto code =
-        std::visit([&](auto& ref) { return item.dependency.capture(d, ref); }, item.input.resource);
+        std::visit([&](auto& ref) { return item.dependency.capture(d, ref, field->sampling); },
+                   item.input.resource);
     if (code != caors::errc::success)
       return caors::unexpected{code == caors::errc::out_of_memory ? allocation_failed
                                                                   : invalid_resource};
@@ -558,7 +559,8 @@ material_result<migration_report> material_instance::migrate(material_template n
       auto* dst = next.data_->resource(id);
       if (!dst && locate(fields, id) == fields.size())
         report.removed.push_back(id);
-      else if (!dst || dst->kind != definition_.data_->resource(id)->kind)
+      else if (!dst || dst->kind != definition_.data_->resource(id)->kind ||
+               dst->sampling != definition_.data_->resource(id)->sampling)
         report.incompatible.push_back(id);
       else
         report.retained.push_back(id);
@@ -741,7 +743,7 @@ material_instance::prepare(const gpu::device& d, std::span<const material_resour
       auto it = std::ranges::find(inputs, field.id, &material_resources::id);
       if (it == inputs.end() ||
           std::holds_alternative<gpu::texture_view_ref>(it->resource) !=
-              (field.kind == gpu::binding_kind::texture_2d) ||
+              (field.kind == gpu::binding_kind::texture) ||
           !std::visit([&](auto ref) { return d.contains(ref); }, it->resource))
         return caors::unexpected{invalid_resource};
       source = &*it;
@@ -773,7 +775,7 @@ material_instance::prepare(const gpu::device& d, std::span<const material_resour
     caors::vector<gpu::binding_layout> layout;
     for (const auto& b : program.entry->bindings)
       if (b.group == program.group)
-        layout.push_back({b.binding, b.kind, b.visibility, b.min_size});
+        layout.push_back({b.binding, b.kind, b.visibility, b.min_size, false, b.sampling});
     part->layout_request = d.request_bind_group_layout(layout);
     part->buffer_request =
         d.request_buffer({program.bytes, gpu::buffer_usage::uniform | gpu::buffer_usage::copy_dst});

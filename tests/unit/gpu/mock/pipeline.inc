@@ -808,7 +808,7 @@ TEST_CASE("布局按完整内容复用，公开身份独立，组号按输入顺
   CHECK(gpu.request_bind_group_layout(fields).try_take()->failed());
   fields[0] = {1, K::storage_buffer, S::vertex};
   CHECK(gpu.request_bind_group_layout(fields).try_take()->failed());
-  fields[0] = {1, K::texture_2d, S::fragment, 0, true};
+  fields[0] = {1, K::texture, S::fragment, 0, true};
   CHECK(gpu.request_bind_group_layout(fields).try_take()->failed());
   root.poll();
   auto first = std::move(*a.try_take()).value();
@@ -863,7 +863,7 @@ TEST_CASE("绑定范围、用途和类型在取得保活时校验，绑定组独
   auto gpu = open_ready(root);
   auto peer = open_ready(root);
   binding_layout fields[] = {{0, binding_kind::uniform_buffer, shader_stage::vertex, 16},
-                             {1, binding_kind::texture_2d, shader_stage::fragment}};
+                             {1, binding_kind::texture, shader_stage::fragment}};
   auto layout_request = gpu.request_bind_group_layout(fields);
   auto buffer_request_a = gpu.request_buffer({512, buffer_usage::uniform});
   auto buffer_request_b = gpu.request_buffer({512, buffer_usage::copy_src});

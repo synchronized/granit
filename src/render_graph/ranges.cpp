@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Granit contributors
 
+#include "../shared/resource_shape.h"
 #include "definition.h"
 #include <algorithm>
 
@@ -19,12 +20,10 @@ region normalize(const resource& r, access_range range) {
   if (whole)
     return {{0, std::uint64_t(t.layers) * t.mip_levels}};
   auto* sub = std::get_if<gpu::texture_view_desc>(&range);
-  if (!sub || sub->base_layer >= t.layers || sub->base_mip >= t.mip_levels)
+  if (!sub || !gpu::detail::normalize_view(t, *sub))
     return {};
-  auto layers = sub->layer_count ? sub->layer_count : t.layers - sub->base_layer;
-  auto mips = sub->mip_count ? sub->mip_count : t.mip_levels - sub->base_mip;
-  if (layers > t.layers - sub->base_layer || mips > t.mip_levels - sub->base_mip)
-    return {};
+  auto layers = sub->layer_count;
+  auto mips = sub->mip_count;
   // 每级对应连续的层区间，最多展开 32 级，不按层数分配。
   region out;
   for (unsigned i = 0; i < mips; ++i) {

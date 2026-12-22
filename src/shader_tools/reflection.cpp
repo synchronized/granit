@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Granit contributors
 
+#include "../formats/shader/spirv_sampling.h"
 #include "../formats/shader/spirv_storage.h"
+#include "../shared/sampling.h"
 #include <algorithm>
 #include <caors/containers/string.h>
 #include <granit/shader_tools/compiler.h>
@@ -50,7 +52,8 @@ bool describe(field_layout& field, const SpvReflectTypeDescription* type, const 
 
 // 这里只核对物理布局，业务参数身份必须来自同一份源码定义。
 bool equivalent(const resource_layout& a, const resource_layout& b) {
-  if (a.group != b.group || a.binding != b.binding || a.kind != b.kind || a.min_size != b.min_size)
+  if (a.group != b.group || a.binding != b.binding || a.kind != b.kind ||
+      a.sampling != b.sampling || a.min_size != b.min_size)
     return false;
   if (a.kind == gpu::binding_kind::uniform_buffer && b.fields.size() == 1) {
     auto& packed = b.fields.front();
@@ -100,6 +103,8 @@ caors::result<void, diagnostic> validate_portable_budget(const portable_interfac
                                               caors::string(std::to_string(r.binding)) + "]",
                                           std::move(message)}};
     };
+    if (!gpu::detail::valid_sampling(r.kind, r.sampling))
+      return fail("采样描述与绑定类型不匹配");
     if (r.group >= 4)
       return fail(excess("组号", r.group, 3));
     if (compute && r.group)
@@ -120,7 +125,7 @@ caors::result<void, diagnostic> validate_portable_budget(const portable_interfac
       if (r.min_size > 134217728)
         return fail(excess("Storage 字节数", r.min_size, 134217728));
       break;
-    case gpu::binding_kind::texture_2d:
+    case gpu::binding_kind::texture:
       if (compute)
         return fail("当前计算管线不支持采样纹理");
       if (++textures > 16)
@@ -151,6 +156,9 @@ reflect_portable(std::span<const std::uint32_t> words) {
     return fail("无效模块");
   if (m.entry_point_count != 1 || m.push_constant_block_count)
     return fail("可移植制品需要单入口且不支持推送常量");
+  granit::detail::spirv_sampling sampling;
+  if (!sampling.inspect(m))
+    return fail("无法追溯采样绑定或同一绑定混用比较采样");
   auto& e = m.entry_points[0];
   portable_interface out{};
   out.entry = e.name;
@@ -183,12 +191,14 @@ reflect_portable(std::span<const std::uint32_t> words) {
         item.name = b.name;
       switch (b.descriptor_type) {
       case SPV_REFLECT_DESCRIPTOR_TYPE_SAMPLER:
+        if (!sampling.describe(b, item.sampling))
+          return fail("采样器类别无效", location);
         item.kind = gpu::binding_kind::sampler;
         break;
       case SPV_REFLECT_DESCRIPTOR_TYPE_SAMPLED_IMAGE:
-        if (b.image.dim != SpvDim2D || b.image.arrayed || b.image.ms || b.image.depth == 1)
-          return fail("仅支持非深度单采样二维纹理", location);
-        item.kind = gpu::binding_kind::texture_2d;
+        if (!sampling.describe(b, item.sampling))
+          return fail("不支持该纹理维度或采样类型", location);
+        item.kind = gpu::binding_kind::texture;
         break;
       case SPV_REFLECT_DESCRIPTOR_TYPE_UNIFORM_BUFFER:
         // std140 末尾可能有填充。Web 端按整块读取，绑定须覆盖完整块。

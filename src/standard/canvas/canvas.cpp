@@ -140,7 +140,7 @@ canvas_request::begin(const gpu::device& d, gpu::shader_library library, gpu::te
     }
   }
   constexpr auto stage = gpu::shader_stage::fragment;
-  constexpr gpu::binding_layout layout[] = {{0, gpu::binding_kind::texture_2d, stage},
+  constexpr gpu::binding_layout layout[] = {{0, gpu::binding_kind::texture, stage},
                                             {1, gpu::binding_kind::sampler, stage}};
   for (bool image : {false, true}) {
     if (!(image ? sampled : solid))

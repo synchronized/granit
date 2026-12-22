@@ -223,7 +223,7 @@ bool inspect(std::span<const uint32_t> words, stage execution, locations& vars,
   return !vertex || position;
 }
 bool compatible(const resource_layout& a, const resource_layout& b) {
-  return a.kind == b.kind && a.min_size == b.min_size &&
+  return a.kind == b.kind && a.sampling == b.sampling && a.min_size == b.min_size &&
          std::ranges::equal(a.fields, b.fields, [](auto& x, auto& y) {
            return x.offset == y.offset && x.size == y.size && x.count == y.count &&
                   x.stride == y.stride && x.scalar == y.scalar && x.lanes == y.lanes &&

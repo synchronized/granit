@@ -36,7 +36,8 @@ constexpr auto invalid = errc::invalid_argument;
 struct budget {
   std::uint32_t total[4]{}, dynamic[2]{}, stage[std::size(stages)][4]{}, all[std::size(stages)]{};
   errc add(const binding_limits& caps, const binding_layout& field) {
-    if (!valid_binding(field.kind) || !visible(field.visibility))
+    if (!valid_binding(field.kind) || !valid_sampling(field.kind, field.sampling) ||
+        !visible(field.visibility))
       return invalid;
     auto index = category(field.kind);
     if (index >= 2 && (field.min_size || field.dynamic))
@@ -65,9 +66,9 @@ bool matches(const binding_limits& caps, const binding_layout& field, const bind
   if (!valid_binding(field.kind) || (index >= 2 && (value.offset || value.size)))
     return false;
   if (index == 3)
-    return valid_sample(obj, request_stage::sampler);
+    return valid_sample(obj, request_stage::sampler, field.sampling);
   if (index == 2)
-    return valid_sample(obj, request_stage::texture_view);
+    return valid_sample(obj, request_stage::texture_view, field.sampling);
   if (obj.kind != request_stage::buffer)
     return false;
   auto usage = index == 0 ? buffer_usage::uniform : buffer_usage::storage;
@@ -104,13 +105,13 @@ caors::errc check_shader_bindings(const binding_limits& caps,
                                              : b.group >= caps.pipeline.max_bind_groups ||
                                                    b.kind == binding_kind::storage_buffer))
         return errc::unsupported;
-      binding_layout field{b.binding, b.kind, b.visibility, b.min_size};
+      binding_layout field{b.binding, b.kind, b.visibility, b.min_size, false, b.sampling};
       // 同一物理槽只计一次布局总量，同时计入两个阶段的可见额度。
       if (!compute) {
         auto other = entries[1 - i].bindings;
         auto match = std::ranges::find_if(other, same);
         if (match != other.end()) {
-          if (match->kind != b.kind)
+          if (match->kind != b.kind || match->sampling != b.sampling)
             return invalid;
           if (i)
             continue;
@@ -132,7 +133,8 @@ bool compatible(const binding_data& data, const shader_binding& req) {
   for (auto& field : fields) {
     if (field.binding != req.binding)
       continue;
-    if (field.kind != req.kind || (field.visibility | req.visibility) != field.visibility)
+    if (field.kind != req.kind || field.sampling != req.sampling ||
+        (field.visibility | req.visibility) != field.visibility)
       return false;
     return req.min_size == 0 || (buffer_binding(req.kind) && field.min_size >= req.min_size);
   }
@@ -153,6 +155,9 @@ std::uint64_t layout_hash(const resource_record& layout) noexcept {
       mix(static_cast<unsigned>(field.visibility));
       mix(field.min_size);
       mix(field.dynamic);
+      mix(static_cast<unsigned>(field.sampling.dimension));
+      mix(static_cast<unsigned>(field.sampling.sample_type));
+      mix(static_cast<unsigned>(field.sampling.sampler));
     }
   };
   fields(*layout.bindings);

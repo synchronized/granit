@@ -40,13 +40,13 @@ constexpr gpu::binding_layout shadow_layout[] = {
     lit_layout[0],
     lit_layout[1],
     {2, gpu::binding_kind::uniform_buffer, fragment_stage, 320},
-    {3, gpu::binding_kind::texture_2d, fragment_stage},
-    {4, gpu::binding_kind::texture_2d, fragment_stage},
-    {5, gpu::binding_kind::texture_2d, fragment_stage},
-    {6, gpu::binding_kind::texture_2d, fragment_stage}};
+    {3, gpu::binding_kind::texture, fragment_stage},
+    {4, gpu::binding_kind::texture, fragment_stage},
+    {5, gpu::binding_kind::texture, fragment_stage},
+    {6, gpu::binding_kind::texture, fragment_stage}};
 constexpr gpu::binding_layout env_layout[] = {
     {7, gpu::binding_kind::uniform_buffer, fragment_stage, 96},
-    {8, gpu::binding_kind::texture_2d, fragment_stage}};
+    {8, gpu::binding_kind::texture, fragment_stage}};
 bool compatible(const gpu::reflected_entry& entry, std::span<const gpu::binding_layout> layout) {
   if (entry.bindings.size() != layout.size() || entry.members.size() != (layout.size() == 2   ? 4u
                                                                          : layout.size() == 9 ? 6u

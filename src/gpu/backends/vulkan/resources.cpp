@@ -44,6 +44,8 @@ namespace {
 VkImageCreateInfo image_info(texture_desc d) noexcept {
   VkImageCreateInfo info{};
   info.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
+  if (d.cube_compatible)
+    info.flags |= VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT;
   info.imageType = VK_IMAGE_TYPE_2D;
   const auto format =
       d.format == texture_format::depth32_float ? VK_FORMAT_D32_SFLOAT : color_format(d.format);
@@ -69,9 +71,19 @@ VkImageCreateInfo image_info(texture_desc d) noexcept {
 caors::errc check_image(native_task& task, texture_desc d) noexcept {
   const auto info = image_info(d);
   auto& gpu = *task.selected;
+  if (is_depth_format(d.format) && (d.usage | texture_usage::sampled) == d.usage) {
+    VkFormatProperties3 features{};
+    features.sType = VK_STRUCTURE_TYPE_FORMAT_PROPERTIES_3;
+    VkFormatProperties2 props{};
+    props.sType = VK_STRUCTURE_TYPE_FORMAT_PROPERTIES_2;
+    props.pNext = &features;
+    gpu.functions.vkGetPhysicalDeviceFormatProperties2(gpu.physical, info.format, &props);
+    if (!(features.optimalTilingFeatures & VK_FORMAT_FEATURE_2_SAMPLED_IMAGE_DEPTH_COMPARISON_BIT))
+      return caors::errc::unsupported;
+  }
   VkImageFormatProperties limits{};
   auto result = gpu.functions.vkGetPhysicalDeviceImageFormatProperties(
-      gpu.physical, info.format, info.imageType, info.tiling, info.usage, 0, &limits);
+      gpu.physical, info.format, info.imageType, info.tiling, info.usage, info.flags, &limits);
   if (result == VK_ERROR_FORMAT_NOT_SUPPORTED)
     return caors::errc::unsupported;
   if (result != VK_SUCCESS)
@@ -90,8 +102,13 @@ texture_format_caps format_caps(native_task& task, texture_format format) noexce
     caps.usage = desc.usage;
     caps.sample_counts = 1;
   }
-  if (is_depth_format(format))
+  if (is_depth_format(format)) {
+    desc.usage = texture_usage::sampled;
+    caps.comparison = check_image(task, desc) == caors::errc::success;
+    if (caps.comparison)
+      caps.usage = caps.usage | desc.usage;
     return caps;
+  }
   VkFormatProperties props{};
   auto& gpu = *task.selected;
   gpu.functions.vkGetPhysicalDeviceFormatProperties(gpu.physical, color_format(format), &props);
@@ -244,7 +261,9 @@ native_resource* create_view(native_task& task, native_resource& image,
   VkImageViewCreateInfo info{};
   info.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
   info.image = static_cast<image_allocation&>(image).handle;
-  info.viewType = d.layer_count == 1 ? VK_IMAGE_VIEW_TYPE_2D : VK_IMAGE_VIEW_TYPE_2D_ARRAY;
+  info.viewType = d.dimension == view_dimension::cube       ? VK_IMAGE_VIEW_TYPE_CUBE
+                  : d.dimension == view_dimension::d2_array ? VK_IMAGE_VIEW_TYPE_2D_ARRAY
+                                                            : VK_IMAGE_VIEW_TYPE_2D;
   info.format = static_cast<image_allocation&>(image).format;
   info.subresourceRange = {static_cast<VkImageAspectFlags>(info.format == VK_FORMAT_D32_SFLOAT
                                                                ? VK_IMAGE_ASPECT_DEPTH_BIT

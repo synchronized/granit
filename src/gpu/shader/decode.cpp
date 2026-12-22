@@ -53,13 +53,19 @@ caors::result<shader_artifact> detail::decode_stage_body(encoded_shader shader,
     if (!kind)
       return fail();
     bindings.push_back({group, binding, *kind, *stage, in.u32()});
+    if (version == wire::sampling_version) {
+      auto sampling = wire::sampling.decode(in.u32());
+      if (!sampling)
+        return fail();
+      bindings.back().sampling = *sampling;
+    }
     auto fields = in.u32();
     if (!in.ok || group >= 4 || fields > in.rest.size() / 25)
       return fail();
     for (std::uint32_t j = 0; j < fields; ++j) {
       members.push_back(
           {in.text(), group, binding, in.u32(), in.u32(), in.u32(), in.u32(), in.u32()});
-      if (version == wire::matrix_version) {
+      if (version >= wire::matrix_version) {
         auto& m = members.back().matrix;
         m.dimension = in.u32();
         m.stride = in.u32();

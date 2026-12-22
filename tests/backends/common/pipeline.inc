@@ -161,7 +161,7 @@ struct pipeline_case {
     filter_request = d.request_sampler();
     gpu::binding_layout fields[] = {
         {0, gpu::binding_kind::uniform_buffer, gpu::shader_stage::fragment, 16, true},
-        {1, gpu::binding_kind::texture_2d, gpu::shader_stage::fragment},
+        {1, gpu::binding_kind::texture, gpu::shader_stage::fragment},
         {2, gpu::binding_kind::sampler, gpu::shader_stage::fragment}};
     auto abandoned = d.request_bind_group_layout(fields);
     inputs_request = d.request_bind_group_layout(fields);

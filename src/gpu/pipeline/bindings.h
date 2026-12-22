@@ -76,12 +76,16 @@ struct resource_record : publication_count {
 };
 using resources = resource_table<resource_record>;
 
-inline bool valid_sample(const resource_record& obj, request_stage kind) noexcept {
+inline bool valid_sample(const resource_record& obj, request_stage kind,
+                         sampling_layout sampling) noexcept {
   if (obj.kind != kind || obj.chain)
     return false;
   if (kind == request_stage::sampler)
-    return obj.sampling.compare == compare_mode::disabled;
-  return kind == request_stage::texture_view && obj.view.layer_count == 1 &&
+    return (obj.sampling.compare != compare_mode::disabled) ==
+           (sampling.sampler == sampler_kind::comparison);
+  return kind == request_stage::texture_view && obj.view.dimension == sampling.dimension &&
+         is_depth_format(obj.image.format) ==
+             (sampling.sample_type == texture_sample_type::depth) &&
          (obj.image.usage | texture_usage::sampled) == obj.image.usage;
 }
 

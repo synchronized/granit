@@ -90,6 +90,7 @@ template <class T> bool collect(gpu::request<T>& pending, T& owner) {
 #include "pipeline.inc"
 #include "recording.inc"
 #include "reload.inc"
+#include "sample_views.inc"
 #include "transfer.inc"
 #include "windows.inc"
 #ifdef GPU_TEST_IMGUI
@@ -116,6 +117,7 @@ struct session {
   recording_case recordings;
   transfer_case transfers;
   pipeline_case pipelines;
+  sample_views_case samples;
   binding_case bindings;
   gpu::shader_module_request valid_module;
   int loss_order{};
@@ -466,8 +468,9 @@ struct session {
                  color_caps->supports_samples(1) && !color_caps->supports_samples(0) &&
                  !color_caps->supports_samples(3) && !color_caps->supports_samples(4));
       auto depth_caps = second->query_format(gpu::texture_format::depth32_float);
-      CHECK_STEP(depth_caps.ok() && !depth_caps->comparison &&
-                 depth_caps->usage == gpu::texture_usage::render_attachment);
+      CHECK_STEP(depth_caps.ok() && depth_caps->comparison &&
+                 depth_caps->usage ==
+                     (gpu::texture_usage::render_attachment | gpu::texture_usage::sampled));
       CHECK_STEP(second->query_format(gpu::texture_format::none).failed());
       gpu::texture_desc probe{32,
                               16,
@@ -702,7 +705,7 @@ struct session {
       break;
     }
     case phase::prepare:
-      if (!pipelines.prepare(*first))
+      if (!samples.tick(*first) || !pipelines.prepare(*first))
         return false;
       step = phase::create;
       break;

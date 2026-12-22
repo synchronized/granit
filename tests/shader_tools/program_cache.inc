@@ -98,14 +98,8 @@ struct Params {
     library_input input[] = {{"reload", *version}};
     shader_format formats[] = {shader_format::spirv, shader_format::wgsl};
     auto archive = build_library(input, formats).value();
-    auto emit = [&](const caors::string& id, const auto& bytes) {
-      out << "inline constexpr unsigned char " << id << "[] = {";
-      for (std::size_t i = 0; i < bytes.size(); ++i)
-        out << (i % 24 ? " " : "\n") << std::to_integer<unsigned>(bytes[i]) << ",";
-      out << "};\n";
-    };
-    emit(name, encode_library(archive).value());
-    emit(name + "_key", selection_key(*version).value());
+    emit_bytes(out, name, encode_library(archive).value());
+    emit_bytes(out, name + "_key", selection_key(*version).value());
   }
   out << "}\n";
 }

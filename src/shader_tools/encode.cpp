@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Granit contributors
 
 #include "../formats/shader/codec.h"
+#include "../shared/sampling.h"
 #include "targets/target.h"
 #include <algorithm>
 #include <caors/containers/vector.h>
@@ -31,7 +32,9 @@ caors::result<caors::vector<std::byte>, diagnostic> encode_stage(const entry_art
     return std::ranges::any_of(r.fields,
                                [](const auto& f) { return f.matrix != gpu::matrix_layout{}; });
   });
-  out.u32(matrices ? wire::matrix_version : wire::version);
+  bool sampling = std::ranges::any_of(
+      layout.resources, [](const auto& r) { return r.sampling != gpu::sampling_layout{}; });
+  out.u32(sampling ? wire::sampling_version : matrices ? wire::matrix_version : wire::version);
   auto format = wire::formats.encode(code.format());
   auto execution = wire::stages.encode(layout.execution);
   if (!format || !execution)
@@ -51,6 +54,12 @@ caors::result<caors::vector<std::byte>, diagnostic> encode_stage(const entry_art
       return fail();
     out.u32(kind);
     out.u32(r.min_size);
+    if (sampling) {
+      auto tag = wire::sampling.encode(r.sampling);
+      if (!tag || !gpu::detail::valid_sampling(r.kind, r.sampling))
+        return fail();
+      out.u32(tag);
+    }
     out.u32(static_cast<std::uint32_t>(r.fields.size()));
     for (const auto& f : r.fields) {
       if (!out.required_text(f.name) || f.lanes < 1 || f.lanes > 4)
@@ -60,7 +69,7 @@ caors::result<caors::vector<std::byte>, diagnostic> encode_stage(const entry_art
       out.u32(f.alignment());
       out.u32(f.stride);
       out.u32(f.count);
-      if (matrices) {
+      if (matrices || sampling) {
         auto m = f.matrix;
         if (m != gpu::matrix_layout{} &&
             (!m.valid() || r.kind != gpu::binding_kind::uniform_buffer || !f.count ||

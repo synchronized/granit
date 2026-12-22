@@ -21,7 +21,7 @@ void portable_budget_contract() {
         "特化项视图必须借用原名并保留编号和默认值");
   portable_interface layout{"main", stage::fragment, {}, {}};
   for (auto [kind, limit] :
-       {std::pair{binding_kind::uniform_buffer, 12u}, std::pair{binding_kind::texture_2d, 16u},
+       {std::pair{binding_kind::uniform_buffer, 12u}, std::pair{binding_kind::texture, 16u},
         std::pair{binding_kind::sampler, 16u}, std::pair{binding_kind::read_only_storage, 4u}}) {
     layout.execution = kind == binding_kind::read_only_storage ? stage::vertex : stage::fragment;
     layout.resources.clear();

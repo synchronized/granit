@@ -25,7 +25,7 @@ constexpr auto image_id = rd::parameter_id::literal("741bd2b8-4929-43bb-ab8e-1a1
 constexpr auto sampler_id = rd::parameter_id::literal("741bd2b8-4929-43bb-ab8e-1a13cea90003");
 rd::parameter_desc params[] = {{tint_id, "颜色", "tint", caors::vec4{1, 1, 1, 1}}};
 rd::resource_parameter_desc textures[] = {
-    {image_id, "图像", granit::gpu::binding_kind::texture_2d, {1}},
+    {image_id, "图像", granit::gpu::binding_kind::texture, {1}},
     {sampler_id, "采样器", granit::gpu::binding_kind::sampler, {2}}};
 auto definition = rd::material_template::create({
     .family = "surface", .library = library, .shader = "sample", .entry = "main",

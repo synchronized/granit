@@ -21,6 +21,7 @@ bool compatible(gpu::buffer_desc required, gpu::buffer_desc actual) {
 bool compatible(gpu::texture_desc required, gpu::texture_desc actual) {
   return actual.width == required.width && actual.height == required.height &&
          actual.layers == required.layers && actual.mip_levels == required.mip_levels &&
+         (!required.cube_compatible || actual.cube_compatible) &&
          actual.format == required.format && (actual.usage | required.usage) == actual.usage;
 }
 }

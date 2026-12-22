@@ -20,8 +20,8 @@ inline void emit(std::ostream& out, std::string_view name,
       return "read_only_storage";
     case storage_buffer:
       return "storage_buffer";
-    case texture_2d:
-      return "texture_2d";
+    case texture:
+      return "texture";
     case sampler:
       return "sampler";
     }
@@ -34,9 +34,24 @@ inline void emit(std::ostream& out, std::string_view name,
                                : throw std::invalid_argument("无效入口阶段");
   if (!info.resources.empty()) {
     out << "inline constexpr gpu::shader_binding " << name << "_bindings[] = {\n";
-    for (auto& r : info.resources)
+    for (auto& r : info.resources) {
       out << "  {" << r.group << ", " << r.binding << ", gpu::binding_kind::" << kind_name(r.kind)
-          << ", gpu::shader_stage::" << stage_name << ", " << r.min_size << "},\n";
+          << ", gpu::shader_stage::" << stage_name << ", " << r.min_size;
+      const auto& sample = r.sampling;
+      if (sample != granit::gpu::sampling_layout{}) {
+        namespace gpu = granit::gpu;
+        out << ", {gpu::view_dimension::"
+            << (sample.dimension == gpu::view_dimension::cube       ? "cube"
+                : sample.dimension == gpu::view_dimension::d2_array ? "d2_array"
+                                                                    : "d2")
+            << ", gpu::texture_sample_type::"
+            << (sample.sample_type == gpu::texture_sample_type::depth ? "depth"
+                                                                      : "filterable_float")
+            << ", gpu::sampler_kind::"
+            << (sample.sampler == gpu::sampler_kind::comparison ? "comparison" : "ordinary") << "}";
+      }
+      out << "},\n";
+    }
     out << "};\n";
   }
   bool members =

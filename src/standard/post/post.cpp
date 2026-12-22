@@ -61,7 +61,7 @@ material_result<post_request> post_request::begin(const gpu::device& d, gpu::sha
     return caors::unexpected{material_issue::invalid_parameter};
   }
   constexpr auto stage = gpu::shader_stage::fragment;
-  constexpr gpu::binding_layout layout[] = {{0, gpu::binding_kind::texture_2d, stage},
+  constexpr gpu::binding_layout layout[] = {{0, gpu::binding_kind::texture, stage},
                                             {1, gpu::binding_kind::uniform_buffer, stage, 16}};
   auto pair = detail::standard_stages(library, "fullscreen", shader);
   auto* fs = pair.fragment;

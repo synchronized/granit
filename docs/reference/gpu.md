@@ -27,12 +27,24 @@
 
 在宿主线程调用 `device.query_format(format)`。成功后 `usage` 表示逐项可用的用途，
 `filterable`、`comparison`、`blendable` 分别表示线性过滤、比较采样和附件混合。
-用 `supports_samples(1)` 检查单采样附件。当前深度纹理只作附件。
+用 `supports_samples(1)` 检查单采样附件。深度比较另查 `comparison`。
 无效格式及 `none` 返回 `invalid_argument`。
 
 创建前可用 `device.check_texture(desc)` 检查完整描述。零尺寸、无效 mip 范围和非法用途
 返回 `invalid_argument`，超出上限或组合不支持返回 `unsupported`。预检不会预留资源，
 仍须处理异步创建失败。两项查询在关闭期间返回 `cancelled`，设备丢失后保留故障。
+
+## 纹理采样
+
+将原来的 `binding_kind::texture_2d` 改成 `binding_kind::texture`，重新编译调用方。
+从反射创建布局时复制 `shader_binding::sampling`，材质资源声明也须与各槽一致。
+默认值适用于普通二维颜色与普通采样器。
+
+- 创建 Cube 时先设置 `texture_desc::cube_compatible`，再显式选取六个连续层和
+  `view_dimension::cube`。单层数组也要显式指定 `d2_array`。
+- 深度图声明 `depth32_float` 和 `render_attachment | sampled`，先写入再在后续通道
+  通过二维深度槽与启用 `compare` 的采样器读取。不能同时读写相交的层与 mip。
+- 提交前须初始化视图覆盖的每一层和每一级。详见[视图创建示例](../design/gpu/texture-sampling.md)。
 
 ## 三角形剔除与深度偏移
 

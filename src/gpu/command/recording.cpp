@@ -256,13 +256,12 @@ bool render_group(const resource_record& target, const retained& group) {
   for (std::size_t i = 0; i < fields.size(); ++i) {
     if (fields[i].kind == binding_kind::storage_buffer)
       return false;
-    if (fields[i].kind != binding_kind::texture_2d)
+    if (fields[i].kind != binding_kind::texture)
       continue;
     auto& sample = *deps[i];
-    if (sample.view.layer_count != 1)
-      return false;
     // 附件只写一级，采样可能访问视图中任意一级。
-    if (sample.parent == target.parent && sample.view.base_layer == target.view.base_layer &&
+    if (sample.parent == target.parent && sample.view.base_layer <= target.view.base_layer &&
+        target.view.base_layer - sample.view.base_layer < sample.view.layer_count &&
         target.view.base_mip >= sample.view.base_mip &&
         target.view.base_mip - sample.view.base_mip < sample.view.mip_count)
       return false;
@@ -358,7 +357,7 @@ bool capture(recording& op, command_use& use, pass_action action, resource_id fi
     } else {
       if (object->kind != request_stage::texture_view ||
           (object->image.format == texture_format::depth32_float) != depth_only ||
-          object->view.mip_count != 1 || object->view.layer_count != 1 ||
+          object->view.mip_count != 1 || object->view.dimension != view_dimension::d2 ||
           (object->image.usage | texture_usage::render_attachment) != object->image.usage)
         return false;
       if (object->chain && (action != clear || op.commands().acquired || object->expired.load() ||
@@ -487,7 +486,8 @@ caors::errc record_pass(recording* op, pass_action action, resource_id first, re
       auto view = op->table->retain(std::bit_cast<resources::ref>(depth));
       if (!view || view->kind != request_stage::texture_view ||
           view->image.format != texture_format::depth32_float || view->view.mip_count != 1 ||
-          view->view.layer_count != 1)
+          view->view.dimension != view_dimension::d2 ||
+          (view->image.usage | texture_usage::render_attachment) != view->image.usage)
         return errc::invalid_argument;
       auto extent = [](const resource_record& v) {
         return std::pair{std::max(1u, v.image.width >> v.view.base_mip),
@@ -518,7 +518,8 @@ caors::errc record_pass(recording* op, pass_action action, resource_id first, re
       if (action == clear || action == load) {
         for (auto ref : inputs) {
           auto group = retain_group(*op->table, ref);
-          if (!render_group(*pending.target, group))
+          if (!render_group(*pending.target, group) ||
+              (pending.depth && !render_group(*pending.depth, group)))
             return errc::invalid_argument;
           if (inputs.size() == 1)
             pending.source = std::move(group);
@@ -595,10 +596,13 @@ class access_candidate {
     for (std::size_t i = 0; i < group.entries.size(); ++i) {
       auto& obj = group.dependencies[i];
       if (obj->kind == request_stage::texture_view) {
-        auto index =
-            std::uint64_t(obj->view.base_layer) * obj->image.mip_levels + obj->view.base_mip;
-        if (!readable(obj->parent, index, obj->view.mip_count))
-          return false;
+        // 每层独立检查选中的 mip，不能把层间未选中的级别误算进来。
+        for (std::uint32_t i = 0; i < obj->view.layer_count; ++i) {
+          auto index =
+              std::uint64_t(obj->view.base_layer + i) * obj->image.mip_levels + obj->view.base_mip;
+          if (!readable(obj->parent, index, obj->view.mip_count))
+            return false;
+        }
       } else if (obj->kind == request_stage::buffer && !fields[i].dynamic &&
                  !readable(obj, group.entries[i].offset, group.entries[i].size))
         return false;

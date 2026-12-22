@@ -26,7 +26,8 @@ TEST_CASE("原生代码视图借用原地址，按目标单位保留输入范围
 }
 
 // 独立构造 v2 小端样本，覆盖长度字段和重新计算摘要后的非法内容。
-std::vector<std::byte> sample(bool specialized = false, std::optional<std::uint32_t> binding = {}) {
+std::vector<std::byte> sample(bool specialized = false, std::optional<std::uint32_t> binding = {},
+                              std::optional<std::uint32_t> sampling = {}) {
   std::vector<std::byte> bytes;
   auto number = [&](std::uint32_t value) {
     for (unsigned i = 0; i < 4; ++i)
@@ -38,7 +39,7 @@ std::vector<std::byte> sample(bool specialized = false, std::optional<std::uint3
     bytes.insert(bytes.end(), raw.begin(), raw.end());
   };
   number(0x48535247);
-  number(2);
+  number(sampling ? 4 : 2);
   number(2);
   number(specialized ? 2 : 3);
   text("main");
@@ -48,6 +49,8 @@ std::vector<std::byte> sample(bool specialized = false, std::optional<std::uint3
     number(0); // 槽
     number(*binding);
     number(0); // 最小范围
+    if (sampling)
+      number(*sampling);
     number(0); // 成员数
   }
   number(specialized ? 1 : 0);
@@ -193,7 +196,7 @@ TEST_CASE("反射按资源种类检查最小字节数并拒绝未知枚举", "[r
     b.kind = kind;
     CHECK(valid());
   }
-  for (auto kind : {binding_kind::texture_2d, binding_kind::sampler}) {
+  for (auto kind : {binding_kind::texture, binding_kind::sampler}) {
     b.kind = kind;
     CHECK_FALSE(valid());
   }
@@ -210,7 +213,7 @@ TEST_CASE("GRSH v2 绑定编号独立于公共枚举并拒绝高位截断", "[re
     encoded_shader input{"task", bytes};
     return shader_library::load_encoded({&input, 1});
   };
-  constexpr binding_kind expected[] = {binding_kind::uniform_buffer, binding_kind::texture_2d,
+  constexpr binding_kind expected[] = {binding_kind::uniform_buffer, binding_kind::texture,
                                        binding_kind::sampler, binding_kind::storage_buffer,
                                        binding_kind::read_only_storage};
   for (std::uint32_t id = 1; id <= std::size(expected); ++id) {
@@ -225,6 +228,23 @@ TEST_CASE("GRSH v2 绑定编号独立于公共枚举并拒绝高位截断", "[re
   }
   for (auto id : {0u, 6u, 257u})
     CHECK(load(id).failed());
+}
+
+TEST_CASE("GRSH v4 校验采样编号及其绑定类型", "[resource]") {
+  auto load = [](unsigned kind, unsigned tag) {
+    auto bytes = sample(false, kind, tag);
+    seal(bytes);
+    encoded_shader input{"task", bytes};
+    return shader_library::load_encoded({&input, 1});
+  };
+  for (unsigned tag : {2u, 3u, 4u}) {
+    REQUIRE(load(2, tag).ok());
+    CHECK(load(3, tag).failed());
+    CHECK(load(1, tag).failed());
+  }
+  CHECK(load(3, 5).ok());
+  for (unsigned tag : {0u, 5u, 6u, 258u})
+    CHECK(load(2, tag).failed());
 }
 
 TEST_CASE("v2 特化项拒绝旧版本、错误类型和越界编号", "[resource]") {

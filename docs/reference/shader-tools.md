@@ -7,6 +7,12 @@
 可生成 SPIR-V、WGSL 或两者。构建不需要创建设备。安装见[工具链配置](../guides/build.md#宿主着色器工具)，
 完整调用见[独立示例](../../examples/shader_program/README.md)。
 
+`resource_layout::sampling` 区分二维、数组、Cube、二维深度与比较采样器。
+比较采样根据实际采样指令关联资源，混用普通和比较采样或无法解析配对会失败。
+[混合入口](../../tests/shader_tools/sample_views.slang)演示了三种采样路径。
+扩展采样阶段使用 GRSH v4，沿用 GRSL v1 目录。普通阶段仍使用 v2 或矩阵版 v3。
+读取 v4 需要更新运行库。
+
 ## 编译目标与阶段
 
 [target_profile](../../include/granit/shader_tools/target.h) 的 `format` 与代码视图共用

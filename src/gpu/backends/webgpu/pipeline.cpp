@@ -50,11 +50,19 @@ native_resource* create_bindings(native_task& task, const resource_record& recor
         item.visibility |= WGPUShaderStage_Fragment;
       if (field.visibility.contains(shader_stage::compute))
         item.visibility |= WGPUShaderStage_Compute;
-      if (field.kind == binding_kind::texture_2d) {
-        item.texture.sampleType = WGPUTextureSampleType_Float;
-        item.texture.viewDimension = WGPUTextureViewDimension_2D;
+      if (field.kind == binding_kind::texture) {
+        item.texture.sampleType = field.sampling.sample_type == texture_sample_type::depth
+                                      ? WGPUTextureSampleType_Depth
+                                      : WGPUTextureSampleType_Float;
+        item.texture.viewDimension = field.sampling.dimension == view_dimension::cube
+                                         ? WGPUTextureViewDimension_Cube
+                                     : field.sampling.dimension == view_dimension::d2_array
+                                         ? WGPUTextureViewDimension_2DArray
+                                         : WGPUTextureViewDimension_2D;
       } else if (field.kind == binding_kind::sampler)
-        item.sampler.type = WGPUSamplerBindingType_Filtering;
+        item.sampler.type = field.sampling.sampler == sampler_kind::comparison
+                                ? WGPUSamplerBindingType_Comparison
+                                : WGPUSamplerBindingType_Filtering;
       else {
         item.buffer.type =
             field.kind == binding_kind::uniform_buffer   ? WGPUBufferBindingType_Uniform

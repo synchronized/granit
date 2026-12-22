@@ -42,7 +42,7 @@ VkDescriptorType descriptor_type(const binding_layout& field) noexcept {
   case binding_kind::read_only_storage:
     return field.dynamic ? VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC
                          : VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-  case binding_kind::texture_2d:
+  case binding_kind::texture:
     return VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
   case binding_kind::sampler:
     return VK_DESCRIPTOR_TYPE_SAMPLER;
@@ -133,7 +133,7 @@ VkResult binding_allocation::init_group(const resource_record& record) {
     if (fields[i].kind == binding_kind::sampler) {
       images[i].sampler = static_cast<sampler_allocation&>(obj).handle;
       write.pImageInfo = &images[i];
-    } else if (fields[i].kind == binding_kind::texture_2d) {
+    } else if (fields[i].kind == binding_kind::texture) {
       images[i].imageView = static_cast<view_allocation&>(obj).handle;
       images[i].imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
       write.pImageInfo = &images[i];

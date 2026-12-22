@@ -177,7 +177,7 @@ TEST_CASE("材质重发布按实际程序、附件和深度状态复用管线", 
     };
     constexpr auto fs = shader_stage::fragment;
     shader_binding bindings[] = {{0, 0, binding_kind::uniform_buffer, fs, 32},
-                                 {0, 1, binding_kind::texture_2d, fs}};
+                                 {0, 1, binding_kind::texture, fs}};
     shader_member fields[] = {{"opacity", 0, 0, 0, 16, 16}, {"cutoff", 0, 0, 16, 16, 16}};
     reflected_entry fragment[] = {{"main", fs, bindings, fields}};
     reflected_entry vertex[] = {{"main", shader_stage::vertex}};
@@ -196,7 +196,7 @@ TEST_CASE("材质重发布按实际程序、附件和深度状态复用管线", 
           {caors::guid::from_bytes({1}), "color", "opacity", caors::vec4{1}},
           {caors::guid::from_bytes({2}), "limit", "cutoff", caors::vec4{0.5f}}};
       rd::resource_parameter_desc resources[] = {
-          {caors::guid::from_bytes({3}), "mask", binding_kind::texture_2d, {1}}};
+          {caors::guid::from_bytes({3}), "mask", binding_kind::texture, {1}}};
       if (name == "depth") {
         values[0].member = "density";
         values[1].member = "threshold";
@@ -335,7 +335,7 @@ TEST_CASE("材质独立持有采样资源，混合修改失败回滚，最后一
       return std::move(*result).value();
     };
     shader_binding bindings[] = {{0, 0, binding_kind::uniform_buffer, shader_stage::fragment, 16},
-                                 {0, 1, binding_kind::texture_2d, shader_stage::fragment},
+                                 {0, 1, binding_kind::texture, shader_stage::fragment},
                                  {0, 2, binding_kind::sampler, shader_stage::fragment}};
     shader_member members[] = {{"tint", 0, 0, 0, 16, 16}};
     reflected_entry entries[] = {{"main", shader_stage::fragment, bindings, members}};
@@ -343,7 +343,7 @@ TEST_CASE("材质独立持有采样资源，混合修改失败回滚，最后一
                                portable::artifact("sample", granit::gpu::shader_format::spirv).code,
                                shader_reflection::create(entries).value()}};
     rd::parameter_desc fields[] = {{tint_id, "color", "tint", caors::vec4{1, 0, 0, 1}}};
-    rd::resource_parameter_desc resources[] = {{image_id, "image", binding_kind::texture_2d, {1}},
+    rd::resource_parameter_desc resources[] = {{image_id, "image", binding_kind::texture, {1}},
                                                {sampler_id, "filter", binding_kind::sampler, {2}}};
     auto definition = rd::material_template::create({.family = "a",
                                                      .library = shader_library::load(code).value(),
@@ -434,14 +434,13 @@ TEST_CASE("材质独立持有采样资源，混合修改失败回滚，最后一
     // 模拟新布局，图像参数换到两个新槽。原 View 与 Sampler 的公开 Ref 均已失效。
     shader_binding moved[] = {{0, 0, binding_kind::uniform_buffer, shader_stage::fragment, 16},
                               {0, 3, binding_kind::sampler, shader_stage::fragment},
-                              {0, 4, binding_kind::texture_2d, shader_stage::fragment},
-                              {0, 5, binding_kind::texture_2d, shader_stage::fragment}};
+                              {0, 4, binding_kind::texture, shader_stage::fragment},
+                              {0, 5, binding_kind::texture, shader_stage::fragment}};
     entries[0].bindings = moved;
     code[0].reflection = shader_reflection::create(entries).value();
     auto library = shader_library::load(code).value();
-    rd::resource_parameter_desc mapped[] = {
-        {sampler_id, "new_filter", binding_kind::sampler, {3}},
-        {image_id, "new_image", binding_kind::texture_2d, {4, 5}}};
+    rd::resource_parameter_desc mapped[] = {{sampler_id, "new_filter", binding_kind::sampler, {3}},
+                                            {image_id, "new_image", binding_kind::texture, {4, 5}}};
     auto build = [&] {
       return rd::material_template::create({.family = "a",
                                             .library = library,

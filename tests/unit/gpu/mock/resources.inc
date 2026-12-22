@@ -134,6 +134,7 @@ TEST_CASE("视图在请求时保活纹理，最后一份视图释放才回收", 
   auto image = std::move(*pending.try_take()).value();
   auto id = image.ref();
   REQUIRE(impl::textures == 1);
+  CHECK(gpu.request_texture_view(id, {0, 1, 0, 1, view_dimension::cube}).try_take()->failed());
   CHECK(gpu.request_texture_view(id, {6}).try_take()->failed());
   CHECK(gpu.request_texture_view(id, {0, 0, 2}).try_take()->failed());
   CHECK(gpu.request_texture_view(id, {1, UINT32_MAX}).try_take()->failed());
@@ -217,5 +218,45 @@ TEST_CASE("模块目标不符和损坏指令在调用后端前拒绝", "[resourc
   root.request_close();
   root.poll();
   CHECK(root.close_status().drained());
+}
+}
+
+namespace {
+TEST_CASE("立方体存储与视图分别校验尺寸、层数和设备域", "[resource]") {
+  auto root = create_instance().value();
+  auto gpu = open_ready(root);
+  auto peer = open_ready(root);
+  texture_desc d{};
+  d.width = 4;
+  d.height = 2;
+  d.layers = 7;
+  d.usage = texture_usage::sampled;
+  d.cube_compatible = true;
+  CHECK(gpu.request_texture(d).try_take()->failed());
+  d.height = 4;
+  d.layers = 5;
+  CHECK(gpu.request_texture(d).try_take()->failed());
+  d.layers = 7;
+  auto pending = gpu.request_texture(d);
+  root.poll();
+  auto image = std::move(*pending.try_take()).value();
+  auto id = image.ref();
+  texture_view_desc faces{0, 1, 1, 6, view_dimension::cube};
+  CHECK(peer.request_texture_view(id, faces).try_take()->failed());
+  for (unsigned count : {0u, 5u, 7u})
+    CHECK(
+        gpu.request_texture_view(id, {0, 1, 0, count, view_dimension::cube}).try_take()->failed());
+  CHECK(gpu.request_texture_view(id, {0, 1, 2, 6, view_dimension::cube}).try_take()->failed());
+  CHECK(gpu.request_texture_view(id, {0, 1, 0, 6, view_dimension::d2}).try_take()->failed());
+  CHECK(gpu.request_texture_view(id, {0, 1, 0, 1, static_cast<view_dimension>(99)})
+            .try_take()
+            ->failed());
+  auto cube = gpu.request_texture_view(id, faces);
+  auto array = gpu.request_texture_view(id, {0, 1, 0, 1, view_dimension::d2_array});
+  root.poll();
+  REQUIRE(cube.try_take()->ok());
+  REQUIRE(array.try_take()->ok());
+  image.reset();
+  CHECK(gpu.request_texture_view(id, faces).try_take()->failed());
 }
 }

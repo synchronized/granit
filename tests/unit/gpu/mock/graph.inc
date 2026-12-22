@@ -279,7 +279,7 @@ TEST_CASE("图提交拒绝尺寸不匹配和已取消的窗口图像，拒绝后
     auto mismatch = take(d.request_swapchain(other.ref(), desc));
     auto chain = take(d.request_swapchain(window.ref(), caps.recommend({64, 32}).value()));
     constexpr binding_layout fields[] = {
-        {0, binding_kind::texture_2d, shader_stage::fragment},
+        {0, binding_kind::texture, shader_stage::fragment},
         {1, binding_kind::uniform_buffer, shader_stage::fragment, 16}};
     auto group = take(d.request_bind_group_layout(fields));
     bind_group_layout_ref layouts[] = {group.ref()};

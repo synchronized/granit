@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Granit contributors
 
 #include "pipeline.h"
+#include "../../../formats/shader/spirv_sampling.h"
 #include "../../../formats/shader/spirv_storage.h"
 #include "shader.h"
 #include <algorithm>
@@ -42,7 +43,7 @@ constexpr SpvReflectFormat reflect_format(vertex_format f) noexcept {
 }
 
 bool check_binding(const SpvReflectDescriptorBinding& b, const binding_data& layout,
-                   shader_stage stage) {
+                   shader_stage stage, const granit::detail::spirv_sampling& sampling) {
   if (b.count != 1 || b.array.dims_count)
     return false;
   shader_binding req{b.set, b.binding, {}, stage};
@@ -82,13 +83,14 @@ bool check_binding(const SpvReflectDescriptorBinding& b, const binding_data& lay
     break;
   }
   case SPV_REFLECT_DESCRIPTOR_TYPE_SAMPLER:
+    if (!sampling.describe(b, req.sampling))
+      return false;
     req.kind = binding_kind::sampler;
     break;
   case SPV_REFLECT_DESCRIPTOR_TYPE_SAMPLED_IMAGE:
-    // 普通 Texture2D 也允许 Depth=2（未指明）。只有 1 明确声明深度图。
-    if (b.image.dim != SpvDim2D || b.image.arrayed || b.image.ms || b.image.depth == 1)
+    if (!sampling.describe(b, req.sampling))
       return false;
-    req.kind = binding_kind::texture_2d;
+    req.kind = binding_kind::texture;
     break;
   default:
     return false;
@@ -107,13 +109,14 @@ static_assert(!fits_workgroup(65536, 65536, 1, {65536, 65536, 1}, 1024));
 static_assert(!fits_workgroup(8, 0, 1, {256, 256, 64}, 256));
 bool check_entry(const SpvReflectEntryPoint& entry, const binding_data& layout, shader_stage stage,
                  const VkPhysicalDeviceLimits& caps, vertex_layout vertices,
-                 const SpvReflectEntryPoint* producer, bool depth_only) {
+                 const SpvReflectEntryPoint* producer, bool depth_only,
+                 const granit::detail::spirv_sampling& sampling) {
   if (entry.used_push_constant_count)
     return false;
   for (unsigned i = 0; i < entry.descriptor_set_count; ++i) {
     auto& set = entry.descriptor_sets[i];
     for (unsigned j = 0; j < set.binding_count; ++j)
-      if (!check_binding(*set.bindings[j], layout, stage))
+      if (!check_binding(*set.bindings[j], layout, stage, sampling))
         return false;
   }
   if (stage == shader_stage::compute) {
@@ -325,8 +328,10 @@ native_resource* create_pipeline(native_task& task, const resource_record& recor
       auto& entry = module.reflection.entry_points[j];
       if (static_cast<unsigned>(entry.shader_stage) == static_cast<unsigned>(info.stage) &&
           names[i] == entry.name) {
-        found = check_entry(entry, *deps[0]->bindings, stage, properties.limits, params.vertices,
-                            producer, params.color == texture_format::none);
+        granit::detail::spirv_sampling sampling;
+        found = sampling.inspect(module.reflection) &&
+                check_entry(entry, *deps[0]->bindings, stage, properties.limits, params.vertices,
+                            producer, params.color == texture_format::none, sampling);
         if (stage == shader_stage::vertex)
           producer = &entry;
         break;

@@ -30,7 +30,7 @@ inline constexpr auto sampler_id =
 inline rd::material_template surface(bool moved = false) {
   rd::parameter_desc fields[] = {{tint_id, "颜色", "tint", caors::vec4{1, 0, 0, 1}}};
   rd::resource_parameter_desc resources[] = {
-      {image_id, "图像", gpu::binding_kind::texture_2d, {1}},
+      {image_id, "图像", gpu::binding_kind::texture, {1}},
       {sampler_id, "采样器", gpu::binding_kind::sampler, {2}}};
   if (moved) {
     resources[0].bindings = {3, 4};
@@ -286,9 +286,8 @@ public:
       images[1] = d.request_texture_view(texture.ref(), {0, 1, 1, 1});
       images[2] = d.request_texture_view(texture.ref(), {0, 4, 0, 1});
       images[3] = d.request_texture_view(texture.ref(), {3, 1, 0, 1});
-      gpu::binding_layout slots[] = {
-          {0, gpu::binding_kind::texture_2d, gpu::shader_stage::fragment},
-          {1, gpu::binding_kind::texture_2d, gpu::shader_stage::fragment}};
+      gpu::binding_layout slots[] = {{0, gpu::binding_kind::texture, gpu::shader_stage::fragment},
+                                     {1, gpu::binding_kind::texture, gpu::shader_stage::fragment}};
       layout_request = d.request_bind_group_layout(slots);
       upload(d, {2, 3, 0});
       step = phase::views;

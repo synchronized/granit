@@ -162,15 +162,19 @@ struct texture_format_caps {
     return count && !(count & (count - 1)) && (sample_counts & count);
   }
 };
-/** 二维单采样纹理。depth32_float 仅支持 render_attachment。 */
+/** 二维单采样纹理。depth32_float 支持附件和比较采样，不支持复制。 */
 struct texture_desc {
   std::uint32_t width{}, height{}, layers{1}, mip_levels{1};
   texture_format format{};
   texture_usage usage{};
+  /** 允许创建立方体视图，要求方形颜色纹理且至少六层。 */
+  bool cube_compatible{};
 };
 /** 沿用纹理格式。计数为零表示从起点到末尾。 */
 struct texture_view_desc {
   std::uint32_t base_mip{}, mip_count{}, base_layer{}, layer_count{};
+  /** 省略时按展开后的层数选择二维或二维数组。立方体须显式指定。 */
+  std::optional<view_dimension> dimension{};
 };
 /** 单个颜色附件的起始操作。清除为透明黑，保留要求该子资源已初始化。 */
 enum class attachment_load : std::uint8_t { clear, load };
@@ -403,6 +407,7 @@ struct binding_layout {
   shader_stage_flags visibility{};
   std::uint64_t min_size{};
   bool dynamic{};
+  sampling_layout sampling{};
   friend bool operator==(const binding_layout&, const binding_layout&) noexcept = default;
 };
 /** 显式绑定。缓冲区范围非空，以字节计。 */
@@ -744,7 +749,7 @@ public:
 private:
   friend struct timeline;
   friend struct sample_access;
-  caors::errc retain_sample(resource_id, request_stage, link&) const noexcept;
+  caors::errc retain_sample(resource_id, request_stage, sampling_layout, link&) const noexcept;
   explicit link(state* ptr) noexcept : ptr_(ptr) {}
   state* ptr_{};
   caors::errc immediate_{caors::errc::invalid_argument};
