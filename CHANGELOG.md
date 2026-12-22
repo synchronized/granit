@@ -8,6 +8,8 @@
 
 ## Unreleased
 
+## 0.85.0 - 2026-12-22
+
 - 增加 R8、RG8、RGBA8 sRGB 和 BC1/3/5/7、ASTC LDR、ETC2 纹理。
   压缩纹理沿用现有上传与回读入口，按设备能力选择。计算数据范围使用
   `compute_texture_layout`，压缩格式的 `texture_format_size` 返回零。
