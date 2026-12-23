@@ -8,6 +8,9 @@
 
 ## Unreleased
 
+- 仅含基色贴图时可选 `textured_mesh_textured_ibl` 和 `forward_inputs::textured`，
+  只需 UV0、基色纹理和采样器。纯色网格继续支持无 UV 布局。
+
 - 标准 Forward 支持基色、金属粗糙度、法线、遮蔽和自发光贴图。可在无设备端预检
   贴图参数和 UV、切线布局。环境光照在立方体面边界和粗糙反射末级连续采样。
 - Render Graph 绘制支持有序多组绑定。标准光照入口将材质移至组 1，

@@ -44,6 +44,8 @@ struct standard_surface_layout {
   static constexpr std::uint32_t byte_size = 48;
   /** 字段和名称借用自静态存储，在所属模块卸载前有效。 */
   [[nodiscard]] static material_layout_desc description() noexcept;
+  /** 第 1 组基色贴图布局，仅含基色纹理与普通采样器，沿用完整布局的 GUID。 */
+  [[nodiscard]] static material_layout_desc textured_description();
   /** 第 1 组标准贴图布局，五对纹理与采样器。资源描述借用至模块卸载。 */
   [[nodiscard]] static material_layout_desc mapped_description();
   /** 只检查片元入口的指定组第 0 绑定，允许其他绑定及缺少类型的旧反射。 */
@@ -53,5 +55,10 @@ struct standard_surface_layout {
    */
   [[nodiscard]] static caors::result<material_layout, layout_error>
   resolve(gpu::shader_format, const gpu::reflected_entry&);
+
+protected:
+  /** 校验贴图材质的分组与槽数，具体类型和字段由布局解析器校验。 */
+  [[nodiscard]] static caors::result<material_layout_desc, layout_error>
+  map_description(gpu::shader_format, const gpu::reflected_entry&);
 };
 } // namespace granit::rendering

@@ -24,7 +24,8 @@ constexpr std::array<rgba, 4> solid(rgba color) { return {color, color, color, c
 
 // 固定 RGBA8 参考值，独立于运行时着色器、曝光函数与本次回读。
 inline constexpr baseline baselines[] = {
-    {18, "direct", 1, {}, {198, 0, 64, 255}, solid({198, 0, 64, 255})},
+    // 左侧保留替换前的 sRGB 128，右侧采样 255。R = 255 × 0.8 × (0.96 × 线性基色 + 0.01)。
+    {18, "direct", 1, {}, {198, 0, 64, 255}, solid({44, 0, 64, 255})},
     {19,
      "shadow",
      1,

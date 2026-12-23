@@ -5,8 +5,8 @@
 #include <granit/gpu/vertex_layout.h>
 
 namespace granit::rendering {
-/** 贴图入口额外读取 UV0 与带手性的切线。 */
-enum class forward_inputs { basic, mapped };
+/** 纯色仅需位置与法线。基色贴图增加 UV0，完整 PBR 还需要带手性的切线。 */
+enum class forward_inputs { basic, mapped, textured };
 enum class forward_layout_issue {
   none,
   too_many_streams,
@@ -48,7 +48,7 @@ check_forward_layout(gpu::vertex_layout layout,
         return invalid_normal;
       normal = true;
     }
-    if (inputs == forward_inputs::mapped && a.location == 2) {
+    if (inputs != forward_inputs::basic && a.location == 2) {
       if (a.format != gpu::vertex_format::float2)
         return invalid_uv;
       uv = true;
@@ -63,7 +63,7 @@ check_forward_layout(gpu::vertex_layout layout,
     return missing_position;
   if (!normal)
     return missing_normal;
-  if (inputs == forward_inputs::mapped && !uv)
+  if (inputs != forward_inputs::basic && !uv)
     return missing_uv;
   if (inputs == forward_inputs::mapped && !tangent)
     return missing_tangent;

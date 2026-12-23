@@ -222,11 +222,13 @@ struct textures {
   }
 
   caors::task<rd::surface_maps> prepare(gpu::device& d, const viewer::maps& maps) {
-    if (entries.empty()) {
+    if (sampler.empty()) {
       constexpr auto filter = gpu::filter_mode::linear;
       constexpr auto wrap = gpu::address_mode::repeat;
       sampler = completed(co_await d.request_sampler({filter, filter, filter, wrap, wrap}));
       defaults.sampler = sampler.ref();
+    }
+    if (!maps.base_only() && defaults.white == gpu::texture_view_ref{}) {
       defaults.white = co_await add(d, nullptr, false, {255, 255, 255, 255});
       defaults.flat_normal = co_await add(d, nullptr, false, {128, 128, 255, 255});
     }
@@ -256,7 +258,10 @@ caors::task<rd::object> upload(textures& cache, gpu::device& d, const gpu::shade
   rd::index_data indices{std::as_bytes(std::span(part.indices)), rd::index_format::uint32};
   auto request = get(rd::geometry_upload_request::begin(
       d, {static_cast<std::uint32_t>(part.vertices.size()), streams,
-          std::span(attrs).first(part.textures ? 4 : 2), indices}));
+          std::span(attrs).first(part.textures.base_only() ? 3
+                                 : part.textures           ? 4
+                                                           : 2),
+          indices}));
   auto geo = completed(co_await rd::await_geometry(d, std::move(request)));
   rd::object obj;
   obj.levels = {{0, get(rd::mesh::create(d, geo))}};
@@ -264,7 +269,9 @@ caors::task<rd::object> upload(textures& cache, gpu::device& d, const gpu::shade
     obj.world[i / 4][i % 4] = part.world[i];
   obj.bounds = caors::math::sphere{{0, 0, 0}, 1.4f};
   using schema = rd::standard_surface;
-  auto name = part.textures ? "mapped_mesh_mapped_ibl" : "mesh_unlit";
+  auto name = part.textures.base_only() ? "textured_mesh_textured_ibl"
+              : part.textures           ? "mapped_mesh_mapped_ibl"
+                                        : "mesh_unlit";
   rd::material_instance mat(get(schema::create(lib.find_program("standard", name))));
   rd::surface_values values{part.color,     part.emission,  part.metallic,
                             part.roughness, part.occlusion, part.normal_scale};

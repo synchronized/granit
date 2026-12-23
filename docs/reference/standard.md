@@ -44,7 +44,17 @@ auto bytes = layout.value().pack(values.edits());
 
 ### 标准贴图材质
 
-用 `standard_surface_layout::mapped_description()` 取得贴图参数 GUID 和绑定。
+按网格属性和材质需求选择标准程序。Forward 根据已发布的材质模板选择光照、
+阴影、环境与混合变体，同一视图可以混用三种模板。
+
+| 用途 | standard 程序 | standard_surface_layout 描述 | 额外顶点输入 |
+|---|---|---|---|
+| 纯色 | `mesh_unlit` | `description()` | 无 |
+| 仅基色贴图 | `textured_mesh_textured_ibl` | `textured_description()` | UV0 |
+| 完整 PBR 贴图 | `mapped_mesh_mapped_ibl` | `mapped_description()` | UV0 和切线 |
+
+两种贴图模板共享常量块和 `base_color_map`、`base_color_sampler` 的 GUID。
+仅基色模板只声明下表第一行。向它提交其他贴图会拒绝整次编辑，修订保持不变。
 每一对绑定依次为二维纹理和普通采样器，多个槽可共享资源。
 
 | surface_maps 成员 | 组 1 绑定 | 采样与常量的组合 |
@@ -55,34 +65,40 @@ auto bytes = layout.value().pack(values.edits());
 | occlusion | 7、8 | R 乘间接光遮蔽系数 |
 | emission | 9、10 | 线性 RGB 乘自发光颜色 |
 
-基色和自发光的 sRGB 输入使用 sRGB 格式，其余输入使用线性格式。
-下例省略错误分支。按设备准备白纹理、平坦法线和采样器并在实例间共享。
+基色和自发光的 sRGB 输入使用 sRGB 格式，采样时硬件将 RGB 解码为线性值，
+Alpha 保持线性。已在线性空间的颜色和其余数据贴图使用线性格式。
+下例仅绑定基色和采样器，省略错误分支。
 
 ```cpp
 namespace rd = granit::rendering;
 using surface = rd::standard_surface;
-auto program = library.find_program("standard", "mapped_mesh_mapped_ibl");
+auto program = library.find_program("standard", "textured_mesh_textured_ibl");
 rd::material_instance instance(surface::create(program).value());
 rd::surface_maps maps{.base_color = rd::surface_map{color.ref(), sampler.ref()}};
-rd::surface_defaults defaults{white.ref(), flat_normal.ref(), sampler.ref()};
 auto edited = surface::apply(device, instance, values, maps);
-auto candidate = surface::prepare(device, instance, defaults);
-// 后续在设备线程推进后轮询，保留 instance、candidate 和缺省输入。
+auto candidate = instance.prepare(device);
+// 在设备线程推进后轮询，保留 instance 和 candidate。
 auto result = instance.try_publish(device, candidate.value());
 ```
 
-完整覆盖会清除省略的贴图，增量更新使用 `instance.edit`。若全部槽位都已设置，
-可直接调用 `instance.prepare(device)`。缺省资源只在准备时补入，不进入持久覆盖或
-待恢复列表。切换设备时先 `detach_device()`，在新设备上重新关联资源后再准备。
+`apply` 成功后实例保活选中的资源。传入新的纹理视图和采样器再准备、发布即可替换，
+旧快照和在途绘制继续使用原资源。完整覆盖会清除省略的贴图，增量更新使用 `instance.edit`。
+
+模板要求的纹理或采样器未绑定时，直接准备会失败。可调用
+`surface::prepare(device, instance, {.white = white.ref(), .sampler = sampler.ref()})`
+为基色提供白色和普通采样器。完整模板缺法线时还要提供 `flat_normal`，线性值为
+(0.5, 0.5, 1)。缺省资源由调用方按设备共享并保活至发布，不进入持久覆盖或待恢复列表。
+切换设备时先 `detach_device()`，在新设备上重新关联资源后再准备。
 标准混合路径使用采样后的覆盖率。遮罩仍只按常量判断整块图元，不支持逐像素裁剪。
 
 ### Forward 几何
 
 包含 [layout.h](../../include/granit/standard/forward/layout.h)。
 上传前可用纯值布局检查标准场景路径。位置 0 为位置，位置 1 为法线，均为 `float3`。
-贴图模板使用 `check_forward_layout(layout, rd::forward_inputs::mapped)`，额外要求
-位置 2 为 `float2` UV0，位置 3 为 `float4` 切线，w 分量表示手性。缺失时返回对应错误。
-基础模板继续使用原有布局。两类材质可在同一视图混合绘制。
+仅基色贴图使用 `check_forward_layout(layout, rd::forward_inputs::textured)`，
+要求位置 2 为 `float2` UV0。缺失或格式错误分别返回 `missing_uv`、`invalid_uv`。
+`forward_inputs::mapped` 还要求位置 3 为 `float4` 切线，w 分量表示手性。
+无 UV 的网格使用 `forward_inputs::basic` 和纯色模板。白色缺省贴图不会放宽顶点要求。
 
 ```cpp
 namespace gpu = granit::gpu;

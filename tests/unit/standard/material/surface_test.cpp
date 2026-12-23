@@ -9,6 +9,32 @@
 #include <granit/standard/material/surface.h>
 
 namespace granit::rendering {
+TEST_CASE("基色贴图仅绑定一对纹理与采样器，离线与运行时校验一致", "[standard_material]") {
+  using surface = standard_surface;
+  auto program = portable::standard().find_program("standard", "textured_mesh_textured_ibl");
+  REQUIRE(program);
+  auto entry = program->fragment->reflection.entries().front();
+  auto layout = surface::resolve(gpu::target_shader_format(), entry);
+  REQUIRE(layout.ok());
+  auto schema = surface::create(program).value();
+  CHECK(surface::matches(schema));
+  CHECK(schema.resource_parameters().size() == 2);
+  CHECK(layout.value().compare(schema.layout()).bindings);
+  CHECK(layout.value().resource(surface::base_color_map)->bindings.front() == 1);
+  CHECK(layout.value().resource(surface::base_color_sampler)->bindings.front() == 2);
+  CHECK_FALSE(layout.value().resource(surface::normal_map));
+  caors::vector<gpu::shader_binding> bindings(entry.bindings.begin(), entry.bindings.end());
+  entry.bindings = bindings;
+  for (auto& slot : bindings)
+    if (slot.group == 1 && slot.binding == 2) {
+      slot.group = 2;
+      CHECK(surface::resolve(gpu::target_shader_format(), entry).failed());
+      slot.group = 1;
+      slot.kind = gpu::binding_kind::texture;
+    }
+  CHECK(surface::resolve(gpu::target_shader_format(), entry).failed());
+}
+
 TEST_CASE("标准贴图模板共享离线布局并拒绝错误采样类型", "[standard_material]") {
   using surface = standard_surface;
   auto program = portable::standard().find_program("standard", "mapped_mesh_mapped_ibl");

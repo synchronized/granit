@@ -125,6 +125,8 @@ public:
   material_instance(material_instance&&) noexcept;
   material_instance& operator=(material_instance&&) noexcept;
   ~material_instance();
+  /** 取得当前模板快照，后续迁移不改变已返回的模板。 */
+  [[nodiscard]] material_template definition() const noexcept { return definition_; }
   [[nodiscard]] std::uint64_t revision() const noexcept { return revision_; }
   /** 仅适用于声明了透明度参数的模板。成功修改撤回未发布的准备请求。 */
   [[nodiscard]] material_result<void> set_alpha_mode(alpha_mode);

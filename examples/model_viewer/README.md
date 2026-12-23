@@ -76,7 +76,8 @@ python -m http.server 8080 --bind 127.0.0.1 --directory build/web-viewer
 Radiance HDR 环境图路径。Web 构建用 `-DGRANIT_VIEWER_HDR=/path/to/sky.hdr` 预载环境。
 缺省使用程序生成的天空。使用活动场景的静态不透明三角网格，
 需要位置和法线。读取节点世界变换、基色、金属度和粗糙度因子，并统一取景。
-贴图使用 UV0，法线贴图还需切线。支持外部 PNG/JPEG 和 GLB 内嵌图像。
+仅含基色贴图时使用 UV0 和一对纹理与采样器，无需切线或额外缺省贴图。
+其他贴图组合走完整 PBR 布局。支持外部 PNG/JPEG 和 GLB 内嵌图像。
 基色和自发光按 sRGB 采样，金属度、粗糙度、遮蔽与法线按线性数据采样。
 示例统一使用线性过滤、重复寻址和单级纹理。暂不支持 data URI 图像、纹理变换、
 动画、蒙皮和变形。
@@ -107,6 +108,7 @@ Radiance HDR 环境图路径。Web 构建用 `-DGRANIT_VIEWER_HDR=/path/to/sky.h
 
 根工程同时启用 `BUILD_TESTING` 和 `GRANIT_BUILD_EXAMPLES` 时构建
 [granit_viewer_tests](tests/main.cpp)。下列选项只适用于测试程序。
+`--base-only` 单独验证仅基色贴图的绘制路径。
 浏览器回归使用已构建的 FlightHelmet 页面，在仓库根目录执行
 `node examples/model_viewer/tests/browser.mjs build/web-viewer /path/to/chrome`。
 脚本使用独立的 Chrome 临时目录和本机 HTTP 服务，分别验证加载中取消与呈现后滚轮缩放、

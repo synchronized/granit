@@ -10,6 +10,14 @@ struct combination {
   std::string_view vertex, fragment;
 };
 inline constexpr combination programs[] = {{"mesh", "forward"},
+                                           {"textured_mesh", "textured_forward"},
+                                           {"textured_mesh", "textured_forward_blend"},
+                                           {"textured_mesh", "textured_ibl"},
+                                           {"textured_mesh", "textured_ibl_blend"},
+                                           {"textured_mesh", "textured_shadow_ibl"},
+                                           {"textured_mesh", "textured_shadow_ibl_blend"},
+                                           {"textured_mesh", "textured_shadowed"},
+                                           {"textured_mesh", "textured_shadowed_blend"},
                                            {"mapped_mesh", "mapped_ibl"},
                                            {"mapped_mesh", "mapped_forward"},
                                            {"mapped_mesh", "mapped_forward_blend"},

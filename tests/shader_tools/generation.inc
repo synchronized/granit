@@ -40,7 +40,16 @@ auto read_words(const fs::path& path) {
 }
 using granit_codegen::emit;
 void compare(const fs::path& root) {
-  for (auto name : {"mapped_forward",
+  for (auto name : {"textured_forward",
+                    "textured_forward_blend",
+                    "textured_ibl",
+                    "textured_ibl_blend",
+                    "textured_mesh",
+                    "textured_shadow_ibl",
+                    "textured_shadow_ibl_blend",
+                    "textured_shadowed",
+                    "textured_shadowed_blend",
+                    "mapped_forward",
                     "mapped_forward_blend",
                     "mapped_shadowed",
                     "mapped_shadowed_blend",
@@ -103,9 +112,12 @@ void compare(const fs::path& root) {
           (caors::string(name) + " " + paired.error().location + ": " + paired.error().message)
               .c_str());
     auto& info = paired.value();
-    if (std::string_view(name).starts_with("mapped_") && info.execution == stage::fragment) {
+    const bool textured = std::string_view(name).starts_with("textured_");
+    if ((textured || std::string_view(name).starts_with("mapped_")) &&
+        info.execution == stage::fragment) {
       auto layout = resolve_standard_surface(shader_format::spirv, info);
-      check(layout.ok() && layout.value().group_index() == 1 && info.resources.size() >= 11,
+      check(layout.ok() && layout.value().group_index() == 1 &&
+                info.resources.size() >= (textured ? 3u : 11u),
             "标准贴图离线布局不匹配");
     }
     if (std::string_view(name) == "sample_views") {
@@ -153,6 +165,8 @@ void compare(const fs::path& root) {
     bool mapped = id.starts_with("mapped_") && id != "mapped_mesh";
     if (mapped)
       id.remove_prefix(7);
+    if (textured && id != "textured_mesh")
+      id.remove_prefix(9);
     bool ibl = id == "ibl" || id == "shadow_ibl";
     bool shadow = id == "shadowed" || id == "shadow_ibl";
     bool lit = ibl || shadow || id == "lit" || id == "forward";
@@ -190,8 +204,8 @@ void compare(const fs::path& root) {
                             0,
                             binding_kind::uniform_buffer,
                             {{0, 16, 1, 0}, {16, 16, 1, 0}, {32, 16, 1, 0}}});
-      if (mapped)
-        for (unsigned i = 1; i <= 10; ++i)
+      if (mapped || textured)
+        for (unsigned i = 1; i <= (textured ? 2u : 10u); ++i)
           expected.push_back({1, i, i % 2 ? binding_kind::texture : binding_kind::sampler, {}});
       check(info.execution == stage::fragment && info.resources == expected,
             "标准材质的布局不匹配");
@@ -211,7 +225,7 @@ void compare(const fs::path& root) {
       check(info.execution == stage::fragment && info.resources == expected, "裁剪接口不匹配");
       continue;
     }
-    if (id == "mapped_mesh" || std::string_view(name) == "mesh" ||
+    if (id == "textured_mesh" || id == "mapped_mesh" || std::string_view(name) == "mesh" ||
         std::string_view(name) == "triangle" || std::string_view(name) == "distant" ||
         std::string_view(name) == "mirrored_slope")
       check(info.execution == stage::vertex && info.resources.empty(), "顶点接口不匹配");

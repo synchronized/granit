@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Granit contributors
 
+#include <algorithm>
 #include <granit/standard/material/surface_layout.h>
 
 namespace granit::rendering {
@@ -44,6 +45,12 @@ material_layout_desc standard_surface_layout::mapped_description() {
   return result;
 }
 
+material_layout_desc standard_surface_layout::textured_description() {
+  auto result = mapped_description();
+  result.resources = result.resources.first(2);
+  return result;
+}
+
 bool standard_surface_layout::matches_block(const gpu::reflected_entry& entry,
                                             std::uint32_t group) noexcept {
   if (entry.stage != gpu::shader_stage::fragment)
@@ -73,14 +80,32 @@ bool standard_surface_layout::matches_block(const gpu::reflected_entry& entry,
   }
   return found && seen == 7;
 }
+caors::result<material_layout_desc, layout_error>
+standard_surface_layout::map_description(gpu::shader_format target,
+                                         const gpu::reflected_entry& entry) {
+  std::size_t count = 0;
+  for (const auto& b : entry.bindings) {
+    if (!b.group)
+      continue;
+    if (b.group != 1 || b.visibility != gpu::shader_stage::fragment)
+      return caors::unexpected{
+          layout_error{material_issue::incompatible, target, b.group, b.binding}};
+    ++count;
+  }
+  if (count == 1 + textured_description().resources.size())
+    return textured_description();
+  if (count == 1 + mapped_description().resources.size())
+    return mapped_description();
+  return caors::unexpected{layout_error{material_issue::incompatible, target, 1, 0}};
+}
+
 caors::result<material_layout, layout_error>
 standard_surface_layout::resolve(gpu::shader_format target, const gpu::reflected_entry& entry) {
   if (matches_block(entry, 1)) {
-    for (const auto& b : entry.bindings)
-      if (b.group > 1 || (b.group == 1 && b.visibility != gpu::shader_stage::fragment))
-        return caors::unexpected{
-            layout_error{material_issue::incompatible, target, b.group, b.binding}};
-    return material_layout::resolve(target, entry, mapped_description());
+    auto desc = map_description(target, entry);
+    if (desc.failed())
+      return caors::unexpected{desc.error()};
+    return material_layout::resolve(target, entry, desc.value());
   }
   if (entry.bindings.size() != 1 || entry.members.size() != 3 || !matches_block(entry))
     return caors::unexpected{layout_error{material_issue::incompatible, target, 0, 0}};

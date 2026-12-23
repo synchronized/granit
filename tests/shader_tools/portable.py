@@ -64,7 +64,7 @@ def check_library(compiler, headers, temp, validator, tint):
         return [line for line in index.splitlines() if line.startswith(b'"standard" ')]
 
     both = programs(archive)
-    if len(both) != 52:
+    if len(both) != 68:
         raise RuntimeError("双目标程序数量错误")
     for target in ("unknown", "webgpu"):
         out = Path(temp, "rejected", target)
@@ -81,7 +81,7 @@ def check_library(compiler, headers, temp, validator, tint):
         if set(out.iterdir()) != {out / "standard.grshlib"}:
             raise RuntimeError("单目标构建写出额外文件")
         entries = programs(out / "standard.grshlib")
-        if len(entries) != 26 or entries != [p for p in both if target.encode() in p]:
+        if len(entries) != 34 or entries != [p for p in both if target.encode() in p]:
             raise RuntimeError(f"{target} 裁剪结果错误")
 
 
@@ -252,16 +252,27 @@ def main():
             "canvas_world_canvas_solid": 2,
             "pick_vertex_canvas_solid": 2,
         }
+        expected.update({name.replace("mapped_", "textured_"): count
+                         for name, count in expected.items() if name.startswith("mapped_")})
         actual = Counter(shlex.split(line)[0] for line in deps.splitlines())
         if actual != expected:
             sys.exit(f"标准 Program 依赖变化 {actual}")
         for ext in ("spv", "wgsl"):
-            if len(list(Path(temp).glob(f"*.{ext}"))) != 31:
-                sys.exit(f"标准库应输出 31 个 {ext} 入口")
+            if len(list(Path(temp).glob(f"*.{ext}"))) != 40:
+                sys.exit(f"标准库应输出 40 个 {ext} 入口")
         run(host, source, headers, temp)
         for name in (
             "triangle", "pick_vertex", "canvas_world", "canvas_vertex", "canvas_image",
             "canvas_solid", "fullscreen", "fxaa", "encode_srgb", "filmic", "mapped_mesh", "mapped_ibl",
+            "textured_forward",
+            "textured_forward_blend",
+            "textured_ibl",
+            "textured_ibl_blend",
+            "textured_mesh",
+            "textured_shadow_ibl",
+            "textured_shadow_ibl_blend",
+            "textured_shadowed",
+            "textured_shadowed_blend",
             "mapped_forward",
             "mapped_forward_blend",
             "mapped_shadowed",

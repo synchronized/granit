@@ -55,20 +55,27 @@ constexpr gpu::binding_layout shadow_layout[] = {
 constexpr gpu::binding_layout env_layout[] = {
     {7, gpu::binding_kind::uniform_buffer, fragment_stage, 96},
     {8, gpu::binding_kind::texture, fragment_stage}};
+forward_inputs required_inputs(const material_template& surface) {
+  if (surface.group_index() != 1)
+    return forward_inputs::basic;
+  return surface.resource_parameters().size() ==
+                 standard_surface_layout::textured_description().resources.size()
+             ? forward_inputs::textured
+             : forward_inputs::mapped;
+}
+
 bool compatible(const gpu::reflected_entry& entry, std::span<const gpu::binding_layout> layout,
-                bool mapped = false) {
+                std::span<const resource_parameter_desc> resources = {}) {
   if (!standard_surface_layout::matches_block(entry, 1) ||
-      entry.bindings.size() != layout.size() + (mapped ? 11u : 1u))
+      entry.bindings.size() != layout.size() + 1 + resources.size())
     return false;
-  if (mapped) {
-    for (auto& resource : standard_surface_layout::mapped_description().resources) {
-      auto field = std::ranges::find_if(entry.bindings, [&](const auto& b) {
-        return b.group == 1 && b.binding == resource.bindings.front();
-      });
-      if (field == entry.bindings.end() || field->kind != resource.kind ||
-          field->sampling != resource.sampling || field->visibility != fragment_stage)
-        return false;
-    }
+  for (const auto& resource : resources) {
+    auto field = std::ranges::find_if(entry.bindings, [&](const auto& b) {
+      return b.group == 1 && b.binding == resource.bindings.front();
+    });
+    if (field == entry.bindings.end() || field->kind != resource.kind ||
+        field->sampling != resource.sampling || field->visibility != fragment_stage)
+      return false;
   }
   std::size_t members = 3;
   for (auto& expected : layout) {
@@ -116,7 +123,10 @@ struct opaque_request::lighting_job {
     gpu::shader_program::stages stages{};
     const gpu::reflected_entry* entry{};
   };
-  mapped_program mapped[2]{};
+  mapped_program mapped[2]{}, textured[2]{};
+  mapped_program& select(forward_inputs inputs, bool blend) {
+    return inputs == forward_inputs::textured ? textured[blend] : mapped[blend];
+  }
   const gpu::shader_artifact* paired_vertex{};
   const gpu::shader_artifact* blend_vertex{};
   const gpu::shader_artifact* blended{};
@@ -260,7 +270,7 @@ opaque_request::start(const gpu::device& d, std::span<const opaque_item> items,
     if (!job.blend_entry || !compatible(*job.blend_entry, bindings))
       return caors::unexpected{material_issue::incompatible};
   }
-  // 同一视图可混用两种几何布局。贴图变体按混合模式各解析一次。
+  // 同一视图可混用纯色、基色贴图和完整 PBR。贴图变体按混合模式各解析一次。
   if (lights) {
     auto& job = *out.lighting_;
     for (const auto& item : items) {
@@ -269,17 +279,21 @@ opaque_request::start(const gpu::device& d, std::span<const opaque_item> items,
       if (vertex != "mesh" || entry != "main")
         return caors::unexpected{material_issue::incompatible};
       bool blend = item.surface.alpha() == alpha_mode::blend;
-      auto& selected = job.mapped[blend];
+      auto definition = item.surface.definition();
+      auto inputs = required_inputs(definition);
+      auto& selected = job.select(inputs, blend);
       if (selected.entry)
         continue;
-      auto name = caors::string("mapped_") + caors::string(fragment);
+      auto prefix = inputs == forward_inputs::textured ? "textured_" : "mapped_";
+      auto name = caors::string(prefix) + caors::string(fragment);
       if (blend)
         name += "_blend";
-      selected.stages = detail::standard_stages(job.library, "mapped_mesh", name);
+      selected.stages = detail::standard_stages(job.library, caors::string(prefix) + "mesh", name);
       if (!selected.stages.vertex || !selected.stages.fragment)
         return caors::unexpected{material_issue::incompatible};
       selected.entry = selected.stages.fragment->reflection.find(entry, fragment_stage);
-      if (!selected.entry || !compatible(*selected.entry, bindings, true))
+      if (!selected.entry ||
+          !compatible(*selected.entry, bindings, definition.resource_parameters()))
         return caors::unexpected{material_issue::incompatible};
     }
   }
@@ -370,9 +384,8 @@ opaque_request::scene_impl(const gpu::device& d, const draw_list& list, gpu::tex
     auto& mesh = packet.part.source;
     if (!mesh.valid_for(d))
       return caors::unexpected{material_issue::device_mismatch};
-    const auto inputs = lights && packet.binding.definition().group_index() == 1
-                            ? forward_inputs::mapped
-                            : forward_inputs::basic;
+    const auto inputs =
+        lights ? required_inputs(packet.binding.definition()) : forward_inputs::basic;
     if (check_forward_layout(mesh, inputs) != forward_layout_issue::none)
       return caors::unexpected{material_issue::incompatible};
     items.push_back({packet.binding, library, vertex, "main", packet.part.count});
@@ -531,7 +544,7 @@ material_result<bool> opaque_request::prepare_lighting(const gpu::device& d) {
       auto* fragment = blend ? job.blended : job.shader;
       auto* entry = blend ? job.blend_entry : job.entry;
       if (job.lights && m->definition().group_index() == 1) {
-        auto& selected = job.mapped[blend];
+        auto& selected = job.select(required_inputs(m->definition()), blend);
         vertex = selected.stages.vertex;
         fragment = selected.stages.fragment;
         entry = selected.entry;

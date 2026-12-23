@@ -19,12 +19,20 @@ material_result<void> standard_surface::apply(material_instance& instance,
 material_result<void> standard_surface::apply(const gpu::device& d, material_instance& instance,
                                               const surface_values& values,
                                               const surface_maps& maps) {
-  const auto fields = mapped_description().resources;
+  auto definition = instance.definition();
+  if (definition.group_index() != 1 || !matches(definition))
+    return caors::unexpected{material_issue::incompatible};
+  const auto fields = mapped_description().resources.first(definition.resource_parameters().size());
   std::array<material_resources, 10> set{};
   std::array<parameter_id, 10> clear{};
   std::size_t i = 0, n = 0, c = 0;
   for (const auto& map :
        {maps.base_color, maps.metallic_roughness, maps.normal, maps.occlusion, maps.emission}) {
+    if (i == fields.size()) {
+      if (map)
+        return caors::unexpected{material_issue::incompatible};
+      continue;
+    }
     auto texture = fields[i++].id;
     auto sampler = fields[i++].id;
     if (map) {
@@ -43,7 +51,10 @@ material_result<prepared_material> standard_surface::prepare(const gpu::device& 
                                                              surface_defaults defaults) {
   std::array<material_resources, 10> missing{};
   std::size_t n = 0;
-  for (auto& field : mapped_description().resources) {
+  auto definition = instance.definition();
+  if (definition.group_index() != 1 || !matches(definition))
+    return caors::unexpected{material_issue::incompatible};
+  for (auto& field : definition.resource_parameters()) {
     auto selected = instance.has_override(field.id);
     if (selected.failed())
       return caors::unexpected{material_issue::incompatible};
@@ -62,7 +73,12 @@ bool standard_surface::matches(const material_template& t) noexcept {
   if (t.group_index() == 1) {
     if (!info || !matches_block(*info, 1))
       return false;
-    for (const auto& expected : mapped_description().resources) {
+    auto resources = t.resource_parameters().size() == textured_description().resources.size()
+                         ? textured_description().resources
+                         : mapped_description().resources;
+    if (t.resource_parameters().size() != resources.size())
+      return false;
+    for (const auto& expected : resources) {
       auto* r = t.layout().resource(expected.id);
       if (!r || r->kind != expected.kind || r->bindings != expected.bindings ||
           r->sampling != expected.sampling)
@@ -79,10 +95,16 @@ bool standard_surface::matches(const material_template& t) noexcept {
   return true;
 }
 material_result<material_template> standard_surface::create(gpu::shader_program program) {
-  const auto desc = program && program->fragment &&
-                            matches_block(program->fragment->reflection.entries().front(), 1)
-                        ? mapped_description()
-                        : description();
+  auto desc = description();
+  if (program && program->fragment && !program->fragment->reflection.entries().empty()) {
+    const auto& entry = program->fragment->reflection.entries().front();
+    if (matches_block(entry, 1)) {
+      auto maps = map_description(gpu::target_shader_format(), entry);
+      if (maps.failed())
+        return caors::unexpected{maps.error().issue};
+      desc = maps.value();
+    }
+  }
   auto result = material_template::create(std::move(program), {.family = desc.family,
                                                                .parameters = desc.parameters,
                                                                .resources = desc.resources,

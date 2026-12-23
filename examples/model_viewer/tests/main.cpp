@@ -170,10 +170,16 @@ int main(int argc, char** argv) {
     bool dual = mode == "--present-smoke";
     bool cancel = mode == "--cancel";
     bool helmet = mode == "--helmet";
-    bool smoke = mode == "--smoke" || cancel || helmet;
+    bool base = mode == "--base-only";
+    bool smoke = mode == "--smoke" || cancel || helmet || base;
     check(smoke || dual || mode == "--check");
     auto path = argc > 2 ? caors::string(argv[2]) : sample_path(helmet);
     auto parts = viewer::load(path.c_str());
+    if (base) {
+      check(parts.size() == 1 && parts.front().textures.base);
+      parts.front().textures.metal.reset();
+      check(parts.front().textures.base_only());
+    }
     if (helmet) {
       check(parts.size() == 6);
       for (auto& part : parts)

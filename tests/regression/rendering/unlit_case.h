@@ -517,6 +517,7 @@ struct alpha_transition {
 
 // 使用不同颜色的两个纹素，确认选中的 UV 真正进入了材质计算。
 struct mapped_case {
+  std::optional<rd::material> previous;
   std::optional<gpu::texture_request> request;
   gpu::texture image;
   gpu::texture_view_request viewing;
@@ -525,13 +526,16 @@ struct mapped_case {
   std::optional<rd::material_instance> instance;
   std::optional<rd::prepared_material> candidate;
   std::optional<rd::material> surface;
-  bool advance(gpu::device& d) {
+  bool advance(gpu::device& d, bool textured) {
     if (surface)
       return true;
     if (!request) {
-      request = d.request_texture({2, 1, 1, 1, gpu::texture_format::rgba8_unorm,
-                                   gpu::texture_usage::sampled | gpu::texture_usage::copy_dst});
-      filtering = d.request_sampler();
+      request = d.request_texture(
+          {2, 1, 1, 1,
+           textured ? gpu::texture_format::rgba8_unorm_srgb : gpu::texture_format::rgba8_unorm,
+           gpu::texture_usage::sampled | gpu::texture_usage::copy_dst});
+      if (sampler.empty())
+        filtering = d.request_sampler();
       return false;
     }
     if (image.empty()) {
@@ -542,7 +546,12 @@ struct mapped_case {
       image = std::move(*ready).value();
       viewing = d.request_texture_view(image.ref());
       auto batch = d.create_upload_batch().value();
-      const unsigned char pixels[] = {255, 0, 0, 255, 64, 128, 255, 255};
+      unsigned char pixels[] = {0, 0, 0, 255, 64, 128, 255, 255};
+      if (textured) {
+        // UV0 选择右侧纹素。首次发布为 sRGB 128，替换后为纯红。
+        pixels[4] = previous ? 255 : 128;
+        pixels[5] = pixels[6] = 0;
+      }
       UNLIT_CHECK(batch
                       .upload_texture(image.ref(), {0, 0, 0, 0, 2, 1}, {0, 8},
                                       std::as_bytes(std::span(pixels)))
@@ -563,19 +572,45 @@ struct mapped_case {
         return false;
       UNLIT_CHECK(view->ok());
       using schema = rd::standard_surface;
-      instance.emplace(
-          schema::create(portable::standard().find_program("standard", "mapped_mesh_mapped_ibl"))
-              .value());
+      if (!instance)
+        instance.emplace(schema::create(portable::standard().find_program(
+                                            "standard", textured ? "textured_mesh_textured_ibl"
+                                                                 : "mapped_mesh_mapped_ibl"))
+                             .value());
       rd::surface_map map{view->value().ref(), sampler.ref()};
-      UNLIT_CHECK(schema::apply(d, *instance, {.emission = {1, 1, 1}, .normal_scale = 0},
-                                {map, map, map, map, map})
-                      .ok());
+      if (textured) {
+        rd::surface_values values{.emission = {0, 0, 64.f / 255.f}, .occlusion = 128.f / 255.f};
+        auto rev = instance->revision();
+        if (!previous) {
+          UNLIT_CHECK(instance->prepare(d).failed());
+          // 仅基色模板无需平坦法线。临时输入不写回实例，放弃候选后仍须显式绑定。
+          auto fallback =
+              schema::prepare(d, *instance, {.white = map.view, .sampler = map.sampler});
+          UNLIT_CHECK(fallback.ok());
+          UNLIT_CHECK(!instance->has_override(schema::base_color_map).value());
+        }
+        UNLIT_CHECK(schema::apply(d, *instance, values, {.normal = map}).failed());
+        UNLIT_CHECK(instance->revision() == rev);
+        UNLIT_CHECK(schema::apply(d, *instance, values, {.base_color = map}).ok());
+        UNLIT_CHECK(instance->revision() == rev + 1);
+      } else {
+        UNLIT_CHECK(schema::apply(d, *instance, {.emission = {1, 1, 1}, .normal_scale = 0},
+                                  {map, map, map, map, map})
+                        .ok());
+      }
       candidate = instance->prepare(d).value();
     }
     auto ready = instance->try_publish(d, *candidate);
     if (!ready)
       return false;
     UNLIT_CHECK(ready->ok());
+    if (textured && !previous) {
+      previous = std::move(*ready).value();
+      image = {};
+      request.reset();
+      candidate.reset();
+      return false;
+    }
     surface = std::move(*ready).value();
     return true;
   }
@@ -786,10 +821,11 @@ class scenario {
       UNLIT_CHECK(shadows_.poll(device)->error() == rd::material_issue::stale);
       return true;
     }
-    if (scene_case == 25) {
+    const bool textured = scene_case == 18 || scene_case == 22;
+    if (scene_case == 25 || textured) {
       if (!mapped_)
         mapped_.emplace();
-      if (!mapped_->advance(device))
+      if (!mapped_->advance(device, textured))
         return false;
     }
     if (!mesh_request_) {
@@ -814,7 +850,10 @@ class scenario {
         indices = rd::index_data{std::as_bytes(std::span(long_indices)), rd::index_format::uint32};
       auto request = rd::geometry_upload_request::begin(
           device, {3, std::span(streams).first(mapped_ ? 3u : 2u),
-                   std::span(fields).first(mapped_ ? 4u : 2u), indices});
+                   std::span(fields).first(textured  ? 3u
+                                           : mapped_ ? 4u
+                                                     : 2u),
+                   indices});
       UNLIT_CHECK(request.ok());
       mesh_request_.emplace(std::move(request).value());
       return false;
@@ -844,7 +883,17 @@ class scenario {
       obj.materials.push_back(surfaces_.front());
       obj.levels = {{0, mesh}};
     }
-    if (mapped_) {
+    if (textured) {
+      UNLIT_CHECK(rd::check_forward_layout(geo, rd::forward_inputs::textured) ==
+                  rd::forward_layout_issue::none);
+      UNLIT_CHECK(rd::check_forward_layout(geo, rd::forward_inputs::mapped) ==
+                  rd::forward_layout_issue::missing_tangent);
+      // 第 18 轮同时绘制替换前后的快照，阴影与 IBL 组合时左侧保留纯色材质。
+      if (scene_case == 18)
+        objects.front().materials[0] = *mapped_->previous;
+      objects.back().materials[0] = *mapped_->surface;
+      mapped_.reset();
+    } else if (mapped_) {
       auto center = objects.front();
       center.world[3][0] = 0;
       center.world[0][0] = .8f;
@@ -897,11 +946,11 @@ class scenario {
                     .value();
       return true;
     }
-    UNLIT_CHECK(list.batches(2).value().size() == (scene_case == 25 ? 2u : 1u));
+    UNLIT_CHECK(list.batches(2).value().size() == (scene_case == 25 || textured ? 2u : 1u));
     if (scene_case >= 19 && scene_case < 25) {
       UNLIT_CHECK(list.packets().size() == 2);
       receivers_ = std::move(list);
-      shaders_ = library();
+      shaders_ = textured ? portable::standard() : library();
       rd::shadow_camera cam;
       cam.eye = {0, 0, 3};
       cam.orthographic_height = 2.f;
@@ -949,16 +998,22 @@ class scenario {
     }
     auto lights = rd::forward_lighting::pack({0, 0, 100}, illumination(5).lights).value();
     caors::math::mat4_t<float> vp{1.f};
-    UNLIT_CHECK(rd::opaque_request::begin_scene(device, list, format, lights, vp, library(), "mesh",
+    auto programs = textured ? portable::standard() : library();
+    UNLIT_CHECK(rd::opaque_request::begin_scene(device, list, format, lights, vp, programs, "mesh",
                                                 "forward", 255)
                     .failed());
     if (scene_case == 25)
       opaque_ = rd::opaque_request::begin_environment_scene(device, list, format, lights, vp,
                                                             portable::standard(), *env_)
                     .value();
-    else
-      opaque_ =
-          rd::opaque_request::begin_scene(device, list, format, lights, vp, library()).value();
+    else {
+      if (textured)
+        UNLIT_CHECK(
+            rd::opaque_request::begin_scene(device, list, format, lights, vp, library()).failed());
+      auto request = rd::opaque_request::begin_scene(device, list, format, lights, vp, programs);
+      UNLIT_CHECK(request.ok());
+      opaque_ = std::move(request).value();
+    }
     return true;
   }
 
@@ -1172,7 +1227,10 @@ public:
         for (unsigned x : {8u, 24u}) {
           auto hit = data.subspan((32 * 8 + x) * 4, 4);
           int value = std::to_integer<int>(hit[0]);
-          if (round_ >= 19 && x == 8) {
+          if (round_ == 18 && x == 8) {
+            // 128 sRGB 转线性后约 0.216，加上粗糙表面的镜面项。
+            UNLIT_CHECK(std::abs(value - 44) <= 2);
+          } else if (round_ >= 19 && x == 8) {
             if (round_ == 21)
               UNLIT_CHECK(value > 0 && value < 195);
             else

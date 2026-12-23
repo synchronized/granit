@@ -145,9 +145,17 @@ TEST_CASE("标准 Forward 在上传前检查逐顶点流和实例保留位置", 
   auto preflight = [&] {
     return rd::check_forward_layout(vertex_layout{interleaved, attributes}, mapped);
   };
+  auto textured = rd::forward_inputs::textured;
+  auto uv_only = [&] {
+    return rd::check_forward_layout(vertex_layout{interleaved, std::span(attributes).first(3)},
+                                    textured);
+  };
+  CHECK(rd::check_forward_layout(vertex_layout{streams, fields}, textured) == missing_uv);
+  CHECK(uv_only() == none);
   CHECK(preflight() == none);
   attributes[2].format = vertex_format::float3;
   CHECK(preflight() == invalid_uv);
+  CHECK(uv_only() == invalid_uv);
   attributes[2].format = vertex_format::float2;
   attributes[3].format = vertex_format::float3;
   CHECK(preflight() == invalid_tangent);
