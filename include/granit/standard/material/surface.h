@@ -6,10 +6,31 @@
 #include <granit/standard/material/surface_layout.h>
 
 namespace granit::rendering {
+/** 一个贴图槽。两项同时提供，颜色贴图使用 sRGB 视图，数据贴图使用线性视图。 */
+struct surface_map {
+  gpu::texture_view_ref view;
+  gpu::sampler_ref sampler;
+};
+/** 未提供的槽在完整覆盖时清除。 */
+struct surface_maps {
+  std::optional<surface_map> base_color, metallic_roughness, normal, occlusion, emission;
+};
+/** 按设备共享的中性输入。白色为全一，平坦法线为线性 (0.5, 0.5, 1)。 */
+struct surface_defaults {
+  gpu::texture_view_ref white, flat_normal;
+  gpu::sampler_ref sampler;
+};
+
 /** 标准颜色材质。逻辑 ID 与 Slang 成员偏移独立，供标准或用户片元入口使用。 */
 struct standard_surface : standard_surface_layout {
   /** 按三个标准 GUID 原子覆盖全部常量，不修改透明模式。失败保留修订及候选。 */
   [[nodiscard]] static material_result<void> apply(material_instance&, const surface_values&);
+  /** 一次提交常量及贴图覆盖。成功后实例保活已选资源，失败保留原候选。 */
+  [[nodiscard]] static material_result<void> apply(const gpu::device&, material_instance&,
+                                                   const surface_values&, const surface_maps&);
+  /** 仅为未覆盖项补齐中性资源。调用方保活缺省输入至发布，不改变逻辑修订。 */
+  [[nodiscard]] static material_result<prepared_material>
+  prepare(const gpu::device&, material_instance&, surface_defaults);
   [[nodiscard]] static bool matches(const material_template&) noexcept;
   /** 按完整程序创建标准材质，模板保留库快照。 */
   [[nodiscard]] static material_result<material_template> create(gpu::shader_program program);

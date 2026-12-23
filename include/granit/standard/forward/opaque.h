@@ -10,7 +10,8 @@
 #include <granit/standard/shadow/shadow.h>
 namespace granit::rendering {
 /** 仅检查几何布局，资源存活与设备归属仍须通过 geometry::valid_for 确认。 */
-[[nodiscard]] forward_layout_issue check_forward_layout(const geometry&) noexcept;
+[[nodiscard]] forward_layout_issue
+check_forward_layout(const geometry&, forward_inputs inputs = forward_inputs::basic) noexcept;
 /** 使用标准片元布局和无资源的程序化顶点入口，名称只借用到 begin 返回。
  * 基础 begin 使用程序材质时只填写 surface 和所需顶点数，其他字段保留默认值。
  * 独立阶段和 begin_lit 仍须显式指定顶点库和名称。 */

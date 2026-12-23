@@ -24,6 +24,26 @@ material_layout_desc standard_surface_layout::description() noexcept {
           .parameters = fields,
           .alpha = alpha_parameters{base_color, surface_factors}};
 }
+material_layout_desc standard_surface_layout::mapped_description() {
+  using enum gpu::binding_kind;
+  static const resource_parameter_desc resources[] = {
+      {base_color_map, "base_color_map", texture, {1}},
+      {base_color_sampler, "base_color_sampler", sampler, {2}},
+      {metallic_roughness_map, "metallic_roughness_map", texture, {3}},
+      {metallic_roughness_sampler, "metallic_roughness_sampler", sampler, {4}},
+      {normal_map, "normal_map", texture, {5}},
+      {normal_sampler, "normal_sampler", sampler, {6}},
+      {occlusion_map, "occlusion_map", texture, {7}},
+      {occlusion_sampler, "occlusion_sampler", sampler, {8}},
+      {emission_map, "emission_map", texture, {9}},
+      {emission_sampler, "emission_sampler", sampler, {10}},
+  };
+  auto result = description();
+  result.group = 1;
+  result.resources = resources;
+  return result;
+}
+
 bool standard_surface_layout::matches_block(const gpu::reflected_entry& entry,
                                             std::uint32_t group) noexcept {
   if (entry.stage != gpu::shader_stage::fragment)
@@ -55,6 +75,13 @@ bool standard_surface_layout::matches_block(const gpu::reflected_entry& entry,
 }
 caors::result<material_layout, layout_error>
 standard_surface_layout::resolve(gpu::shader_format target, const gpu::reflected_entry& entry) {
+  if (matches_block(entry, 1)) {
+    for (const auto& b : entry.bindings)
+      if (b.group > 1 || (b.group == 1 && b.visibility != gpu::shader_stage::fragment))
+        return caors::unexpected{
+            layout_error{material_issue::incompatible, target, b.group, b.binding}};
+    return material_layout::resolve(target, entry, mapped_description());
+  }
   if (entry.bindings.size() != 1 || entry.members.size() != 3 || !matches_block(entry))
     return caors::unexpected{layout_error{material_issue::incompatible, target, 0, 0}};
   return material_layout::resolve(target, entry, description());

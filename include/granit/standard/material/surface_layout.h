@@ -22,13 +22,35 @@ struct standard_surface_layout {
       parameter_id::literal("11a06555-0ee9-4bc8-94b9-a738c855aa02");
   static constexpr auto surface_factors =
       parameter_id::literal("11a06555-0ee9-4bc8-94b9-a738c855aa03");
+  static constexpr auto base_color_map =
+      parameter_id::literal("11a06555-0ee9-4bc8-94b9-a738c855aa10");
+  static constexpr auto base_color_sampler =
+      parameter_id::literal("11a06555-0ee9-4bc8-94b9-a738c855aa11");
+  static constexpr auto metallic_roughness_map =
+      parameter_id::literal("11a06555-0ee9-4bc8-94b9-a738c855aa12");
+  static constexpr auto metallic_roughness_sampler =
+      parameter_id::literal("11a06555-0ee9-4bc8-94b9-a738c855aa13");
+  static constexpr auto normal_map = parameter_id::literal("11a06555-0ee9-4bc8-94b9-a738c855aa14");
+  static constexpr auto normal_sampler =
+      parameter_id::literal("11a06555-0ee9-4bc8-94b9-a738c855aa15");
+  static constexpr auto occlusion_map =
+      parameter_id::literal("11a06555-0ee9-4bc8-94b9-a738c855aa16");
+  static constexpr auto occlusion_sampler =
+      parameter_id::literal("11a06555-0ee9-4bc8-94b9-a738c855aa17");
+  static constexpr auto emission_map =
+      parameter_id::literal("11a06555-0ee9-4bc8-94b9-a738c855aa18");
+  static constexpr auto emission_sampler =
+      parameter_id::literal("11a06555-0ee9-4bc8-94b9-a738c855aa19");
   static constexpr std::uint32_t byte_size = 48;
   /** 字段和名称借用自静态存储，在所属模块卸载前有效。 */
   [[nodiscard]] static material_layout_desc description() noexcept;
+  /** 第 1 组标准贴图布局，五对纹理与采样器。资源描述借用至模块卸载。 */
+  [[nodiscard]] static material_layout_desc mapped_description();
   /** 只检查片元入口的指定组第 0 绑定，允许其他绑定及缺少类型的旧反射。 */
   [[nodiscard]] static bool matches_block(const gpu::reflected_entry&,
                                           std::uint32_t group = 0) noexcept;
-  /** 严格解析仅含标准表面的片元入口。成功后布局独立于输入，缺少类型返回 missing_type。 */
+  /** 解析独立常量入口或含视图绑定的标准贴图入口。成功后布局独立于输入，缺少类型返回 missing_type。
+   */
   [[nodiscard]] static caors::result<material_layout, layout_error>
   resolve(gpu::shader_format, const gpu::reflected_entry&);
 };

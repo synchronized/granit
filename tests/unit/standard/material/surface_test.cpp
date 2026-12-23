@@ -9,6 +9,28 @@
 #include <granit/standard/material/surface.h>
 
 namespace granit::rendering {
+TEST_CASE("标准贴图模板共享离线布局并拒绝错误采样类型", "[standard_material]") {
+  using surface = standard_surface;
+  auto program = portable::standard().find_program("standard", "mapped_mesh_mapped_ibl");
+  REQUIRE(program);
+  auto entry = program->fragment->reflection.entries().front();
+  auto layout = surface::resolve(gpu::target_shader_format(), entry);
+  REQUIRE(layout.ok());
+  auto schema = surface::create(program).value();
+  CHECK(surface::matches(schema));
+  CHECK(schema.group_index() == 1);
+  CHECK(schema.resource_parameters().size() == 10);
+  CHECK(layout.value().compare(schema.layout()).bindings);
+  CHECK(layout.value().resource(surface::normal_map)->bindings.front() == 5);
+  CHECK(layout.value().resource(surface::emission_sampler)->bindings.front() == 10);
+  caors::vector<gpu::shader_binding> bindings(entry.bindings.begin(), entry.bindings.end());
+  entry.bindings = bindings;
+  for (auto& slot : bindings)
+    if (slot.group == 1 && slot.binding == 5)
+      slot.sampling.dimension = gpu::view_dimension::cube;
+  CHECK(surface::resolve(gpu::target_shader_format(), entry).failed());
+}
+
 TEST_CASE("标准材质按逻辑名称识别并拒绝物理错位", "[standard_material]") {
   constexpr auto stage = gpu::shader_stage::fragment;
   gpu::shader_binding bindings[] = {{0, 0, gpu::binding_kind::uniform_buffer, stage, 48}};

@@ -29,7 +29,8 @@ rd::surface_values values{.metallic = 0.2f, .roughness = 0.5f};
 auto bytes = layout.value().pack(values.edits());
 ```
 
-- `resolve` 要求片元只使用组 0、绑定 0 的 48 字节标准块，拒绝错位、缺失或错误类型。
+- `resolve` 接受组 0 的独立常量入口或组 1 的标准贴图材质。两者的绑定 0 均为
+  48 字节标准块，拒绝错位、缺失或错误类型。贴图入口的视图组由 Forward 检查。
   反射缺少类型时返回 `missing_type`。通用布局解析允许按名称重排，不能替代标准校验。
 - 从 [Shader Tools](shader-tools.md#离线读取阶段) 的归档视图传入 `fragment->reflection`。
   直接消费编译结果时调用 `shader_tools::resolve_standard_surface(format, interface)`，
@@ -41,10 +42,47 @@ auto bytes = layout.value().pack(values.edits());
   运行时仍包含 `surface.h`，使用相同的 GUID 和 `standard_surface::apply`。
   编辑、设备准备和发布见[材质发布](rendering.md#材质发布)。
 
+### 标准贴图材质
+
+用 `standard_surface_layout::mapped_description()` 取得贴图参数 GUID 和绑定。
+每一对绑定依次为二维纹理和普通采样器，多个槽可共享资源。
+
+| surface_maps 成员 | 组 1 绑定 | 采样与常量的组合 |
+|---|---|---|
+| base_color | 1、2 | 线性基色与覆盖率逐分量相乘 |
+| metallic_roughness | 3、4 | B 乘金属度，G 乘粗糙度 |
+| normal | 5、6 | RGB 解码为切线空间法线，XY 乘 normal_scale |
+| occlusion | 7、8 | R 乘间接光遮蔽系数 |
+| emission | 9、10 | 线性 RGB 乘自发光颜色 |
+
+基色和自发光的 sRGB 输入使用 sRGB 格式，其余输入使用线性格式。
+下例省略错误分支。按设备准备白纹理、平坦法线和采样器并在实例间共享。
+
+```cpp
+namespace rd = granit::rendering;
+using surface = rd::standard_surface;
+auto program = library.find_program("standard", "mapped_mesh_mapped_ibl");
+rd::material_instance instance(surface::create(program).value());
+rd::surface_maps maps{.base_color = rd::surface_map{color.ref(), sampler.ref()}};
+rd::surface_defaults defaults{white.ref(), flat_normal.ref(), sampler.ref()};
+auto edited = surface::apply(device, instance, values, maps);
+auto candidate = surface::prepare(device, instance, defaults);
+// 后续在设备线程推进后轮询，保留 instance、candidate 和缺省输入。
+auto result = instance.try_publish(device, candidate.value());
+```
+
+完整覆盖会清除省略的贴图，增量更新使用 `instance.edit`。若全部槽位都已设置，
+可直接调用 `instance.prepare(device)`。缺省资源只在准备时补入，不进入持久覆盖或
+待恢复列表。切换设备时先 `detach_device()`，在新设备上重新关联资源后再准备。
+标准混合路径使用采样后的覆盖率。遮罩仍只按常量判断整块图元，不支持逐像素裁剪。
+
 ### Forward 几何
 
 包含 [layout.h](../../include/granit/standard/forward/layout.h)。
 上传前可用纯值布局检查标准场景路径。位置 0 为位置，位置 1 为法线，均为 `float3`。
+贴图模板使用 `check_forward_layout(layout, rd::forward_inputs::mapped)`，额外要求
+位置 2 为 `float2` UV0，位置 3 为 `float4` 切线，w 分量表示手性。缺失时返回对应错误。
+基础模板继续使用原有布局。两类材质可在同一视图混合绘制。
 
 ```cpp
 namespace gpu = granit::gpu;
@@ -55,7 +93,7 @@ gpu::vertex_attribute fields[] = {{0, 0, 0, gpu::vertex_format::float3},
 auto issue = rd::check_forward_layout(gpu::vertex_layout{streams, fields});
 ```
 
-`forward_layout_issue::none` 表示布局通过。最多 7 条逐顶点流，位置 2–7 可放额外属性，
+`forward_layout_issue::none` 表示布局通过。最多 7 条逐顶点流，基础模板的位置 2–7 可放额外属性，
 位置 8–15 供实例数据使用。步长须为 4 的倍数且不超过 2048 字节，属性偏移按 4 字节对齐。
 重复位置、空闲流、越界属性或实例流会失败。预检不读取顶点值，也不校验自定义着色器。
 

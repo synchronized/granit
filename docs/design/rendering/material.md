@@ -315,7 +315,9 @@ Definition → CPU Instance → Prepared Material → immutable Binding。参数
 
 包含 `<granit/standard/material/surface.h>`，链接 `granit::standard`。
 `standard_surface::create` 在创建模板时声明透明度和阈值来源。
-`standard_surface` 约定片元第 0 组第 0 项为 48 字节 Uniform。使用安装包的
+独立无光照入口的片元第 0 组第 0 项为 48 字节 Uniform。标准光照入口在第 1 组
+复用相同常量布局，贴图模板追加五对资源，见[标准贴图材质](../../reference/standard.md#标准贴图材质)。
+使用安装包的
 [共享声明](../../../include/granit/standard/slang/surface.slangh)，将宿主编译器的 include
 解析器指向安装的 include 目录。直接编译[默认入口](../../../include/granit/standard/slang/unlit.slang)
 或按[自定义样例](../../../tests/shader_tools/custom.slang)编写片元函数。

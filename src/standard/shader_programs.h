@@ -10,6 +10,15 @@ struct combination {
   std::string_view vertex, fragment;
 };
 inline constexpr combination programs[] = {{"mesh", "forward"},
+                                           {"mapped_mesh", "mapped_ibl"},
+                                           {"mapped_mesh", "mapped_forward"},
+                                           {"mapped_mesh", "mapped_forward_blend"},
+                                           {"mapped_mesh", "mapped_shadowed"},
+                                           {"mapped_mesh", "mapped_shadowed_blend"},
+                                           {"mapped_mesh", "mapped_ibl_blend"},
+                                           {"mapped_mesh", "mapped_shadow_ibl"},
+                                           {"mapped_mesh", "mapped_shadow_ibl_blend"},
+
                                            {"mesh", "forward_blend"},
                                            {"mesh", "shadowed"},
                                            {"mesh", "shadowed_blend"},
@@ -28,5 +37,6 @@ inline constexpr combination programs[] = {{"mesh", "forward"},
                                            {"canvas_world", "canvas_solid"},
                                            {"pick_vertex", "canvas_solid"}};
 inline constexpr std::string_view headers[] = {
-    "effects", "environment", "shadow_filter", "ibl", "surface", "lighting", "pbr"};
+    "mapped_direct", "maps", "mesh",    "effects",  "environment",
+    "shadow_filter", "ibl",  "surface", "lighting", "pbr"};
 } // namespace granit::detail::standard_program

@@ -10,6 +10,7 @@
 #include <cstring>
 #include <granit/rendering/draw.h>
 #include <granit/rendering/material.h>
+#include <granit/standard/material/surface.h>
 
 namespace material_test {
 namespace rd = granit::rendering;
@@ -135,6 +136,7 @@ class scenario {
   enum class phase {
     image,
     views,
+    mapped,
     gap,
     first,
     pipeline,
@@ -184,6 +186,8 @@ class scenario {
   gpu::bind_group_request group_request;
   gpu::command_buffer retry;
   std::optional<rd::prepared_material> candidate, late;
+  std::optional<rd::material_instance> mapped;
+  std::optional<rd::prepared_material> preparing_maps;
   std::optional<rd::draw_pipeline_request> resolving;
   gpu::graphics_pipeline pipeline;
   gpu::command_buffer old, auxiliary;
@@ -298,6 +302,42 @@ public:
           !collect(vertices, allocation) || !collect(images[2], expanded) ||
           !collect(images[3], overlap) || !collect(layout_request, layout) || !completed())
         return false;
+      using surface = rd::standard_surface;
+      mapped.emplace(
+          surface::create(portable::standard().find_program("standard", "mapped_mesh_mapped_ibl"))
+              .value());
+      rd::surface_map map{source.ref(), sampler.ref()};
+      rd::surface_maps maps{map, map, map, map, map};
+      auto revision = mapped->revision();
+      MATERIAL_CHECK(surface::apply(d, *mapped, {}, maps).ok());
+      MATERIAL_CHECK(mapped->revision() == revision + 1);
+      MATERIAL_CHECK(surface::apply(d, *mapped, {}, maps).ok());
+      MATERIAL_CHECK(mapped->revision() == revision + 1);
+      mapped->detach_device();
+      MATERIAL_CHECK(mapped->pending_resources().size() == 10);
+      MATERIAL_CHECK(surface::apply(peer, *mapped, {}, maps).failed());
+      MATERIAL_CHECK(mapped->pending_resources().size() == 10);
+      maps.normal.reset();
+      MATERIAL_CHECK(surface::apply(d, *mapped, {}, maps).ok());
+      MATERIAL_CHECK(mapped->pending_resources().empty());
+      MATERIAL_CHECK(!mapped->has_override(surface::normal_map).value());
+      MATERIAL_CHECK(mapped->prepare(d).failed());
+      auto before = mapped->revision();
+      preparing_maps =
+          surface::prepare(d, *mapped, {source.ref(), source.ref(), sampler.ref()}).value();
+      maps.emission->sampler = {};
+      MATERIAL_CHECK(surface::apply(d, *mapped, {.metallic = 1}, maps).failed());
+      MATERIAL_CHECK(mapped->revision() == before);
+      step = phase::mapped;
+      break;
+    }
+    case phase::mapped: {
+      auto ready = mapped->try_publish(d, *preparing_maps);
+      if (!ready)
+        return false;
+      MATERIAL_CHECK(ready->ok() && d.contains(ready->value().group()));
+      preparing_maps.reset();
+      mapped.reset();
       // 两个只读范围有交集，后端不能重复转换第 2、3 级。
       gpu::binding entries[] = {{0, source.ref()}, {1, expanded.ref()}};
       group_request = d.request_bind_group(layout.ref(), entries);

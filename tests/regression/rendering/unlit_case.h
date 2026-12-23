@@ -515,7 +515,74 @@ struct alpha_transition {
   }
 };
 
+// 使用不同颜色的两个纹素，确认选中的 UV 真正进入了材质计算。
+struct mapped_case {
+  std::optional<gpu::texture_request> request;
+  gpu::texture image;
+  gpu::texture_view_request viewing;
+  gpu::sampler_request filtering;
+  gpu::sampler sampler;
+  std::optional<rd::material_instance> instance;
+  std::optional<rd::prepared_material> candidate;
+  std::optional<rd::material> surface;
+  bool advance(gpu::device& d) {
+    if (surface)
+      return true;
+    if (!request) {
+      request = d.request_texture({2, 1, 1, 1, gpu::texture_format::rgba8_unorm,
+                                   gpu::texture_usage::sampled | gpu::texture_usage::copy_dst});
+      filtering = d.request_sampler();
+      return false;
+    }
+    if (image.empty()) {
+      auto ready = request->try_take();
+      if (!ready)
+        return false;
+      UNLIT_CHECK(ready->ok());
+      image = std::move(*ready).value();
+      viewing = d.request_texture_view(image.ref());
+      auto batch = d.create_upload_batch().value();
+      const unsigned char pixels[] = {255, 0, 0, 255, 64, 128, 255, 255};
+      UNLIT_CHECK(batch
+                      .upload_texture(image.ref(), {0, 0, 0, 0, 2, 1}, {0, 8},
+                                      std::as_bytes(std::span(pixels)))
+                      .ok());
+      auto commands = std::move(batch).finish().value();
+      UNLIT_CHECK(d.default_queue().submit(commands).accepted());
+    }
+    if (sampler.empty()) {
+      auto filter = filtering.try_take();
+      if (!filter)
+        return false;
+      UNLIT_CHECK(filter->ok());
+      sampler = std::move(*filter).value();
+    }
+    if (!candidate) {
+      auto view = viewing.try_take();
+      if (!view)
+        return false;
+      UNLIT_CHECK(view->ok());
+      using schema = rd::standard_surface;
+      instance.emplace(
+          schema::create(portable::standard().find_program("standard", "mapped_mesh_mapped_ibl"))
+              .value());
+      rd::surface_map map{view->value().ref(), sampler.ref()};
+      UNLIT_CHECK(schema::apply(d, *instance, {.emission = {1, 1, 1}, .normal_scale = 0},
+                                {map, map, map, map, map})
+                      .ok());
+      candidate = instance->prepare(d).value();
+    }
+    auto ready = instance->try_publish(d, *candidate);
+    if (!ready)
+      return false;
+    UNLIT_CHECK(ready->ok());
+    surface = std::move(*ready).value();
+    return true;
+  }
+};
+
 class scenario {
+  std::optional<mapped_case> mapped_;
   alpha_transition transition_;
   std::optional<pick_case> picking_;
   canvas_case canvas_;
@@ -719,14 +786,25 @@ class scenario {
       UNLIT_CHECK(shadows_.poll(device)->error() == rd::material_issue::stale);
       return true;
     }
+    if (scene_case == 25) {
+      if (!mapped_)
+        mapped_.emplace();
+      if (!mapped_->advance(device))
+        return false;
+    }
     if (!mesh_request_) {
       // 两条流及索引都在本轮退出时释放，下一轮才创建实际几何。
       const float positions[] = {-0.28f, -0.35f, 0, 0.28f, -0.35f, 0, 0, 0.35f, 0};
       const float normals[] = {0, 0, 1, 0, 0, 1, 0, 0, 1};
+      const float uv_tangent[] = {.75f, .5f, 1, 0,    0,   1, .75f, .5f, 1,
+                                  0,    0,   1, .75f, .5f, 1, 0,    0,   1};
       rd::vertex_data streams[] = {{std::as_bytes(std::span(positions)), 12},
-                                   {std::as_bytes(std::span(normals)), 12}};
+                                   {std::as_bytes(std::span(normals)), 12},
+                                   {std::as_bytes(std::span(uv_tangent)), 24}};
       rd::vertex_attribute fields[] = {{0, 0, 0, rd::vertex_format::float3},
-                                       {1, 1, 0, rd::vertex_format::float3}};
+                                       {1, 1, 0, rd::vertex_format::float3},
+                                       {2, 2, 0, rd::vertex_format::float2},
+                                       {3, 2, 8, rd::vertex_format::float4}};
       const std::uint16_t short_indices[] = {0, 0, 1, 2};
       const std::uint32_t long_indices[] = {0, 0, 1, 2};
       std::optional<rd::index_data> indices;
@@ -734,7 +812,9 @@ class scenario {
         indices = rd::index_data{std::as_bytes(std::span(short_indices)), rd::index_format::uint16};
       if (scene_case >= 18)
         indices = rd::index_data{std::as_bytes(std::span(long_indices)), rd::index_format::uint32};
-      auto request = rd::geometry_upload_request::begin(device, {3, streams, fields, indices});
+      auto request = rd::geometry_upload_request::begin(
+          device, {3, std::span(streams).first(mapped_ ? 3u : 2u),
+                   std::span(fields).first(mapped_ ? 4u : 2u), indices});
       UNLIT_CHECK(request.ok());
       mesh_request_.emplace(std::move(request).value());
       return false;
@@ -763,6 +843,16 @@ class scenario {
       obj.bounds = caors::math::sphere{{obj.world[3][0], 0, 0.5f}, 0.5f};
       obj.materials.push_back(surfaces_.front());
       obj.levels = {{0, mesh}};
+    }
+    if (mapped_) {
+      auto center = objects.front();
+      center.world[3][0] = 0;
+      center.world[0][0] = .8f;
+      center.world[2][2] = -2;
+      center.bounds = caors::math::sphere{{0, 0, .5f}, .4f};
+      center.materials[0] = *mapped_->surface;
+      objects.push_back(center);
+      mapped_.reset();
     }
     if (scene_case >= 19 && scene_case < 25) {
       auto blocker = objects.front();
@@ -807,7 +897,7 @@ class scenario {
                     .value();
       return true;
     }
-    UNLIT_CHECK(list.batches(2).value().size() == 1);
+    UNLIT_CHECK(list.batches(2).value().size() == (scene_case == 25 ? 2u : 1u));
     if (scene_case >= 19 && scene_case < 25) {
       UNLIT_CHECK(list.packets().size() == 2);
       receivers_ = std::move(list);
@@ -864,7 +954,7 @@ class scenario {
                     .failed());
     if (scene_case == 25)
       opaque_ = rd::opaque_request::begin_environment_scene(device, list, format, lights, vp,
-                                                            library(), *env_)
+                                                            portable::standard(), *env_)
                     .value();
     else
       opaque_ =
@@ -1064,9 +1154,13 @@ public:
         int left = std::to_integer<int>(data[(32 * 8 + 8) * 4]);
         int right = std::to_integer<int>(data[(32 * 8 + 24) * 4]);
         // 标准材质遮蔽为 128/255。1 lux 的均匀环境贡献约 40，无遮挡时另有 198 直接光。
-        if (round_ == 25)
+        if (round_ == 25) {
           UNLIT_CHECK(std::abs(left - 238) <= 2);
-        else if (round_ != 24)
+          // 镜像使法线背向相机，仅保留第二个纹素的自发光。
+          auto center = data.subspan((32 * 8 + 16) * 4, 4);
+          UNLIT_CHECK(center[0] == std::byte{64} && center[1] == std::byte{128} &&
+                      center[2] == std::byte{255});
+        } else if (round_ != 24)
           UNLIT_CHECK(std::abs(left - (round_ == 23 ? 20 : 40)) <= 2);
         if (round_ == 24)
           UNLIT_CHECK(left > 50 && right == 255);

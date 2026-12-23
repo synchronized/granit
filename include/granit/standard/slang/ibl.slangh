@@ -3,16 +3,28 @@
 
 #include "environment.slangh"
 #include "pbr.slangh"
+#ifdef GRANIT_MAPPED
+#include "maps.slangh"
+#endif
 float4 main([[vk::location(0)]] float3 world : TEXCOORD0,
-            [[vk::location(1)]] float3 normal : TEXCOORD1) : SV_Target0 {
-  float3 direct=granit_direct_pbr(world,normal);
+            [[vk::location(1)]] float3 normal : TEXCOORD1
+#ifdef GRANIT_MAPPED
+            , [[vk::location(2)]] float2 uv : TEXCOORD2
+            , [[vk::location(3)]] float4 tangent : TEXCOORD3
+#endif
+            ) : SV_Target0 {
+  GranitSurface surface=granit_surface;
+#ifdef GRANIT_MAPPED
+  granit_sample_surface(uv,tangent,normal,surface);
+#endif
+  float3 direct=granit_direct_pbr(world,normal,surface);
   float3 eye=granit_lights.rows[0].xyz-world;
-  if(dot(eye,normal)<=0) return granit_output(direct);
+  if(dot(eye,normal)<=0) return granit_output(direct,surface);
   float3 n=normalize(normal),v=normalize(eye);
   float nv=saturate(dot(n,v));
-  float3 base=saturate(granit_surface.base_color.rgb);
-  float metal=saturate(granit_surface.emission_metallic.w);
-  float rough=clamp(granit_surface.surface_factors.x,0.045,1.0);
+  float3 base=saturate(surface.base_color.rgb);
+  float metal=saturate(surface.emission_metallic.w);
+  float rough=clamp(surface.surface_factors.x,0.045,1.0);
   GranitBrdf b = granit_brdf(base,metal,rough);
   int edge=(int)granit_env.rows[0].x;
   float levels=granit_env.rows[1].x;
@@ -24,6 +36,6 @@ float4 main([[vk::location(0)]] float3 world : TEXCOORD0,
   cell.y+=2*edge+min(edge,16);
   float2 ab=granit_atlas.Load(int3(cell,0)).rg;
   float3 indirect=granit_indirect_light(b,granit_environment(n,0,true),filtered,ab,
-                                        granit_surface.surface_factors.y);
-  return granit_output(direct+indirect);
+                                        surface.surface_factors.y);
+  return granit_output(direct+indirect,surface);
 }

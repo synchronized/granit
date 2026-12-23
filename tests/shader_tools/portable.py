@@ -64,7 +64,7 @@ def check_library(compiler, headers, temp, validator, tint):
         return [line for line in index.splitlines() if line.startswith(b'"standard" ')]
 
     both = programs(archive)
-    if len(both) != 36:
+    if len(both) != 52:
         raise RuntimeError("双目标程序数量错误")
     for target in ("unknown", "webgpu"):
         out = Path(temp, "rejected", target)
@@ -81,7 +81,7 @@ def check_library(compiler, headers, temp, validator, tint):
         if set(out.iterdir()) != {out / "standard.grshlib"}:
             raise RuntimeError("单目标构建写出额外文件")
         entries = programs(out / "standard.grshlib")
-        if len(entries) != 18 or entries != [p for p in both if target.encode() in p]:
+        if len(entries) != 26 or entries != [p for p in both if target.encode() in p]:
             raise RuntimeError(f"{target} 裁剪结果错误")
 
 
@@ -225,16 +225,24 @@ def main():
         encoded = Path(temp, "standard.h").read_bytes() + b"\n" + reload_header.read_bytes()
         # 依赖计数包含两个根模块。共享阶段在多个组合中只写出一份代码。
         expected = {
-            "mesh_forward": 6,
-            "mesh_forward_blend": 6,
-            "mesh_shadowed": 7,
-            "mesh_shadowed_blend": 7,
-            "mesh_ibl": 8,
-            "mesh_ibl_blend": 8,
-            "mesh_shadow_ibl": 9,
-            "mesh_shadow_ibl_blend": 9,
-            "mesh_cast": 2,
-            "mesh_unlit": 3,
+            "mapped_mesh_mapped_ibl": 10,
+            "mapped_mesh_mapped_forward": 9,
+            "mapped_mesh_mapped_forward_blend": 9,
+            "mapped_mesh_mapped_shadowed": 10,
+            "mapped_mesh_mapped_shadowed_blend": 10,
+            "mapped_mesh_mapped_ibl_blend": 10,
+            "mapped_mesh_mapped_shadow_ibl": 11,
+            "mapped_mesh_mapped_shadow_ibl_blend": 11,
+            "mesh_forward": 7,
+            "mesh_forward_blend": 7,
+            "mesh_shadowed": 8,
+            "mesh_shadowed_blend": 8,
+            "mesh_ibl": 9,
+            "mesh_ibl_blend": 9,
+            "mesh_shadow_ibl": 10,
+            "mesh_shadow_ibl_blend": 10,
+            "mesh_cast": 3,
+            "mesh_unlit": 4,
             "sky_vertex_sky": 3,
             "fullscreen_filmic": 3,
             "fullscreen_fxaa": 2,
@@ -248,12 +256,19 @@ def main():
         if actual != expected:
             sys.exit(f"标准 Program 依赖变化 {actual}")
         for ext in ("spv", "wgsl"):
-            if len(list(Path(temp).glob(f"*.{ext}"))) != 22:
-                sys.exit(f"标准库应输出 22 个 {ext} 入口")
+            if len(list(Path(temp).glob(f"*.{ext}"))) != 31:
+                sys.exit(f"标准库应输出 31 个 {ext} 入口")
         run(host, source, headers, temp)
         for name in (
             "triangle", "pick_vertex", "canvas_world", "canvas_vertex", "canvas_image",
-            "canvas_solid", "fullscreen", "fxaa", "encode_srgb", "filmic", "mesh", "forward",
+            "canvas_solid", "fullscreen", "fxaa", "encode_srgb", "filmic", "mapped_mesh", "mapped_ibl",
+            "mapped_forward",
+            "mapped_forward_blend",
+            "mapped_shadowed",
+            "mapped_shadowed_blend",
+            "mapped_ibl_blend",
+            "mapped_shadow_ibl",
+            "mapped_shadow_ibl_blend", "mesh", "forward",
             "forward_blend", "shadowed_blend", "ibl_blend", "shadow_ibl_blend", "cast",
             "sky_vertex", "sky", "ibl", "shadow_ibl", "shadowed", "distant", "mirrored_slope", "sample", "sample_views",
             "sample_moved", "mask_color", "mask_depth", "mask_shadow", "mask_probe", "unlit",

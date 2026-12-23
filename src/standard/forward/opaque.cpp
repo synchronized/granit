@@ -14,7 +14,7 @@
 #include <string>
 namespace granit::rendering {
 namespace rg = render_graph;
-forward_layout_issue check_forward_layout(const geometry& source) noexcept {
+forward_layout_issue check_forward_layout(const geometry& source, forward_inputs inputs) noexcept {
   std::array<gpu::vertex_stream_layout, 7> streams{};
   if (source.streams().size() > streams.size())
     return forward_layout_issue::too_many_streams;
@@ -22,7 +22,7 @@ forward_layout_issue check_forward_layout(const geometry& source) noexcept {
   for (auto& stream : source.streams())
     streams[count++].stride = stream.stride;
   return check_forward_layout(
-      gpu::vertex_layout{std::span(streams).first(count), source.attributes()});
+      gpu::vertex_layout{std::span(streams).first(count), source.attributes()}, inputs);
 }
 struct forward_opaque::data {
   gpu::queue queue;
@@ -55,10 +55,21 @@ constexpr gpu::binding_layout shadow_layout[] = {
 constexpr gpu::binding_layout env_layout[] = {
     {7, gpu::binding_kind::uniform_buffer, fragment_stage, 96},
     {8, gpu::binding_kind::texture, fragment_stage}};
-bool compatible(const gpu::reflected_entry& entry, std::span<const gpu::binding_layout> layout) {
+bool compatible(const gpu::reflected_entry& entry, std::span<const gpu::binding_layout> layout,
+                bool mapped = false) {
   if (!standard_surface_layout::matches_block(entry, 1) ||
-      entry.bindings.size() != layout.size() + 1)
+      entry.bindings.size() != layout.size() + (mapped ? 11u : 1u))
     return false;
+  if (mapped) {
+    for (auto& resource : standard_surface_layout::mapped_description().resources) {
+      auto field = std::ranges::find_if(entry.bindings, [&](const auto& b) {
+        return b.group == 1 && b.binding == resource.bindings.front();
+      });
+      if (field == entry.bindings.end() || field->kind != resource.kind ||
+          field->sampling != resource.sampling || field->visibility != fragment_stage)
+        return false;
+    }
+  }
   std::size_t members = 3;
   for (auto& expected : layout) {
     auto in_view = [&](const auto& field) {
@@ -101,6 +112,11 @@ struct opaque_request::lighting_job {
   gpu::shader_library library;
   const gpu::shader_artifact* shader;
   const gpu::reflected_entry* entry;
+  struct mapped_program {
+    gpu::shader_program::stages stages{};
+    const gpu::reflected_entry* entry{};
+  };
+  mapped_program mapped[2]{};
   const gpu::shader_artifact* paired_vertex{};
   const gpu::shader_artifact* blend_vertex{};
   const gpu::shader_artifact* blended{};
@@ -244,6 +260,29 @@ opaque_request::start(const gpu::device& d, std::span<const opaque_item> items,
     if (!job.blend_entry || !compatible(*job.blend_entry, bindings))
       return caors::unexpected{material_issue::incompatible};
   }
+  // 同一视图可混用两种几何布局。贴图变体按混合模式各解析一次。
+  if (lights) {
+    auto& job = *out.lighting_;
+    for (const auto& item : items) {
+      if (item.surface.definition().group_index() != 1)
+        continue;
+      if (vertex != "mesh" || entry != "main")
+        return caors::unexpected{material_issue::incompatible};
+      bool blend = item.surface.alpha() == alpha_mode::blend;
+      auto& selected = job.mapped[blend];
+      if (selected.entry)
+        continue;
+      auto name = caors::string("mapped_") + caors::string(fragment);
+      if (blend)
+        name += "_blend";
+      selected.stages = detail::standard_stages(job.library, "mapped_mesh", name);
+      if (!selected.stages.vertex || !selected.stages.fragment)
+        return caors::unexpected{material_issue::incompatible};
+      selected.entry = selected.stages.fragment->reflection.find(entry, fragment_stage);
+      if (!selected.entry || !compatible(*selected.entry, bindings, true))
+        return caors::unexpected{material_issue::incompatible};
+    }
+  }
   out.lighting_->paired_vertex = pair.vertex;
   for (auto& item : items) {
     out.lighting_->vertices.push_back(
@@ -331,7 +370,10 @@ opaque_request::scene_impl(const gpu::device& d, const draw_list& list, gpu::tex
     auto& mesh = packet.part.source;
     if (!mesh.valid_for(d))
       return caors::unexpected{material_issue::device_mismatch};
-    if (check_forward_layout(mesh) != forward_layout_issue::none)
+    const auto inputs = lights && packet.binding.definition().group_index() == 1
+                            ? forward_inputs::mapped
+                            : forward_inputs::basic;
+    if (check_forward_layout(mesh, inputs) != forward_layout_issue::none)
       return caors::unexpected{material_issue::incompatible};
     items.push_back({packet.binding, library, vertex, "main", packet.part.count});
   }
@@ -484,13 +526,19 @@ material_result<bool> opaque_request::prepare_lighting(const gpu::device& d) {
       gpu::bind_group_layout_ref layouts[] = {job.layout.ref(),
                                               m ? m->layout() : gpu::bind_group_layout_ref{}};
       bool blend = job.lights && m && m->alpha() == alpha_mode::blend;
+      auto* vertex = job.library.has_programs() ? (blend ? job.blend_vertex : job.paired_vertex)
+                                                : vs.library.find(vs.vertex);
+      auto* fragment = blend ? job.blended : job.shader;
+      auto* entry = blend ? job.blend_entry : job.entry;
+      if (job.lights && m->definition().group_index() == 1) {
+        auto& selected = job.mapped[blend];
+        vertex = selected.stages.vertex;
+        fragment = selected.stages.fragment;
+        entry = selected.entry;
+      }
       auto request = detail::draw_access::prepare(
-          d, m,
-          job.library.has_programs() ? (blend ? job.blend_vertex : job.paired_vertex)
-                                     : vs.library.find(vs.vertex),
-          vs.entry, data_->format, {gpu::compare_mode::less, !data_->sky && !blend},
-          job.layout.ref(), blend ? *job.blended : *job.shader,
-          blend ? *job.blend_entry : *job.entry, {vs.streams, vs.fields},
+          d, m, vertex, vs.entry, data_->format, {gpu::compare_mode::less, !data_->sky && !blend},
+          job.layout.ref(), *fragment, *entry, {vs.streams, vs.fields},
           blend ? gpu::blend_mode::source_over : gpu::blend_mode::replace,
           job.lights ? std::span<const gpu::bind_group_layout_ref>(layouts)
                      : std::span<const gpu::bind_group_layout_ref>{});

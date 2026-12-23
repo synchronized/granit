@@ -40,16 +40,54 @@ auto read_words(const fs::path& path) {
 }
 using granit_codegen::emit;
 void compare(const fs::path& root) {
-  for (auto name : {"triangle",      "mesh",           "forward",      "pick_vertex",
-                    "canvas_world",  "canvas_vertex",  "canvas_image", "canvas_solid",
-                    "fullscreen",    "fxaa",           "encode_srgb",  "filmic",
-                    "forward_blend", "shadowed_blend", "ibl_blend",    "shadow_ibl_blend",
-                    "cast",          "sky_vertex",     "sky",          "ibl",
-                    "shadow_ibl",    "shadowed",       "distant",      "mirrored_slope",
-                    "sample",        "sample_moved",   "mask_color",   "mask_depth",
-                    "mask_shadow",   "mask_probe",     "unlit",        "lit",
-                    "custom",        "empty",          "strides",      "unsupported",
-                    "dynamic",       "mixed",          "sample_views"}) {
+  for (auto name : {"mapped_forward",
+                    "mapped_forward_blend",
+                    "mapped_shadowed",
+                    "mapped_shadowed_blend",
+                    "mapped_ibl_blend",
+                    "mapped_shadow_ibl",
+                    "mapped_shadow_ibl_blend",
+                    "mapped_mesh",
+                    "mapped_ibl",
+                    "triangle",
+                    "mesh",
+                    "forward",
+                    "pick_vertex",
+                    "canvas_world",
+                    "canvas_vertex",
+                    "canvas_image",
+                    "canvas_solid",
+                    "fullscreen",
+                    "fxaa",
+                    "encode_srgb",
+                    "filmic",
+                    "forward_blend",
+                    "shadowed_blend",
+                    "ibl_blend",
+                    "shadow_ibl_blend",
+                    "cast",
+                    "sky_vertex",
+                    "sky",
+                    "ibl",
+                    "shadow_ibl",
+                    "shadowed",
+                    "distant",
+                    "mirrored_slope",
+                    "sample",
+                    "sample_moved",
+                    "mask_color",
+                    "mask_depth",
+                    "mask_shadow",
+                    "mask_probe",
+                    "unlit",
+                    "lit",
+                    "custom",
+                    "empty",
+                    "strides",
+                    "unsupported",
+                    "dynamic",
+                    "mixed",
+                    "sample_views"}) {
     auto native = read_words(root / (caors::string(name) + ".spv"));
     auto web = read_words(root / (caors::string(name) + ".rt.spv"));
     auto paired = reflect_portable_pair(native, web);
@@ -65,6 +103,11 @@ void compare(const fs::path& root) {
           (caors::string(name) + " " + paired.error().location + ": " + paired.error().message)
               .c_str());
     auto& info = paired.value();
+    if (std::string_view(name).starts_with("mapped_") && info.execution == stage::fragment) {
+      auto layout = resolve_standard_surface(shader_format::spirv, info);
+      check(layout.ok() && layout.value().group_index() == 1 && info.resources.size() >= 11,
+            "标准贴图离线布局不匹配");
+    }
     if (std::string_view(name) == "sample_views") {
       namespace gpu = granit::gpu;
       const auto& r = info.resources;
@@ -107,6 +150,9 @@ void compare(const fs::path& root) {
     std::string_view id = name;
     if (id.ends_with("_blend"))
       id.remove_suffix(6);
+    bool mapped = id.starts_with("mapped_") && id != "mapped_mesh";
+    if (mapped)
+      id.remove_prefix(7);
     bool ibl = id == "ibl" || id == "shadow_ibl";
     bool shadow = id == "shadowed" || id == "shadow_ibl";
     bool lit = ibl || shadow || id == "lit" || id == "forward";
@@ -144,6 +190,9 @@ void compare(const fs::path& root) {
                             0,
                             binding_kind::uniform_buffer,
                             {{0, 16, 1, 0}, {16, 16, 1, 0}, {32, 16, 1, 0}}});
+      if (mapped)
+        for (unsigned i = 1; i <= 10; ++i)
+          expected.push_back({1, i, i % 2 ? binding_kind::texture : binding_kind::sampler, {}});
       check(info.execution == stage::fragment && info.resources == expected,
             "标准材质的布局不匹配");
       continue;
@@ -162,8 +211,9 @@ void compare(const fs::path& root) {
       check(info.execution == stage::fragment && info.resources == expected, "裁剪接口不匹配");
       continue;
     }
-    if (std::string_view(name) == "mesh" || std::string_view(name) == "triangle" ||
-        std::string_view(name) == "distant" || std::string_view(name) == "mirrored_slope")
+    if (id == "mapped_mesh" || std::string_view(name) == "mesh" ||
+        std::string_view(name) == "triangle" || std::string_view(name) == "distant" ||
+        std::string_view(name) == "mirrored_slope")
       check(info.execution == stage::vertex && info.resources.empty(), "顶点接口不匹配");
     if (std::string_view(name) == "empty")
       check(info.execution == stage::compute && info.resources.empty() && info.workgroup[0] == 1 &&

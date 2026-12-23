@@ -327,7 +327,7 @@ caors::result<rendering::material_layout, rendering::layout_error>
 resolve_standard_surface(gpu::shader_format target, const portable_interface& layout) {
   for (const auto& resource : layout.resources)
     for (const auto& field : resource.fields)
-      if (field.size != field.element_size())
+      if (resource.binding == 0 && field.size != field.element_size())
         return caors::unexpected{rendering::layout_error{rendering::material_issue::incompatible,
                                                          target,
                                                          resource.group,

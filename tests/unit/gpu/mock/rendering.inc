@@ -135,6 +135,24 @@ TEST_CASE("标准 Forward 在上传前检查逐顶点流和实例保留位置", 
   vertex_attribute fields[] = {{0, 0, 0, vertex_format::float3}, {1, 1, 0, vertex_format::float3}};
   auto check = [&] { return rd::check_forward_layout(vertex_layout{streams, fields}); };
   CHECK(check() == none);
+  auto mapped = rd::forward_inputs::mapped;
+  CHECK(rd::check_forward_layout(vertex_layout{streams, fields}, mapped) == missing_uv);
+  vertex_stream_layout interleaved[] = {{48}};
+  vertex_attribute attributes[] = {{0, 0, 0, vertex_format::float3},
+                                   {1, 0, 12, vertex_format::float3},
+                                   {2, 0, 24, vertex_format::float2},
+                                   {3, 0, 32, vertex_format::float4}};
+  auto preflight = [&] {
+    return rd::check_forward_layout(vertex_layout{interleaved, attributes}, mapped);
+  };
+  CHECK(preflight() == none);
+  attributes[2].format = vertex_format::float3;
+  CHECK(preflight() == invalid_uv);
+  attributes[2].format = vertex_format::float2;
+  attributes[3].format = vertex_format::float3;
+  CHECK(preflight() == invalid_tangent);
+  attributes[3].location = 4;
+  CHECK(preflight() == missing_tangent);
   streams[1].per_instance = true;
   CHECK(check() == instance_stream);
   streams[1] = {2052};

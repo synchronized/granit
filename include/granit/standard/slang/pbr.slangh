@@ -10,24 +10,27 @@
 #include "lighting.slangh"
 
 // 线性空间直接光照。相机、光源和表面位置均以米为单位。
-float4 granit_output(float3 radiance) {
+float4 granit_output(float3 radiance, GranitSurface surface) {
 #ifdef GRANIT_BLEND
-  return float4(radiance, saturate(granit_surface.base_color.a));
+  return float4(radiance, saturate(surface.base_color.a));
 #else
   return float4(radiance, 1.0);
 #endif
 }
 
-float3 granit_direct_pbr(float3 position, float3 normal) {
-  float3 sum = granit_surface.emission_metallic.rgb;
+float4 granit_output(float3 radiance) {
+  return granit_output(radiance, granit_surface);
+}
+float3 granit_direct_pbr(float3 position, float3 normal, GranitSurface surface) {
+  float3 sum = surface.emission_metallic.rgb;
   float3 view = granit_lights.rows[0].xyz - position;
   if (dot(view, view) == 0 || dot(normal, normal) == 0) return sum;
   float3 n = normalize(normal);
   float3 v = normalize(view);
   float nv = saturate(dot(n, v));
   if (nv <= 0.0) return sum;
-  GranitBrdf b = granit_brdf(granit_surface.base_color.rgb, granit_surface.emission_metallic.w,
-                             granit_surface.surface_factors.x);
+  GranitBrdf b = granit_brdf(surface.base_color.rgb, surface.emission_metallic.w,
+                             surface.surface_factors.x);
   uint count = min((uint)granit_lights.rows[0].w, 16u);
   for (uint i = 0; i < count; ++i) {
     float3 l;
@@ -38,5 +41,9 @@ float3 granit_direct_pbr(float3 position, float3 normal) {
     sum += granit_direct_light(b, n, v, l, incident);
   }
   return sum;
+}
+
+float3 granit_direct_pbr(float3 position, float3 normal) {
+  return granit_direct_pbr(position, normal, granit_surface);
 }
 #endif

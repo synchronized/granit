@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Granit contributors
+
+#include "pbr.slangh"
+#include "maps.slangh"
+float4 main([[vk::location(0)]] float3 world,
+            [[vk::location(1)]] float3 normal,
+            [[vk::location(2)]] float2 uv,
+            [[vk::location(3)]] float4 tangent) : SV_Target0 {
+  GranitSurface surface = granit_surface;
+  granit_sample_surface(uv,tangent,normal,surface);
+  return granit_output(granit_direct_pbr(world,normal,surface),surface);
+}
