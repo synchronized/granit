@@ -116,7 +116,7 @@ if (file.failed()) return report(file.error());
 - 只交付 Vulkan 时指定 `spirv`。双端时同时传两种格式。所有程序都须包含请求目标。
   重复程序键、冲突别名、缺失目标均导致整批失败。`inspect_library` 可离线核对目录、引用及摘要。
 - 单文件用 `gpu::shader_library::load_archive(file.value())`。分块时由调用方准备
-  `std::vector<std::span<const std::byte>> views;`，传入
+  `caors::vector<std::span<const std::byte>> views;`，传入
   `gpu::shader_library::load_parts(archive.value().view(views))`。视图列表、目录和各块均须
   保持有效至加载返回。外部容器也可直接传入 `{directory, blocks}`。
 - `find_program({shader, program, format, selection})` 精确查询。无 Feature 和入口泛型时
@@ -125,3 +125,27 @@ if (file.failed()) return report(file.error());
   阶段别名可选，`find("mesh")` 返回当前平台顶点的借用指针，未命中返回空指针。
 - 仅加载可信编译链产物。目录检查不执行设备验证。旧版整库和旧 `standard.h` 需重新生成。
   文件格式及限制见[归档设计](../design/rendering/shader-library.md)。
+
+### 离线读取阶段
+
+只需目录时使用 `inspect_library`。需要逐阶段核对代码或物理布局时，使用
+`library_reader`，只链接 `granit::shader_tools`。以下示例沿用上面的文件和编译结果。
+
+```cpp
+auto reader = shader_tools::library_reader::load(file.value());
+if (reader.failed()) return report(reader.error());
+auto key = shader_tools::selection_key(compiled);
+if (key.failed()) return report(key.error());
+auto fragment = reader.value().find(
+    {"material", compiled.key.program, gpu::shader_format::wgsl, key.value()},
+    gpu::shader_stage::fragment);
+if (fragment) {
+  inspect(fragment->reflection, fragment->code);
+}
+```
+
+加载时复制文件并校验全部摘要，每个唯一阶段只解析一次。任一阶段反射非法会拒绝整库。
+查询精确匹配 Shader、Program、格式、选择键和阶段，缺失返回空，不会改选其他目标。
+`artifact` 包含完整 GRSH，`code` 仅含其中的目标字节，SPIR-V 使用小端序且不保证字对齐。
+反射和字节视图借用至最后一个共享该归档的读取器释放。原始文件可在加载后释放。
+离线检查不验证目标代码的设备可执行性。

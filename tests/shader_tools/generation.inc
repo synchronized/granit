@@ -285,6 +285,42 @@ void build_fixtures(const fs::path& root, const fs::path& headers, validation_to
   if (archive.failed())
     throw std::runtime_error(archive.error().message.c_str());
   auto file = encode_library(archive.value()).value();
+  // 对照运行时测试实际消费的所有阶段，包含矩阵、采样布局与计算入口。
+  auto reader = library_reader::load(file);
+  check(reader.ok(), "离线读取回归库失败");
+  for (const auto& input : inputs) {
+    auto key = selection_key(input.artifact).value();
+    for (const auto& target : input.artifact.targets) {
+      for (const auto& entry : target.entries) {
+        const auto& layout = entry.paired_layout ? *entry.paired_layout : entry.layout;
+        auto found = reader.value().find(
+            {input.shader, input.artifact.key.program, target.profile.format, key},
+            layout.execution);
+        check(found && found->reflection.name == entry.emitted_name &&
+                  found->reflection.bindings.size() == layout.resources.size() &&
+                  found->reflection.constants.size() == entry.constants.size(),
+              "阶段反射与编译结果不一致");
+        std::size_t i = 0, j = 0;
+        for (const auto& resource : layout.resources) {
+          const auto& binding = found->reflection.bindings[i++];
+          check(binding.group == resource.group && binding.binding == resource.binding &&
+                    binding.kind == resource.kind && binding.sampling == resource.sampling &&
+                    binding.min_size == resource.min_size,
+                "资源绑定不匹配");
+          for (const auto& field : resource.fields) {
+            check(j < found->reflection.members.size(), "缺少反射成员");
+            const auto& member = found->reflection.members[j++];
+            check(member.name == field.name && member.offset == field.offset &&
+                      member.size == field.element_size() && member.count == field.count &&
+                      member.stride == field.stride && member.matrix == field.matrix &&
+                      member.scalar == field.scalar && member.lanes == field.lanes,
+                  "成员布局不匹配");
+          }
+        }
+        check(j == found->reflection.members.size(), "多余反射成员");
+      }
+    }
+  }
   std::ofstream out(output, std::ios::binary);
   out.exceptions(std::ios::badbit | std::ios::failbit);
   out.write(reinterpret_cast<const char*>(file.data()), static_cast<std::streamsize>(file.size()));

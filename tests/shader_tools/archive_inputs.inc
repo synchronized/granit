@@ -115,11 +115,33 @@ struct Out { float4 position : SV_Position; float2 uv : TEXCOORD0; };
   check(file.ok(), "双目标库编码");
   auto index = inspect_library(file.value());
   check(index.ok() && index.value().size() == 10, "索引记录缺失");
+  auto loaded = library_reader::load(file.value());
+  check(loaded.ok(), "离线加载失败");
+  auto reader = loaded.value();
+  loaded.value() = {};
+  auto vertex = reader.find({"one", "pick", formats[0]}, stage::vertex);
+  check(vertex && !vertex->code.empty() && vertex->reflection.stage == stage::vertex &&
+            !reader.find({"one", "pick", formats[0]}, stage::compute) &&
+            !reader.find({"one", "surface", formats[0]}, stage::fragment) &&
+            !reader.find({"two", "pick", formats[0]}, stage::vertex) &&
+            !reader.find({"one", "pick", shader_format::invalid}, stage::vertex),
+        "缺失阶段、选择键、名称或格式发生回退");
   for (const auto& v : variants) {
     auto key = selection_key(v);
     check(key.ok() && !key.value().empty() &&
               std::ranges::count(index.value(), key.value(), &library_program_info::selection) == 2,
           "变体键冲突");
+    for (const auto& t : v.targets) {
+      granit::gpu::shader_program_key query{"one", "surface", t.profile.format, key.value()};
+      for (const auto& e : t.entries) {
+        auto found = reader.find(query, e.source.execution);
+        check(found && found->reflection.name == e.emitted_name &&
+                  std::ranges::equal(found->artifact, encode(e)),
+              "离线选择了错误阶段");
+        if (e.source.execution == stage::vertex && query.format == formats[0])
+          check(found->artifact.data() == vertex->artifact.data(), "共享阶段被重复存储");
+      }
+    }
   }
   std::reverse(formats, formats + 2);
   std::reverse(variants.begin(), variants.end());
@@ -148,6 +170,15 @@ struct Out { float4 position : SV_Position; float2 uv : TEXCOORD0; };
   invalid = pick;
   invalid.targets.back().profile = invalid.targets.front().profile;
   check(selection_key(invalid).failed(), "选择键接受重复制品目标");
+  // 用合法编码和摘要隔离反射校验。任一目标重复绑定都应拒绝整库。
+  invalid = pick;
+  auto& bad_entry = invalid.targets.back().entries.front();
+  auto& layout = bad_entry.paired_layout ? *bad_entry.paired_layout : bad_entry.layout;
+  layout.resources = {{0, 0, binding_kind::texture, {}}, {0, 0, binding_kind::sampler, {}}};
+  library_input malformed[]{{"one", invalid}};
+  auto bad_file = encode_library(build_library(malformed, formats).value()).value();
+  check(inspect_library(bad_file).ok() && library_reader::load(bad_file).failed(),
+        "接受摘要正确但反射无效的归档");
   inputs.push_back(inputs.front());
   check(build_library(inputs, formats).failed(), "接受重复记录");
   inputs.pop_back();
@@ -156,8 +187,14 @@ struct Out { float4 position : SV_Position; float2 uv : TEXCOORD0; };
   inputs.back().fragment = {};
   full.value().payloads[0][0] ^= std::byte{1};
   check(encode_library(full.value()).failed(), "接受损坏载荷");
+  file.value().back() ^= std::byte{1};
+  check(library_reader::load(file.value()).failed(), "接受错误摘要");
   file.value().pop_back();
+  check(library_reader::load(file.value()).failed(), "接受截断文件");
   check(inspect_library(file.value()).failed(), "接受截断文件");
+  file.value() = {};
+  check(std::ranges::equal(vertex->artifact, vertices.at(shader_format::spirv)),
+        "输入销毁后阶段失效");
   for (const auto& profile : both) {
     check(fragments.at(profile.format).size() == 4, "变体缺失");
     auto trimmed = build_library(inputs, {&profile.format, 1});
@@ -165,6 +202,12 @@ struct Out { float4 position : SV_Position; float2 uv : TEXCOORD0; };
     for (const auto& b : trimmed.value().payloads)
       check(b[8] == (profile.format == shader_format::spirv ? std::byte{1} : std::byte{2}),
             "夹带其他目标");
+    auto single_reader = library_reader::load(encode_library(trimmed.value()).value());
+    auto other = profile.format == formats[0] ? formats[1] : formats[0];
+    check(single_reader.ok() &&
+              single_reader.value().find({"one", "pick", profile.format}, stage::fragment) &&
+              !single_reader.value().find({"one", "pick", other}, stage::fragment),
+          "单目标查询隐式回退");
     auto single = build({"pick", {}, {&profile, 1}});
     library_input only[]{{"one", single}};
     check(build_library(only, formats).failed(), "缺失请求目标");

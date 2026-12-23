@@ -2,6 +2,8 @@
 // Copyright (c) 2026 Granit contributors
 
 #include "../formats/shader/archive.h"
+#include "../formats/shader/stage.h"
+#include "../shared/reflected_entry.h"
 #include <caors/containers/map.h>
 #include <caors/containers/string.h>
 #include <caors/containers/vector.h>
@@ -241,5 +243,47 @@ inspect_library(std::span<const std::byte> file) {
     result.push_back(std::move(item));
   }
   return result;
+}
+
+struct library_reader::storage {
+  buffer file;
+  caors::vector<ar::record> records;
+  caors::vector<ar::bytes> payloads;
+  caors::vector<wire::stage_data> stages;
+};
+
+caors::result<library_reader, diagnostic> library_reader::load(ar::bytes file) {
+  auto data = std::make_shared<storage>();
+  data->file.assign(file.begin(), file.end());
+  gpu::shader_library_parts parts;
+  if (!ar::split(data->file, parts, data->payloads) || !ar::parse(parts, data->records))
+    return fail({}, "着色器库格式或摘要错误，请重新构建");
+  data->stages.reserve(data->payloads.size());
+  for (auto payload : data->payloads) {
+    auto decoded = wire::parse_stage(payload.first(payload.size() - wire::digest_size));
+    if (!decoded || !gpu::detail::valid_entry(decoded->reflection()))
+      return fail({}, "阶段正文或反射无效");
+    data->stages.push_back(std::move(*decoded));
+  }
+  library_reader result;
+  result.data_ = std::move(data);
+  return result;
+}
+
+std::optional<library_stage_view> library_reader::find(gpu::shader_program_key key,
+                                                       stage execution) const& noexcept {
+  if (!data_)
+    return std::nullopt;
+  const auto& records = data_->records;
+  auto it = std::ranges::lower_bound(records, key, ar::less, &ar::record::key);
+  if (it == records.end() || ar::less(key, it->key))
+    return std::nullopt;
+  for (const auto& ref : it->stages) {
+    if (ref.stage == execution) {
+      const auto& item = data_->stages[ref.id];
+      return library_stage_view{data_->payloads[ref.id], item.code, item.reflection()};
+    }
+  }
+  return std::nullopt;
 }
 } // namespace granit::shader_tools

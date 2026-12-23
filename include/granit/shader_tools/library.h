@@ -6,6 +6,8 @@
 #include <caors/containers/vector.h>
 #include <granit/gpu/shader/archive.h>
 #include <granit/shader_tools/artifact.h>
+#include <memory>
+#include <optional>
 
 namespace granit::shader_tools {
 /** 借用未修改的成功编译结果。可按阶段提供标准库查询别名，空名称不建立别名。 */
@@ -55,4 +57,25 @@ struct library_program_info {
 /** 检查目录、引用与摘要，返回自持有的索引。设备代码合法性仍由运行时检查。 */
 [[nodiscard]] caors::result<caors::vector<library_program_info>, diagnostic>
 inspect_library(std::span<const std::byte> file);
+
+/** 离线阶段视图。artifact 为完整 GRSH，code 为其中的小端字节或文本，不保证对齐。 */
+struct library_stage_view {
+  std::span<const std::byte> artifact, code;
+  gpu::reflected_entry reflection;
+};
+
+/** 自持有的只读归档。副本共享存储，支持并发查询，无需设备或编译会话。 */
+class library_reader {
+  struct storage;
+  std::shared_ptr<const storage> data_;
+
+public:
+  /** 复制文件，检查整个目录、摘要及每个唯一阶段的反射。目标代码不做设备验证。 */
+  [[nodiscard]] static caors::result<library_reader, diagnostic>
+  load(std::span<const std::byte> file);
+  /** 按完整选择键和阶段精确查找，未命中返回空。视图借用至最后一份持有者释放。 */
+  [[nodiscard]] std::optional<library_stage_view> find(gpu::shader_program_key key,
+                                                       stage execution) const& noexcept;
+  std::optional<library_stage_view> find(gpu::shader_program_key, stage) const&& = delete;
+};
 } // namespace granit::shader_tools
