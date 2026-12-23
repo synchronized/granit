@@ -2,12 +2,17 @@
 // Copyright (c) 2026 Granit contributors
 
 #pragma once
+#include <array>
+#include <bit>
 #include <caors/containers/slot_map.h>
 #include <caors/containers/vector.h>
 #include <caors/math/geometry.h>
 #include <caors/math/matrix.h>
+#include <functional>
 #include <granit/rendering/geometry.h>
 #include <granit/rendering/material.h>
+#include <string_view>
+#include <type_traits>
 
 namespace granit::rendering {
 /** 仅在本次运行的所属场景基线中有效，不能用作快照下标。 */
@@ -181,3 +186,13 @@ public:
   }
 };
 } // namespace granit::rendering
+
+/** 场景对象可直接作为哈希容器的键。哈希值仅供本次运行查找，不表示身份仍有效。 */
+template <> struct std::hash<granit::rendering::object_id> {
+  [[nodiscard]] std::size_t operator()(const granit::rendering::object_id& id) const noexcept {
+    // 句柄按域、槽位与代次逐字段判等。若以后引入填充，须改用句柄自身的哈希。
+    static_assert(std::has_unique_object_representations_v<granit::rendering::object_id>);
+    const auto bytes = std::bit_cast<std::array<char, sizeof(id)>>(id);
+    return std::hash<std::string_view>{}({bytes.data(), bytes.size()});
+  }
+};

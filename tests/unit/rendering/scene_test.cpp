@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Granit contributors
 
 #include <caors/config.h>
+#include <caors/containers/unordered_map.h>
 #include <caors/memory/arena_resource.h>
 #include <catch2/catch_test_macros.hpp>
 #include <cmath>
@@ -10,6 +11,7 @@
 #include <granit/rendering/view.h>
 #include <limits>
 #include <thread>
+#include <unordered_set>
 namespace granit::rendering {
 namespace {
 object placeholder(float x) {
@@ -39,6 +41,34 @@ TEST_CASE("独立快照复制输入并隔离对象身份", "[scene]") {
   CHECK(snapshot::create({}).value().objects().empty());
 }
 
+TEST_CASE("可见对象按身份反查代理，旧快照与新代独立", "[rendering_scene]") {
+  scene world(2), peer(1);
+  object items[] = {placeholder(0), placeholder(0)};
+  auto ids = world.replace({1, 0}, items).value();
+  caors::unordered_map<object_id, unsigned> proxies;
+  proxies.emplace(ids[0], 17);
+  proxies.emplace(ids[1], 23);
+  CHECK_FALSE(proxies.contains(object_id{}));
+  CHECK_FALSE(proxies.contains(peer.replace({1, 0}, items).value().front()));
+
+  visibility view;
+  REQUIRE(view.consume(world.publish().value(), box(), {}).ok());
+  REQUIRE(view.visible().size() == 2);
+  auto old = view.source()->objects()[view.visible().front().index].id;
+  auto proxy = proxies.at(old);
+  change remove[] = {{operation::remove, old}};
+  REQUIRE(world.apply({1, 1}, remove).ok());
+  change create[] = {{operation::create, {}, items[0]}};
+  auto next = world.apply({1, 2}, create).value().front();
+  CHECK_FALSE(proxies.contains(next));
+  proxies.emplace(next, 42);
+  auto replacement = world.replace({2, 0}, items).value();
+  CHECK_FALSE(proxies.contains(replacement.front()));
+  CHECK_FALSE(world.contains(old));
+  CHECK(proxies.at(view.source()->objects()[view.visible().front().index].id) == proxy);
+  std::unordered_set<object_id> keys{old, old, next, replacement.front(), {}, {}};
+  CHECK(keys.size() == 4);
+}
 TEST_CASE("场景身份、增量强保证和全量替换拒绝旧代", "[rendering_scene]") {
   scene world(2), peer(2);
   object items[] = {placeholder(0), placeholder(2)};

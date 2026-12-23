@@ -8,6 +8,8 @@
 
 ## Unreleased
 
+- `granit::rendering::object_id` 可直接作为 Caors 和标准库哈希容器的键，
+  便于[按可见对象反查代理](docs/reference/rendering.md#按对象身份反查代理)。
 - 新增[异步几何上传](docs/reference/rendering.md#几何与绘制)，支持多条顶点流、
   可选 16/32 位索引及 Caors 协程等待。
 - `granit::material_layout` 提供[标准表面与 Forward 布局检查](docs/reference/standard.md#无设备预检)。

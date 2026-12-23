@@ -23,6 +23,28 @@
 
 ## 场景更新与快照
 
+### 按对象身份反查代理
+
+[object_id](../../include/granit/rendering/scene.h) 提供 `std::hash` 特化。
+宿主可用 `caors::unordered_map<object_id, proxy_index>` 或标准库哈希容器。
+按预计对象数 `reserve`，用 `replace` 和 `apply` 返回的身份维护映射。
+遍历已成功消费快照的视图时，按该视图自己的快照取键。
+
+```cpp
+auto objects = view.source()->objects();
+for (auto row : view.visible()) {
+  auto it = proxies.find(objects[row.index].id);
+  if (it != proxies.end())
+    draw_proxy(it->second);
+}
+```
+
+同一对象可以对应多个绘制包，按包反查时直接用包的 `id`。
+映射不会保活对象。旧快照仍需访问原代理时，宿主应保留对应映射和代理至读者退出。
+判断身份当前是否有效用 `scene::contains`。哈希值可能冲突，不能持久化或代替对象身份。
+
+### 更新与发布
+
 [scene](../../include/granit/rendering/scene.h) 在单一控制线程更新。
 首次发布前先用 `replace` 安装基线，否则返回 `invalid_epoch`。
 `apply` 要求同一 Epoch 且序号恰好加一。收到 `invalid_sequence` 时先核对是否漏批或重复应用。
