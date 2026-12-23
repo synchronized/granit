@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Granit contributors
 
+#include "progress.h"
 #include "viewer.h"
 #include <caors/containers/vector.h>
+#include <thread>
 
 namespace {
 struct regression {
@@ -11,18 +13,18 @@ struct regression {
     check(tone.to_surface(color).failed());
     return get(out.encode.to_surface(color));
   }
-  bool present(host& h, window_owner& window, gpu::device& d, rg::execution& exec,
-               caors::vector<display>& displays, unsigned index, unsigned frame) {
+  caors::task<bool> present(window_owner& window, gpu::device& d, rg::execution& exec,
+                            caors::vector<display>& displays, unsigned index, unsigned frame) {
     auto& out = displays[index];
-    auto image = out.acquire(h);
+    auto image = co_await out.acquire();
     check(image.has_value());
-    check(out.show(h, d, exec, *image));
+    check((co_await out.show(d, exec, *image)));
     auto& left = displays.front();
     if (frame == 1) {
       auto pause = left.config;
       pause.pixels = {};
       check(left.chain.request_reconfigure(pause).ok());
-      left.settle(h);
+      co_await left.settle();
       check(left.chain.state() == gpu::target_state::paused);
     } else if (frame == 2) {
       check(left.chain.request_reconfigure(left.config).ok());
@@ -31,17 +33,16 @@ struct regression {
       auto deadline = SDL_GetTicks() + 10000;
       while (!left.target.close_status().drained()) {
         check(SDL_GetTicks() < deadline);
-        h.pump();
-        SDL_Delay(1);
+        co_await next_tick();
       }
       check(left.chain.close_status().drained() && left.target.close_status().error().ok());
       window.reset();
     } else {
       std::puts("viewer-dual-present-ok");
-      return false;
+      co_return false;
     }
 
-    return true;
+    co_return true;
   }
   bool readback(unsigned frame, SDL_Window* window, auto bytes, const auto& orbit) {
     auto* surface = update_window(window, bytes);
@@ -119,6 +120,12 @@ struct regression {
 int main(int argc, char** argv) {
   try {
     std::string_view mode = argc > 1 ? argv[1] : "";
+    if (mode == "--progress") {
+      viewer::tests::progress probe;
+      while (!probe.tick())
+        std::this_thread::yield();
+      return 0;
+    }
     if (mode == "--camera-check") {
       granit_examples::orbit_camera camera;
       camera.radius = 1;

@@ -10,13 +10,13 @@ struct window_output {
   auto encode_surface(display& out, rd::post_filter&, auto color) {
     return get(out.encode.to_surface(color));
   }
-  bool present(host& h, window_owner&, gpu::device& d, rg::execution& exec,
-               caors::vector<display>& displays, unsigned index, unsigned) {
+  caors::task<bool> present(window_owner&, gpu::device& d, rg::execution& exec,
+                            caors::vector<display>& displays, unsigned index, unsigned) {
     auto& out = displays[index];
-    auto image = out.acquire(h);
-    if (!image || !out.show(h, d, exec, *image))
+    auto image = co_await out.acquire();
+    if (!image || !(co_await out.show(d, exec, *image)))
       check(out.chain.request_reconfigure(out.config).ok());
-    return true;
+    co_return true;
   }
   bool readback(unsigned, SDL_Window* window, auto bytes, const auto&) {
     update_window(window, bytes);

@@ -4,6 +4,7 @@
 #pragma once
 #include "../common/desktop_wait.h"
 #include "../common/orbit_camera.h"
+#include "application.h"
 #include "model.h"
 #include <SDL3/SDL.h>
 #include <algorithm>
@@ -35,7 +36,32 @@ constexpr unsigned width = 768, height = 512;
 constexpr gpu::pixel_extent secondary_size{512, 384};
 using granit_examples::check;
 using granit_examples::get;
-using granit_examples::wait;
+using viewer::next_tick;
+using viewer::stopped;
+
+template <class T, class E>
+T completed(gpu::await_result<T, E> result,
+            std::source_location where = std::source_location::current()) {
+  if (!result) {
+    if (auto* failure = std::get_if<caors::operation_failure>(&result.error());
+        failure && failure->code == caors::operation_errc::cancelled)
+      throw stopped{};
+    std::visit([&](const auto& error) { granit_examples::fail(error, where); }, result.error());
+  }
+  return std::move(result).value();
+}
+
+// 上层请求仍由调用方持有，每次推进只检查一次。
+template <class Op>
+auto take(Op& request, gpu::device& d, std::source_location where = std::source_location::current())
+    -> caors::task<typename decltype(request.try_take(d))::value_type::value_type> {
+  for (;;) {
+    if (auto result = request.try_take(d))
+      co_return get(std::move(*result), where);
+    co_await next_tick();
+  }
+}
+
 struct download {
   rd::key<rg::version> input;
   rd::readiness prepare(const rd::feature_input& ctx) const {
@@ -47,18 +73,17 @@ struct download {
   }
 };
 
-struct stopped {};
 struct host {
   gpu::instance root;
   granit_examples::orbit_camera orbit{};
   float exposure{.45f}, light = 4;
   int drag = -1;
-  void pump() {
+  bool process_events() {
     SDL_Event e;
     auto& io = ImGui::GetIO();
-    while (SDL_PollEvent(&e)) {
+    for (unsigned remaining = 128; remaining && SDL_PollEvent(&e); --remaining) {
       if (e.type == SDL_EVENT_QUIT || (e.type == SDL_EVENT_KEY_DOWN && e.key.key == SDLK_ESCAPE))
-        throw stopped{};
+        return false;
       if (e.type == SDL_EVENT_WINDOW_FOCUS_LOST || e.type == SDL_EVENT_WINDOW_MOUSE_LEAVE) {
         drag = -1;
         for (int i = 0; i < 3; ++i)
@@ -99,10 +124,8 @@ struct host {
           orbit.zoom(delta);
       }
     }
-    root.poll();
+    return true;
   }
-  void pause() { SDL_Delay(1); }
-  ~host() { granit_examples::drain(*this); }
 };
 // 窗口由宿主持有，先排空 Surface，最后才允许 SDL 销毁窗口。
 struct display {
@@ -111,31 +134,28 @@ struct display {
   gpu::swapchain_desc config;
   rd::post_filter encode;
 
-  void settle(host& h) {
+  caors::task<void> settle() {
     while (chain.state() == gpu::target_state::reconfiguring) {
-      h.pump();
-      SDL_Delay(1);
+      co_await next_tick();
     }
   }
-  std::optional<gpu::acquired_image> acquire(host& h) {
+  caors::task<std::optional<gpu::acquired_image>> acquire() {
     for (;;) {
       auto got = chain.try_acquire();
       if (got.failed()) {
         if (got.error().issue == gpu::acquire_issue::outdated)
-          return std::nullopt;
+          co_return std::nullopt;
         check(got.error().issue == gpu::acquire_issue::not_ready);
-        h.pump();
-        SDL_Delay(1);
+        co_await next_tick();
         continue;
       }
-      return get(std::move(got));
+      co_return get(std::move(got));
     }
   }
-  bool show(host& h, gpu::device& d, rg::execution& exec, gpu::acquired_image& image) {
+  caors::task<bool> show(gpu::device& d, rg::execution& exec, gpu::acquired_image& image) {
     auto sent = get(exec.submit(d, image));
     while (sent.retry_after_poll()) {
-      h.pump();
-      SDL_Delay(1);
+      co_await next_tick();
       sent = get(exec.submit(d, image));
     }
     granit_examples::check_submit(sent);
@@ -145,19 +165,18 @@ struct display {
       auto result = chain.present(image, sent.observer->point());
       if (result.disposition == gpu::present_disposition::retained &&
           result.error.code() == caors::make_error_code(caors::errc::pending)) {
-        h.pump();
-        SDL_Delay(1);
+        co_await next_tick();
         continue;
       }
       if (result.state == gpu::target_state::outdated)
-        return false;
+        co_return false;
       check(result.error.ok() && image.empty());
-      return true;
+      co_return true;
     }
   }
 };
-rd::object upload(host& h, gpu::device& d, const gpu::shader_library& lib,
-                  const viewer::part& part) {
+caors::task<rd::object> upload(gpu::device& d, const gpu::shader_library& lib,
+                               const viewer::part& part) {
   rd::vertex_data streams[] = {{std::as_bytes(std::span(part.vertices)), sizeof(viewer::vertex)}};
   rd::vertex_attribute attrs[] = {{0, 0, 0, rd::vertex_format::float3},
                                   {1, 0, 12, rd::vertex_format::float3}};
@@ -165,7 +184,7 @@ rd::object upload(host& h, gpu::device& d, const gpu::shader_library& lib,
   rd::index_data indices{std::as_bytes(std::span(part.indices)), rd::index_format::uint32};
   auto request = get(rd::geometry_upload_request::begin(
       d, {static_cast<std::uint32_t>(part.vertices.size()), streams, attrs, indices}));
-  auto geo = wait(h, [&] { return request.try_take(d); });
+  auto geo = completed(co_await rd::await_geometry(d, std::move(request)));
   rd::object obj;
   obj.levels = {{0, get(rd::mesh::create(d, geo))}};
   for (unsigned i = 0; i < 16; i++)
@@ -177,8 +196,14 @@ rd::object upload(host& h, gpu::device& d, const gpu::shader_library& lib,
             mat, {.base_color = part.color, .metallic = part.metallic, .roughness = part.roughness})
             .ok());
   auto pending = get(mat.prepare(d));
-  obj.materials.push_back(wait(h, [&] { return mat.try_publish(d, pending); }));
-  return obj;
+  for (;;) {
+    if (auto result = mat.try_publish(d, pending)) {
+      obj.materials.push_back(get(std::move(*result)));
+      break;
+    }
+    co_await next_tick();
+  }
+  co_return obj;
 }
 struct overlay {
   ui::renderer renderer;
@@ -217,8 +242,9 @@ rd::environment_asset default_environment() {
   return get(rd::environment_asset::bake(n, pixels, 128));
 }
 
-void run(host& h, window_owner& window, const caors::vector<viewer::part>& parts, bool direct,
-         auto& output, SDL_Window* second = nullptr) {
+caors::task<void> render_scene(host& h, window_owner& window,
+                               const caors::vector<viewer::part>& parts, bool direct, auto& output,
+                               SDL_Window* second = nullptr) {
   auto& orbit = h.orbit;
   // 加载器已将整个场景居中。按变换后的顶点计算实际包围球。
   for (auto& part : parts) {
@@ -244,38 +270,39 @@ void run(host& h, window_owner& window, const caors::vector<viewer::part>& parts
     }
   }
   auto opening = h.root.request_device({.required_surfaces = targets});
-  auto d = wait(h, opening);
+  auto d = completed(co_await std::move(opening));
   auto lib = get(gpu::shader_library::load_archive(standard_shaders::archive()));
   caors::vector<rd::object> objects;
   size_t triangles = 0;
   bool textures = false;
   for (auto& part : parts) {
-    objects.push_back(upload(h, d, lib, part));
+    objects.push_back(co_await upload(d, lib, part));
     triangles += part.indices.size() / 3;
     textures |= part.textures;
   }
   auto source = get(rd::snapshot::create(objects));
-  auto filter = [&](rd::post_effect effect, gpu::texture_format format = rgba) {
+  auto filter = [&](rd::post_effect effect,
+                    gpu::texture_format format = rgba) -> caors::task<rd::post_filter> {
     auto request = get(rd::post_request::begin(d, lib, effect, format));
-    return wait(h, [&] { return request.try_take(d); });
+    co_return co_await take(request, d);
   };
-  auto tone = filter(rd::post_effect::tone_map);
+  auto tone = co_await filter(rd::post_effect::tone_map);
   std::optional<rd::post_filter> encode;
   if (!direct)
-    encode = filter(rd::post_effect::encode_srgb);
+    encode = co_await filter(rd::post_effect::encode_srgb);
   caors::vector<display> displays;
   for (auto& surface : surfaces) {
     auto caps = get(d.query_surface(surface.ref()));
     auto size = displays.empty() ? gpu::pixel_extent{width, height} : secondary_size;
     auto config = get(caps.recommend(size));
     auto request = d.request_swapchain(surface.ref(), config);
-    auto chain = wait(h, request);
+    auto chain = completed(co_await std::move(request));
     auto actual = get(chain.configuration());
-    displays.push_back({std::move(surface), std::move(chain), config,
-                        filter(rd::post_effect::encode_srgb, actual.color.format)});
+    auto output_filter = co_await filter(rd::post_effect::encode_srgb, actual.color.format);
+    displays.push_back({std::move(surface), std::move(chain), config, std::move(output_filter)});
   }
   rd::environment_request env(d, default_environment());
-  rd::environment_light lighting{wait(h, [&] { return env.try_take(d); }), .7f};
+  rd::environment_light lighting{co_await take(env, d), .7f};
   auto forward = get(rd::forward_renderer::create(d, lib, tone, lighting));
   rd::forward_view_state views[2];
   overlay panel(lib);
@@ -284,15 +311,14 @@ void run(host& h, window_owner& window, const caors::vector<viewer::part>& parts
   io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures | ImGuiBackendFlags_RendererHasVtxOffset;
   Uint64 last = SDL_GetTicks();
   for (unsigned frame = 1;; frame++) {
-    h.pump();
+    co_await next_tick();
     const unsigned index = second && frame % 2 == 0 ? 1u : 0u;
     auto& state = views[index];
     gpu::pixel_extent pixels{width, height};
     if (direct) {
       auto& out = displays[index];
-      out.settle(h);
+      co_await out.settle();
       if (!second && (SDL_GetWindowFlags(window.get()) & SDL_WINDOW_MINIMIZED)) {
-        SDL_Delay(16);
         continue;
       }
       if (out.chain.state() == gpu::target_state::outdated) {
@@ -352,8 +378,9 @@ void run(host& h, window_owner& window, const caors::vector<viewer::part>& parts
                       .shadows = {.resolution = 1024, .cascade_count = 1, .depth_bias = .004f},
                       .exposure = {0, h.exposure}})
               .ok());
-    auto recipe = wait(h, [&] { return state.try_take(d); });
-    wait(h, [&] { return renderer.advance(d); });
+    auto recipe = co_await take(state, d);
+    while (!get(renderer.advance(d)))
+      co_await next_tick();
     check(renderer.publish(ImGui::GetDrawData()->Textures).ok());
     auto layer = get(renderer.take()).over(recipe.color);
     auto add = [&](auto feature) {
@@ -371,21 +398,43 @@ void run(host& h, window_owner& window, const caors::vector<viewer::part>& parts
     auto built = get(runtime.build(d, {frame, 1, 1, pixels.width, pixels.height, hdr}));
     rg::execution exec(std::move(built.plan));
     get(exec.begin(d));
-    wait(h, [&] { return exec.poll(d); });
+    while (!get(exec.poll(d)))
+      co_await next_tick();
     if (direct) {
-      if (!output.present(h, window, d, exec, displays, index, frame))
-        return;
+      if (!(co_await output.present(window, d, exec, displays, index, frame)))
+        co_return;
       CAORS_PROFILE_FRAME_MARK();
       continue;
     }
     auto receipt = get(exec.submit(d));
     granit_examples::check_submit(receipt);
     check(receipt.download.has_value());
-    auto image = wait(h, *receipt.download);
+    auto image = completed(co_await std::move(*receipt.download));
     auto bytes = image.bytes.view();
     if (!output.readback(frame, window.get(), bytes, orbit))
-      return;
+      co_return;
     CAORS_PROFILE_FRAME_MARK();
+  }
+}
+
+void run(host& h, window_owner& window, const caors::vector<viewer::part>& parts, bool direct,
+         auto& output, SDL_Window* second = nullptr) {
+  viewer::application app(h.root, render_scene(h, window, parts, direct, output, second));
+  bool quitting = false;
+  try {
+    while (!app.tick()) {
+      if (!quitting && !h.process_events()) {
+        quitting = true;
+        app.cancel();
+      }
+      // 仅桌面宿主空闲时让出时间，异步操作不依赖延时判断完成。
+      if (!quitting)
+        SDL_Delay(1);
+    }
+  } catch (const stopped&) {
+    if (!quitting)
+      throw std::runtime_error("unexpected viewer cancellation");
+    throw;
   }
 }
 
