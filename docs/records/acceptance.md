@@ -24,6 +24,8 @@
 
 ## 按专题查证据
 
+- [v0.87.0 专项验收](../versions/v0.87.0.md#专项验收与限制)涵盖无设备布局、几何上传、
+  对象身份反查与 Vulkan 多窗口超时复验。
 - 公共接口见[调用与异步等待](public-api.md)。对照设计与实现时查 [v0.79.0 设计审计](design-audit.md)。
 - Slang 从[专题范围](slang.md#slang-专题-v059-范围索引)查编号，按需追溯[材质早期实验](material.md)、
   [编译与制品交接](shader-tools.md)和[渲染联调](slang.md)。
