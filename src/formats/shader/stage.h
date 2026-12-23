@@ -36,9 +36,9 @@ inline std::optional<stage_data> parse_stage(bytes body) {
   };
   stage_data result;
   stage_reader in{body};
-  auto magic = in.u32();
-  auto version = in.u32();
-  if (magic != wire::magic || !wire::supported_version(version))
+  auto file_magic = in.u32();
+  auto file_version = in.u32();
+  if (file_magic != wire::magic || !wire::supported_version(file_version))
     return std::nullopt;
   auto format = wire::formats.decode(in.u32());
   auto stage = wire::stages.decode(in.u32());
@@ -48,7 +48,6 @@ inline std::optional<stage_data> parse_stage(bytes body) {
   auto resources = in.u32();
   if (!in.ok || resources > in.rest.size() / 20)
     return std::nullopt;
-  auto& bindings = result.bindings;
   auto& members = result.members;
   for (std::uint32_t i = 0; i < resources; ++i) {
     auto group = in.u32();
@@ -56,12 +55,12 @@ inline std::optional<stage_data> parse_stage(bytes body) {
     auto kind = wire::bindings.decode(in.u32());
     if (!kind)
       return std::nullopt;
-    bindings.push_back({group, binding, *kind, *stage, in.u32()});
-    if (version >= wire::sampling_version) {
-      auto sampling = wire::sampling.decode(in.u32());
-      if (!sampling)
+    result.bindings.push_back({group, binding, *kind, *stage, in.u32()});
+    if (file_version >= wire::sampling_version) {
+      auto sample_type = wire::sampling.decode(in.u32());
+      if (!sample_type)
         return std::nullopt;
-      bindings.back().sampling = *sampling;
+      result.bindings.back().sampling = *sample_type;
     }
     auto fields = in.u32();
     if (!in.ok || group >= 4 || fields > in.rest.size() / 25)
@@ -69,7 +68,7 @@ inline std::optional<stage_data> parse_stage(bytes body) {
     for (std::uint32_t j = 0; j < fields; ++j) {
       members.push_back(
           {in.text(), group, binding, in.u32(), in.u32(), in.u32(), in.u32(), in.u32()});
-      if (version >= wire::matrix_version) {
+      if (file_version >= wire::matrix_version) {
         auto& m = members.back().matrix;
         m.dimension = in.u32();
         m.stride = in.u32();
@@ -80,7 +79,7 @@ inline std::optional<stage_data> parse_stage(bytes body) {
                   : order == 1 ? matrix_major::rows
                                : matrix_major::columns;
       }
-      if (version >= wire::typed_version) {
+      if (file_version >= wire::typed_version) {
         auto scalar = wire::scalars.decode(in.u32());
         if (!scalar)
           return std::nullopt;
