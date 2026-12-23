@@ -5,6 +5,8 @@
 
 [路线图](../roadmap.md) · [任务与前置](task-catalog.md) · [阶段证据](../records/acceptance.md)
 
+当前工作见 [v0.88.0 分阶段计划](../versions/v0.88.0.md#实施计划)。
+
 ## Gneiss 交付缺口核对
 
 v0.86.0 发布源码已通过 [GRANIT-216 独立交付复核](../records/v0.86-audit.md)。
