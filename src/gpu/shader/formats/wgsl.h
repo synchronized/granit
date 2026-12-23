@@ -6,6 +6,7 @@
 
 namespace granit::gpu::detail {
 template <> struct shader_format_model<shader_format::wgsl> {
+  static bool validate_bytes(std::span<const std::byte>) noexcept;
   static bool validate(shader_code) noexcept;
   static caors::result<module_source> copy(shader_code) noexcept;
   static caors::result<module_source> decode(std::span<const std::byte>) noexcept;

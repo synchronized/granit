@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Granit contributors
 
 #include "../../../support/shaders/library.h"
+#include "shader/decode.h"
 #include "shader/formats/spirv.h"
 #include "shader/formats/wgsl.h"
 #include <algorithm>
@@ -52,6 +53,8 @@ TEST_CASE("格式操作表按目标校验，移动后的模块自持最终存储
     for (unsigned i = 0; i < 4; ++i)
       input.push_back(static_cast<std::byte>(word >> (8 * i)));
   auto bytes = std::span(input).subspan(1);
+  CHECK(spirv.validate_bytes(bytes));
+  CHECK_FALSE(spirv.validate_bytes(bytes.subspan(1)));
   CHECK(spirv.decode(bytes.subspan(1)).failed());
   auto decoded = spirv.decode(bytes);
   REQUIRE(decoded.ok());
@@ -61,6 +64,7 @@ TEST_CASE("格式操作表按目标校验，移动后的模块自持最终存储
   CHECK(moved.view().data() == original.data());
   CHECK(reinterpret_cast<std::uintptr_t>(moved.view().data()) % alignof(std::uint32_t) == 0);
   std::ranges::fill(input, std::byte{});
+  CHECK_FALSE(spirv.validate_bytes(bytes));
   CHECK(spirv.decode(bytes).failed());
   CHECK(moved == copy.value());
 
@@ -82,7 +86,7 @@ TEST_CASE("格式操作表按目标校验，移动后的模块自持最终存储
 
 // 独立构造 v2 小端样本，覆盖长度字段和重新计算摘要后的非法内容。
 std::vector<std::byte> sample(bool specialized = false, std::optional<std::uint32_t> binding = {},
-                              std::optional<std::uint32_t> sampling = {}) {
+                              std::optional<std::uint32_t> sampling = {}, bool foreign = false) {
   std::vector<std::byte> bytes;
   auto number = [&](std::uint32_t value) {
     for (unsigned i = 0; i < 4; ++i)
@@ -95,7 +99,7 @@ std::vector<std::byte> sample(bool specialized = false, std::optional<std::uint3
   };
   number(0x48535247);
   number(sampling ? 4 : 2);
-  number(2);
+  number(foreign ? 2 : 1);
   number(specialized ? 2 : 3);
   text("main");
   number(binding ? 1 : 0);
@@ -114,11 +118,17 @@ std::vector<std::byte> sample(bool specialized = false, std::optional<std::uint3
     number(7);
     number(1);
     number(static_cast<std::uint32_t>(-4));
-    text("@id(7) override samples:i32 = -4; @fragment fn main()->@location(0) vec4f {return "
-         "vec4f(f32(samples));}");
-    return bytes;
   }
-  text("@compute @workgroup_size(1) fn main() {}");
+  if (foreign) {
+    text("@compute @workgroup_size(1) fn main() {}");
+  } else {
+    // 契约测试的模拟设备固定使用 SPIR-V。
+    const auto code = portable::artifact(specialized ? "mask_color" : "fixed").code;
+    number(static_cast<std::uint32_t>(code.count() * 4));
+    for (auto word : std::span(static_cast<const std::uint32_t*>(code.data()),
+                               static_cast<std::size_t>(code.count())))
+      number(word);
+  }
   return bytes;
 }
 
@@ -150,7 +160,7 @@ TEST_CASE("单目标程序库校验文件、分块与精确查询", "[resource]"
   dir.insert(dir.end(), hash.begin(), hash.end());
   name("test");
   name("task");
-  put(dir, 2);
+  put(dir, 1);
   put(dir, 0);
   put(dir, 1);
   put(dir, 3);
@@ -198,17 +208,17 @@ TEST_CASE("单目标程序库校验文件、分块与精确查询", "[resource]"
   dir.clear();
   payload.clear();
   CHECK(loaded.value().has_programs());
-  auto retained = parts.value().find_program({"test", "task", shader_format::wgsl});
+  auto retained = parts.value().find_program({"test", "task", target_shader_format()});
   REQUIRE(retained);
   for (auto lib : {loaded.value(), parts.value()}) {
-    auto program = lib.find_program({"test", "task", shader_format::wgsl});
+    auto program = lib.find_program({"test", "task", target_shader_format()});
     REQUIRE(program);
     REQUIRE(program->compute);
     CHECK_FALSE(program->vertex);
-    REQUIRE(lib.find("alias", shader_format::wgsl));
-    CHECK(program->compute->code.data() == lib.find("alias", shader_format::wgsl)->code.data());
-    CHECK_FALSE(lib.find_program({"test", "task", shader_format::spirv}));
-    CHECK_FALSE(lib.find_program({"test", "task", shader_format::wgsl, hash}));
+    REQUIRE(lib.find("alias", target_shader_format()));
+    CHECK(program->compute->code.data() == lib.find("alias", target_shader_format())->code.data());
+    CHECK_FALSE(lib.find_program({"test", "task", shader_format::wgsl}));
+    CHECK_FALSE(lib.find_program({"test", "task", target_shader_format(), hash}));
   }
   parts.value() = {};
   REQUIRE(retained->compute);
@@ -231,15 +241,15 @@ TEST_CASE("编码着色器整批加载并持有输入", "[resource]") {
   CHECK(shader_library::load_encoded(pair).failed());
   name.clear();
   bytes.clear();
-  auto* item = result.value().find("task", shader_format::wgsl);
+  auto* item = result.value().find("task", target_shader_format());
   REQUIRE(item != nullptr);
   CHECK(item->reflection.find("main", shader_stage::compute) != nullptr);
   CHECK(item->reflection.find("main", shader_stage::fragment) == nullptr);
   CHECK(item->reflection.find("missing", shader_stage::compute) == nullptr);
-  CHECK(result.value().find("task", shader_format::spirv) == nullptr);
-  CHECK(std::string_view(static_cast<const char*>(item->code.data()),
-                         static_cast<std::size_t>(item->code.count())) ==
-        "@compute @workgroup_size(1) fn main() {}");
+  CHECK(result.value().find("task", shader_format::wgsl) == nullptr);
+  auto original = portable::artifact("fixed").code;
+  REQUIRE(item->code.count() == original.count());
+  CHECK(std::memcmp(item->code.data(), original.data(), original.count() * 4) == 0);
 }
 
 TEST_CASE("反射按资源种类检查最小字节数并拒绝未知枚举", "[resource]") {
@@ -274,7 +284,7 @@ TEST_CASE("GRSH v2 绑定编号独立于公共枚举并拒绝高位截断", "[re
   for (std::uint32_t id = 1; id <= std::size(expected); ++id) {
     auto lib = load(id);
     REQUIRE(lib.ok());
-    auto* shader = lib.value().find("task", shader_format::wgsl);
+    auto* shader = lib.value().find("task", target_shader_format());
     REQUIRE(shader);
     auto* entry = shader->reflection.find("main", shader_stage::compute);
     REQUIRE(entry);
@@ -310,7 +320,7 @@ TEST_CASE("v2 特化项拒绝旧版本、错误类型和越界编号", "[resourc
   };
   auto library = load(sample(true));
   REQUIRE(library.ok());
-  auto* shader = library.value().find("color", shader_format::wgsl);
+  auto* shader = library.value().find("color", target_shader_format());
   REQUIRE(shader);
   auto* entry = shader->reflection.find("main", shader_stage::fragment);
   REQUIRE(entry);
@@ -353,6 +363,29 @@ TEST_CASE("特化项按阶段独立映射并深复制名称", "[resource]") {
 TEST_CASE("编码着色器拒绝截断、未知版本和长度越界", "[resource]") {
   auto valid = sample();
   seal(valid);
+  auto foreign = sample(false, {}, {}, true);
+  auto checked = detail::decode_stage_body(foreign);
+  REQUIRE(checked.ok());
+  CHECK(checked.value().format == shader_format::wgsl);
+  CHECK_FALSE(checked.value().source);
+  CHECK(checked.value().reflection.entries().empty());
+  auto retained = detail::decode_stage_body(sample());
+  REQUIRE(retained.ok());
+  REQUIRE(retained.value().source);
+  CHECK_FALSE(retained.value().reflection.entries().empty());
+  seal(foreign);
+  encoded_shader mixed[] = {{"task", foreign}, {"task", valid}};
+  CHECK(shader_library::load_encoded({mixed, 1}).failed());
+  auto active = shader_library::load_encoded(mixed);
+  REQUIRE(active.ok());
+  CHECK_FALSE(active.value().find("task", shader_format::wgsl));
+  auto broken = sample(false, {}, {}, true);
+  broken.back() = std::byte{};
+  seal(broken);
+  mixed[0].bytes = broken;
+  CHECK(shader_library::load_encoded(mixed).failed());
+  REQUIRE(active.value().find("task"));
+  CHECK(active.value().find("task")->code.format() == target_shader_format());
   auto rejected = [&](std::span<const std::byte> data) {
     encoded_shader inputs[] = {{"ok", valid}, {"bad", data}};
     return shader_library::load_encoded(inputs).failed();
@@ -373,11 +406,11 @@ TEST_CASE("编码着色器拒绝截断、未知版本和长度越界", "[resourc
     CHECK(rejected(bad));
   }
   // 摘要和长度都合法，任何目标的载荷损坏都必须使整批加载失败。
-  auto binary = sample();
+  auto binary = sample(false, {}, {}, true);
   binary[8] = std::byte{1}; // 将文本标记为 SPIR-V，缺少有效模块头。
   seal(binary);
   CHECK(rejected(binary));
-  auto text = sample();
+  auto text = sample(false, {}, {}, true);
   text.back() = std::byte{0};
   seal(text);
   CHECK(rejected(text));

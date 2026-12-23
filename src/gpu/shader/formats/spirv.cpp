@@ -11,24 +11,21 @@ namespace granit::gpu::detail {
 using spirv_backend = shader_format_model<shader_format::spirv>;
 
 // 只检查结构，完整的目标环境验证由离线工具负责。
-bool spirv_backend::validate(shader_code shader) noexcept {
-  if (shader.format() != shader_format::spirv || !shader.data())
-    return false;
-  auto words = std::span(static_cast<const std::uint32_t*>(shader.data()),
-                         static_cast<std::size_t>(shader.count()));
-  if (words.size() < 5 || words[0] != 0x07230203u || words[1] < 0x10000u || words[1] > 0x10600u ||
-      (words[1] & 255u) || !words[3] || words[4])
+namespace {
+bool valid_words(std::size_t size, auto word) noexcept {
+  if (size < 5 || word(0) != 0x07230203u || word(1) < 0x10000u || word(1) > 0x10600u ||
+      (word(1) & 255u) || !word(3) || word(4))
     return false;
   bool capability = false, memory = false, entry = false, function = false;
-  for (auto rest = words.subspan(5); !rest.empty();) {
-    const auto n = rest.front() >> 16;
-    if (!n || n > rest.size())
+  for (std::size_t pos = 5; pos < size;) {
+    const auto n = word(pos) >> 16;
+    if (!n || n > size - pos)
       return false;
-    switch (rest.front() & 0xffffu) {
+    switch (word(pos) & 0xffffu) {
     case 17:
       if (n != 2)
         return false;
-      capability |= rest[1] == 1;
+      capability |= word(pos + 1) == 1;
       break;
     case 14:
       if (n != 3 || memory)
@@ -36,7 +33,7 @@ bool spirv_backend::validate(shader_code shader) noexcept {
       memory = true;
       break;
     case 15:
-      if (n < 4 || !rest[2] || rest[2] >= words[3])
+      if (n < 4 || !word(pos + 2) || word(pos + 2) >= word(3))
         return false;
       entry = true;
       break;
@@ -51,9 +48,31 @@ bool spirv_backend::validate(shader_code shader) noexcept {
       function = false;
       break;
     }
-    rest = rest.subspan(n);
+    pos += n;
   }
-  return capability && memory && entry && !function && words.back() == 0x10038u;
+  return capability && memory && entry && !function && word(size - 1) == 0x10038u;
+}
+
+// 非当前目标也检查指令结构，无需为未对齐的归档另分配模块。
+std::uint32_t read_word(std::span<const std::byte> bytes, std::size_t index) noexcept {
+  std::uint32_t value = 0;
+  for (unsigned i = 0; i < 4; ++i)
+    value |= std::to_integer<std::uint32_t>(bytes[4 * index + i]) << (8 * i);
+  return value;
+}
+}
+
+bool spirv_backend::validate_bytes(std::span<const std::byte> bytes) noexcept {
+  return bytes.size() % 4 == 0 &&
+         valid_words(bytes.size() / 4, [&](std::size_t i) { return read_word(bytes, i); });
+}
+
+bool spirv_backend::validate(shader_code shader) noexcept {
+  if (shader.format() != shader_format::spirv || !shader.data())
+    return false;
+  auto words = std::span(static_cast<const std::uint32_t*>(shader.data()),
+                         static_cast<std::size_t>(shader.count()));
+  return valid_words(words.size(), [&](std::size_t i) { return words[i]; });
 }
 
 caors::result<module_source> spirv_backend::copy(shader_code code) noexcept {
@@ -82,12 +101,8 @@ caors::result<module_source> spirv_backend::decode(std::span<const std::byte> by
   if constexpr (std::endian::native == std::endian::little) {
     std::memcpy(dst, bytes.data(), bytes.size());
   } else {
-    for (auto& word : std::span(dst, count)) {
-      word = 0;
-      for (unsigned i = 0; i < 4; ++i)
-        word |= std::to_integer<std::uint32_t>(bytes[i]) << (8 * i);
-      bytes = bytes.subspan(4);
-    }
+    for (std::size_t i = 0; i < count; ++i)
+      dst[i] = read_word(bytes, i);
   }
   auto code = shader_code::from_native<shader_format::spirv>({dst, count});
   if (!validate(code))

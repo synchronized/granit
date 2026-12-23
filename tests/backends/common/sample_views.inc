@@ -98,6 +98,9 @@ struct sample_views_case {
         bool native = format == gpu::shader_format::spirv;
         auto bytes = native ? std::as_bytes(std::span(single_sampling::native)).subspan(0)
                             : std::as_bytes(std::span(single_sampling::web)).subspan(0);
+        auto foreign = native ? std::as_bytes(std::span(single_sampling::web)).subspan(0)
+                              : std::as_bytes(std::span(single_sampling::native)).subspan(0);
+        CHECK_STEP(gpu::shader_library::load_archive(foreign).failed());
         auto lib = gpu::shader_library::load_archive(bytes).value();
         auto other = native ? gpu::shader_format::wgsl : gpu::shader_format::spirv;
         CHECK_STEP(!lib.find_program({"test", "sample_views", other}));

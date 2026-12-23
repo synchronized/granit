@@ -642,9 +642,12 @@ struct session {
       CHECK_STEP(!first->contains(id));
       // 请求返回后立即释放整个临时库，验证设备复制代码。
       auto format = gpu::target_shader_format();
-      auto other =
-          format == gpu::shader_format::wgsl ? gpu::shader_format::spirv : gpu::shader_format::wgsl;
-      auto wrong = portable::program("empty", other)->compute->code;
+      // 目标检查必须先于代码校验。运行库不会保留另一端的模块。
+      constexpr std::uint32_t header[] = {0x07230203u, 0x10000u, 0, 1, 0};
+      auto wrong = format == gpu::shader_format::wgsl
+                       ? gpu::shader_code::from_native<gpu::shader_format::spirv>(header)
+                       : gpu::shader_code::from_native<gpu::shader_format::wgsl>(
+                             "@compute @workgroup_size(1) fn main() {}");
       {
         auto temporary = portable::load_fixtures().find_program({"test", "empty", format});
         CHECK_STEP(temporary && temporary->compute);

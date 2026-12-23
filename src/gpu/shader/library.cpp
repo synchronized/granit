@@ -10,6 +10,7 @@
 #include <bit>
 #include <caors/containers/deque.h>
 #include <caors/containers/map.h>
+#include <caors/containers/set.h>
 #include <caors/containers/string.h>
 #include <caors/containers/vector.h>
 #include <granit/gpu/shader_library.h>
@@ -88,16 +89,10 @@ namespace ar = granit::detail::archive;
 struct shader_library::storage {
   ar::buffer directory;
   caors::vector<std::pair<shader_program_key, shader_program::stages>> programs;
-  caors::map<std::pair<std::string_view, shader_format>, shader_artifact> aliases;
+  caors::map<std::string_view, shader_artifact> aliases;
   caors::deque<caors::string> names;
   caors::vector<detail::module_source> sources;
   caors::vector<shader_artifact> items;
-
-  bool accepts(std::string_view name, shader_format format) const {
-    return valid_name(name) && std::ranges::none_of(items, [&](const auto& item) {
-             return item.name == name && item.code.format() == format;
-           });
-  }
 
   void append(std::string_view name, detail::module_source source, shader_reflection reflection) {
     auto& stored = sources.emplace_back(std::move(source));
@@ -114,18 +109,22 @@ shader_library::load(std::span<const shader_artifact> artifacts) noexcept {
   try {
 #endif
     auto data = std::make_shared<storage>();
-    data->sources.reserve(artifacts.size());
+    caors::set<std::pair<std::string_view, shader_format>> seen;
     for (auto& artifact : artifacts) {
       auto format = artifact.code.format();
       const auto* ops = detail::find_shader_ops(format);
-      if (!data->accepts(artifact.name, format) || artifact.reflection.entries().empty() || !ops ||
-          !ops->validate(artifact.code))
+      if (!valid_name(artifact.name) || !seen.emplace(artifact.name, format).second ||
+          artifact.reflection.entries().empty() || !ops || !ops->validate(artifact.code))
         return caors::unexpected{caors::error{invalid}};
+      if (format != target_shader_format())
+        continue;
       auto source = ops->copy(artifact.code);
       if (source.failed())
         return caors::unexpected{source.error()};
       data->append(artifact.name, std::move(source).value(), artifact.reflection);
     }
+    if (data->items.empty())
+      return caors::unexpected{caors::error{invalid}};
     shader_library result;
     result.data_ = std::move(data);
     return result;
@@ -145,7 +144,7 @@ shader_library::load_encoded(std::span<const encoded_shader> shaders) noexcept {
   try {
 #endif
     auto data = std::make_shared<storage>();
-    data->sources.reserve(shaders.size());
+    caors::set<std::pair<std::string_view, shader_format>> seen;
     for (auto stage : shaders) {
       if (!wire::valid_digest(stage.bytes))
         return caors::unexpected{caors::error{invalid}};
@@ -153,11 +152,15 @@ shader_library::load_encoded(std::span<const encoded_shader> shaders) noexcept {
           detail::decode_stage_body(stage.bytes.first(stage.bytes.size() - wire::digest_size));
       if (decoded.failed())
         return caors::unexpected{decoded.error()};
-      auto& item = decoded.value();
-      if (!data->accepts(stage.name, item.source.view().format()))
+      if (!valid_name(stage.name) || !seen.emplace(stage.name, decoded.value().format).second)
         return caors::unexpected{caors::error{invalid}};
-      data->append(stage.name, std::move(item.source), std::move(item.reflection));
+      if (!decoded.value().source)
+        continue;
+      auto& item = decoded.value();
+      data->append(stage.name, std::move(*item.source), std::move(item.reflection));
     }
+    if (data->items.empty())
+      return caors::unexpected{caors::error{invalid}};
     shader_library result;
     result.data_ = std::move(data);
     return result;
@@ -199,26 +202,32 @@ shader_library::load_parts(const shader_library_parts& parts) noexcept {
     caors::vector<ar::record> records;
     if (!ar::parse({data->directory, parts.payloads}, records))
       return fail();
-    data->items.reserve(parts.payloads.size());
-    data->sources.reserve(parts.payloads.size());
+    // 阶段先紧凑存储，全部追加结束后再解析指针，避免扩容使程序引用失效。
+    caors::vector<std::size_t> indices;
+    indices.reserve(parts.payloads.size());
     for (auto bytes : parts.payloads) {
       // parse 已校验目录中的分块摘要和 GRSH 自身的摘要。
       auto body = bytes.first(bytes.size() - ar::wire::digest_size);
       auto item = detail::decode_stage_body(body);
       if (item.failed())
         return caors::unexpected{item.error()};
+      indices.push_back(data->items.size());
+      if (!item.value().source)
+        continue;
       auto& artifact = item.value();
-      data->append({}, std::move(artifact.source), std::move(artifact.reflection));
+      data->append({}, std::move(*artifact.source), std::move(artifact.reflection));
     }
     for (const auto& record : records) {
+      if (record.key.format != target_shader_format())
+        continue;
       shader_program::stages program;
       for (auto& ref : record.stages) {
-        auto* item = &data->items[ref.id];
+        auto* item = &data->items[indices[ref.id]];
         if (!ref.alias.empty()) {
-          auto key = std::pair{ref.alias, record.key.format};
-          item = &data->aliases
-                      .try_emplace(key, shader_artifact{ref.alias, item->code, item->reflection})
-                      .first->second;
+          item =
+              &data->aliases
+                   .try_emplace(ref.alias, shader_artifact{ref.alias, item->code, item->reflection})
+                   .first->second;
         }
         if (ref.stage == shader_stage::vertex)
           program.vertex = item;
@@ -231,6 +240,8 @@ shader_library::load_parts(const shader_library_parts& parts) noexcept {
       }
       data->programs.emplace_back(record.key, program);
     }
+    if (data->programs.empty())
+      return fail();
     shader_library library;
     library.data_ = std::move(data);
     return library;
@@ -257,13 +268,15 @@ shader_program shader_library::find_program(shader_program_key key) const noexce
 
 const shader_artifact* shader_library::find(std::string_view name,
                                             shader_format format) const noexcept {
+  if (format != target_shader_format())
+    return nullptr;
   if (data_ && !data_->programs.empty()) {
-    auto it = data_->aliases.find({name, format});
+    auto it = data_->aliases.find(name);
     return it == data_->aliases.end() ? nullptr : &it->second;
   }
   if (data_)
     for (auto& item : data_->items)
-      if (item.name == name && item.code.format() == format)
+      if (item.name == name)
         return &item;
   return nullptr;
 }

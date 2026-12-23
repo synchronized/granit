@@ -73,9 +73,7 @@ gpu::shader_library fixture(std::uint64_t offset = 16) {
   gpu::shader_member fields[] = {{"color", 0, 0, offset, 16, 16}, {"factor", 0, 0, 0, 4, 4}};
   gpu::reflected_entry entries[] = {{"main", gpu::shader_stage::fragment, bindings, fields}};
   auto info = gpu::shader_reflection::create(entries).value();
-  gpu::shader_artifact artifacts[] = {
-      {"f", portable::artifact("sample", granit::gpu::shader_format::wgsl).code, info},
-      {"f", portable::artifact("sample", granit::gpu::shader_format::spirv).code, info}};
+  gpu::shader_artifact artifacts[] = {{"f", portable::artifact("sample").code, info}};
   return gpu::shader_library::load(artifacts).value();
 }
 }
@@ -133,9 +131,7 @@ TEST_CASE("材质仅映射指定组，同名成员和同号资源不能跨组补
   gpu::shader_member members[] = {{"color", 1, 0, 0, 16, 16}, {"color", 2, 0, 16, 16, 16}};
   gpu::reflected_entry entries[] = {{"main", fs, slots, members}};
   auto info = gpu::shader_reflection::create(entries).value();
-  gpu::shader_artifact code[] = {
-      {"f", portable::artifact("sample", granit::gpu::shader_format::wgsl).code, info},
-      {"f", portable::artifact("sample", granit::gpu::shader_format::spirv).code, info}};
+  gpu::shader_artifact code[] = {{"f", portable::artifact("sample").code, info}};
   auto library = gpu::shader_library::load(code).value();
   parameter_desc values[] = {
       {caors::guid::from_bytes({1}), "color", "color", caors::vec4{1, 0, 0, 1}}};
@@ -181,9 +177,7 @@ TEST_CASE("Caors 向量按反射偏移写入，紧凑 vec3 不改变 Uniform 对
                              {caors::guid::from_bytes({3}), "color", "color", caors::vec4{1}}};
   auto make = [&] {
     auto info = gpu::shader_reflection::create(entries).value();
-    gpu::shader_artifact artifacts[] = {
-        {"f", portable::artifact("sample", granit::gpu::shader_format::wgsl).code, info},
-        {"f", portable::artifact("sample", granit::gpu::shader_format::spirv).code, info}};
+    gpu::shader_artifact artifacts[] = {{"f", portable::artifact("sample").code, info}};
     return material_template::create({.family = "surface",
                                       .library = gpu::shader_library::load(artifacts).value(),
                                       .shader = "f",
@@ -219,9 +213,7 @@ TEST_CASE("资源参数映射验证命名、类型和完整覆盖，允许一源
   gpu::shader_member members[] = {{"tint", 0, 0, 0, 16, 16}};
   gpu::reflected_entry entries[] = {{"main", stage, bindings, members}};
   auto reflection = gpu::shader_reflection::create(entries).value();
-  gpu::shader_artifact artifacts[] = {
-      {"f", portable::artifact("sample", granit::gpu::shader_format::wgsl).code, reflection},
-      {"f", portable::artifact("sample", granit::gpu::shader_format::spirv).code, reflection}};
+  gpu::shader_artifact artifacts[] = {{"f", portable::artifact("sample").code, reflection}};
   auto library = gpu::shader_library::load(artifacts).value();
   parameter_desc fields[] = {{caors::guid::from_bytes({1}), "color", "tint", caors::vec4{}}};
   std::string name = "diffuse";
@@ -290,9 +282,7 @@ TEST_CASE("多用途布局读取主模板的参数子集、默认值和覆盖", 
   gpu::shader_member members[] = {{"limit", 0, 2, 8, 4, 4}};
   gpu::reflected_entry entries[] = {{"main", gpu::shader_stage::fragment, slots, members}};
   auto info = gpu::shader_reflection::create(entries).value();
-  gpu::shader_artifact code[] = {
-      {"depth", portable::artifact("sample", granit::gpu::shader_format::wgsl).code, info},
-      {"depth", portable::artifact("sample", granit::gpu::shader_format::spirv).code, info}};
+  gpu::shader_artifact code[] = {{"depth", portable::artifact("sample").code, info}};
   auto library = gpu::shader_library::load(code).value();
   parameter_desc subset[] = {{caors::guid::from_bytes({4}), "threshold", "limit", 0.1f}};
   auto make = [&](std::string_view family) {

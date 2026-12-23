@@ -62,7 +62,9 @@ private:
 /** 当前构建的目标代码格式，无需创建设备。 */
 [[nodiscard]] GRANIT_GPU_API shader_format target_shader_format() noexcept;
 
-/** 不可变 CPU 制品库。副本共享数据，可并发只读。 */
+/** 当前构建目标的不可变 CPU 制品库。副本共享数据，可并发只读。
+ * 所有加载入口均校验整批输入，仅保留当前目标的代码和反射。缺少当前目标时加载失败。
+ * 跨目标检查使用宿主工具 shader_tools::library_reader。 */
 class shader_library {
 public:
   /** 复制名称和代码，保留反射快照。空库、无效结构或重复名称与格式组合整批失败。 */
@@ -87,7 +89,7 @@ public:
   [[nodiscard]] const shader_artifact* find(std::string_view name) const noexcept {
     return find(name, target_shader_format());
   }
-  /** 缺失返回空指针。制品和代码借用至最后一份库快照释放。 */
+  /** 名称缺失或格式与当前目标不符返回空指针。制品和代码借用至最后一份库快照释放。 */
   [[nodiscard]] GRANIT_GPU_API const shader_artifact* find(std::string_view name,
                                                            shader_format format) const noexcept;
 

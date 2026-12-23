@@ -115,6 +115,7 @@ if (file.failed()) return report(file.error());
 
 - 只交付 Vulkan 时指定 `spirv`。双端时同时传两种格式。所有程序都须包含请求目标。
   重复程序键、冲突别名、缺失目标均导致整批失败。`inspect_library` 可离线核对目录、引用及摘要。
+- 运行时要求归档包含[当前构建目标](gpu.md#选择着色器)。跨目标诊断用下方的离线读取器。
 - 单文件用 `gpu::shader_library::load_archive(file.value())`。分块时由调用方准备
   `caors::vector<std::span<const std::byte>> views;`，传入
   `gpu::shader_library::load_parts(archive.value().view(views))`。视图列表、目录和各块均须

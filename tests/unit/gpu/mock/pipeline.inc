@@ -117,9 +117,7 @@ TEST_CASE("离线反射与制品深复制输入，错误候选不影响当前版
     auto binary = portable::artifact("fixed", shader_format::spirv).code;
     auto* first = static_cast<const std::uint32_t*>(binary.data());
     std::vector<std::uint32_t> words(first, first + binary.count());
-    auto source = portable::artifact("fixed", shader_format::wgsl).code;
-    std::string text(static_cast<const char*>(source.data()),
-                     static_cast<std::size_t>(source.count()));
+    std::string text = "@compute @workgroup_size(1) fn main() {}";
     shader_artifact artifacts[] = {
         {name, shader_code::from_native<shader_format::spirv>(words), reflection},
         {name, shader_code::from_native<shader_format::wgsl>(text), reflection}};
@@ -130,8 +128,7 @@ TEST_CASE("离线反射与制品深复制输入，错误候选不影响当前版
     auto reversed = std::to_array({artifacts[1], artifacts[0]});
     auto copy = shader_library::load(reversed).value();
     CHECK(copy.find(name) == copy.find(name, shader_format::spirv));
-    auto foreign = shader_library::load(std::span(reversed).first(1)).value();
-    CHECK(foreign.find(name) == nullptr);
+    CHECK(shader_library::load(std::span(reversed).first(1)).failed());
     CHECK(shader_library{}.find(name) == nullptr);
     artifacts[1].code = artifacts[0].code;
     CHECK(shader_library::load(artifacts).failed());
@@ -160,10 +157,8 @@ TEST_CASE("离线反射与制品深复制输入，错误候选不影响当前版
   REQUIRE_FALSE(active.find("missing", shader_format::wgsl));
   auto* wgsl = active.find("scale", shader_format::wgsl);
   auto* spirv = active.find("scale", shader_format::spirv);
-  REQUIRE(wgsl);
+  CHECK_FALSE(wgsl);
   REQUIRE(spirv);
-  CHECK(std::memcmp(wgsl->code.data(), portable::artifact("fixed", shader_format::wgsl).code.data(),
-                    wgsl->code.count()) == 0);
   CHECK(std::memcmp(spirv->code.data(),
                     portable::artifact("fixed", shader_format::spirv).code.data(),
                     spirv->code.count() * 4) == 0);
@@ -325,10 +320,10 @@ TEST_CASE("管线索引碰撞仍需比较模块原文与固定状态", "[pipelin
   auto layout = std::make_shared<impl::resource_record>();
   auto make = [&](std::string_view fixture) {
     auto module = std::make_shared<impl::resource_record>();
-    module->source = std::make_unique<impl::module_source>(
-        impl::find_shader_ops(shader_format::wgsl)
-            ->copy(portable::artifact(fixture, shader_format::wgsl).code)
-            .value());
+    module->source =
+        std::make_unique<impl::module_source>(impl::find_shader_ops(target_shader_format())
+                                                  ->copy(portable::artifact(fixture).code)
+                                                  .value());
     module->source->hash = 7;
     auto p = std::make_shared<impl::resource_record>();
     p->kind = request_stage::compute_pipeline;

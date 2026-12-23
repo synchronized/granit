@@ -43,7 +43,7 @@ inline gpu::shader_library library() {
                                       portable::artifact("unlit"),
                                       portable::artifact("custom")};
 #ifdef GRANIT_TEST_ENCODED_HEADER
-  // 整批解码两端制品。当前平台的代码必须与独立验证过的基准逐字节相同。
+  // 整批校验双目标制品。当前平台的代码必须与独立验证过的基准逐字节相同。
   static const auto decoded =
       gpu::shader_library::load_archive(standard_shaders::archive()).value();
   const auto format = gpu::target_shader_format();

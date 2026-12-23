@@ -17,11 +17,10 @@ struct reload_case {
     auto other =
         format == gpu::shader_format::spirv ? gpu::shader_format::wgsl : gpu::shader_format::spirv;
     auto foreign = lib.find_program({"reload", "default", other, key});
-    CHECK_STEP(foreign);
+    CHECK_STEP(!foreign);
     rd::parameter_desc fields[] = {
         {caors::guid::from_bytes({7}), "color", "tint", caors::vec4{0, 1, 0, 1}}};
     rd::material_template_desc desc{.family = "base", .parameters = fields};
-    CHECK_STEP(rd::material_template::create(foreign, desc).failed());
     CHECK_STEP(rd::material_template::create({}, desc).failed());
     desc.library = lib;
     CHECK_STEP(rd::material_template::create(program, desc).failed());

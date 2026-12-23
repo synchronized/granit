@@ -102,7 +102,10 @@ pipeline.raster.bias = {1, 1.5f, 0.0f};
 阶段指针和代码视图仅在对应快照存活时有效。见[程序库交付](shader-tools.md#程序库交付)。
 
 [制品库](../../include/granit/gpu/shader_library.h) 的 `find(name)` 只查询当前构建目标，
-同名但仅有异端制品时也返回空指针。诊断时用 `find(name, format)`。
+所有加载入口均检查整批输入，缺少当前目标或任一目标损坏时加载失败。
+双目标归档只保留当前目标的代码和反射，目录字节仍随快照保留。
+`find(name, format)` 与 `find_program(key)` 指定其他目标时均未命中。
+原来依赖跨目标查询的诊断工具请迁移到[离线读取阶段](shader-tools.md#离线读取阶段)。
 命中结果借用至最后一份库快照释放。使用设备接口时显式包含 `<granit/gpu/device.h>`。
 
 常规路径从 Slang 编译结果或可信的离线制品取得代码。

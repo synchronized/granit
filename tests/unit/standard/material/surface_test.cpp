@@ -18,9 +18,7 @@ TEST_CASE("标准材质按逻辑名称识别并拒绝物理错位", "[standard_m
   auto make = [&] {
     gpu::reflected_entry entries[] = {{"main", stage, bindings, fields}};
     auto info = gpu::shader_reflection::create(entries).value();
-    gpu::shader_artifact artifacts[] = {
-        {"f", portable::artifact("custom", granit::gpu::shader_format::wgsl).code, info},
-        {"f", portable::artifact("custom", granit::gpu::shader_format::spirv).code, info}};
+    gpu::shader_artifact artifacts[] = {{"f", portable::artifact("custom").code, info}};
     return standard_surface::create(gpu::shader_library::load(artifacts).value(), "f");
   };
   auto schema = make().value();

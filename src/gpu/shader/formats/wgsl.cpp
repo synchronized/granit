@@ -9,9 +9,14 @@
 namespace granit::gpu::detail {
 using wgsl_backend = shader_format_model<shader_format::wgsl>;
 
+bool wgsl_backend::validate_bytes(std::span<const std::byte> bytes) noexcept {
+  return !bytes.empty() && !std::memchr(bytes.data(), 0, bytes.size());
+}
+
 bool wgsl_backend::validate(shader_code code) noexcept {
-  return code.format() == shader_format::wgsl && code.data() && code.count() &&
-         !std::memchr(code.data(), 0, static_cast<std::size_t>(code.count()));
+  return code.format() == shader_format::wgsl && code.data() &&
+         validate_bytes(
+             {static_cast<const std::byte*>(code.data()), static_cast<std::size_t>(code.count())});
 }
 
 caors::result<module_source> wgsl_backend::copy(shader_code code) noexcept {
