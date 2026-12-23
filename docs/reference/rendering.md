@@ -64,6 +64,19 @@
 
 ## 几何与绘制
 
+CPU 数据用 [geometry_upload_request](../../include/granit/rendering/geometry_upload.h)。
+在设备线程调用 `begin(device, {vertex_count, streams, attributes, indices})`。
+每条流从首顶点起算，支持交错或分流。可省略索引，或提供紧密排列的原生
+`uint16`、`uint32` 索引。请求检查各流的实际读取范围及每个索引，复制输入后返回。
+一次上传共用一个缓冲区，尾部补齐到四字节，补齐不计入索引数。大批数据需预留
+CPU 副本、暂存和目标缓冲空间，宿主自行安排分批。
+
+每次推进实例后调用 `try_take(device)`。外层为空时保留请求，下次继续。
+接纳前容量不足会重试，提交完成后才能取走一次几何，随后调用
+`mesh::create(device, geo)` 或指定图元范围和材质槽。传错设备不消费请求。
+取消或销毁请求会放弃结果，已提交的资源等安全退休后释放。设备关闭或丢失时
+放弃原请求，在新设备上重新上传。
+
 [geometry_buffer](../../include/granit/rendering/geometry.h) 在设备线程接收唯一缓冲区所有权，
 失败保留输入，成功后副本共享寿命。几何创建检查布局与容量，上传方保证索引值合法。
 [draw_list::collect](../../include/granit/rendering/draw.h) 在设备线程检查归属。

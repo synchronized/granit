@@ -6,6 +6,11 @@
 已能[启动和关闭设备](../tutorials/device.md)后，按下表选择每轮需要保留的对象。
 先用[无窗口程序](../../examples/headless/README.md)确认设备可用，再接入宿主事件循环。
 
+使用 Caors 时可在设备执行器上
+`co_await granit::rendering::await_geometry(device, std::move(request))`。
+包含 [geometry_async.h](../../include/granit/integrations/caors/geometry_async.h)，
+保持设备对象原位存活至协程结束。取消等待后仍须推进实例和执行器，直到生产者排空。
+
 ## 在事件循环中推进异步操作
 
 在设备线程每轮调用一次 `instance.poll()`，随后检查各个在途操作。等待时保留请求，
@@ -16,6 +21,7 @@
 | 操作 | 每轮检查 | 完成、取消与资源寿命 |
 |---|---|---|
 | [设备和资源请求](../../include/granit/gpu/device.h) | `request.try_take()` 外层空表示等待 | 成功时移动取得对象。结果只能取一次。取消或销毁请求放弃未取结果 |
+| [几何上传](../reference/rendering.md#几何与绘制) | `request.try_take(device)` | 上传完成交付几何。取消等待后仍需推进设备 |
 | [材质](../../include/granit/rendering/material.h) | `instance.try_publish(device, candidate)` 外层空表示等待 | 可能提交上传。成功即发布全部用途，返回新快照。释放候选放弃发布 |
 | [标准前向](../../include/granit/standard/forward/forward.h) | `state.try_take(device)` 外层空表示等待 | 准备可提交上传，成功取得一次配方。失效只清除此视图的等待和缓存 |
 | [阴影](../../include/granit/standard/shadow/shadow.h) | `cache.poll(device)` 外层空表示等待 | `begin` 的布尔值表示缓存命中。准备完成后由主图写入阴影，放弃时调用 `invalidate()` |

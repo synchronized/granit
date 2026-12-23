@@ -9,6 +9,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <granit/rendering/geometry_upload.h>
 #include <granit/standard/canvas/canvas.h>
 #include <granit/standard/debug/debug_draw.h>
 #include <granit/standard/forward/forward.h>
@@ -602,7 +603,7 @@ class scenario {
   std::optional<rg::execution> execution_;
   std::optional<gpu::readback> result_;
   static constexpr auto format = gpu::texture_format::rgba8_unorm;
-  std::optional<gpu::buffer_request> mesh_request_;
+  std::optional<rd::geometry_upload_request> mesh_request_;
   rd::shadow_cache shadows_;
   rd::forward_view_state comparison_;
   std::vector<std::byte> reference_;
@@ -708,40 +709,36 @@ class scenario {
       UNLIT_CHECK(shadows_.poll(device)->error() == rd::material_issue::stale);
       return true;
     }
-    constexpr auto usage =
-        gpu::buffer_usage::vertex | gpu::buffer_usage::index | gpu::buffer_usage::copy_dst;
-    if (!mesh_request_)
-      mesh_request_ = device.request_buffer({88, usage});
-    auto ready = mesh_request_->try_take();
+    if (!mesh_request_) {
+      // 两条流及索引都在本轮退出时释放，下一轮才创建实际几何。
+      const float positions[] = {-0.28f, -0.35f, 0, 0.28f, -0.35f, 0, 0, 0.35f, 0};
+      const float normals[] = {0, 0, 1, 0, 0, 1, 0, 0, 1};
+      rd::vertex_data streams[] = {{std::as_bytes(std::span(positions)), 12},
+                                   {std::as_bytes(std::span(normals)), 12}};
+      rd::vertex_attribute fields[] = {{0, 0, 0, rd::vertex_format::float3},
+                                       {1, 1, 0, rd::vertex_format::float3}};
+      const std::uint16_t short_indices[] = {0, 0, 1, 2};
+      const std::uint32_t long_indices[] = {0, 0, 1, 2};
+      std::optional<rd::index_data> indices;
+      if (scene_case == 17)
+        indices = rd::index_data{std::as_bytes(std::span(short_indices)), rd::index_format::uint16};
+      if (scene_case >= 18)
+        indices = rd::index_data{std::as_bytes(std::span(long_indices)), rd::index_format::uint32};
+      auto request = rd::geometry_upload_request::begin(device, {3, streams, fields, indices});
+      UNLIT_CHECK(request.ok());
+      mesh_request_.emplace(std::move(request).value());
+      return false;
+    }
+    auto ready = mesh_request_->try_take(device);
     if (!ready)
       return false;
     UNLIT_CHECK(ready->ok());
-    auto buffer = rd::geometry_buffer::adopt(device, std::move(*ready).value()).value();
+    auto geo = std::move(*ready).value();
     mesh_request_.reset();
-    float vertices[] = {-0.28f, -0.35f, 0, 0, 0,     1, 0.28f, -0.35f, 0,
-                        0,      0,      1, 0, 0.35f, 0, 0,     0,      1};
-    std::uint16_t short_indices[] = {0, 0, 1, 2};
-    std::uint32_t long_indices[] = {0, 0, 1, 2};
-    auto upload = device.create_command_encoder().value();
-    UNLIT_CHECK(upload.upload_buffer(buffer.ref(), 0, std::as_bytes(std::span(vertices))).ok());
-    if (scene_case == 17)
-      UNLIT_CHECK(
-          upload.upload_buffer(buffer.ref(), 72, std::as_bytes(std::span(short_indices))).ok());
-    if (scene_case >= 18)
-      UNLIT_CHECK(
-          upload.upload_buffer(buffer.ref(), 72, std::as_bytes(std::span(long_indices))).ok());
-    auto cmd = std::move(upload).finish().value();
-    UNLIT_CHECK(device.default_queue().submit(cmd).observer);
-    rd::vertex_stream streams[] = {{buffer, 0, 24}};
+    auto* indices = geo.indices();
     rd::vertex_attribute attrs[] = {{0, 0, 0, rd::vertex_format::float3},
-                                    {1, 0, 12, rd::vertex_format::float3}};
-    std::optional<rd::index_stream> indices;
-    if (scene_case > 16)
-      indices = rd::index_stream{
-          buffer, 72, 4, scene_case == 17 ? rd::index_format::uint16 : rd::index_format::uint32};
-    auto geo = rd::geometry::create(device, 3, streams, attrs, indices).value();
+                                    {8, 0, 12, rd::vertex_format::float3}};
     UNLIT_CHECK(rd::check_forward_layout(geo) == rd::forward_layout_issue::none);
-    attrs[1].location = 8;
     UNLIT_CHECK(rd::check_forward_layout(
                     gpu::vertex_layout{std::array{gpu::vertex_stream_layout{24}}, attrs}) ==
                 rd::forward_layout_issue::reserved_location);

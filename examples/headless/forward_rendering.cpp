@@ -3,6 +3,7 @@
 
 #include "host.h"
 #include <caors/containers/vector.h>
+#include <granit/rendering/geometry_upload.h>
 #include <granit/standard/forward/forward.h>
 #include <granit/standard/material/surface.h>
 #include <standard.h>
@@ -16,19 +17,11 @@ namespace m = caors::math;
 rd::object triangle(host& h, gpu::device& d, const gpu::shader_library& lib) {
   const float vertices[][6] = {
       {-.7f, -.6f, 0, 0, 0, 1}, {.7f, -.6f, 0, 0, 0, 1}, {0, .7f, 0, 0, 0, 1}};
-  auto req =
-      d.request_buffer({sizeof(vertices), gpu::buffer_usage::vertex | gpu::buffer_usage::copy_dst});
-  auto buffer = get(rd::geometry_buffer::adopt(d, wait(h, req)));
-  auto encoder = get(d.create_command_encoder());
-  check(encoder.upload_buffer(buffer.ref(), 0, std::as_bytes(std::span{vertices})).ok());
-  auto commands = get(std::move(encoder).finish());
-  auto receipt = d.default_queue().submit(commands);
-  granit_examples::check_submit(receipt);
-  wait(h, *receipt.observer);
-  rd::vertex_stream stream[] = {{buffer, 0, sizeof(vertices[0])}};
+  rd::vertex_data streams[] = {{std::as_bytes(std::span{vertices}), sizeof(vertices[0])}};
   rd::vertex_attribute attrs[] = {{0, 0, 0, rd::vertex_format::float3},
                                   {1, 0, 12, rd::vertex_format::float3}};
-  auto geo = get(rd::geometry::create(d, 3, stream, attrs));
+  auto upload = get(rd::geometry_upload_request::begin(d, {3, streams, attrs}));
+  auto geo = wait(h, [&] { return upload.try_take(d); });
   rd::object obj;
   obj.levels = {{0, get(rd::mesh::create(d, geo))}};
   obj.bounds = m::sphere{{0, 0, 0}, 1};

@@ -14,6 +14,7 @@
 #include <cstdio>
 #include <granit/integrations/imgui/renderer.h>
 #include <granit/integrations/sdl3/gpu_surface.h>
+#include <granit/rendering/geometry_upload.h>
 #include <granit/standard/forward/forward.h>
 #include <granit/standard/material/surface.h>
 #include <source_location>
@@ -157,26 +158,14 @@ struct display {
 };
 rd::object upload(host& h, gpu::device& d, const gpu::shader_library& lib,
                   const viewer::part& part) {
-  auto vertices = std::as_bytes(std::span(part.vertices));
-  auto indices = std::as_bytes(std::span(part.indices));
-  auto req = d.request_buffer({vertices.size() + indices.size(), gpu::buffer_usage::vertex |
-                                                                     gpu::buffer_usage::index |
-                                                                     gpu::buffer_usage::copy_dst});
-  auto buffer = get(rd::geometry_buffer::adopt(d, wait(h, req)));
-  auto batch = get(d.create_upload_batch());
-  check(batch.upload_buffer(buffer.ref(), 0, vertices).ok());
-  check(batch.upload_buffer(buffer.ref(), vertices.size(), indices).ok());
-  auto cmd = get(std::move(batch).finish());
-  auto sent = d.default_queue().submit(cmd);
-  granit_examples::check_submit(sent);
-  wait(h, *sent.observer);
-  rd::vertex_stream streams[] = {{buffer, 0, sizeof(viewer::vertex)}};
+  rd::vertex_data streams[] = {{std::as_bytes(std::span(part.vertices)), sizeof(viewer::vertex)}};
   rd::vertex_attribute attrs[] = {{0, 0, 0, rd::vertex_format::float3},
                                   {1, 0, 12, rd::vertex_format::float3}};
-  auto count = static_cast<std::uint32_t>(part.indices.size());
-  auto geo = get(rd::geometry::create(
-      d, static_cast<std::uint32_t>(part.vertices.size()), streams, attrs,
-      rd::index_stream{buffer, vertices.size(), count, rd::index_format::uint32}));
+  check(part.vertices.size() <= UINT32_MAX);
+  rd::index_data indices{std::as_bytes(std::span(part.indices)), rd::index_format::uint32};
+  auto request = get(rd::geometry_upload_request::begin(
+      d, {static_cast<std::uint32_t>(part.vertices.size()), streams, attrs, indices}));
+  auto geo = wait(h, [&] { return request.try_take(d); });
   rd::object obj;
   obj.levels = {{0, get(rd::mesh::create(d, geo))}};
   for (unsigned i = 0; i < 16; i++)

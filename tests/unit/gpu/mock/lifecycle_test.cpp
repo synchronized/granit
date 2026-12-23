@@ -12,9 +12,9 @@
 #include <caors/platform/detection.h>
 #include <granit/gpu/shader_library.h>
 #include <granit/gpu/surface_source.h>
-#include <granit/integrations/caors/gpu_async.h>
+#include <granit/integrations/caors/geometry_async.h>
 #include <granit/render_graph/graph.h>
-#include <granit/rendering/geometry.h>
+#include <granit/rendering/geometry_upload.h>
 #include <granit/rendering/material.h>
 #include <granit/rendering/pipeline.h>
 #include <granit/standard/forward/opaque.h>

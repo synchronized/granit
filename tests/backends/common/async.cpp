@@ -8,6 +8,9 @@
 #include <cstdlib>
 #include <cstring>
 #include <granit/integrations/caors/gpu_async.h>
+#ifndef GRANIT_ASYNC_STANDALONE
+#include <granit/integrations/caors/geometry_async.h>
+#endif
 #include <optional>
 #include <source_location>
 #if CAORS_PLATFORM_WEB
@@ -49,6 +52,22 @@ struct probe {
           failure->format_fault(report).find("issue=empty ") != std::string_view::npos);
     auto opened = co_await root.request_device();
     auto device = std::move(opened).value();
+#ifndef GRANIT_ASYNC_STANDALONE
+    {
+      namespace rd = granit::rendering;
+      float positions[9]{};
+      rd::vertex_data streams[] = {{std::as_bytes(std::span(positions)), 12}};
+      rd::vertex_attribute attrs[] = {{0, 0, 0, rd::vertex_format::float3}};
+      std::uint16_t indices[] = {0, 1, 2};
+      auto upload = rd::geometry_upload_request::begin(
+          device, {3, streams, attrs,
+                   rd::index_data{std::as_bytes(std::span(indices)), rd::index_format::uint16}});
+      check(upload.ok());
+      auto geo = co_await rd::await_geometry(device, std::move(upload).value());
+      check(geo.ok() && geo->valid_for(device) && geo->indices() && geo->indices()->count == 3);
+      std::puts("geometry-upload-ok");
+    }
+#endif
     const std::uint32_t number = 42;
     auto request = device.request_buffer(
         {sizeof(number), gpu::buffer_usage::copy_src | gpu::buffer_usage::copy_dst});

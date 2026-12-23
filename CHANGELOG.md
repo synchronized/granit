@@ -8,6 +8,8 @@
 
 ## Unreleased
 
+- 新增[异步几何上传](docs/reference/rendering.md#几何与绘制)，支持多条顶点流、
+  可选 16/32 位索引及 Caors 协程等待。
 - `granit::material_layout` 提供[标准表面与 Forward 布局检查](docs/reference/standard.md#无设备预检)。
   更新配套运行库和工具包，避免混用旧布局签名。嵌入头只依赖标准库，使用运行时
   `shader_library` 的代码请直接包含 `<granit/gpu/shader_library.h>`。

@@ -1,6 +1,133 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Granit contributors
 
+TEST_CASE("几何上传校验输入、一次交付并按提交状态退休", "[rendering_device]") {
+  namespace rd = granit::rendering;
+  auto root = create_instance().value();
+  auto peer = open_ready(root);
+  auto opening = root.request_device({.submission_capacity = 1});
+  latest->ready = latest->quiet = true;
+  root.poll();
+  auto d = std::move(*opening.try_take()).value();
+  {
+    float values[9]{};
+    auto bytes = std::as_bytes(std::span(values));
+    rd::vertex_data streams[] = {{bytes, 12}, {bytes, 12}};
+    rd::vertex_attribute attrs[] = {{0, 0, 0, rd::vertex_format::float3},
+                                    {1, 1, 0, rd::vertex_format::float3}};
+    std::uint16_t indices[] = {0, 1, 2};
+    rd::geometry_upload_desc desc{
+        3, streams, attrs,
+        rd::index_data{std::as_bytes(std::span(indices)), rd::index_format::uint16}};
+    auto start = [&] { return rd::geometry_upload_request::begin(d, desc); };
+    SECTION("错误布局和越界索引在申请前失败") {
+      streams[0].stride = 10;
+      CHECK(start().failed());
+      streams[0].stride = 12;
+      streams[1].bytes = bytes.first(35);
+      CHECK(start().failed());
+      streams[1].bytes = bytes;
+      indices[2] = 3;
+      CHECK(start().failed());
+      indices[2] = 2;
+      desc.indices->bytes = desc.indices->bytes.first(5);
+      CHECK(start().failed());
+      desc.indices.reset();
+      desc.streams = {};
+      CHECK(start().failed());
+      CHECK(latest->submits == 0);
+    }
+    SECTION("申请中取消及分配失败") {
+      auto first = start().value();
+      first.cancel();
+      first.cancel();
+      CHECK(first.try_take(d)->failed());
+      auto op = start().value();
+      impl::last_buffer->code = caors::errc::out_of_memory;
+      root.poll();
+      REQUIRE(op.try_take(d)->error().code() == caors::make_error_code(caors::errc::out_of_memory));
+      CHECK(latest->submits == 0);
+    }
+    SECTION("容量恢复后只提交一次，取消不提前释放缓冲") {
+      auto first = start().value();
+      auto second = start().value();
+      attrs[0].location = 1;
+      CHECK_FALSE(first.try_take(d));
+      root.poll();
+      REQUIRE_FALSE(first.try_take(d));
+      auto* a = impl::latest_commands;
+      REQUIRE_FALSE(second.try_take(d));
+      auto* b = impl::latest_commands;
+      REQUIRE(a != b);
+      first.cancel();
+      CHECK(d.memory_usage().value().resources.in_flight == 80);
+      CHECK(latest->submits == 1);
+      a->safe = true;
+      root.poll();
+      auto op = std::move(second);
+      CHECK(second.try_take(d)->failed());
+      CHECK(op.try_take(peer)->failed());
+      REQUIRE_FALSE(op.try_take(d));
+      REQUIRE_FALSE(op.try_take(d));
+      CHECK(latest->submits == 2);
+      b->safe = true;
+      root.poll();
+      auto ready = op.try_take(d);
+      REQUIRE(ready);
+      REQUIRE(ready->ok());
+      auto& geo = ready->value();
+      REQUIRE(geo.streams().size() == 2);
+      CHECK(geo.streams()[1].offset == 36);
+      REQUIRE(geo.indices());
+      CHECK(geo.indices()->offset == 72);
+      CHECK(geo.indices()->count == 3);
+      CHECK(rd::mesh::create(d, geo).ok());
+      CHECK(op.try_take(d)->failed());
+    }
+    SECTION("等待缓冲时协程取消，无需提交") {
+      caors::async_runtime runtime;
+      caors::manual_executor render{4, 4};
+      auto task = runtime.root_scope()
+                      .spawn(rd::await_geometry(d, start().value()), caors::executor_ref{render})
+                      .value();
+      REQUIRE(render.poll() == 1);
+      REQUIRE(task.request_cancel());
+      render.poll();
+      CHECK(task.ready());
+      runtime.close();
+      // 等待者可先取消，缓冲生产者仍须由设备推进至排空。
+      for (int i = 0; i < 8 && !runtime.drained(); ++i) {
+        root.poll();
+        render.poll();
+      }
+      CHECK(runtime.drained());
+      CHECK(std::move(task).try_get().value().failed());
+      CHECK(latest->submits == 0);
+      render.close();
+    }
+    SECTION("丢失设备不交付在途几何") {
+      auto op = start().value();
+      root.poll();
+      REQUIRE_FALSE(op.try_take(d));
+      auto* work = impl::latest_commands;
+      work->mapping = true;
+      work->lost = true;
+      root.poll();
+      CHECK(d.close_status().device_lost());
+      auto result = op.try_take(d);
+      REQUIRE(result);
+      CHECK(result->failed());
+      work->mapping = false;
+      work->safe = true;
+    }
+  }
+  root.poll();
+  CHECK(d.memory_usage().value().resources.backing == 0);
+  root.request_close();
+  for (int i = 0; i < 8; ++i)
+    root.poll();
+  CHECK(root.close_status().drained());
+}
 TEST_CASE("标准 Forward 在上传前检查逐顶点流和实例保留位置", "[rendering_device]") {
   namespace rd = granit::rendering;
   using enum rd::forward_layout_issue;

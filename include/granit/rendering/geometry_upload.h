@@ -1,0 +1,51 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Granit contributors
+
+#pragma once
+#include <granit/rendering/geometry.h>
+
+namespace granit::rendering {
+/** 一条逐顶点流。数据从首顶点起算，步长以字节计。 */
+struct vertex_data {
+  std::span<const std::byte> bytes;
+  std::uint32_t stride;
+};
+/** 紧密排列的原生索引，无需调用方补齐传输尾部。 */
+struct index_data {
+  std::span<const std::byte> bytes;
+  index_format format;
+};
+struct geometry_upload_desc {
+  std::uint32_t vertex_count;
+  std::span<const vertex_data> streams;
+  std::span<const vertex_attribute> attributes;
+  std::optional<index_data> indices{};
+};
+
+namespace detail {
+struct geometry_async;
+}
+/** 设备线程独占。移动转移请求，销毁放弃交付，不撤回已接纳的工作。 */
+class geometry_upload_request {
+  friend struct detail::geometry_async;
+  struct state;
+  std::unique_ptr<state> data_;
+  explicit geometry_upload_request(std::unique_ptr<state>);
+  gpu::buffer_request* pending() noexcept;
+  const gpu::submission* submitted() const noexcept;
+  caors::result<void> record(const gpu::device&, gpu::buffer);
+
+public:
+  geometry_upload_request(geometry_upload_request&&) noexcept;
+  geometry_upload_request& operator=(geometry_upload_request&&) noexcept;
+  ~geometry_upload_request();
+  /** 验证并复制流、属性及索引，发起共享缓冲区请求。调用返回后即可释放输入。 */
+  [[nodiscard]] static caors::result<geometry_upload_request> begin(const gpu::device&,
+                                                                    geometry_upload_desc);
+  /** 在原设备上推进录制和提交，外层空表示仍需宿主推进。终态只能取一次。
+   * 传错设备不消费请求，原设备关闭后应放弃请求。 */
+  [[nodiscard]] std::optional<caors::result<geometry>> try_take(const gpu::device&);
+  /** 幂等，放弃未取结果。 */
+  void cancel() noexcept;
+};
+} // namespace granit::rendering

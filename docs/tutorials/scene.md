@@ -10,11 +10,11 @@
 ## 1. 从顶点数据找到三角形
 
 从 `triangle` 函数开始。三个顶点都在 Z 为 0 的平面上，每个顶点包含位置和法线。
-对照 `vertices`、`stream` 和 `attrs`，确认每个顶点的步长是 24 字节，
+对照 `vertices`、`streams` 和 `attrs`，确认每个顶点的步长是 24 字节，
 位置从偏移 0 开始，法线从偏移 12 开始。
 
-上传过程沿用[缓冲区练习](buffer.md)，这次给缓冲区声明 `vertex` 和 `copy_dst`。
-`geometry_buffer::adopt` 接管缓冲区所有权。几何描述指定三个顶点，
+`geometry_upload_request::begin` 复制三个顶点和布局。把请求保存在循环外，
+由 `wait` 推进实例并调用 `upload.try_take(d)`，上传完成后取得几何。
 `mesh::create(d, geo)` 使用全部顶点，唯一图元引用第 0 个材质槽。接下来要让这个槽有可用的材质。
 
 ## 2. 将材质交给场景
