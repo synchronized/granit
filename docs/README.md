@@ -59,8 +59,6 @@
 
 ## 历史方案与验收证据
 
-- [v0.85.0 交接审计](records/v0.85-audit.md)列出固定源码、SDK 复核与 Web 安装限制。
-
 - 按任务编号、阶段或专题查[验收记录](records/acceptance.md)，按版本查[交付范围与发布结果](versions/README.md)。
 - 复盘公共接口设计时查 [v0.77.0 交付计划](plans/archive/v0.77.0.md)、
   [使用侧评审](plans/archive/public-api-review.md)和[实施提案](plans/archive/public_api_implementation.md)。

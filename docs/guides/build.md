@@ -38,9 +38,10 @@
 核对摘要后解包。归档根目录 `granit/` 包含 CMake 工程、许可、公共头和源码。
 v0.76.0 仍使用[该版本的二进制包](../versions/v0.76.0.md)。
 
-复现 [v0.85.0 预发布](https://github.com/synchronized/granit/releases/tag/v0.85.0)
-时，选择发布附件 `granit-0.85.0.tar.gz`，用[交接审计](../records/v0.85-audit.md)中的
-SHA256 核对下载文件。GitHub 自动生成的源码快照和验收用 SDK 不能替代这份归档。
+复现 [v0.86.0 预发布](https://github.com/synchronized/granit/releases/tag/v0.86.0)
+时，选择发布附件 `granit-0.86.0.tar.gz`，按[交付复核](../records/v0.86-audit.md#固定输入)
+核对 SHA256。该包锁定 Caors 0.20.1 和 CaorsBuild 0.2.2，与下文的开发分支版本不同。
+GitHub 自动生成的源码快照和验收用 SDK 不能替代这份归档。
 
 父工程可直接消费解包目录，复用[宿主的 CaorsBuild 和 Caors](third-party-dependencies.md)。
 宿主与插件应链接同一共享运行库。

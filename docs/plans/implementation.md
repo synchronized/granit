@@ -7,15 +7,11 @@
 
 ## Gneiss 交付缺口核对
 
-**GRANIT-216 等待固定候选复验。** [v0.85.0 交接审计](../records/v0.85-audit.md)发现
-Web 安装消费缺口。[本地复验](../records/delivery.md#213-web-布局包查找)覆盖了源码修复，
-已公开归档仍按[构建指南](../guides/build.md)显式指定布局包。
+v0.86.0 发布源码已通过 [GRANIT-216 独立交付复核](../records/v0.86-audit.md)。
+该版本迁移 Web SDK 后可自动发现同包的材质布局配置。下游集成由消费方负责。
 
-1. 以包含修复的同一提交生成候选源码与 SDK，按[交接条件](task-catalog.md#独立构建与交接演练)
-   核对版本、依赖和制品，区分可复用的历史证据与新候选结果。
-2. 对新 Web 归档运行[隔离脚本](../../tests/packaging/isolated.cmake)，
-   使用原始 Emscripten 工具链，不指定布局目录，复验迁移、链接和浏览器部署。
-   下游宿主接入由消费方负责。
+[当前开发分支](../guides/build.md#选择源码入口)已升级 Caors 和 CaorsBuild。
+后续交付按新候选的实际版本锁复核，不能沿用 v0.86.0 的制品结论。
 
 ## Shader 目标选择
 
