@@ -3,7 +3,8 @@
 
 import {spawn} from 'node:child_process';
 import {once} from 'node:events';
-import {mkdtempSync, readFileSync, rmSync} from 'node:fs';
+import {mkdtempSync, readFileSync} from 'node:fs';
+import {rm} from 'node:fs/promises';
 import {createServer} from 'node:http';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
@@ -58,7 +59,8 @@ async function run(query) {
     clearTimeout(timer);
     server.close();
     if (browser.kill()) await once(browser, 'exit');
-    rmSync(profile, {recursive: true, force: true, maxRetries: 6});
+    // Windows 上浏览器退出后子进程仍可能短暂持有缓存文件，按文件占用错误重试。
+    await rm(profile, {recursive: true, force: true, maxRetries: 12});
   }
 }
 
