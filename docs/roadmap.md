@@ -14,6 +14,7 @@
 支持按依赖复用着色器、批量构建变体和复用标准效果。
 [v0.86.0](versions/v0.86.0.md) 分离运行时目标与离线查询，修复 Web SDK 迁移后的布局包查找。
 [GRANIT-216 独立交付复核](records/v0.86-audit.md)已通过，范围限于该版固定源码和依赖。
+[v0.87.0](versions/v0.87.0.md) 简化离屏渲染接入，已完成本地复验。
 待办见[实施计划](plans/implementation.md)，按编号查询[任务与前置](plans/task-catalog.md)。
 
 ## 后续方向
