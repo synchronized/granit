@@ -4,6 +4,7 @@
 #include "commands.h"
 #include <fstream>
 #include <iostream>
+#include <random>
 #include <stdexcept>
 
 namespace granit::cli {
@@ -12,6 +13,32 @@ caors::string read(const fs::path& path) {
   if (!input.good())
     throw std::runtime_error("无法读取着色器 " + path.string());
   return {std::istreambuf_iterator<char>(input), {}};
+}
+
+void write_output(const fs::path& path, const std::function<void(std::ostream&)>& write) {
+  if (path.has_parent_path())
+    fs::create_directories(path.parent_path());
+
+  // 在输出所在卷独占临时目录，避免并行编译或同名临时文件互相覆盖。
+  std::random_device random;
+  const auto dir = path.parent_path() / (".granit-" + std::to_string(random()));
+  const auto file = dir / "output";
+  if (!fs::create_directory(dir))
+    throw std::runtime_error("无法创建临时输出目录");
+  struct cleanup {
+    const fs::path& dir;
+    const fs::path& file;
+    ~cleanup() {
+      std::error_code ignored;
+      fs::remove(file, ignored);
+      fs::remove(dir, ignored);
+    }
+  } guard{dir, file};
+  std::ofstream out(file, std::ios::binary);
+  out.exceptions(std::ios::badbit | std::ios::failbit);
+  write(out);
+  out.close();
+  fs::rename(file, path);
 }
 } // namespace granit::cli
 
@@ -23,6 +50,8 @@ int main(int argc, char** argv) try {
   } else if (command == "inspect" || command == "embed") {
     if (argc != (command == "inspect" ? 3 : 4))
       throw std::runtime_error("inspect <文件> 或 embed <文件> <输出头>");
+    if (command == "embed" && cli::fs::exists(argv[3]) && cli::fs::equivalent(argv[2], argv[3]))
+      throw std::runtime_error("输出头不能覆盖输入归档");
     auto data = cli::read(argv[2]);
     auto bytes = std::as_bytes(std::span(data));
     auto index = shader_tools::inspect_library(bytes);

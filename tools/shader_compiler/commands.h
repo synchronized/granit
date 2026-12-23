@@ -4,7 +4,9 @@
 #pragma once
 #include <caors/containers/map.h>
 #include <filesystem>
+#include <functional>
 #include <granit/shader_tools/library.h>
+#include <iosfwd>
 
 namespace granit::cli {
 namespace fs = std::filesystem;
@@ -18,6 +20,7 @@ inline constexpr cli_target supported[] = {{shader_format::spirv, "vulkan", fals
                                            {shader_format::wgsl, "webgpu", true}};
 
 caors::string read(const fs::path& path);
+void write_output(const fs::path& path, const std::function<void(std::ostream&)>& write);
 using sources_map = caors::map<caors::string, caors::string, std::less<>>;
 struct program {
   caors::string key;

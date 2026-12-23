@@ -318,7 +318,8 @@ granit_shader_compiler embed out/standard.grshlib out/standard.h
 从旧命令迁移时，将 `build-library` 改为 `standard`，目标 `all` 改为 `both`，
 输出目录改为完整的 `.grshlib` 路径。原来的无子命令调用改用 `standard`，
 需要嵌入头时再运行 `embed`，见[查看器](../../examples/model_viewer/README.md)。
-嵌入头沿用 `standard_shaders::archive()`，不重复编译源码。
+嵌入头沿用 `standard_shaders::archive()`，不重复编译源码。`embed` 拒绝用输出头覆盖输入归档。
+`compile`、`standard` 和 `embed` 在目标目录内完成临时写入，关闭文件成功后再替换输出。
 
 自定义 Shader 用 `compile`。在工具路径后依次传 Shader 名、Program 名和阶段描述。
 图形程序按顶点、片元顺序指定两个入口，计算程序只指定一个。以下示例使用仓库样本。

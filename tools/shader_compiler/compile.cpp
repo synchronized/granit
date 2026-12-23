@@ -3,7 +3,6 @@
 
 #include "commands.h"
 #include <algorithm>
-#include <fstream>
 #include <granit/shader_tools/compiler.h>
 #include <iomanip>
 #include <iostream>
@@ -151,17 +150,10 @@ void compile(std::span<char*> args, bool builtin) {
   if (file_bytes.failed())
     throw std::runtime_error(file_bytes.error().message.c_str());
 
-  if (output.has_parent_path())
-    fs::create_directories(output.parent_path());
-  auto tmp = output;
-  tmp += ".tmp";
-  std::ofstream binary(tmp, std::ios::binary);
-  binary.exceptions(std::ios::badbit | std::ios::failbit);
-  binary.write(reinterpret_cast<const char*>(file_bytes.value().data()),
-               static_cast<std::streamsize>(file_bytes.value().size()));
-  binary.close();
-
-  fs::rename(tmp, output);
+  write_output(output, [&](std::ostream& binary) {
+    binary.write(reinterpret_cast<const char*>(file_bytes.value().data()),
+                 static_cast<std::streamsize>(file_bytes.value().size()));
+  });
   if (!dependencies)
     return;
   for (auto& artifact : artifacts)

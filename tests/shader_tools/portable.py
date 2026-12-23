@@ -27,6 +27,26 @@ def check_library(compiler, headers, temp, validator, tint):
     if bytes(int(x) for x in data.split(",") if x.strip()) != archive.read_bytes():
         raise RuntimeError("嵌入头与文件不一致")
 
+    # 临时文件由调用方持有，成功替换和失败清理都要保留它。
+    folder = Path(temp, "embed")
+    folder.mkdir()
+    header = folder / "archive.h"
+    sentinel = folder / "archive.h.tmp"
+    sentinel.write_bytes(b"keep")
+    header.write_bytes(b"old")
+    run(compiler, "embed", archive, header)
+    if header.read_text("utf8") != embedded or sentinel.read_bytes() != b"keep":
+        raise RuntimeError("嵌入头替换影响了相邻文件")
+    original = archive.read_bytes()
+    for destination in (archive, folder / "blocked"):
+        if destination != archive:
+            destination.mkdir()
+        result = subprocess.run([compiler, "embed", archive, destination], capture_output=True)
+        if result.returncode != 1 or archive.read_bytes() != original:
+            raise RuntimeError("嵌入头覆盖了输入或未报告输出失败")
+    if set(folder.iterdir()) != {header, sentinel, folder / "blocked"}:
+        raise RuntimeError("失败后遗留临时输出")
+
     def programs(path):
         index = subprocess.check_output([compiler, "inspect", path])
         return [line for line in index.splitlines() if line.startswith(b'"standard" ')]
