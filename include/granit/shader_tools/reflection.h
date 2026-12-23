@@ -64,4 +64,7 @@ reflect_portable_pair(std::span<const std::uint32_t> native, std::span<const std
 [[nodiscard]] caors::result<rendering::material_layout, rendering::layout_error>
 resolve_material_layout(gpu::shader_format target, const portable_interface& layout,
                         rendering::material_layout_desc desc);
+/** 严格解析标准表面片元，额外检查固定的字段偏移。双目标传入 paired_layout。 */
+[[nodiscard]] caors::result<rendering::material_layout, rendering::layout_error>
+resolve_standard_surface(gpu::shader_format target, const portable_interface& layout);
 } // namespace granit::shader_tools

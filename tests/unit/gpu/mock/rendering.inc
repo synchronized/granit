@@ -1,6 +1,37 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Granit contributors
 
+TEST_CASE("标准 Forward 在上传前检查逐顶点流和实例保留位置", "[rendering_device]") {
+  namespace rd = granit::rendering;
+  using enum rd::forward_layout_issue;
+  vertex_stream_layout streams[] = {{12}, {12}};
+  vertex_attribute fields[] = {{0, 0, 0, vertex_format::float3}, {1, 1, 0, vertex_format::float3}};
+  auto check = [&] { return rd::check_forward_layout(vertex_layout{streams, fields}); };
+  CHECK(check() == none);
+  streams[1].per_instance = true;
+  CHECK(check() == instance_stream);
+  streams[1] = {2052};
+  CHECK(check() == invalid_layout);
+  streams[1] = {12};
+  fields[1].offset = 4;
+  CHECK(check() == invalid_layout);
+  fields[1].offset = 0;
+  fields[1].stream = 2;
+  CHECK(check() == invalid_layout);
+  fields[1].stream = 1;
+  fields[1].location = 8;
+  CHECK(check() == reserved_location);
+  fields[1].location = 2;
+  CHECK(check() == missing_normal);
+  fields[1].location = 1;
+  fields[0].location = 2;
+  CHECK(check() == missing_position);
+  fields[0].location = 0;
+  fields[0].format = vertex_format::float2;
+  CHECK(check() == invalid_position);
+  vertex_stream_layout excess[8]{};
+  CHECK(rd::check_forward_layout(vertex_layout{excess, fields}) == too_many_streams);
+}
 TEST_CASE("深度附件保留按提交顺序校验，拒绝跨设备和不匹配的视图", "[rendering_device]") {
   auto root = create_instance().value();
   {
@@ -686,6 +717,48 @@ TEST_CASE("材质失败和迟到候选不撤回有效快照，设备预算按实
     root.poll();
   CHECK(root.close_status().drained());
 }
+TEST_CASE("异步上传后释放网格，命令保留共享缓冲直到安全退休", "[rendering_device]") {
+  namespace rd = granit::rendering;
+  auto root = create_instance().value();
+  auto d = open_ready(root);
+  auto request =
+      d.request_buffer({80, buffer_usage::vertex | buffer_usage::index | buffer_usage::copy_dst});
+  CHECK_FALSE(request.try_take());
+  root.poll();
+  auto owner = std::move(*request.try_take()).value();
+  auto id = owner.ref();
+  {
+    auto data = rd::geometry_buffer::adopt(d, std::move(owner)).value();
+    auto batch = d.create_upload_batch().value();
+    std::array<std::byte, 72> vertices{};
+    REQUIRE(batch.upload_buffer(id, 0, vertices).ok());
+    // 三个 16 位索引只占 6 字节。补齐传输长度，不扩大索引范围。
+    std::uint16_t padded[] = {0, 1, 2, 0};
+    auto bytes = std::as_bytes(std::span(padded));
+    CHECK(batch.upload_buffer(id, 72, bytes.first(6)).failed());
+    REQUIRE(batch.upload_buffer(id, 72, bytes).ok());
+    rd::vertex_stream streams[] = {{data, 0, 24}};
+    rd::vertex_attribute attrs[] = {{0, 0, 0, rd::vertex_format::float3},
+                                    {1, 0, 12, rd::vertex_format::float3}};
+    auto geo = rd::geometry::create(d, 3, streams, attrs,
+                                    rd::index_stream{data, 72, 3, rd::index_format::uint16})
+                   .value();
+    REQUIRE(rd::check_forward_layout(geo) == rd::forward_layout_issue::none);
+    auto model = rd::mesh::create(d, geo).value();
+    CHECK(model.primitives().front().count == 3);
+    auto cmd = std::move(batch).finish().value();
+    REQUIRE(d.default_queue().submit(cmd).accepted());
+  }
+  CHECK_FALSE(d.contains(id));
+  CHECK(d.memory_usage().value().resources.in_flight == 80);
+  impl::latest_commands->safe = true;
+  root.poll();
+  CHECK(d.memory_usage().value().resources.backing == 0);
+  root.request_close();
+  for (int i = 0; i < 8; ++i)
+    root.poll();
+  CHECK(root.close_status().drained());
+}
 TEST_CASE("几何共享范围并核对布局、索引及材质槽", "[rendering_device]") {
   namespace rd = granit::rendering;
   auto root = create_instance().value();
@@ -707,6 +780,13 @@ TEST_CASE("几何共享范围并核对布局、索引及材质槽", "[rendering_
                                     {1, 0, 12, rd::vertex_format::unorm8x4}};
     auto make = [&] { return rd::geometry::create(d, 3, streams, attrs); };
     auto triangles = make().value();
+    CHECK(rd::check_forward_layout(triangles) == rd::forward_layout_issue::invalid_normal);
+    rd::vertex_stream interleaved[] = {{data, 0, 24}};
+    rd::vertex_attribute fields[] = {{0, 0, 0, rd::vertex_format::float3},
+                                     {1, 0, 12, rd::vertex_format::float3}};
+    auto drawable = rd::geometry::create(d, 2, interleaved, fields).value();
+    CHECK(rd::check_forward_layout(drawable) == rd::forward_layout_issue::none);
+    CHECK_FALSE(drawable.valid_for(peer));
     attrs[1].location = 0;
     CHECK(make().failed());
     attrs[1].location = 1;

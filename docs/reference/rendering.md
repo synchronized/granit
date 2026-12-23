@@ -109,6 +109,9 @@ auto opaque = opaque_request::begin(device, items, format);
 
 ## 离线材质布局
 
+使用标准表面或标准前向路径时，先看[无设备预检](standard.md#无设备预检)。
+下面的通用解析器适用于自定义布局。
+
 只做 CPU 布局检查时使用 `find_package(GranitMaterialLayout CONFIG REQUIRED)`，
 链接 `granit::material_layout` 并包含 [material_layout.h](../../include/granit/rendering/material_layout.h)。
 仅宿主工具和仅运行库安装均包含此包。两者一起消费时必须使用匹配的布局库与 Caors。

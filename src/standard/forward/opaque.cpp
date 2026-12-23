@@ -14,6 +14,16 @@
 #include <string>
 namespace granit::rendering {
 namespace rg = render_graph;
+forward_layout_issue check_forward_layout(const geometry& source) noexcept {
+  std::array<gpu::vertex_stream_layout, 7> streams{};
+  if (source.streams().size() > streams.size())
+    return forward_layout_issue::too_many_streams;
+  std::size_t count = 0;
+  for (auto& stream : source.streams())
+    streams[count++].stride = stream.stride;
+  return check_forward_layout(
+      gpu::vertex_layout{std::span(streams).first(count), source.attributes()});
+}
 struct forward_opaque::data {
   gpu::queue queue;
   gpu::texture_format format{};
@@ -34,7 +44,7 @@ constexpr std::size_t light_bytes = forward_lighting::rows * sizeof(caors::vec4)
 static_assert(light_bytes == 1040);
 constexpr auto fragment_stage = gpu::shader_stage::fragment;
 constexpr gpu::binding_layout lit_layout[] = {
-    {0, gpu::binding_kind::uniform_buffer, fragment_stage, 48},
+    {0, gpu::binding_kind::uniform_buffer, fragment_stage, standard_surface_layout::byte_size},
     {1, gpu::binding_kind::uniform_buffer, fragment_stage, light_bytes}};
 constexpr gpu::binding_layout shadow_layout[] = {
     lit_layout[0],
@@ -48,9 +58,10 @@ constexpr gpu::binding_layout env_layout[] = {
     {7, gpu::binding_kind::uniform_buffer, fragment_stage, 96},
     {8, gpu::binding_kind::texture, fragment_stage}};
 bool compatible(const gpu::reflected_entry& entry, std::span<const gpu::binding_layout> layout) {
-  if (entry.bindings.size() != layout.size() || entry.members.size() != (layout.size() == 2   ? 4u
-                                                                         : layout.size() == 9 ? 6u
-                                                                                              : 5u))
+  if (!standard_surface_layout::matches_block(entry) || entry.bindings.size() != layout.size() ||
+      entry.members.size() != (layout.size() == 2   ? 4u
+                               : layout.size() == 9 ? 6u
+                                                    : 5u))
     return false;
   for (auto& expected : layout) {
     auto b = std::ranges::find(entry.bindings, expected.binding, &gpu::shader_binding::binding);
@@ -70,13 +81,8 @@ bool compatible(const gpu::reflected_entry& entry, std::span<const gpu::binding_
     } else if (m.binding == 1) {
       if (m.offset || m.count != forward_lighting::rows || m.stride != 16)
         return false;
-    } else {
-      if (m.binding || m.count != 1 || m.stride)
-        return false;
-      if (!((m.name == "base_color" && m.offset == 0) ||
-            (m.name == "emission_metallic" && m.offset == 16) ||
-            (m.name == "surface_factors" && m.offset == 32)))
-        return false;
+    } else if (m.binding) {
+      return false;
     }
   }
   return true;
@@ -333,16 +339,7 @@ opaque_request::scene_impl(const gpu::device& d, const draw_list& list, gpu::tex
     auto& mesh = packet.part.source;
     if (!mesh.valid_for(d))
       return caors::unexpected{material_issue::device_mismatch};
-    if (mesh.streams().size() > 7)
-      return caors::unexpected{material_issue::incompatible};
-    unsigned mask = 0;
-    for (auto& a : mesh.attributes()) {
-      if (a.location >= 8)
-        return caors::unexpected{material_issue::incompatible};
-      if (a.location < 2 && a.format == vertex_format::float3)
-        mask |= 1u << a.location;
-    }
-    if (mask != 3)
+    if (check_forward_layout(mesh) != forward_layout_issue::none)
       return caors::unexpected{material_issue::incompatible};
     items.push_back({packet.binding, library, vertex, "main", packet.part.count});
   }

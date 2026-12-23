@@ -38,7 +38,7 @@ struct pipeline_state {
   raster_state raster{};
   caors::vector<vertex_stream_layout> streams;
   caors::vector<vertex_attribute> attributes;
-  std::array<std::uint32_t, 8> ends{};
+  vertex_ends ends{};
   bool operator==(const pipeline_state&) const = default;
 };
 struct binding_data {

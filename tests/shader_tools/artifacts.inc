@@ -14,6 +14,26 @@ static_assert(std::is_same_v<decltype(std::declval<entry_artifact&>().code()),
                              const entry_artifact::payload&>);
 static_assert(!borrows_temporary_name<specialization_constant>);
 
+void standard_surface_contract() {
+  portable_interface layout{"main", stage::fragment, {}, {}};
+  resource_layout block{0, 0, binding_kind::uniform_buffer, {}};
+  block.min_size = 48;
+  for (auto name : {"base_color", "emission_metallic", "surface_factors"})
+    block.fields.push_back({static_cast<std::uint32_t>(block.fields.size() * 16), 16, 1, 0, name,
+                            scalar_kind::float32, 4});
+  layout.resources.push_back(block);
+  for (auto target : {shader_format::spirv, shader_format::wgsl}) {
+    auto resolved = resolve_standard_surface(target, layout);
+    check(resolved.ok() && resolved.value().byte_size() == 48, "标准表面布局");
+    auto& fields = layout.resources.front().fields;
+    std::swap(fields[0].offset, fields[1].offset);
+    check(resolve_standard_surface(target, layout).failed(), "标准表面必须拒绝物理错位");
+    std::swap(fields[0].offset, fields[1].offset);
+    fields[0].size = 12;
+    check(resolve_standard_surface(target, layout).failed(), "标准表面必须拒绝截断向量");
+    fields[0].size = 16;
+  }
+}
 void portable_budget_contract() {
   specialization_constant parameter{"sample_count", 3, 8};
   auto view = parameter.view();
@@ -59,6 +79,7 @@ void portable_budget_contract() {
 }
 
 void artifacts(validation_tools tools) {
+  standard_surface_contract();
   portable_budget_contract();
   const caors::string vertex = R"(
 struct Out {float4 position:SV_Position; float2 uv:TEXCOORD0;};

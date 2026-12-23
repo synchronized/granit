@@ -740,6 +740,11 @@ class scenario {
       indices = rd::index_stream{
           buffer, 72, 4, scene_case == 17 ? rd::index_format::uint16 : rd::index_format::uint32};
     auto geo = rd::geometry::create(device, 3, streams, attrs, indices).value();
+    UNLIT_CHECK(rd::check_forward_layout(geo) == rd::forward_layout_issue::none);
+    attrs[1].location = 8;
+    UNLIT_CHECK(rd::check_forward_layout(
+                    gpu::vertex_layout{std::array{gpu::vertex_stream_layout{24}}, attrs}) ==
+                rd::forward_layout_issue::reserved_location);
     rd::primitive parts[] = {{geo, indices ? 1u : 0u, 3, 0}};
     auto mesh =
         (indices ? rd::mesh::create(device, parts, 1) : rd::mesh::create(device, geo)).value();
@@ -1338,7 +1343,13 @@ public:
         auto archive = portable::load_fixtures();
         auto program = archive.find_program({"test", "custom", gpu::target_shader_format()});
         UNLIT_CHECK(program);
-        edited_.emplace(schema::create(std::move(program)).value());
+        auto& fragment = *program->fragment;
+        auto cooked = rd::standard_surface_layout::resolve(fragment.code.format(),
+                                                           fragment.reflection.entries().front());
+        UNLIT_CHECK(cooked.ok());
+        auto definition = schema::create(std::move(program)).value();
+        UNLIT_CHECK(cooked.value().compare(definition.layout()).bytes);
+        edited_.emplace(std::move(definition));
       } else {
         edited_.emplace(schema::create(library(), round_ ? "custom" : "unlit").value());
       }

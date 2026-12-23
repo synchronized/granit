@@ -8,6 +8,8 @@ if(granit_platform_SYSTEM STREQUAL "Emscripten")
   string(APPEND layout_signature "/Emscripten/${CMAKE_SIZEOF_VOID_P}")
 endif()
 foreach(file IN ITEMS include/granit/rendering/material_layout.h
+    include/granit/standard/material/surface_layout.h src/material_layout/surface_layout.cpp
+    include/granit/gpu/vertex_layout.h include/granit/standard/forward/layout.h
     include/granit/gpu/shader/reflection.h include/granit/gpu/shader/binding.h
     src/material_layout/layout.cpp src/material_layout/layout.h src/shared/reflected_entry.h)
   set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${root}/${file}")

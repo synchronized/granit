@@ -4,6 +4,7 @@
 #pragma once
 #include <caors/base/result.h>
 #include <cstdint>
+#include <granit/gpu/vertex_layout.h>
 
 namespace granit::gpu {
 enum class texture_format : std::uint8_t {
@@ -195,23 +196,7 @@ describe_texture_format(texture_format format) noexcept {
   return info.compressed ? 0 : info.bytes_per_block;
 }
 
-enum class vertex_format : std::uint8_t { float1, float2, float3, float4, unorm8x4 };
 enum class index_format : std::uint8_t { uint16, uint32 };
-/** 单个顶点属性的字节数，未知格式返回零。 */
-[[nodiscard]] constexpr std::uint32_t vertex_format_size(vertex_format format) noexcept {
-  switch (format) {
-  case vertex_format::float1:
-  case vertex_format::unorm8x4:
-    return 4;
-  case vertex_format::float2:
-    return 8;
-  case vertex_format::float3:
-    return 12;
-  case vertex_format::float4:
-    return 16;
-  }
-  return 0;
-}
 /** 单个索引的字节数，未知格式返回零。 */
 [[nodiscard]] constexpr std::uint32_t index_format_size(index_format format) noexcept {
   switch (format) {

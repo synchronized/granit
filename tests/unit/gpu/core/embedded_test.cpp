@@ -4,6 +4,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <embedded_standard.h>
 #include <embedded_test.h>
+#include <granit/gpu/shader_library.h>
 
 TEST_CASE("同一编译单元同时消费默认与自定义命名空间的着色器库", "[resource]") {
   using granit::gpu::shader_library;

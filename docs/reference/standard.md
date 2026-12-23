@@ -7,6 +7,58 @@
 从[无窗口前向示例](../../examples/headless/forward_rendering.cpp)查看准备和提交顺序。
 通用相机和场景快照见[视图契约](rendering.md#相机与视图)。
 
+## 无设备预检
+
+仅做布局检查时使用 `find_package(GranitMaterialLayout CONFIG REQUIRED)`，
+链接 `granit::material_layout`。该包与运行库、Shader Tools 共用同一份布局契约。
+起点见[独立消费者](../../tests/packaging/layout/main.cpp)。
+
+### 标准表面
+
+包含 [surface_layout.h](../../include/granit/standard/material/surface_layout.h)。
+`standard_surface_layout::description()` 提供族、GUID、字段名、默认值和透明度参数。
+描述借用静态存储。对每个目标分别解析实际片元反射，成功的布局独立持有映射。
+
+```cpp
+namespace rd = granit::rendering;
+using surface = rd::standard_surface_layout;
+auto layout = surface::resolve(format, entry);
+if (!layout) return report(layout.error());
+auto field = layout.value().field(surface::base_color);
+rd::surface_values values{.metallic = 0.2f, .roughness = 0.5f};
+auto bytes = layout.value().pack(values.edits());
+```
+
+- `resolve` 要求片元只使用组 0、绑定 0 的 48 字节标准块，拒绝错位、缺失或错误类型。
+  反射缺少类型时返回 `missing_type`。通用布局解析允许按名称重排，不能替代标准校验。
+- 从 [Shader Tools](shader-tools.md#离线读取阶段) 的归档视图传入 `fragment->reflection`。
+  直接消费编译结果时调用 `shader_tools::resolve_standard_surface(format, interface)`，
+  有 `paired_layout` 时优先使用配对接口。跨目标复用字节前检查 `compare(other).bytes`。
+- 含灯光、阴影等附加绑定时，`matches_block(entry)` 仅检查标准块，允许旧反射缺少类型。
+  运行时仍包含 `surface.h`，使用相同的 GUID 和 `standard_surface::apply`。
+  编辑、设备准备和发布见[材质发布](rendering.md#材质发布)。
+
+### Forward 几何
+
+包含 [layout.h](../../include/granit/standard/forward/layout.h)。
+上传前可用纯值布局检查标准场景路径。位置 0 为位置，位置 1 为法线，均为 `float3`。
+
+```cpp
+namespace gpu = granit::gpu;
+namespace rd = granit::rendering;
+gpu::vertex_stream_layout streams[] = {{24}};
+gpu::vertex_attribute fields[] = {{0, 0, 0, gpu::vertex_format::float3},
+                                  {1, 0, 12, gpu::vertex_format::float3}};
+auto issue = rd::check_forward_layout(gpu::vertex_layout{streams, fields});
+```
+
+`forward_layout_issue::none` 表示布局通过。最多 7 条逐顶点流，位置 2–7 可放额外属性，
+位置 8–15 供实例数据使用。步长须为 4 的倍数且不超过 2048 字节，属性偏移按 4 字节对齐。
+重复位置、空闲流、越界属性或实例流会失败。预检不读取顶点值，也不校验自定义着色器。
+
+链接 `granit::standard` 并包含 `opaque.h` 后可直接调用 `check_forward_layout(geo)`。
+该调用不保活资源。设备归属、缓冲区用途、容量及索引范围见[几何与绘制](rendering.md#几何与绘制)。
+
 ## 前向准备
 
 - [forward_renderer](../../include/granit/standard/forward/forward.h) 与

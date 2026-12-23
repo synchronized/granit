@@ -64,7 +64,7 @@ void embed(std::span<const std::byte> bytes, const fs::path& header, std::string
   if (!valid_namespace(ns))
     throw std::runtime_error("无效的 C++ 着色器命名空间");
   write_output(header, [&](std::ostream& out) {
-    out << "#pragma once\n#include <granit/gpu/shader_library.h>\n"
+    out << "#pragma once\n#include <span>\n"
            "namespace "
         << ns << " {\ninline constexpr unsigned char bytes[] = {\n";
     unsigned column = 0;

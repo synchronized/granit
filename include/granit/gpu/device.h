@@ -308,20 +308,6 @@ struct depth_attachment {
   attachment_load load{};
   float clear = 1;
 };
-struct vertex_stream_layout {
-  std::uint32_t stride{};
-  bool per_instance{};
-  friend bool operator==(vertex_stream_layout, vertex_stream_layout) noexcept = default;
-};
-struct vertex_attribute {
-  std::uint32_t location{}, stream{}, offset{};
-  vertex_format format{};
-  friend bool operator==(vertex_attribute, vertex_attribute) noexcept = default;
-};
-struct vertex_layout {
-  std::span<const vertex_stream_layout> streams{};
-  std::span<const vertex_attribute> attributes{};
-};
 struct vertex_source {
   buffer_ref buffer;
   std::uint64_t offset{};

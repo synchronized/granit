@@ -23,6 +23,8 @@ def check_library(compiler, headers, temp, validator, tint):
     archive = Path(temp, "standard.grshlib")
     # 解析头中的实际字节，与归档直接对照。
     embedded = Path(temp, "standard.h").read_text("utf8")
+    if "#include <granit/" in embedded:
+        raise RuntimeError("嵌入头不应依赖运行库或宿主工具")
     data = embedded.split("bytes[] = {", 1)[1].split("};", 1)[0]
     if bytes(int(x) for x in data.split(",") if x.strip()) != archive.read_bytes():
         raise RuntimeError("嵌入头与文件不一致")

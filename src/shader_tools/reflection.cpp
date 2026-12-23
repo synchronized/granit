@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <caors/containers/string.h>
 #include <granit/shader_tools/compiler.h>
+#include <granit/standard/material/surface_layout.h>
 #include <spirv_reflect.h>
 
 namespace granit::shader_tools {
@@ -302,9 +303,8 @@ reflect_portable_pair(std::span<const std::uint32_t> native, std::span<const std
   }
   return a;
 }
-caors::result<rendering::material_layout, rendering::layout_error>
-resolve_material_layout(gpu::shader_format target, const portable_interface& layout,
-                        rendering::material_layout_desc desc) {
+namespace {
+auto with_fragment(const portable_interface& layout, auto resolve) {
   caors::vector<gpu::shader_binding> bindings;
   caors::vector<gpu::shader_member> fields;
   for (auto& r : layout.resources) {
@@ -313,7 +313,29 @@ resolve_material_layout(gpu::shader_format target, const portable_interface& lay
       fields.push_back({f.name, r.group, r.binding, f.offset, f.element_size(), f.alignment(),
                         f.stride, f.count, f.matrix, f.scalar, f.lanes});
   }
-  return rendering::material_layout::resolve(
-      target, {layout.entry, layout.execution, bindings, fields}, desc);
+  return resolve(gpu::reflected_entry{layout.entry, layout.execution, bindings, fields});
+}
+}
+caors::result<rendering::material_layout, rendering::layout_error>
+resolve_material_layout(gpu::shader_format target, const portable_interface& layout,
+                        rendering::material_layout_desc desc) {
+  return with_fragment(layout, [&](const auto& entry) {
+    return rendering::material_layout::resolve(target, entry, desc);
+  });
+}
+caors::result<rendering::material_layout, rendering::layout_error>
+resolve_standard_surface(gpu::shader_format target, const portable_interface& layout) {
+  for (const auto& resource : layout.resources)
+    for (const auto& field : resource.fields)
+      if (field.size != field.element_size())
+        return caors::unexpected{rendering::layout_error{rendering::material_issue::incompatible,
+                                                         target,
+                                                         resource.group,
+                                                         resource.binding,
+                                                         {},
+                                                         field.name}};
+  return with_fragment(layout, [&](const auto& entry) {
+    return rendering::standard_surface_layout::resolve(target, entry);
+  });
 }
 } // namespace granit::shader_tools

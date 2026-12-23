@@ -17,6 +17,7 @@
 #include <granit/rendering/geometry.h>
 #include <granit/rendering/material.h>
 #include <granit/rendering/pipeline.h>
+#include <granit/standard/forward/opaque.h>
 #include <granit/standard/picking/picking.h>
 #include <granit/standard/text/text.h>
 

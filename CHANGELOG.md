@@ -8,6 +8,9 @@
 
 ## Unreleased
 
+- `granit::material_layout` 提供[标准表面与 Forward 布局检查](docs/reference/standard.md#无设备预检)。
+  更新配套运行库和工具包，避免混用旧布局签名。嵌入头只依赖标准库，使用运行时
+  `shader_library` 的代码请直接包含 `<granit/gpu/shader_library.h>`。
 - 着色器程序可按当前运行目标查询。新增 `granit_embed_shader_library`，支持多库独立命名空间。
 - GPU 请求与提交可输出诊断，提交回执可判断是否应在推进后重试。
 - 渲染图支持直接清零、回读和编译，增加循环及录制故障定位。请重新编译消费者。

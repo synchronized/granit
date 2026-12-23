@@ -340,23 +340,10 @@ caors::errc prepare_bindings(native_task& task, resources& table,
         return invalid;
     }
     auto [streams, attrs] = params.vertices;
-    if (streams.size() > state.ends.size() || attrs.size() > 16)
+    if (streams.size() > state.ends.size() || attrs.size() > vertex_locations)
       return errc::unsupported;
-    unsigned used = 0;
-    for (auto& a : attrs) {
-      auto bytes = vertex_format_size(a.format);
-      if (a.stream >= streams.size() || a.location >= 16 || (used & (1u << a.location)) ||
-          a.offset % 4 || !bytes)
-        return invalid;
-      auto stride = streams[a.stream].stride;
-      if (stride > 2048 || stride % 4 || a.offset > stride || bytes > stride - a.offset)
-        return invalid;
-      state.ends[a.stream] = std::max(state.ends[a.stream], a.offset + bytes);
-      used |= 1u << a.location;
-    }
-    for (std::size_t i = 0; i < streams.size(); ++i)
-      if (!state.ends[i])
-        return invalid;
+    if (!valid_vertex_layout(params.vertices, state.ends))
+      return invalid;
     state.streams.assign(streams.begin(), streams.end());
     state.attributes.assign(attrs.begin(), attrs.end());
     std::ranges::sort(state.attributes, {}, &vertex_attribute::location);

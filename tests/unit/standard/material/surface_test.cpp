@@ -21,7 +21,28 @@ TEST_CASE("标准材质按逻辑名称识别并拒绝物理错位", "[standard_m
     gpu::shader_artifact artifacts[] = {{"f", portable::artifact("custom").code, info}};
     return standard_surface::create(gpu::shader_library::load(artifacts).value(), "f");
   };
+  using contract = standard_surface_layout;
+  gpu::reflected_entry entry{"main", stage, bindings, fields};
+  using enum gpu::shader_format;
+  CHECK(contract::resolve(spirv, entry).error().issue == material_issue::missing_type);
   auto schema = make().value();
+  for (auto& field : fields) {
+    field.scalar = gpu::scalar_kind::float32;
+    field.lanes = 4;
+  }
+  auto offline = contract::resolve(spirv, entry).value();
+  auto web = contract::resolve(wgsl, entry).value();
+  CHECK(offline.compare(web).bytes);
+  CHECK(offline.compare(web).bindings);
+  CHECK(offline.field(contract::emission_metallic)->offset == 16);
+  CHECK(offline.field(contract::surface_factors)->offset == 32);
+  fields[1].scalar = gpu::scalar_kind::uint32;
+  CHECK(contract::resolve(wgsl, entry).failed());
+  CHECK(make().failed());
+  fields[1].scalar = gpu::scalar_kind::float32;
+  bindings[0].binding = 1;
+  CHECK_FALSE(contract::matches_block(entry));
+  bindings[0].binding = 0;
   CHECK(standard_surface::matches(schema));
   material_instance instance(schema);
   auto packed = instance.pack().value();
@@ -38,6 +59,9 @@ TEST_CASE("标准材质按逻辑名称识别并拒绝物理错位", "[standard_m
                         .alpha_cutoff = .9f};
   REQUIRE(standard_surface::apply(instance, values).ok());
   CHECK(instance.revision() == revision + 1);
+  auto cooked = offline.pack(values.edits()).value();
+  REQUIRE(cooked.size() == sizeof(expected));
+  CHECK(std::memcmp(cooked.data(), instance.pack().value().view().data(), cooked.size()) == 0);
   expected = {.1f, .2f, .3f, .4f, 1, 2, 3, .5f, .6f, .7f, .8f, .9f};
   CHECK(std::memcmp(instance.pack().value().view().data(), expected.data(), sizeof(expected)) == 0);
   REQUIRE(standard_surface::apply(instance, values).ok());
@@ -51,6 +75,7 @@ TEST_CASE("标准材质按逻辑名称识别并拒绝物理错位", "[standard_m
   CHECK(std::memcmp(instance.pack().value().view().data(), packed.view().data(),
                     sizeof(expected)) == 0);
   std::swap(fields[0].offset, fields[1].offset);
+  CHECK(contract::resolve(spirv, entry).error().issue == material_issue::incompatible);
   CHECK(make().error() == material_issue::incompatible);
   std::swap(fields[0].offset, fields[1].offset);
   fields[0].name = "extra";
@@ -59,5 +84,7 @@ TEST_CASE("标准材质按逻辑名称识别并拒绝物理错位", "[standard_m
   bindings[0].min_size = 64;
   CHECK(make().failed());
   CHECK(standard_surface::create({}, "f").failed());
+  CHECK(offline.pack(values.edits()).failed());
+  CHECK(offline.pack().value() == web.pack().value());
 }
 } // namespace granit::rendering
