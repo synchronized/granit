@@ -1,0 +1,66 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Granit contributors
+
+import {spawn} from 'node:child_process';
+import {once} from 'node:events';
+import {mkdtempSync, readFileSync, rmSync} from 'node:fs';
+import {createServer} from 'node:http';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+
+const [, , folder, chrome] = process.argv;
+if (!folder || !chrome) throw Error('需要查看器输出目录和 Chrome 可执行路径');
+
+const script = readFileSync(new URL('./browser.js', import.meta.url), 'utf8');
+const files = new Map([['/index.html', 'text/html; charset=utf-8'],
+  ['/granit_model_viewer.js', 'text/javascript'],
+  ['/granit_model_viewer.wasm', 'application/wasm'],
+  ['/granit_model_viewer.data', 'application/octet-stream']]);
+
+async function run(query) {
+  const profile = mkdtempSync(join(tmpdir(), 'granit-viewer-'));
+  const server = createServer((request, response) => {
+    const path = request.url.split('?')[0];
+    if (path === '/result' && request.method === 'POST') {
+      let message = '';
+      request.on('data', chunk => { message += chunk; });
+      request.on('end', () => {
+        response.end();
+        server.emit('result', message);
+      });
+    } else if (files.has(path)) {
+      let body = readFileSync(join(folder, path.slice(1)));
+      if (path === '/index.html') {
+        body = body.toString().replace('<script src=', () => '<script>' + script + '</script><script src=');
+      }
+      response.writeHead(200, {'Content-Type': files.get(path)});
+      response.end(body);
+    } else {
+      response.writeHead(404).end();
+    }
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const url = 'http://127.0.0.1:' + server.address().port + '/index.html' + query;
+  const browser = spawn(chrome, ['--headless=new', '--no-first-run', '--enable-unsafe-webgpu',
+    '--window-size=1000,780', '--user-data-dir=' + profile, url], {windowsHide: true, stdio: 'ignore'});
+  let timer;
+  try {
+    const result = await new Promise((resolve, reject) => {
+      server.once('result', resolve);
+      browser.once('error', reject);
+      browser.once('exit', code => reject(Error('Chrome 提前退出 ' + code)));
+      timer = setTimeout(() => reject(Error('等待查看器排空超时')), 90000);
+    });
+    if (!result.startsWith('DONE ')) throw Error(result);
+    console.log(result);
+  } finally {
+    clearTimeout(timer);
+    server.close();
+    if (browser.kill()) await once(browser, 'exit');
+    rmSync(profile, {recursive: true, force: true, maxRetries: 6});
+  }
+}
+
+await run('?cancel');
+await run('');

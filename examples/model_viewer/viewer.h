@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <caors/containers/string.h>
 #include <caors/containers/vector.h>
+#include <caors/platform/detection.h>
 #include <caors/profiling/profiling.h>
 #include <cmath>
 #include <cstdio>
@@ -75,6 +76,7 @@ struct download {
 
 struct host {
   gpu::instance root;
+  const char* environment = nullptr;
   granit_examples::orbit_camera orbit{};
   float exposure{.45f}, light = 4;
   int drag = -1;
@@ -302,8 +304,10 @@ SDL_Surface* update_window(SDL_Window* window, std::span<const std::byte> bytes)
   return surface;
 }
 
-rd::environment_asset default_environment() {
+rd::environment_asset environment(const char* path) {
   constexpr unsigned n = 32;
+  if (path)
+    return get(rd::environment_asset::bake(n, viewer::load_environment(path, n), 128));
   caors::vector<caors::vec3> pixels(6 * n * n);
   // 按世界方向的高度生成天空，让六个面的亮度连续过渡。
   for (unsigned face = 0; face < 6; ++face)
@@ -378,7 +382,7 @@ caors::task<void> render_scene(host& h, window_owner& window,
     auto output_filter = co_await filter(rd::post_effect::encode_srgb, actual.color.format);
     displays.push_back({std::move(surface), std::move(chain), config, std::move(output_filter)});
   }
-  rd::environment_request env(d, default_environment());
+  rd::environment_request env(d, environment(h.environment));
   rd::environment_light lighting{co_await take(env, d), .7f};
   auto forward = get(rd::forward_renderer::create(d, lib, tone, lighting));
   rd::forward_view_state views[2];
@@ -494,29 +498,41 @@ caors::task<void> render_scene(host& h, window_owner& window,
   }
 }
 
-void run(host& h, window_owner& window, const caors::vector<viewer::part>& parts, bool direct,
-         auto& output, SDL_Window* second = nullptr) {
-  viewer::application app(h.root, render_scene(h, window, parts, direct, output, second));
+struct loop {
+  host& h;
+  viewer::application app;
   bool quitting = false;
-  try {
-    while (!app.tick()) {
-      if (!quitting && !h.process_events()) {
-        quitting = true;
-        app.cancel();
-      }
-      // 仅桌面宿主空闲时让出时间，异步操作不依赖延时判断完成。
+  loop(host& owner, caors::task<void> work) : h(owner), app(owner.root, std::move(work)) {}
+  bool tick() {
+    try {
+      if (app.tick())
+        return true;
+    } catch (const stopped&) {
+      if (!quitting)
+        throw std::runtime_error("unexpected viewer cancellation");
+      throw;
+    }
+    if (!quitting && !h.process_events()) {
+      quitting = true;
+      app.cancel();
+    }
+    return false;
+  }
+#if !CAORS_PLATFORM_WEB
+  void drive() {
+    while (!tick())
       if (!quitting)
         SDL_Delay(1);
-    }
-  } catch (const stopped&) {
-    if (!quitting)
-      throw std::runtime_error("unexpected viewer cancellation");
-    throw;
   }
-}
+#endif
+};
 
 caors::string sample_path(bool helmet = false) {
+#if CAORS_PLATFORM_WEB
+  const char* base = "/";
+#else
   const char* base = SDL_GetBasePath();
+#endif
   check(base != nullptr);
   return caors::string(base) +
          (helmet ? "assets/FlightHelmet/glTF/FlightHelmet.gltf" : "assets/Suzanne/Suzanne.gltf");

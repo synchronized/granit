@@ -107,6 +107,8 @@ Windows 静态库使用 `windows-clang-static-debug`。Linux 可使用 `linux-cl
 
 桌面根工程可用 `-DGRANIT_BUILD_EXAMPLES=ON` 构建
 [无窗口示例](../../examples/headless/README.md)和 [Model Viewer](../../examples/model_viewer/README.md#从根工程运行)。默认关闭，作为子工程时不自动构建示例。
+Web 仅构建[浏览器查看器](../../examples/model_viewer/README.md#浏览器-webgpu)，
+根工程交叉编译须提供包含 WebGPU 目标的 `GRANIT_STANDARD_SHADER_HEADER`。
 
 ## 构建 GPU Core
 

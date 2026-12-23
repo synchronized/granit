@@ -5,8 +5,13 @@
 #include <caors/containers/string.h>
 #include <caors/containers/vector.h>
 
+#if CAORS_PLATFORM_WEB
+#include <emscripten.h>
+#endif
+
 namespace {
 struct window_output {
+  bool shown = false;
   auto encode_surface(display& out, rd::post_filter&, auto color) {
     return get(out.encode.to_surface(color));
   }
@@ -16,6 +21,10 @@ struct window_output {
     auto image = co_await out.acquire();
     if (!image || !(co_await out.show(d, exec, *image)))
       check(out.chain.request_reconfigure(out.config).ok());
+    else if (!shown) {
+      shown = true;
+      std::puts("拖动旋转 · 中键平移 · 滚轮缩放 · Home 复位 · Esc 退出");
+    }
     co_return true;
   }
   bool readback(unsigned, SDL_Window* window, auto bytes, const auto&) {
@@ -23,42 +32,86 @@ struct window_output {
     return true;
   }
 };
+// 文件解析及每张贴图的解码是同步工作，GPU 等待和图像之间让回宿主。
+struct session {
+  window_owner window;
+  host h;
+  window_output output;
+  caors::string path;
+  loop driver;
+  caors::task<void> start(bool direct) {
+    co_await next_tick();
+    auto parts = viewer::load(path.c_str());
+    co_await render_scene(h, window, parts, direct, output);
+  }
+  session(window_owner w, gpu::instance root, caors::string model, const char* env, bool direct)
+      : window(std::move(w)), h{std::move(root), env}, path(std::move(model)),
+        driver(h, start(direct)) {}
+};
+
+void close_viewer() {
+  if (ImGui::GetCurrentContext())
+    ImGui::DestroyContext();
+  SDL_Quit();
+}
+
+#if CAORS_PLATFORM_WEB
+void frame(void* data) {
+  auto* current = static_cast<session*>(data);
+  bool failed = false;
+  try {
+    if (!current->driver.tick())
+      return;
+  } catch (const stopped&) {
+  } catch (const std::exception& error) {
+    std::fprintf(stderr, "%s\n", error.what());
+    failed = true;
+  }
+  emscripten_cancel_main_loop();
+  std::unique_ptr<session> owner(current);
+  owner.reset();
+  close_viewer();
+  if (!failed)
+    std::puts("查看器已关闭");
+}
+#endif
 } // namespace
 
 int main(int argc, char** argv) {
   try {
+    check(SDL_Init(SDL_INIT_VIDEO));
+    window_owner window(SDL_CreateWindow("Granit", width, height, 0), SDL_DestroyWindow);
+    check(window != nullptr);
+    auto kind = sdl::presentation_source();
+    ImGui::CreateContext();
+    gpu::instance_desc desc;
+    if (kind.ok())
+      desc.presentation_sources = std::span(&kind.value(), 1);
 #ifdef GRANIT_VIEWER_HELMET
     constexpr bool helmet = true;
 #else
     constexpr bool helmet = false;
 #endif
     auto path = argc > 1 ? caors::string(argv[1]) : sample_path(helmet);
-    auto parts = viewer::load(path.c_str());
-    check(SDL_Init(SDL_INIT_VIDEO));
-    window_owner window(SDL_CreateWindow("Granit", width, height, 0), SDL_DestroyWindow);
-    check(window != nullptr);
-    auto kind = sdl::presentation_source();
-    ImGui::CreateContext();
-    try {
-      gpu::instance_desc desc;
-      if (kind.ok())
-        desc.presentation_sources = std::span(&kind.value(), 1);
-      host h{get(gpu::create_instance(desc))};
-      window_output output;
-      run(h, window, parts, kind.ok(), output);
-    } catch (const stopped&) {
-      // 关闭窗口或按 Esc 时，栈上的资源已按依赖顺序释放。
-    } catch (...) {
-      ImGui::DestroyContext();
-      throw;
-    }
-    ImGui::DestroyContext();
-    window.reset();
-    SDL_Quit();
+    const char* env = argc > 2 ? argv[2] : nullptr;
+#ifdef GRANIT_VIEWER_HDR
+    env = "/sky.hdr";
+#endif
+    auto current = std::make_unique<session>(std::move(window), get(gpu::create_instance(desc)),
+                                             std::move(path), env, kind.ok());
+#if CAORS_PLATFORM_WEB
+    // 浏览器持有回调状态，关闭排空后由末次回调释放。
+    emscripten_set_main_loop_arg(frame, current.release(), 0, 0);
     return 0;
+#else
+    current->driver.drive();
+#endif
+  } catch (const stopped&) {
   } catch (const std::exception& error) {
     std::fprintf(stderr, "%s\n", error.what());
-    SDL_Quit();
+    close_viewer();
     return 1;
   }
+  close_viewer();
+  return 0;
 }

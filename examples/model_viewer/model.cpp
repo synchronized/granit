@@ -9,6 +9,7 @@
 #include <cmath>
 #include <filesystem>
 #include <memory>
+#include <numbers>
 #define STB_IMAGE_IMPLEMENTATION
 #define STBI_ONLY_PNG
 #define STBI_ONLY_JPEG
@@ -24,6 +25,34 @@ void require(bool ok) {
     throw std::runtime_error("无效或不支持的静态 glTF 网格");
 }
 }
+// 按标准环境的 +X、-X、+Y、-Y、+Z、-Z 顺序采样线性辐亮度。
+caors::vector<caors::vec3> load_environment(const char* path, unsigned edge) {
+  int w = 0, h = 0;
+  if (!stbi_is_hdr(path))
+    throw std::runtime_error("需要 Radiance HDR 环境图");
+  std::unique_ptr<float, decltype(&stbi_image_free)> data(stbi_loadf(path, &w, &h, nullptr, 3),
+                                                          stbi_image_free);
+  if (!data || w != 2 * h || h <= 0 || !edge || edge > 1024)
+    throw std::runtime_error("无效的 2:1 HDR 环境图");
+  caors::vector<caors::vec3> result(6 * edge * edge);
+  for (unsigned y = 0; y < edge; ++y)
+    for (unsigned x = 0; x < edge; ++x) {
+      float u = (2.f * x + 1) / edge - 1, v = (2.f * y + 1) / edge - 1;
+      caors::vec3 rays[] = {{1, -v, -u}, {-1, -v, u}, {u, 1, v},
+                            {u, -1, -v}, {u, -v, 1},  {-u, -v, -1}};
+      for (unsigned f = 0; f < 6; ++f) {
+        auto ray = rays[f];
+        constexpr float pi = std::numbers::pi_v<float>;
+        auto col = int((.5f + std::atan2(ray.z, ray.x) / (2 * pi)) * w) % w;
+        auto row =
+            std::clamp(int((.5f - std::atan2(ray.y, std::hypot(ray.x, ray.z)) / pi) * h), 0, h - 1);
+        auto rgb = data.get() + 3 * (row * w + col);
+        result[(f * edge + y) * edge + x] = {rgb[0], rgb[1], rgb[2]};
+      }
+    }
+  return result;
+}
+
 pixels decode(const image& input) {
   int w = 0, h = 0;
   auto* data = input.path.empty() ? stbi_load_from_memory(input.encoded.data(),

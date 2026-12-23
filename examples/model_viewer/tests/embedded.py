@@ -39,3 +39,10 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as tmp:
         for error in ("", "image", "uv"):
             run(sys.argv[1], Path(sys.argv[2]), Path(tmp) / "model.glb", error)
+        hdr = Path(tmp) / "test.hdr"
+        hdr.write_bytes(b"#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 2 +X 4\n"
+                        + bytes([128, 64, 32, 130]) * 4 + bytes([64, 32, 16, 130]) * 4)
+        subprocess.run([sys.argv[1], "--hdr", hdr], check=True)
+        invalid = Path(sys.argv[2]).parent / "Suzanne_BaseColor.png"
+        if subprocess.run([sys.argv[1], "--hdr", invalid], check=False).returncode != 1:
+            raise RuntimeError("未拒绝非 HDR 输入")

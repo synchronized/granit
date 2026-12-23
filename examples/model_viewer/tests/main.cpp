@@ -132,6 +132,13 @@ struct regression {
 int main(int argc, char** argv) {
   try {
     std::string_view mode = argc > 1 ? argv[1] : "";
+    if (mode == "--hdr") {
+      check(argc == 3);
+      auto faces = viewer::load_environment(argv[2], 4);
+      check(faces.size() == 96 && faces[0].x == 2.f && faces[0].y == 1.f && faces[0].z == .5f);
+      check(faces[2 * 16].x > faces[3 * 16].x);
+      return 0;
+    }
     if (mode == "--progress") {
       viewer::tests::progress probe;
       while (!probe.tick())
@@ -198,6 +205,8 @@ int main(int argc, char** argv) {
       if (direct)
         desc.presentation_sources = std::span(&kind.value(), 1);
       host h{get(gpu::create_instance(desc))};
+      if (argc > 3)
+        h.environment = argv[3];
       regression output;
       output.helmet = helmet;
       // 第一次事件推进发生在发起设备请求之后。
@@ -206,7 +215,7 @@ int main(int argc, char** argv) {
         quit.type = SDL_EVENT_QUIT;
         check(SDL_PushEvent(&quit));
       }
-      run(h, window, parts, direct, output, second.get());
+      loop(h, render_scene(h, window, parts, direct, output, second.get())).drive();
       check(!cancel);
     } catch (const stopped&) {
       if ((smoke && !cancel) || dual) {

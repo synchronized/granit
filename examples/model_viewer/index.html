@@ -1,0 +1,26 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: MIT -->
+<!-- Copyright (c) 2026 Granit contributors -->
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Granit · Model Viewer</title>
+<style>
+body {margin:0; background:#121820; color:#cfd8e3; font:14px system-ui; text-align:center}
+canvas {display:block; margin:5vh auto 1em; width:min(100%, 768px); outline:none; touch-action:none}
+</style>
+<canvas id="canvas" width="768" height="512" tabindex="0" oncontextmenu="return false"></canvas>
+<p id="status">正在加载模型…</p>
+<script>
+const canvas = document.getElementById('canvas');
+const message = document.getElementById('status');
+canvas.focus();
+var Module = {
+  canvas,
+  print: text => message.textContent = text,
+  printErr: text => { console.error(text); message.textContent = text; },
+  onAbort: reason => message.textContent = '加载失败 ' + reason
+};
+</script>
+<script src="granit_model_viewer.js"></script>
+</html>

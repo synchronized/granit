@@ -14,6 +14,9 @@ if(NOT COMMAND granit_resolve_imgui)
   include("${deps}/integrations.cmake")
 endif()
 caors_detect_platform(PREFIX viewer_platform)
+if(viewer_platform_SYSTEM STREQUAL "Emscripten")
+  set(viewer_web ON)
+endif()
 granit_resolve_sdl3(sdl ALLOW_SOURCE)
 if(NOT TARGET granit::imgui)
   if(NOT GRANIT_IMGUI_TARGET)
@@ -38,6 +41,13 @@ endif()
 if(GRANIT_STANDARD_SHADER_HEADER)
   configure_file("${GRANIT_STANDARD_SHADER_HEADER}" generated/standard.h COPYONLY)
 else()
+  set(shader_target vulkan)
+  set(extra_tools "")
+  if(viewer_web)
+    set(shader_target webgpu)
+    find_program(viewer_tint tint REQUIRED NO_CMAKE_FIND_ROOT_PATH)
+    list(APPEND extra_tools "${viewer_tint}")
+  endif()
   find_program(spirv_val spirv-val HINTS "$ENV{VULKAN_SDK}/Bin" REQUIRED)
   if(NOT TARGET granit_shader_compiler)
     find_program(granit_shader_compiler granit_shader_compiler REQUIRED)
@@ -48,11 +58,11 @@ else()
   file(GLOB sources CONFIGURE_DEPENDS "${headers}/granit/standard/slang/*.slang*")
   add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/generated/standard.h"
     BYPRODUCTS "${CMAKE_CURRENT_BINARY_DIR}/generated/standard.grshlib"
-    COMMAND granit_shader_compiler standard --target vulkan "${headers}"
-      "${CMAKE_CURRENT_BINARY_DIR}/generated/standard.grshlib" "${spirv_val}"
+    COMMAND granit_shader_compiler standard --target ${shader_target} "${headers}"
+      "${CMAKE_CURRENT_BINARY_DIR}/generated/standard.grshlib" "${spirv_val}" ${extra_tools}
     COMMAND granit_shader_compiler embed "${CMAKE_CURRENT_BINARY_DIR}/generated/standard.grshlib"
       "${CMAKE_CURRENT_BINARY_DIR}/generated/standard.h"
-    DEPENDS granit_shader_compiler ${sources} "${spirv_val}" VERBATIM)
+    DEPENDS granit_shader_compiler ${sources} "${spirv_val}" ${extra_tools} VERBATIM)
 endif()
 add_custom_target(granit_viewer_shaders DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/generated/standard.h")
 
@@ -98,7 +108,31 @@ function(granit_add_viewer target entry)
 endfunction()
 
 granit_add_viewer(granit_model_viewer main.cpp)
-if(BUILD_TESTING)
+if(viewer_web)
+  set(web_target granit_model_viewer)
+  target_compile_options(${web_target} PRIVATE -fexceptions)
+  target_link_options(${web_target} PRIVATE -fexceptions -sALLOW_MEMORY_GROWTH=1
+    -sINITIAL_MEMORY=67108864 -sSTACK_SIZE=2097152
+    "SHELL:--preload-file '${sample}@/assets/Suzanne'")
+  if(GRANIT_VIEWER_HELMET)
+    target_link_options(${web_target} PRIVATE
+      "SHELL:--preload-file '${helmet}@/assets/FlightHelmet'")
+  endif()
+  set(GRANIT_VIEWER_HDR "" CACHE FILEPATH "浏览器示例使用的等距柱状 Radiance HDR 环境图")
+  if(GRANIT_VIEWER_HDR)
+    target_link_options(${web_target} PRIVATE "SHELL:--preload-file '${GRANIT_VIEWER_HDR}@/sky.hdr'")
+    target_compile_definitions(${web_target} PRIVATE GRANIT_VIEWER_HDR=1)
+    set_property(TARGET ${web_target} APPEND PROPERTY LINK_DEPENDS "${GRANIT_VIEWER_HDR}")
+  endif()
+  file(GENERATE OUTPUT "$<TARGET_FILE_DIR:${web_target}>/index.html"
+    INPUT "${CMAKE_CURRENT_SOURCE_DIR}/index.html")
+  file(GLOB_RECURSE inputs CONFIGURE_DEPENDS "${sample}/*")
+  if(GRANIT_VIEWER_HELMET)
+    file(GLOB_RECURSE helmet_files CONFIGURE_DEPENDS "${helmet}/*")
+    list(APPEND inputs ${helmet_files})
+  endif()
+  set_property(TARGET ${web_target} APPEND PROPERTY LINK_DEPENDS ${inputs})
+elseif(BUILD_TESTING)
   enable_testing()
   include(tests/checks.cmake)
 endif()

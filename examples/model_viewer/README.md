@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: MIT -->
 <!-- Copyright (c) 2026 Granit contributors -->
 
-# 运行桌面模型查看器
+# 运行模型查看器
 
 ## 从根工程运行
 
@@ -9,7 +9,7 @@
 [查看器](main.cpp)通过 `granit::imgui` 使用当前构建的 `granit::standard`，
 无需安装 SDK。首次配置可能下载 SDL3、ImGui、cgltf、stb 和宿主 Slang SDK。
 请确保 PATH 或 Vulkan SDK 的 Bin 目录中有 `spirv-val`。
-默认由[宿主工具](../../docs/guides/build.md#宿主着色器工具)生成 Vulkan 标准库，查看器无需 Tint。
+默认由[宿主工具](../../docs/guides/build.md#宿主着色器工具)生成 Vulkan 标准库，桌面查看器无需 Tint。
 
 ```powershell
 cmake --preset windows-clang-debug -DGRANIT_BUILD_EXAMPLES=ON
@@ -46,12 +46,35 @@ cmake --build build/viewer
 `integrations.cmake` 的相对位置。渲染库由安装包提供。
 传入预生成头后无需携带宿主工具、测试源码或回归基准。升级 SDK 后需重新生成。
 
+## 浏览器 WebGPU
+
+使用 Emscripten 版 Granit 和 Caors 静态安装包。先在本机编译宿主工具，按上节生成头，
+把 `--target vulkan` 改为 `--target webgpu`，在 `spirv-val` 后追加 Tint 可执行文件路径。
+已含两个目标的标准归档也可直接嵌入。使用已激活的 Emscripten 环境执行以下命令。
+
+```sh
+emcmake cmake -S examples/model_viewer -B build/web-viewer -G Ninja \
+  -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH=/path/to/web-sdk \
+  "-DGRANIT_STANDARD_SHADER_HEADER=$PWD/build/generated/standard.h" \
+  -DGRANIT_VIEWER_HELMET=ON
+cmake --build build/web-viewer --target granit_model_viewer
+python -m http.server 8080 --bind 127.0.0.1 --directory build/web-viewer
+```
+
+在支持 WebGPU 的浏览器打开 `http://127.0.0.1:8080/`。部署时一起提供 `index.html`
+和同目录的 `granit_model_viewer.js`、`.wasm`、`.data`。在根工程交叉编译时也可启用
+`GRANIT_BUILD_EXAMPLES` 并传入预生成头，页面位于构建目录下的 `examples/model_viewer/`。
+浏览器先异步预载资源包，再启动 SDL 和帧回调。按 Esc 在页面存活期间执行有序退出，
+直接关闭标签页无法保证后续回调。大模型的单次解析、单张贴图解码和环境烘焙仍可能占用一帧。
+
 ## 加载模型和控制相机
 
 构建时将 [Suzanne](assets/Suzanne/README.md) 复制到
 可执行文件旁的 `assets/Suzanne/`。移动程序时连同运行库和该目录一起复制。
 默认模型从可执行文件所在目录加载，启动时的工作目录可以不同。
-也可以把可信本地 glTF 或 GLB 路径作为唯一参数。使用活动场景的静态不透明三角网格，
+桌面可将可信本地 glTF 或 GLB 路径作为第一个参数，第二个可选参数为 2:1 等距柱状
+Radiance HDR 环境图路径。Web 构建用 `-DGRANIT_VIEWER_HDR=/path/to/sky.hdr` 预载环境。
+缺省使用程序生成的天空。使用活动场景的静态不透明三角网格，
 需要位置和法线。读取节点世界变换、基色、金属度和粗糙度因子，并统一取景。
 贴图使用 UV0，法线贴图还需切线。支持外部 PNG/JPEG 和 GLB 内嵌图像。
 基色和自发光按 sRGB 采样，金属度、粗糙度、遮蔽与法线按线性数据采样。
@@ -84,7 +107,10 @@ cmake --build build/viewer
 
 根工程同时启用 `BUILD_TESTING` 和 `GRANIT_BUILD_EXAMPLES` 时构建
 [granit_viewer_tests](tests/main.cpp)。下列选项只适用于测试程序。
-交互示例只接受可选的模型路径。
+浏览器回归使用已构建的 FlightHelmet 页面，在仓库根目录执行
+`node examples/model_viewer/tests/browser.mjs build/web-viewer /path/to/chrome`。
+脚本使用独立的 Chrome 临时目录和本机 HTTP 服务，分别验证加载中取消与呈现后滚轮缩放、
+退出和排空。像素只在浏览器内存中比较。颜色阈值适用于默认光照和中性 HDR 测试环境。
 
 `--progress` 用真实设备检查跨轮次恢复，并注入异常验证宿主在实例排空后才收到错误。
 `--cancel` 在设备请求发起后注入关闭事件，验证主动退出路径。
@@ -102,7 +128,7 @@ Windows 打开 `GRANIT_GPU_TEST_LIVE` 后可用 `ctest --preset windows-clang-de
 `--check` 检查默认资产。`--smoke` 保留隐藏窗口的离屏回读路径，
 在内存中比较各帧，依次验证俯仰、水平旋转、平移、
 缩放和复位后的模型区域像素。启用头盔后，`--helmet` 另验六个部件、共享纹理与颜色。
-有 Python 3 时，`viewer.embedded` 从 Suzanne 构造 GLB 并验证损坏图像和缺少 UV 的输入。
+有 Python 3 时，`viewer.embedded` 从 Suzanne 构造 GLB，检查损坏图像、缺少 UV、HDR 亮度与上下方向。
 
 ## CPU 分析
 
