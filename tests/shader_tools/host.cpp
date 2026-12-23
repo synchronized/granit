@@ -48,6 +48,10 @@ caors::string read(const fs::path& path) {
 #include "program_cache.inc"
 }
 int main(int argc, char** argv) try {
+  if (argc == 3 && std::string_view(argv[1]) == "--standard-stages") {
+    extract_standard(argv[2]);
+    return 0;
+  }
   if (argc == 7 && std::string_view(argv[1]) == "--fixtures") {
     build_fixtures(argv[2], argv[3], {argv[4], argv[5]}, argv[6]);
     return 0;

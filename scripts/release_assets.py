@@ -195,6 +195,11 @@ def source_entry(path, info):
         layout = ("src/CMakeLists.txt", "cmake/packaging/install.cmake",
                   "cmake/packaging/GranitConfig.cmake.in",
                   "cmake/packaging/GranitShaderToolsConfig.cmake.in")
+    # 0.85.0 及以前的公开源码只有单文件编译器。
+    if tuple(map(int, info["version"].split("."))) > (0, 85, 0):
+        compiler += tuple("tools/shader_compiler/" + name for name in (
+            "commands.h", "compile.cpp", "standard.cpp", "inspect.cpp", "embed.cpp"))
+        layout += ("src/standard/shader_programs.h", "src/formats/shader/standard_program.h")
     files = {}
     with tarfile.open(path, "r:gz") as archive:
         require(archive.pax_headers.get("comment") == info["commit"], "源码提交不符")

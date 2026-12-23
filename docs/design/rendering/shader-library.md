@@ -13,7 +13,8 @@ LAF10–19、APC31、IBC41，以及 Gneiss 的 Shader 与材质设计第 5 节�
 
 ## 从调用方看交付边界
 
-[当前工具](../../../tools/shader_compiler/main.cpp)将 18 组标准程序写入 `standard.grshlib`。
+[standard 命令](../../guides/build.md#着色器编译命令)按[程序清单](../../../src/standard/shader_programs.h)
+将 18 组标准程序写入指定的 `.grshlib` 文件。
 `mesh` 同时供 `forward` 和 `unlit` 使用。共享阶段只存一份，目录保留程序配对关系。
 同一入口在不同变体下可以对应不同的代码或反射。
 

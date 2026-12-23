@@ -301,21 +301,44 @@ cmake --install build/host --prefix build/host-sdk
 运行时能找到 Slang 动态库。目标 GPU 库和浏览器无需安装编译器。
 用 `python src/shader_tools/validate.py input.spv input.wgsl --tint <路径> --validator <路径>`
 独立验证两个目标。安装后脚本位置由 `GRANIT_VALIDATE_SCRIPT` 给出。
-[granit_shader_compiler](../../tools/shader_compiler/main.cpp) 是构建树中的标准着色器工具。
-显式构建只写出 `standard.grshlib`，可独立检查或生成嵌入头。
+
+### 着色器编译命令
+
+[granit_shader_compiler](../../tools/shader_compiler/main.cpp) 随宿主工程构建，
+宿主静态库的安装导出不包含该可执行文件。下例从仓库根目录运行，验证工具使用绝对路径。
 
 ```sh
-granit_shader_compiler build-library --target vulkan include out /path/to/spirv-val
-granit_shader_compiler build-library --target webgpu include web /path/to/spirv-val /path/to/tint
-granit_shader_compiler build-library --target all include dual /path/to/spirv-val /path/to/tint
+granit_shader_compiler standard --target vulkan include out/standard.grshlib /path/to/spirv-val
+granit_shader_compiler standard --target webgpu include web/standard.grshlib /path/to/spirv-val /path/to/tint
+granit_shader_compiler standard --target both include dual/standard.grshlib /path/to/spirv-val /path/to/tint
 granit_shader_compiler inspect out/standard.grshlib
 granit_shader_compiler embed out/standard.grshlib out/standard.h
 ```
 
-位置参数模式依次接收 SDK 的 include 目录、输出目录和 spirv-val 绝对路径，生成 Vulkan
-`standard.grshlib` 和 `standard.h`。追加 Tint 绝对路径时生成双端库，并额外输出
-.spv、.wgsl 和各 Program 的依赖计数，供离线核对。
-[查看器](../../examples/model_viewer/README.md)使用前一种模式。宿主静态库的安装导出不包含工具可执行文件。
+从旧命令迁移时，将 `build-library` 改为 `standard`，目标 `all` 改为 `both`，
+输出目录改为完整的 `.grshlib` 路径。原来的无子命令调用改用 `standard`，
+需要嵌入头时再运行 `embed`，见[查看器](../../examples/model_viewer/README.md)。
+嵌入头沿用 `standard_shaders::archive()`，不重复编译源码。
+
+自定义 Shader 用 `compile`。在工具路径后依次传 Shader 名、Program 名和阶段描述。
+图形程序按顶点、片元顺序指定两个入口，计算程序只指定一个。以下示例使用仓库样本。
+
+```sh
+granit_shader_compiler compile --target both tests/shader_tools out/draw.grshlib \
+  /path/to/spirv-val /path/to/tint demo draw \
+  --vertex triangle.slang main --fragment sample.slang main
+granit_shader_compiler compile --target vulkan tests/shader_tools out/task.grshlib \
+  /path/to/spirv-val demo task --compute empty.slang main
+```
+
+`compile` 递归读取指定源码根目录下的 `.slang` 和 `.slangh` 常规文件，跳过符号链接。
+使用独立源码目录，模块路径相对该目录，以正斜杠分隔。每次构建一个无变体程序；
+多程序打包、Feature 和泛型参数请用[宿主 API](../reference/shader-tools.md)。
+两条构建命令均只写入指定归档。在 `--target` 前加 `--dependencies`，成功后向标准输出
+逐行打印带引号的 Program 名和实际依赖路径。
+`vulkan` 只传 spirv-val，`webgpu` 和 `both` 还需 Tint。
+
+### 双目标回归制品
 
 [双端检查](../../tests/shader_tools/portable.py)默认逐字节核对
 `tests/assets/shaders/` 下的 `standard.grshlib` 和 `test.grshlib`，各含 SPIR-V 和 WGSL。
@@ -344,10 +367,11 @@ ctest --test-dir build/shader-consumer --output-on-failure
 显式指定后缺少标准着色器即失败。测试输入样例和比对基准仍来自本仓库，
 宿主工具不链接目标 GPU 库。
 
-`granit_test_assets` 按[绘制组合](../../tools/shader_compiler/main.cpp)调用
+`granit_test_assets` 按[标准程序清单](../../src/standard/shader_programs.h)调用
 [Program 联合编译](../design/rendering/shader.md#program-联合编译)。标准源码中未标注阶段的
 `main` 由宿主显式指定阶段。多个组合共享同一入口时，只有代码和布局一致才打包一份。
-非标准的单入口回归样例继续使用 `compile_slang`。打包前独立复核实际交付文件的反射与槽位。
+[测试程序](../../tests/shader_tools/generation.inc)通过离线读取器从标准归档提取阶段代码，
+在临时目录中回译并核对反射与槽位。测试用程序库、重载样本和单目标采样样本由测试侧生成。
 
 独立资源构建目标在 `assets/` 下写出两份双目标归档与[嵌入程序库](../reference/shader-tools.md#程序库交付)
 `standard.h`。指定后者时，`lifecycle` 整批解码并逐字节比对当前平台代码，使用解码结果绘制。

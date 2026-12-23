@@ -31,8 +31,9 @@ cmake --build --preset windows-clang-debug
 cmake -S . -B build/host -G Ninja -DCMAKE_BUILD_TYPE=Release \
   -DGRANIT_BUILD_RUNTIME=OFF -DGRANIT_BUILD_SHADER_TOOLS=ON -DBUILD_TESTING=OFF
 cmake --build build/host --target granit_shader_compiler
-build/host/bin/granit_shader_compiler /path/to/granit/include \
-  build/generated "$(command -v spirv-val)"
+build/host/bin/granit_shader_compiler standard --target vulkan /path/to/granit/include \
+  build/generated/standard.grshlib "$(command -v spirv-val)"
+build/host/bin/granit_shader_compiler embed build/generated/standard.grshlib build/generated/standard.h
 cmake -S examples/model_viewer -B build/viewer -G Ninja -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_PREFIX_PATH="/path/to/granit;/path/to/caors" \
   "-DGRANIT_STANDARD_SHADER_HEADER=$PWD/build/generated/standard.h"

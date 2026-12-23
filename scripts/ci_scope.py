@@ -72,7 +72,7 @@ def classify(paths):
             "tests/CMakeLists.txt",
         ):
             checks.add("desktop")
-        if path.startswith(("tools/", "include/granit/standard/slang/",
+        if path.startswith(("tools/", "include/granit/standard/slang/", "src/standard/shader_programs.h",
                             "src/shader_tools/",
                             "include/granit/rendering/material_layout.h",
                             "cmake/packaging/GranitMaterialLayoutConfig.cmake.in",

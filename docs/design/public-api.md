@@ -151,7 +151,7 @@ if (!started)
 
 ### 两条准备链路
 
-**02 宿主 Program。** [标准编译器](../../tools/shader_compiler/main.cpp)显式指定入口和规则，
+**02 宿主 Program。** [程序编译](../../tools/shader_compiler/compile.cpp)显式指定入口和规则，
 继续使用 analyze、resolve、plan、compile。对一次性无条件初次导入，在
 [build_session](../../include/granit/shader_tools/source.h) 增加以下成员，目标使用 target_profile。
 

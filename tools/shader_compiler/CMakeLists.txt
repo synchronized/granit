@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Granit contributors
 
-add_executable(granit_shader_compiler main.cpp)
+add_executable(granit_shader_compiler main.cpp compile.cpp standard.cpp inspect.cpp embed.cpp)
 target_link_libraries(granit_shader_compiler PRIVATE granit::shader_tools)
 caors_target_warnings(granit_shader_compiler LEVEL STRICT WARNINGS_AS_ERRORS ON)
 if(granit_platform_SYSTEM STREQUAL "Windows")

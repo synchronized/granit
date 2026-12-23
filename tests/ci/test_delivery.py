@@ -35,6 +35,7 @@ class Scope(unittest.TestCase):
         self.assertEqual(jobs("examples/model_viewer/main.cpp"), {"native", "desktop"})
         self.assertEqual(jobs("examples/model_viewer/tests/main.cpp"), {"native", "desktop"})
         self.assertIn("desktop", jobs("tools/CMakeLists.txt"))
+        self.assertIn("desktop", jobs("src/standard/shader_programs.h"))
         self.assertEqual(jobs("tools/shader_compiler/main.cpp"), {"native", "desktop", "webgpu"})
         for path in ("src/formats/shader/codec.h", "include/granit/gpu/shader/binding.h",
                      "include/granit/gpu/shader/artifact.h"):
@@ -192,7 +193,11 @@ class Candidate(unittest.TestCase):
             archive = folder / f"granit-{preset}.tar.gz"
             self.make_sdk(preset, archive)
 
-    layout = ("tools/CMakeLists.txt", "src/CMakeLists.txt", "cmake/packaging/install.cmake",
+    split_cli = ("tools/shader_compiler/commands.h", "tools/shader_compiler/compile.cpp",
+                 "tools/shader_compiler/standard.cpp", "tools/shader_compiler/inspect.cpp",
+                 "tools/shader_compiler/embed.cpp", "src/standard/shader_programs.h",
+                 "src/formats/shader/standard_program.h")
+    layout = (*split_cli, "tools/CMakeLists.txt", "src/CMakeLists.txt", "cmake/packaging/install.cmake",
               "cmake/packaging/GranitConfig.cmake.in",
               "cmake/packaging/GranitShaderToolsConfig.cmake.in",
               "cmake/packaging/GranitMaterialLayoutConfig.cmake.in",
@@ -235,6 +240,8 @@ class Candidate(unittest.TestCase):
         self.make_source(extra="tools/shader_compiler/untracked.bin")
         with self.assertRaisesRegex(ValueError, "无效源码条目"):
             assets.source_entry(self.source, self.info)
+        self.make_source(omit=self.split_cli)
+        assets.source_entry(self.source, dict(self.info, version="0.85.0"))
         self.make_source(omit=self.layout)
         assets.source_entry(self.source, dict(self.info, version="0.79.0"))
         self.make_source(omit=compiler + self.layout)

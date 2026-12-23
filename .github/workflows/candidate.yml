@@ -45,7 +45,7 @@ jobs:
         run: |
           git archive --format=tar.gz --prefix=granit/ -o granit-source.tar.gz \
             "$GITHUB_SHA" CMakeLists.txt LICENSE cmake include src \
-            tools/CMakeLists.txt tools/shader_compiler/CMakeLists.txt tools/shader_compiler/main.cpp
+            tools/CMakeLists.txt tools/shader_compiler
           echo "sha256=$(sha256sum granit-source.tar.gz | cut -d ' ' -f1)" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v6
         with:

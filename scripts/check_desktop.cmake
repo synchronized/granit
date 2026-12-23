@@ -62,7 +62,9 @@ set(compiler "${host}/bin/granit_shader_compiler")
 if(CMAKE_HOST_WIN32)
   string(APPEND compiler ".exe")
 endif()
-run("${compiler}" "${sdk}/include" "${sample}/generated" "${validator}")
+run("${compiler}" standard --target vulkan "${sdk}/include"
+  "${sample}/generated/standard.grshlib" "${validator}")
+run("${compiler}" embed "${sample}/generated/standard.grshlib" "${sample}/generated/standard.h")
 run("${CMAKE_COMMAND}" -S "${root}/tests/packaging/gpu" -B "${work}/bench"
   ${options} -DGPU_TEST_BENCHMARKS=ON -DBUILD_SHARED_LIBS=ON)
 run("${CMAKE_COMMAND}" --build "${work}/bench" --target granit_benchmarks --parallel 4)

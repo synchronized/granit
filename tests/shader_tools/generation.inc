@@ -1,6 +1,36 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Granit contributors
 
+// 对实际交付的标准库做回译，避免用第二次编译的代码替代归档中的阶段。
+void extract_standard(const fs::path& root) {
+  auto file = read(root / "standard.grshlib");
+  auto bytes = std::as_bytes(std::span(file));
+  auto reader = library_reader::load(bytes).value();
+  auto index = inspect_library(bytes).value();
+  caors::map<caors::string, std::uint32_t> written;
+  for (auto& p : index) {
+    for (auto& ref : p.stages) {
+      check(!ref.alias.empty() &&
+                ref.alias.find_first_not_of(
+                    "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_") ==
+                    caors::string::npos,
+            "标准阶段别名无效");
+      auto name = ref.alias + (p.format == shader_format::spirv ? ".spv" : ".wgsl");
+      auto [it, inserted] = written.emplace(name, ref.payload);
+      check(it->second == ref.payload, "共享阶段载荷不一致");
+      if (!inserted)
+        continue;
+      auto entry = reader.find({p.shader, p.program, p.format, p.selection}, ref.execution);
+      check(entry && entry->reflection.name == "main", "标准入口不匹配");
+      std::ofstream out(root / name, std::ios::binary);
+      out.exceptions(std::ios::badbit | std::ios::failbit);
+      out.write(reinterpret_cast<const char*>(entry->code.data()),
+                static_cast<std::streamsize>(entry->code.size()));
+      out.close();
+    }
+  }
+}
+
 auto read_words(const fs::path& path) {
   auto bytes = read(path);
   check(bytes.size() % 4 == 0, "未对齐的 SPIR-V");

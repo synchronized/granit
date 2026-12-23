@@ -3,10 +3,12 @@
 
 """由同一次 Slang 编译生成两种制品。默认只核对，显式指定 --write 才更新回归基准。"""
 
+from collections import Counter
 from pathlib import Path
 import argparse
 import difflib
 import runpy
+import shlex
 import struct
 import subprocess
 import sys
@@ -19,9 +21,10 @@ def run(*args):
 
 def check_library(compiler, headers, temp, validator, tint):
     archive = Path(temp, "standard.grshlib")
-    embedded = Path(temp, "embedded.h")
-    run(compiler, "embed", archive, embedded)
-    if embedded.read_bytes() != Path(temp, "standard.h").read_bytes():
+    # 解析头中的实际字节，与归档直接对照。
+    embedded = Path(temp, "standard.h").read_text("utf8")
+    data = embedded.split("bytes[] = {", 1)[1].split("};", 1)[0]
+    if bytes(int(x) for x in data.split(",") if x.strip()) != archive.read_bytes():
         raise RuntimeError("嵌入头与文件不一致")
 
     def programs(path):
@@ -34,7 +37,7 @@ def check_library(compiler, headers, temp, validator, tint):
     for target in ("unknown", "webgpu"):
         out = Path(temp, "rejected", target)
         result = subprocess.run(
-            [compiler, "build-library", "--target", target, headers, out, validator],
+            [compiler, "standard", "--target", target, headers, out / "standard.grshlib", validator],
             capture_output=True,
         )
         if result.returncode != 1 or (out / "standard.grshlib").exists():
@@ -42,12 +45,52 @@ def check_library(compiler, headers, temp, validator, tint):
     for target in ("vulkan", "webgpu"):
         out = Path(temp, target)
         tools = [validator] if target == "vulkan" else [validator, tint]
-        run(compiler, "build-library", "--target", target, headers, out, *tools)
+        run(compiler, "standard", "--target", target, headers, out / "standard.grshlib", *tools)
         if set(out.iterdir()) != {out / "standard.grshlib"}:
             raise RuntimeError("单目标构建写出额外文件")
         entries = programs(out / "standard.grshlib")
         if len(entries) != 18 or entries != [p for p in both if target.encode() in p]:
             raise RuntimeError(f"{target} 裁剪结果错误")
+
+
+def check_custom(compiler, source, temp, validator, tint):
+    out = Path(temp, "custom.grshlib")
+    cmd = [compiler, "compile", "--dependencies", "--target", "both", source, out,
+           validator, tint, "demo", "draw"]
+    stages = ["--vertex", "triangle.slang", "main", "--fragment", "sample.slang", "main"]
+    deps = subprocess.check_output(cmd + stages, text=True)
+    if sorted(shlex.split(line)[1] for line in deps.splitlines()) != [
+        "color.slangh", "sample.slang", "triangle.slang"
+    ]:
+        raise RuntimeError("自定义程序依赖与实际引用不一致")
+    index = subprocess.check_output([compiler, "inspect", out])
+    if (index.count(b'"demo" "draw"') != 2 or index.count(b"  vertex ") != 2
+            or index.count(b"  fragment ") != 2):
+        raise RuntimeError("自定义图形程序缺少目标或阶段")
+    # 同一模块还声明了未选择的片元入口，必须严格按命令中的配对构建。
+    module = Path(temp, "named")
+    module.mkdir()
+    (module / "multi.slang").write_text("""
+[shader("vertex")] float4 vs(uint i : SV_VertexID) : SV_Position { return float4(i,0,0,1); }
+[shader("fragment")] float4 red() : SV_Target { return float4(1,0,0,1); }
+[shader("fragment")] float4 blue() : SV_Target { return float4(0,0,1,1); }
+""", encoding="utf8")
+    run(compiler, "compile", "--target", "webgpu", module, out, validator, tint,
+        "demo", "named", "--vertex", "multi.slang", "vs", "--fragment", "multi.slang", "blue")
+    index = subprocess.check_output([compiler, "inspect", out])
+    if (b'"demo" "named" webgpu' not in index or b'  vertex "" "vs"' not in index
+            or b'  fragment "" "blue"' not in index or b'"red"' in index or b"vulkan" in index):
+        raise RuntimeError("同一模块中的入口选择错误")
+    saved = out.read_bytes()
+    for invalid in (stages[:-1] + ["missing"], stages[:3], ["--compute", "../empty.slang", "main"]):
+        failed = subprocess.run(cmd + invalid, capture_output=True)
+        if failed.returncode != 1 or out.read_bytes() != saved:
+            raise RuntimeError("非法请求未失败或覆盖了旧程序")
+    run(compiler, "compile", "--target", "vulkan", source, out, validator,
+        "demo", "task", "--compute", "empty.slang", "main")
+    index = subprocess.check_output([compiler, "inspect", out])
+    if b'"demo" "task" vulkan' not in index or b"webgpu" in index or b"  compute " not in index:
+        raise RuntimeError("单目标计算程序不匹配")
 
 
 def locations(path):
@@ -134,9 +177,17 @@ def main():
     if args.output_dir and args.output_dir.resolve() == baseline.resolve():
         parser.error("更新源码基准需要 --write")
     with tempfile.TemporaryDirectory() as temp:
-        run(sys.argv[6], headers, temp, validator, tint)
+        archive = Path(temp, "standard.grshlib")
+        deps = subprocess.check_output(
+            [sys.argv[6], "standard", "--dependencies", "--target", "both", headers, archive,
+             validator, tint],
+            text=True,
+        )
+        run(sys.argv[6], "embed", archive, Path(temp, "standard.h"))
+        run(host, "--standard-stages", temp)
         if not args.output_dir and not args.write:
             check_library(sys.argv[6], headers, temp, validator, tint)
+            check_custom(sys.argv[6], source, temp, validator, tint)
         reload_header = Path(temp, "reload.h")
         run(host, "--reload", validator, tint, reload_header)
         encoded = Path(temp, "standard.h").read_bytes() + b"\n" + reload_header.read_bytes()
@@ -161,8 +212,7 @@ def main():
             "canvas_world_canvas_solid": 2,
             "pick_vertex_canvas_solid": 2,
         }
-        manifest = Path(temp, "dependencies.txt").read_text("utf8").splitlines()
-        actual = {key: int(count) for key, count in (line.split() for line in manifest)}
+        actual = Counter(shlex.split(line)[0] for line in deps.splitlines())
         if actual != expected:
             sys.exit(f"标准 Program 依赖变化 {actual}")
         for ext in ("spv", "wgsl"):

@@ -40,7 +40,10 @@ else()
   file(GLOB sources CONFIGURE_DEPENDS "${headers}/granit/standard/slang/*.slang*")
   add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/generated/standard.h"
     BYPRODUCTS "${CMAKE_CURRENT_BINARY_DIR}/generated/standard.grshlib"
-    COMMAND granit_shader_compiler "${headers}" "${CMAKE_CURRENT_BINARY_DIR}/generated" "${spirv_val}"
+    COMMAND granit_shader_compiler standard --target vulkan "${headers}"
+      "${CMAKE_CURRENT_BINARY_DIR}/generated/standard.grshlib" "${spirv_val}"
+    COMMAND granit_shader_compiler embed "${CMAKE_CURRENT_BINARY_DIR}/generated/standard.grshlib"
+      "${CMAKE_CURRENT_BINARY_DIR}/generated/standard.h"
     DEPENDS granit_shader_compiler ${sources} "${spirv_val}" VERBATIM)
 endif()
 add_custom_target(granit_viewer_shaders DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/generated/standard.h")
