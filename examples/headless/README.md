@@ -42,5 +42,6 @@ ctest --test-dir build/headless --no-tests=error --output-on-failure
 ```
 
 需要支持 Vulkan 的设备。未提供标准头时应通过两个测试，提供后应通过三个。
+测试核对进程退出状态和表中的回读长度，两个缓冲区示例还核对首字节。
 若没有注册测试，检查以上两个开关并重新配置。接入自己的事件循环时参考
 [异步推进与关闭](../../docs/guides/async.md)。

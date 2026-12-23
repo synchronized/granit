@@ -9,29 +9,26 @@
 
 ## 1. 找到写入产生的新版本
 
-`create_buffer` 声明一个名为 `tmp` 的 4 字节临时资源。`clear` 通道用
-`write_mode::discard` 表示不读取旧内容，`coverage::full` 承诺覆盖全部字节。
-检查 `record` 回调中的 `clear_buffer`，确认实际清零区间也覆盖 4 字节。
-
-`graph.write` 返回的 `data` 代表写完后的版本。`download` 通过
-`graph.read(read, data)` 指定要读的内容，图由此知道清零必须在下载前完成。
+`create_buffer` 声明名为 `tmp` 的 4 字节临时资源。
+`graph.clear_buffer("clear", tmp, {0, 4})` 从偏移 0 开始清零 4 字节，
+返回写入后的版本 `data`。只有这个范围可供后续读取。
 
 ## 2. 留住回读结果
 
-回读的结果交给 CPU，没有后续通道再读取它。找到 `graph.side_effect(read)`，
-它把下载标记为必须保留的操作，同时保留下载依赖的清零通道。
-单独声明先后顺序无法保证通道保留。
+`graph.read_buffer("download", data, {0, 4})` 读取新版本，自动登记副作用。
+即使没有后续通道消费下载结果，图也会保留回读及其依赖的清零通道。
+若误传初始版本 `tmp`，图会拒绝读取未初始化的字节。
 
-`finish` 冻结定义，`compile` 生成计划。`execution.begin` 启动准备。
-[宿主](../../examples/headless/host.h)的 `finish` 在 `poll` 成功值为 `false` 时继续推进实例。
-就绪后才调用 `submit`。外层成功时还要检查队列回执，这一步由 `h.submit` 完成。
+`std::move(graph).compile()` 冻结定义并生成计划。`execution.begin` 启动准备。
+[桌面等待函数](../../examples/common/desktop_wait.h)推进实例，直到 `execution.poll(d)`
+就绪。随后提交，由 `h.submit` 检查回执并取得下载结果。
 
 ## 3. 把传输范围改成 16 字节
 
 先确认输出为 `read 4 bytes, first byte 0`。再一起修改三个位置。
 
 1. 把 `create_buffer` 的容量从 4 改为 16。
-2. 把 `clear_buffer` 的范围改为 `{0, 16}`，兑现全量覆盖的声明。
+2. 把 `clear_buffer` 的范围改为 `{0, 16}`，写满新容量。
 3. 把 `read_buffer` 的范围也改为 `{0, 16}`。
 
 重新构建后应看到 `read 16 bytes, first byte 0`。如果仍为 4，先核对回读范围和实际运行的程序。

@@ -15,7 +15,7 @@
 - 上传时缓冲区接收字节，需要 `copy_dst`。
 - 下载时同一个缓冲区提供字节，需要 `copy_src`。
 
-`h.wait` 在等待期间推进实例，直到 `request.try_take()` 交付结果。
+[桌面等待函数](../../examples/common/desktop_wait.h) `wait(h, request)` 在等待期间推进实例，直到 `request.try_take()` 交付结果。
 局部变量 `buffer` 持有资源，录制时用 `buffer.ref()` 借出身份。
 
 ## 2. 沿同一个编码器跟踪数据
@@ -25,7 +25,7 @@
 
 跟进 [host.h](../../examples/headless/host.h) 的 `submit`。先检查队列接纳和提交完成，
 再单独取回 `download`。提交成功仍可能遇到回读失败。
-若程序打印 `submit status`，先按[提交回执](../reference/gpu.md#提交回执)检查拒绝原因。
+若程序报告提交失败，先按[提交回执](../reference/gpu.md#提交回执)检查拒绝原因。
 
 ## 3. 改变结果
 
