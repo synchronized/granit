@@ -7,6 +7,11 @@
 的 `granit::render_graph`。可运行的[清零与回读示例](../../examples/headless/graph_minimal.cpp)
 用两个通道演示资源版本和副作用。
 
+绘制输入按组号从 0 连续排列。`opaque_draw::inputs` 使用 `draw_bindings`，
+可直接传单组引用、用 `{view, material}` 指定两组，或从引用数组的 span 显式构造。
+`recorder::draw_color` 接收 `gpu::render_bindings`，录制时复制引用序列。
+调用方保活资源到编码完成，编码成功后由命令保活。组内仅允许图外不可变输入。
+
 ## 定义与编译
 
 - `builder` 在单线程构建。读取可引用已有版本，`write` 只能从当前末版派生后继。

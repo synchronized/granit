@@ -4,7 +4,9 @@
 #ifndef GRANIT_RENDERING_PBR_SLANGH
 #define GRANIT_RENDERING_PBR_SLANGH
 #include "effects.slangh"
+#define GRANIT_FORWARD_SURFACE
 #include "surface.slangh"
+#undef GRANIT_FORWARD_SURFACE
 #include "lighting.slangh"
 
 // 线性空间直接光照。相机、光源和表面位置均以米为单位。

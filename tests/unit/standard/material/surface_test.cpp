@@ -43,6 +43,17 @@ TEST_CASE("标准材质按逻辑名称识别并拒绝物理错位", "[standard_m
   bindings[0].binding = 1;
   CHECK_FALSE(contract::matches_block(entry));
   bindings[0].binding = 0;
+  // Forward 只移动物理组号，独立模板的组零约束仍然有效。
+  bindings[0].group = 1;
+  CHECK_FALSE(contract::matches_block(entry, 1));
+  for (auto& field : fields)
+    field.group = 1;
+  CHECK(contract::matches_block(entry, 1));
+  CHECK_FALSE(contract::matches_block(entry));
+  CHECK(contract::resolve(wgsl, entry).failed());
+  bindings[0].group = 0;
+  for (auto& field : fields)
+    field.group = 0;
   CHECK(standard_surface::matches(schema));
   material_instance instance(schema);
   auto packed = instance.pack().value();

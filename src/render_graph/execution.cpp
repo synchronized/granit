@@ -76,8 +76,8 @@ bool encode(gpu::command_encoder& encoder, const detail::command& c,
            encoder.draw(c.pipeline, 3).ok() && encoder.end_pass().ok();
   case detail::action::draw_color:
     return encoder
-               .begin_render_pass(view.view.ref(), gpu::attachment_load::clear, c.inputs, {},
-                                  c.label)
+               .begin_render_pass(view.view.ref(), gpu::attachment_load::clear, c.inputs.groups(),
+                                  {}, c.label)
                .ok() &&
            encoder.draw(c.pipeline, c.vertices).ok() && encoder.end_pass().ok();
   case detail::action::layer:
@@ -91,7 +91,8 @@ bool encode(gpu::command_encoder& encoder, const detail::command& c,
       gpu::depth_attachment depth{};
       if (c.op == detail::action::draw_opaque)
         depth = {view.depth.ref(), load};
-      if (encoder.begin_render_pass(view.view.ref(), load, draw.inputs, depth, c.label).failed() ||
+      if (encoder.begin_render_pass(view.view.ref(), load, draw.inputs.groups(), depth, c.label)
+              .failed() ||
           (draw.streams.empty()
                ? encoder.draw(draw.pipeline, draw.vertices)
                : encoder.draw_geometry(draw.pipeline,

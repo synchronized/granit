@@ -451,7 +451,6 @@ material_result<material> material::program(std::string_view usage) const {
 }
 alpha_mode material::alpha() const noexcept { return data_->alpha; }
 bool material::discarded() const noexcept { return data_->discarded; }
-gpu::buffer_ref material::parameters() const noexcept { return data_->parameters.ref(); }
 gpu::bind_group_ref material::group() const noexcept { return data_->group.ref(); }
 gpu::bind_group_layout_ref material::layout() const noexcept { return data_->layout.ref(); }
 std::uint64_t material::revision() const noexcept { return data_->revision; }

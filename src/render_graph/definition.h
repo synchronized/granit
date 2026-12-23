@@ -64,7 +64,7 @@ struct command {
   std::uint64_t offset{};
   gpu::texture_view_desc view{};
   gpu::graphics_pipeline_ref pipeline{};
-  gpu::bind_group_ref inputs{};
+  draw_bindings inputs{};
   std::uint32_t vertices{};
   caors::vector<opaque_draw> draws{};
   gpu::attachment_load load{};

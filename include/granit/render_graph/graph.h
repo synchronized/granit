@@ -109,9 +109,42 @@ public:
   binding(texture_slot s, gpu::texture_ref ref) : input_(s.initial()), ref_(ref) {}
 };
 
+/** 按组号保存绘制输入的引用副本。资源仍由调用方保活至编码完成。 */
+class draw_bindings {
+  using group = gpu::bind_group_ref;
+  // 单组和标准 Forward 双组在绘制记录内保存，避免逐批分配。
+  struct local {
+    std::array<group, 2> refs{};
+    std::size_t size{};
+  };
+  using list = caors::vector<group>;
+  std::variant<local, list> data_{local{}};
+
+public:
+  draw_bindings() = default;
+  draw_bindings(group ref) noexcept : data_(local{{ref}, ref == group{} ? 0u : 1u}) {}
+  draw_bindings(group first, group second) noexcept : data_(local{{first, second}, 2}) {}
+  /** 复制全部槽位，空引用不会改变后续组号。 */
+  explicit draw_bindings(std::span<const group> refs) {
+    auto& small = std::get<local>(data_);
+    if (refs.size() > small.refs.size()) {
+      data_.emplace<list>(refs.begin(), refs.end());
+      return;
+    }
+    for (auto ref : refs)
+      small.refs[small.size++] = ref;
+  }
+  /** 借用至本对象被修改或销毁。 */
+  [[nodiscard]] std::span<const group> groups() const noexcept {
+    if (auto* small = std::get_if<local>(&data_))
+      return std::span(small->refs).first(small->size);
+    return std::get<list>(data_);
+  }
+};
+
 struct opaque_draw {
   gpu::graphics_pipeline_ref pipeline;
-  gpu::bind_group_ref inputs;
+  draw_bindings inputs;
   std::uint32_t vertices;
   caors::vector<gpu::vertex_source> streams{};
   std::optional<gpu::index_source> indices{};
@@ -136,7 +169,7 @@ public:
   /** 清除单层单级颜色附件。 */
   void clear_texture(version dst, std::uint32_t mip = 0, std::uint32_t layer = 0);
   /** 清除并绘制三角列表。组仅允许图外不可变输入，调用方保活管线和组至编码。 */
-  void draw_color(version dst, gpu::graphics_pipeline_ref pipeline, gpu::bind_group_ref inputs,
+  void draw_color(version dst, gpu::graphics_pipeline_ref pipeline, gpu::render_bindings inputs,
                   std::uint32_t vertices, std::uint32_t mip = 0, std::uint32_t layer = 0);
   /** 清除并保留颜色和深度。复制绘制列表，组只允许图外不可变输入。 */
   void draw_opaque(version color, version depth, std::span<const opaque_draw> draws);

@@ -4,12 +4,18 @@
 #ifndef GRANIT_RENDERING_SURFACE_SLANGH
 #define GRANIT_RENDERING_SURFACE_SLANGH
 
-// 第零组只读材质常量，三个向量的含义见 standard_surface。
+// 只读材质常量，三个向量的含义见 standard_surface。
 struct GranitSurface {
   float4 base_color;
   float4 emission_metallic;
   float4 surface_factors;
 };
-[[vk::binding(0, 0)]] ConstantBuffer<GranitSurface> granit_surface;
+// 独立材质入口只有一组，Forward 的第零组由视图共享。
+#ifdef GRANIT_FORWARD_SURFACE
+[[vk::binding(0, 1)]]
+#else
+[[vk::binding(0, 0)]]
+#endif
+ConstantBuffer<GranitSurface> granit_surface;
 
 #endif

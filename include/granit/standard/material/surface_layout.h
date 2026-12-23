@@ -25,8 +25,9 @@ struct standard_surface_layout {
   static constexpr std::uint32_t byte_size = 48;
   /** 字段和名称借用自静态存储，在所属模块卸载前有效。 */
   [[nodiscard]] static material_layout_desc description() noexcept;
-  /** 只检查片元入口的第 0 组第 0 绑定，允许其他绑定及缺少类型的旧反射。 */
-  [[nodiscard]] static bool matches_block(const gpu::reflected_entry&) noexcept;
+  /** 只检查片元入口的指定组第 0 绑定，允许其他绑定及缺少类型的旧反射。 */
+  [[nodiscard]] static bool matches_block(const gpu::reflected_entry&,
+                                          std::uint32_t group = 0) noexcept;
   /** 严格解析仅含标准表面的片元入口。成功后布局独立于输入，缺少类型返回 missing_type。 */
   [[nodiscard]] static caors::result<material_layout, layout_error>
   resolve(gpu::shader_format, const gpu::reflected_entry&);

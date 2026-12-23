@@ -34,7 +34,10 @@ auto bytes = layout.value().pack(values.edits());
 - 从 [Shader Tools](shader-tools.md#离线读取阶段) 的归档视图传入 `fragment->reflection`。
   直接消费编译结果时调用 `shader_tools::resolve_standard_surface(format, interface)`，
   有 `paired_layout` 时优先使用配对接口。跨目标复用字节前检查 `compare(other).bytes`。
-- 含灯光、阴影等附加绑定时，`matches_block(entry)` 仅检查标准块，允许旧反射缺少类型。
+- `matches_block(entry, group)` 仅检查指定组绑定 0 的标准块，允许旧反射缺少类型。
+  默认组为 0。标准 Forward 光照片元用组 0 共享灯光、阴影与环境，用组 1
+  复用材质快照的绑定组。独立无光照入口仍用组 0。升级时重新生成标准归档与嵌入头，
+  旧单组光照片元会在准备时被拒绝。
   运行时仍包含 `surface.h`，使用相同的 GUID 和 `standard_surface::apply`。
   编辑、设备准备和发布见[材质发布](rendering.md#材质发布)。
 

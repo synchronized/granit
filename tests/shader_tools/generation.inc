@@ -128,9 +128,6 @@ void compare(const fs::path& root) {
     }
     if (lit || id == "unlit" || id == "custom" || id == "sky") {
       caors::vector<resource_layout> expected;
-      if (id != "sky")
-        expected.push_back(
-            {0, 0, binding_kind::uniform_buffer, {{0, 16, 1, 0}, {16, 16, 1, 0}, {32, 16, 1, 0}}});
       if (lit)
         expected.push_back({0, 1, binding_kind::uniform_buffer, {{0, 1040, 65, 16}}});
       if (shadow) {
@@ -142,6 +139,11 @@ void compare(const fs::path& root) {
         expected.push_back({0, 7, binding_kind::uniform_buffer, {{0, 96, 6, 16}}});
         expected.push_back({0, 8, binding_kind::texture, {}});
       }
+      if (id != "sky")
+        expected.push_back({lit ? 1u : 0u,
+                            0,
+                            binding_kind::uniform_buffer,
+                            {{0, 16, 1, 0}, {16, 16, 1, 0}, {32, 16, 1, 0}}});
       check(info.execution == stage::fragment && info.resources == expected,
             "标准材质的布局不匹配");
       continue;

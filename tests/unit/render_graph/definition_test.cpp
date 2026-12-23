@@ -6,6 +6,21 @@
 #include <string>
 
 namespace granit::render_graph {
+TEST_CASE("绘制记录复制输入槽位且不借用原数组", "[graph]") {
+  gpu::bind_group_ref refs[4]{};
+  CHECK(draw_bindings{}.groups().empty());
+  for (unsigned n : {1u, 2u, 4u}) {
+    opaque_draw draw{};
+    draw.inputs = draw_bindings(std::span(refs).first(n));
+    auto copy = draw;
+    REQUIRE(copy.inputs.groups().size() == n);
+    CHECK(draw.inputs.groups().data() != refs);
+    CHECK(copy.inputs.groups().data() != draw.inputs.groups().data());
+    draw.inputs = {};
+    CHECK(copy.inputs.groups().size() == n);
+  }
+}
+
 TEST_CASE("图定义拒绝空访问、无效描述及重名，失败后可修正", "[graph]") {
   builder b;
   CHECK(std::move(b).finish().failed());

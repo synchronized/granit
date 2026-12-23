@@ -24,12 +24,13 @@ material_layout_desc standard_surface_layout::description() noexcept {
           .parameters = fields,
           .alpha = alpha_parameters{base_color, surface_factors}};
 }
-bool standard_surface_layout::matches_block(const gpu::reflected_entry& entry) noexcept {
+bool standard_surface_layout::matches_block(const gpu::reflected_entry& entry,
+                                            std::uint32_t group) noexcept {
   if (entry.stage != gpu::shader_stage::fragment)
     return false;
   bool found = false;
   for (const auto& b : entry.bindings) {
-    if (b.group || b.binding)
+    if (b.group != group || b.binding)
       continue;
     if (found || b.kind != gpu::binding_kind::uniform_buffer || b.min_size != byte_size ||
         b.visibility != gpu::shader_stage::fragment)
@@ -39,7 +40,7 @@ bool standard_surface_layout::matches_block(const gpu::reflected_entry& entry) n
   const auto fields = description().parameters;
   unsigned seen = 0;
   for (const auto& m : entry.members) {
-    if (m.group || m.binding)
+    if (m.group != group || m.binding)
       continue;
     if (m.offset >= byte_size || m.offset % 16 || m.size != 16 || m.alignment != 16 ||
         m.count != 1 || m.stride || m.matrix.dimension || !m.valid_type() ||

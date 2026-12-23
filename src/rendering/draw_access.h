@@ -7,7 +7,6 @@
 namespace granit::rendering::detail {
 // 库内技术实现可读取绑定，并复用异步管线准备。
 struct draw_access {
-  static gpu::buffer_ref parameters(const material& m) { return m.parameters(); }
   static const gpu::reflected_entry* reflection(const material_template&) noexcept;
   static material_result<draw_pipeline_request>
   prepare(const gpu::device&, std::optional<material>, const gpu::shader_artifact* vertex,

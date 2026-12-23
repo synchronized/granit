@@ -102,7 +102,7 @@ void recorder::clear_texture(version dst, std::uint32_t mip, std::uint32_t layer
   state_.commands.push_back({detail::action::clear_texture, dst.index_, {}, 0, 0, view});
 }
 void recorder::draw_color(version dst, gpu::graphics_pipeline_ref pipeline,
-                          gpu::bind_group_ref inputs, std::uint32_t vertices, std::uint32_t mip,
+                          gpu::render_bindings inputs, std::uint32_t vertices, std::uint32_t mip,
                           std::uint32_t layer) {
   if (!vertices || vertices % 3 || pipeline == gpu::graphics_pipeline_ref{}) {
     fail();
@@ -116,8 +116,15 @@ void recorder::draw_color(version dst, gpu::graphics_pipeline_ref pipeline,
     fail();
     return;
   }
-  state_.commands.push_back(
-      {detail::action::draw_color, dst.index_, {}, 0, 0, view, pipeline, inputs, vertices});
+  state_.commands.push_back({detail::action::draw_color,
+                             dst.index_,
+                             {},
+                             0,
+                             0,
+                             view,
+                             pipeline,
+                             draw_bindings(inputs.groups()),
+                             vertices});
 }
 void recorder::draw_fullscreen(version src, version dst, gpu::graphics_pipeline_ref pipeline,
                                gpu::bind_group_layout_ref layout, std::array<float, 4> constants) {
