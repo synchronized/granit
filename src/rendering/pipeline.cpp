@@ -5,6 +5,25 @@
 #include <granit/rendering/pipeline.h>
 
 namespace granit::rendering {
+namespace {
+struct texture_readback {
+  caors::string name;
+  key<render_graph::version> input;
+  std::uint32_t mip, layer;
+  readiness prepare(const feature_input& ctx) const {
+    return ctx.inputs.get(input) ? readiness::ready : readiness::missing_input;
+  }
+  bool build(const feature_input& ctx, blackboard&, render_graph::builder& graph) const {
+    return graph.read_texture(name, *ctx.inputs.get(input), mip, layer).ok();
+  }
+};
+}
+void pipeline_definition::add_texture_readback(std::string_view name,
+                                               key<render_graph::version> input, std::uint32_t mip,
+                                               std::uint32_t layer) {
+  add(requirement::required, [read = texture_readback{caors::string(name), std::move(input), mip,
+                                                      layer}](const gpu::device&) { return read; });
+}
 pipeline_result<pipeline> pipeline_definition::instantiate(const gpu::device& d) {
   auto q = d.default_queue();
   if (q.check(d, gpu::queue_operation::graphics).failed())

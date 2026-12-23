@@ -151,6 +151,13 @@ auto opaque = opaque_request::begin(device, items, format);
 
 ## 管线与历史
 
+在产生纹理的特性之后、实例化之前，可用
+`recipe.definition.add_texture_readback("readback", recipe.color)` 追加必需的回读。
+它复制名称和键，后两个参数为 mip 和数组层，默认均为 0。自定义管线也可传入自己
+发布的纹理版本键。通道名须唯一，纹理需有 `copy_src` 用途且选定子资源已写入。
+缺少键时构建返回 `required_feature` 和 `missing_input`，回读声明失败返回 `build`，
+两者都提供特性下标。每批只允许一次回读，结果从提交回执的 `download` 取得。
+
 [pipeline_definition](../../include/granit/rendering/pipeline.h) 保存配置和工厂。
 每次实例化产生独立状态。`pipeline` 绑定一个设备和一个视图，在控制线程串行使用。
 

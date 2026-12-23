@@ -69,6 +69,56 @@ TEST_CASE("深度附件保留按提交顺序校验，拒绝跨设备和不匹配
     root.poll();
   CHECK(root.close_status().drained());
 }
+TEST_CASE("管线回读复制名称与键并检查前置输出和子资源", "[rendering_device]") {
+  namespace rd = granit::rendering;
+  namespace rg = granit::render_graph;
+  struct producer {
+    rd::key<rg::version> output;
+    rd::readiness prepare(const rd::feature_input&) const { return rd::readiness::ready; }
+    bool build(const rd::feature_input&, rd::blackboard& board, rg::builder& graph) const {
+      auto usage = texture_usage::render_attachment | texture_usage::copy_src;
+      auto t =
+          graph.create_texture("image", {8, 4, 2, 2, texture_format::rgba8_unorm, usage}).value();
+      return board.put(output, graph.clear_texture("clear", t, 1, 1).value());
+    }
+  };
+  auto root = create_instance().value();
+  {
+    auto d = open_ready(root);
+    rd::frame frame{1, 1, 1, 8, 4, texture_format::rgba8_unorm};
+    rd::pipeline_definition def;
+    rd::key<rg::version> key;
+    def.add(rd::requirement::required, [key](const device&) { return producer{key}; });
+    SECTION("输入键不匹配") {
+      def.add_texture_readback("read", {}, 1, 1);
+      auto failure = def.instantiate(d).value().build(d, frame).error();
+      CHECK(failure.code == rd::pipeline_issue::required_feature);
+      CHECK(failure.index == 1);
+      CHECK(failure.reason == rd::readiness::missing_input);
+    }
+    SECTION("未写入的层") {
+      def.add_texture_readback("read", key, 1, 0);
+      auto failure = def.instantiate(d).value().build(d, frame).error();
+      CHECK(failure.code == rd::pipeline_issue::build);
+      CHECK(failure.index == 1);
+    }
+    SECTION("每次实例化均可独立读取") {
+      char name[] = "read";
+      def.add_texture_readback(name, key, 1, 1);
+      name[0] = 'X';
+      for (int i = 0; i < 2; ++i) {
+        auto built = def.instantiate(d).value().build(d, frame).value();
+        REQUIRE(built.plan.order().size() == 2);
+        CHECK(built.plan.order().back() == "read");
+        CHECK(built.plan.validate_recording().ok());
+      }
+    }
+  }
+  root.request_close();
+  for (int i = 0; i < 8; ++i)
+    root.poll();
+  CHECK(root.close_status().drained());
+}
 TEST_CASE("管线实例独立准备，历史只发布已完成的同代输出", "[rendering_device]") {
   namespace rd = granit::rendering;
   namespace rg = granit::render_graph;

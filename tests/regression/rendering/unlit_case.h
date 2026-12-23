@@ -32,16 +32,6 @@ namespace gpu = granit::gpu;
   } while (false)
 
 using granit_tests::library;
-struct download {
-  rd::key<rg::version> input;
-  rd::readiness prepare(const rd::feature_input& ctx) const {
-    return ctx.inputs.get(input) ? rd::readiness::ready : rd::readiness::missing_input;
-  }
-  bool build(const rd::feature_input& ctx, rd::blackboard&, rg::builder& graph) const {
-    auto src = *ctx.inputs.get(input);
-    return graph.read_texture("readback", src).ok();
-  }
-};
 // 自定义特性只通过公开版本和视图检查阴影输入，实际绘制仍由下游接收端完成。
 struct inspect_shadow {
   rd::shadow_maps maps;
@@ -310,7 +300,7 @@ public:
         recipe.add(rd::requirement::required, [over](const auto&) { return over; });
       }
     }
-    recipe.add(rd::requirement::required, [key](const auto&) { return download{key}; });
+    recipe.add_texture_readback("readback", key);
     auto runtime = recipe.instantiate(d).value();
     rd::frame frame{1, 1, 1, size, size, format};
     rd::blackboard board;
@@ -1136,8 +1126,7 @@ public:
       UNLIT_CHECK(prepared->ok());
       UNLIT_CHECK(comparison_.try_take(device)->error() == rd::material_issue::stale);
       auto recipe = std::move(*prepared).value();
-      recipe.definition.add(rd::requirement::required,
-                            [key = recipe.color](const auto&) { return download{key}; });
+      recipe.definition.add_texture_readback("readback", recipe.color);
       auto runtime = recipe.definition.instantiate(device).value();
       auto built = runtime.build(device, {1, 1, 1, 32, 16, target_format}).value();
       execution_.emplace(std::move(built.plan));
@@ -1210,7 +1199,7 @@ public:
         };
         recipe.add(rd::requirement::optional, [](const auto&) { return pending_draw{}; });
       }
-      recipe.add(rd::requirement::required, [key](const auto&) { return download{key}; });
+      recipe.add_texture_readback("readback", key);
       auto runtime = recipe.instantiate(device).value();
       rd::frame frame{1, 1, 1, 32, 16, gpu::texture_format::bgra8_unorm};
       auto denied = runtime.build(device, frame);

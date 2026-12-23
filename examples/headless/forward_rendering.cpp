@@ -13,18 +13,6 @@ namespace rd = granit::rendering;
 namespace rg = granit::render_graph;
 namespace m = caors::math;
 
-// 在标准管线末尾追加一个自定义回读通道。
-struct download {
-  rd::key<rg::version> input;
-  rd::readiness prepare(const rd::feature_input& ctx) const {
-    return ctx.inputs.get(input) ? rd::readiness::ready : rd::readiness::missing_input;
-  }
-  bool build(const rd::feature_input& ctx, rd::blackboard&, rg::builder& graph) const {
-    auto src = *ctx.inputs.get(input);
-    return graph.read_texture("readback", src).ok();
-  }
-};
-
 rd::object triangle(host& h, gpu::device& d, const gpu::shader_library& lib) {
   const float vertices[][6] = {
       {-.7f, -.6f, 0, 0, 0, 1}, {.7f, -.6f, 0, 0, 0, 1}, {0, .7f, 0, 0, 0, 1}};
@@ -74,8 +62,7 @@ void render(host& h, gpu::device& d) {
           .begin(d, state, {.scene_view = view, .shadows = {.resolution = 256, .cascade_count = 1}})
           .ok());
   auto recipe = wait(h, [&] { return state.try_take(d); });
-  recipe.definition.add(rd::requirement::required,
-                        [key = recipe.color](const auto&) { return download{key}; });
+  recipe.definition.add_texture_readback("readback", recipe.color);
   auto runtime = get(recipe.definition.instantiate(d));
   auto frame = get(runtime.build(d, {1, 1, 1, 128, 128, gpu::texture_format::rgba16_float}));
   rg::execution execution(std::move(frame.plan));

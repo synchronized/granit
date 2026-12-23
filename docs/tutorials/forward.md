@@ -17,10 +17,9 @@
 
 ## 2. 找到最终颜色的去向
 
-先读 `recipe.definition.add`，再回到文件顶部的 `download`。
-这里把 `recipe.color` 作为键传给自定义特性。`prepare` 检查输入是否存在，
-`build` 从黑板取得颜色版本，声明读取和副作用，再录制 `read_texture`。
-这与[渲染图练习](render-graph.md)的下载通道遵循同一套规则。
+找到 `recipe.definition.add_texture_readback("readback", recipe.color)`。
+这里用 `recipe.color` 选择色调映射后的颜色。管线构建时根据这个键取得本帧的纹理版本，
+再用[渲染图](render-graph.md)登记回读。若删除这行，宿主将拿不到下载结果。
 
 `instantiate` 创建管线实例，`runtime.build` 生成本帧计划。
 `execution.poll` 就绪后才提交。最后由 [host.h](../../examples/headless/host.h)

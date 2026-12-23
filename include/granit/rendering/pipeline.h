@@ -128,6 +128,9 @@ public:
               });
         }));
   }
+  /** 追加必需的纹理回读特性，复制通道名和键。每批限一次，结果随提交回执交付。 */
+  void add_texture_readback(std::string_view name, key<render_graph::version> input,
+                            std::uint32_t mip = 0, std::uint32_t layer = 0);
   [[nodiscard]] pipeline_result<pipeline> instantiate(const gpu::device&);
 };
 } // namespace granit::rendering
