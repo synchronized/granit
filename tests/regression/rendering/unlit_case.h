@@ -646,6 +646,16 @@ class scenario {
                                    scene_case == 24 ? std::numbers::pi_v<float> / 2 : 0};
       upload_env_.reset();
       caors::math::mat4_t<float> inv{1.f};
+      if (scene_case == 24) {
+        // 第 16 列射线在上下边缘分别命中两面交界和三面角点。
+        caors::math::mat4_t<float> rays{1.f};
+        rays[0][1] = .5f;
+        rays[1][1] = 8.f / 15;
+        rays[2][3] = -1;
+        rays[3][0] = 31.f / 32;
+        rays[3][1] = 31.f / 64;
+        UNLIT_CHECK(caors::math::try_inverse(rays, inv));
+      }
       if (round_ == 36)
         UNLIT_CHECK(caors::math::try_inverse(comparison_matrix(), inv));
       auto bad = *env_;
@@ -1043,8 +1053,14 @@ public:
         int bg = std::to_integer<int>(data[0]);
         UNLIT_CHECK(std::abs(bg - (round_ == 24 ? 162 : round_ == 23 ? 41 : 81)) <= 2);
         UNLIT_CHECK(data[3] == std::byte{255});
-        if (round_ == 24)
+        if (round_ == 24) {
           UNLIT_CHECK(data[1] == std::byte{0});
+          // 红面与灰面插值。交界为 3/4 红，角点为 2/3 红，两个后端均检查。
+          int a = std::to_integer<int>(data[16 * 4]);
+          int b = std::to_integer<int>(data[(15 * 32 + 16) * 4]);
+          UNLIT_CHECK(std::abs(std::max(a, b) - 122) <= 2);
+          UNLIT_CHECK(std::abs(std::min(a, b) - 108) <= 2);
+        }
         int left = std::to_integer<int>(data[(32 * 8 + 8) * 4]);
         int right = std::to_integer<int>(data[(32 * 8 + 24) * 4]);
         // 标准材质遮蔽为 128/255。1 lux 的均匀环境贡献约 40，无遮挡时另有 198 直接光。

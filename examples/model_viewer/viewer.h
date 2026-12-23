@@ -201,6 +201,22 @@ SDL_Surface* update_window(SDL_Window* window, std::span<const std::byte> bytes)
   return surface;
 }
 
+rd::environment_asset default_environment() {
+  constexpr unsigned n = 32;
+  caors::vector<caors::vec3> pixels(6 * n * n);
+  // 按世界方向的高度生成天空，让六个面的亮度连续过渡。
+  for (unsigned face = 0; face < 6; ++face)
+    for (unsigned y = 0; y < n; ++y)
+      for (unsigned x = 0; x < n; ++x) {
+        float u = (2.f * x + 1) / n - 1, v = (2.f * y + 1) / n - 1;
+        float h = (face == 2 ? 1.f : face == 3 ? -1.f : -v) / std::sqrt(1 + u * u + v * v);
+        float w = std::pow(.5f + .5f * h, 5.f);
+        pixels[(face * n + y) * n + x] =
+            caors::vec3{.24f, .32f, .46f} + caors::vec3{.76f, .62f, .34f} * w;
+      }
+  return get(rd::environment_asset::bake(n, pixels, 128));
+}
+
 void run(host& h, window_owner& window, const caors::vector<viewer::part>& parts, bool direct,
          auto& output, SDL_Window* second = nullptr) {
   auto& orbit = h.orbit;
@@ -258,9 +274,7 @@ void run(host& h, window_owner& window, const caors::vector<viewer::part>& parts
     displays.push_back({std::move(surface), std::move(chain), config,
                         filter(rd::post_effect::encode_srgb, actual.color.format)});
   }
-  caors::vector<caors::vec3> pixels(96, {.24f, .32f, .46f});
-  std::fill_n(pixels.begin() + 32, 16, caors::vec3{1, .94f, .8f});
-  rd::environment_request env(d, get(rd::environment_asset::bake(4, pixels, 64)));
+  rd::environment_request env(d, default_environment());
   rd::environment_light lighting{wait(h, [&] { return env.try_take(d); }), .7f};
   auto forward = get(rd::forward_renderer::create(d, lib, tone, lighting));
   rd::forward_view_state views[2];

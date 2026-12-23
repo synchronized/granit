@@ -83,6 +83,12 @@ struct regression {
     } else if (frame == 2) {
       check(orbit.pitch > .45f && orbit.yaw == orbit.home_yaw);
       check(SDL_SavePNG(surface, "viewer-pitch.png"));
+      // 固定俯仰角下的头顶内部，粗糙反射不应沿环境面边界突然变亮。
+      for (unsigned x = 400; x < 565; ++x)
+        for (unsigned c = 0; c < 3; ++c) {
+          auto i = (150 * width + x) * 4 + c;
+          check(std::abs(std::to_integer<int>(bytes[i]) - std::to_integer<int>(bytes[i + 4])) <= 8);
+        }
       drag(SDL_BUTTON_RIGHT, 80, 0);
     } else if (frame == 3) {
       check(orbit.yaw < 0);
