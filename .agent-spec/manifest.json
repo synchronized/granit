@@ -2,7 +2,7 @@
   "schema_version": 1,
   "project_id": "granit",
   "profile_version": "1.0.0",
-  "workflow_version": "1.0.0",
+  "workflow_version": "1.0.1",
   "adapters": [
     "dev-flow"
   ]
