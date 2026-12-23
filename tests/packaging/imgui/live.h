@@ -207,8 +207,7 @@ public:
       auto layer = *layers_[step_ - 4];
       rd::pipeline_definition recipe;
       recipe.add(rd::requirement::required, [layer](const auto&) { return layer; });
-      recipe.add(rd::requirement::required,
-                 [key = layer.color()](const auto&) { return unlit_test::download{key}; });
+      recipe.add_texture_readback("readback", layer.color());
       auto runtime = recipe.instantiate(d).value();
       auto built = runtime.build(d, rd::frame{1, 1, 1, 16, 16, format});
       CHECK_STEP(built.ok());
