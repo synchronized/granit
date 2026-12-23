@@ -21,9 +21,7 @@ struct download {
   }
   bool build(const rd::feature_input& ctx, rd::blackboard&, rg::builder& graph) const {
     auto src = *ctx.inputs.get(input);
-    auto read = get(graph.add_pass("readback"));
-    return graph.read(read, src).ok() && graph.side_effect(read).ok() &&
-           graph.record(read, src, [](const auto& v, rg::recorder& r) { r.read_texture(v); }).ok();
+    return graph.read_texture("readback", src).ok();
   }
 };
 

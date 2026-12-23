@@ -81,6 +81,94 @@ caors::result<version, issue> builder::create_texture(std::string_view name,
   data_->resources.back().transient = true;
   return s.value().initial();
 }
+caors::result<pass, issue> builder::transfer(std::string_view name, version& v, access_range range,
+                                             bool clear) {
+  if (!data_ || v.owner_.lock() != data_)
+    return caors::unexpected{issue::invalid_resource};
+  auto& resource = data_->resources[v.index_];
+  if (auto* bytes = std::get_if<buffer_range>(&range)) {
+    auto* desc = std::get_if<gpu::buffer_desc>(&resource.desc);
+    auto usage = clear ? gpu::buffer_usage::copy_dst : gpu::buffer_usage::copy_src;
+    if (!desc || (desc->usage | usage) != desc->usage)
+      return caors::unexpected{issue::incompatible_resource};
+    if ((bytes->offset | bytes->size) & 3u)
+      return caors::unexpected{issue::invalid_range};
+  } else {
+    auto* desc = std::get_if<gpu::texture_desc>(&resource.desc);
+    auto usage = clear ? gpu::texture_usage::render_attachment : gpu::texture_usage::copy_src;
+    if (!desc || (desc->usage | usage) != desc->usage ||
+        (clear && desc->format == gpu::texture_format::depth32_float))
+      return caors::unexpected{issue::incompatible_resource};
+  }
+  auto p = add_pass(name);
+  if (!p)
+    return caors::unexpected{p.error()};
+  // 复用普通声明接口，录制登记失败时一并撤销写版本与通道，名称可立即重用。
+  struct rollback {
+    detail::definition* graph;
+    detail::resource& resource;
+    std::size_t writers;
+    ~rollback() {
+      if (graph) {
+        if (resource.writers.size() > writers)
+          resource.writers.pop_back();
+        graph->passes.pop_back();
+      }
+    }
+  } guard{data_.get(), resource, resource.writers.size()};
+  if (clear) {
+    auto out = write(*p, v, write_mode::discard, range, coverage::full);
+    if (!out)
+      return caors::unexpected{out.error()};
+    v = *out;
+  } else {
+    auto input = read(*p, v, range);
+    if (!input)
+      return caors::unexpected{input.error()};
+    data_->passes.back().side_effect = true;
+  }
+  auto recorded = record(*p, v, [clear, range](version target, recorder& r) {
+    if (auto* bytes = std::get_if<buffer_range>(&range)) {
+      if (clear)
+        r.clear_buffer(target, *bytes);
+      else
+        r.read_buffer(target, *bytes);
+    } else {
+      auto view = std::get<gpu::texture_view_desc>(range);
+      if (clear)
+        r.clear_texture(target, view.base_mip, view.base_layer);
+      else
+        r.read_texture(target, view.base_mip, view.base_layer);
+    }
+  });
+  if (!recorded)
+    return caors::unexpected{recorded.error()};
+  guard.graph = nullptr;
+  return p;
+}
+
+caors::result<version, issue> builder::clear_buffer(std::string_view name, version dst,
+                                                    buffer_range range) {
+  auto p = transfer(name, dst, range, true);
+  if (!p)
+    return caors::unexpected{p.error()};
+  return dst;
+}
+caors::result<version, issue> builder::clear_texture(std::string_view name, version dst,
+                                                     std::uint32_t mip, std::uint32_t layer) {
+  auto p = transfer(name, dst, gpu::texture_view_desc{mip, 1, layer, 1}, true);
+  if (!p)
+    return caors::unexpected{p.error()};
+  return dst;
+}
+caors::result<pass, issue> builder::read_buffer(std::string_view name, version src,
+                                                buffer_range range) {
+  return transfer(name, src, range, false);
+}
+caors::result<pass, issue> builder::read_texture(std::string_view name, version src,
+                                                 std::uint32_t mip, std::uint32_t layer) {
+  return transfer(name, src, gpu::texture_view_desc{mip, 1, layer, 1}, false);
+}
 caors::result<version, issue> builder::access(pass p, version v, std::optional<write_mode> mode,
                                               access_range range, coverage extent) {
   if (!data_ || p.owner_.lock() != data_)
@@ -160,14 +248,28 @@ caors::result<void, issue> builder::after(pass p, pass before) {
   data_->passes[p.index_].after.push_back(before.index_);
   return {};
 }
-caors::result<graph, issue> builder::finish() && {
-  if (!data_ || data_->passes.empty() ||
-      std::ranges::any_of(data_->passes, [](auto& p) { return p.accesses.empty(); }))
+caors::result<compiled_plan, issue> builder::compile(diagnostic* where) && {
+  auto frozen = std::move(*this).finish(where);
+  if (!frozen)
+    return caors::unexpected{frozen.error()};
+  return frozen->compile(where);
+}
+caors::result<graph, issue> builder::finish(diagnostic* where) && {
+  if (where)
+    *where = {};
+  if (!data_ || data_->passes.empty())
     return caors::unexpected{issue::invalid_definition};
+  for (const auto& p : data_->passes)
+    if (p.accesses.empty()) {
+      if (where)
+        where->pass_name = p.name;
+      return caors::unexpected{issue::invalid_definition};
+    }
   return graph(std::move(data_));
 }
-caors::result<void, issue> graph::validate_imports(const gpu::device& device,
-                                                   std::span<const binding> inputs) const noexcept {
+caors::result<void, issue> graph::check_imports(const gpu::device& device,
+                                                std::span<const binding> inputs,
+                                                std::string_view* failed) const noexcept {
   if (!data_)
     return caors::unexpected{issue::invalid_definition};
   auto count = data_->fixed.size() + inputs.size();
@@ -176,7 +278,13 @@ caors::result<void, issue> graph::validate_imports(const gpu::device& device,
   };
   for (std::size_t i = 0; i < count; ++i) {
     auto& b = at(i);
-    if (b.input_.owner_.lock() != data_ || data_->resources[b.input_.index_].transient)
+    if (failed)
+      *failed = {};
+    if (b.input_.owner_.lock() != data_)
+      return caors::unexpected{issue::invalid_resource};
+    if (failed)
+      *failed = data_->resources[b.input_.index_].name;
+    if (data_->resources[b.input_.index_].transient)
       return caors::unexpected{issue::invalid_resource};
     for (std::size_t j = 0; j < i; ++j) {
       auto& prior = at(j);
@@ -202,8 +310,22 @@ caors::result<void, issue> graph::validate_imports(const gpu::device& device,
       return checked;
   }
   if (count != static_cast<std::size_t>(
-                   std::ranges::count(data_->resources, false, &detail::resource::transient)))
+                   std::ranges::count(data_->resources, false, &detail::resource::transient))) {
+    if (failed) {
+      for (std::size_t i = 0; i < data_->resources.size(); ++i) {
+        if (data_->resources[i].transient)
+          continue;
+        std::size_t j = 0;
+        while (j < count && at(j).input_.index_ != i)
+          ++j;
+        if (j == count) {
+          *failed = data_->resources[i].name;
+          break;
+        }
+      }
+    }
     return caors::unexpected{issue::missing_binding};
+  }
   return {};
 }
 } // namespace granit::render_graph

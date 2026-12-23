@@ -39,9 +39,7 @@ struct download {
   }
   bool build(const rd::feature_input& ctx, rd::blackboard&, rg::builder& graph) const {
     auto src = *ctx.inputs.get(input);
-    auto read = graph.add_pass("readback").value();
-    return graph.read(read, src).ok() && graph.side_effect(read).ok() &&
-           graph.record(read, src, [](const auto& v, rg::recorder& r) { r.read_texture(v); }).ok();
+    return graph.read_texture("readback", src).ok();
   }
 };
 // 自定义特性只通过公开版本和视图检查阴影输入，实际绘制仍由下游接收端完成。

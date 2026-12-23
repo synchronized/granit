@@ -24,6 +24,14 @@ TEST_CASE("固定导入由图保活，动态槽不能重绑或别名", "[graph]"
     CHECK(graph.validate_imports(d, {}).error() == rg::issue::missing_binding);
     CHECK(graph.validate_imports(d, duplicate).error() == rg::issue::duplicate_binding);
     CHECK(graph.validate_imports(d, alias).error() == rg::issue::alias);
+    rg::execution exec(graph.compile().value());
+    rg::diagnostic where;
+    CHECK(exec.begin(d, {}, UINT64_MAX, &where).error() == rg::issue::missing_binding);
+    CHECK(where.resource_name == "dynamic");
+    CHECK(exec.begin(d, duplicate, UINT64_MAX, &where).error() == rg::issue::duplicate_binding);
+    CHECK(where.resource_name == "fixed");
+    CHECK(exec.begin(d, alias, UINT64_MAX, &where).error() == rg::issue::alias);
+    CHECK(where.resource_name == "dynamic");
   }
   CHECK_FALSE(d.contains(ref));
   root.request_close();
@@ -204,7 +212,9 @@ TEST_CASE("图执行在设备预算不足时回滚，在途资源不回池，完
     CHECK(d.memory_usage().value().resources.backing == 0);
   }
   auto denied = build(2);
-  REQUIRE(denied.begin(d, {}, 64).error() == rg::issue::budget_exceeded);
+  rg::diagnostic where;
+  REQUIRE(denied.begin(d, {}, 64, &where).error() == rg::issue::budget_exceeded);
+  CHECK(where.resource_name == "second");
   REQUIRE(denied.allocations().size() == 3);
   CHECK(denied.allocations()[1].status == rg::allocation_status::not_requested);
   CHECK(denied.allocations()[2].status == rg::allocation_status::budget_exceeded);

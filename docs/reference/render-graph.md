@@ -19,6 +19,51 @@
   `pass_decisions()` 按定义顺序解释保留或裁剪，检查结果借用至计划释放。
   见[定义测试](../../tests/unit/render_graph/definition_test.cpp)和[编译测试](../../tests/unit/render_graph/compile_test.cpp)。
 
+只需要执行计划时用 `std::move(builder).compile()` 一次冻结并编译。冻结失败可以修正构建器。
+冻结成功会消耗构建器，即使随后发现循环也不会恢复。需要保留定义时仍用 `finish()`。
+
+### 清零与回读
+
+以下调用沿用[无窗口示例](../../examples/headless/host.h)的 `get` 检查结果。
+
+```cpp
+rg::builder graph;
+auto data = get(graph.create_buffer("data", 16,
+    gpu::buffer_usage::copy_dst | gpu::buffer_usage::copy_src));
+auto ready = get(graph.clear_buffer("clear", data, {4, 8}));
+auto download = get(graph.read_buffer("read", ready, {4, 8}));
+auto plan = get(std::move(graph).compile());
+```
+
+- `clear_buffer` 和 `clear_texture` 新增丢弃写通道，返回覆盖指定范围的后继版本。
+  缓冲区偏移和非零长度按 4 字节对齐。纹理传入 mip 和层号，均默认 0，清零要求颜色附件。
+- `read_buffer` 和 `read_texture` 声明读取并自动保留副作用，返回可供 `observe` 或 `after`
+  使用的通道。输入需要 `copy_src`。每批只允许一次回读，重复回读在录制阶段失败。
+  数据从已接纳的[提交回执](gpu.md#提交回执)的 `download` 取得。
+- 上述调用失败不保留新通道或写版本。需要组合多项访问时使用 `add_pass` 和 `record`。
+
+### 定位失败
+
+```cpp
+rg::diagnostic where;
+auto plan = std::move(graph).compile(&where);
+if (!plan)
+  report(plan.error(), where.pass_name, where.cycle); // 宿主记录
+```
+
+诊断可选，错误码仍从返回结果读取。调用前清空旧内容，返回的名称由诊断对象持有。
+无法确定位置时对应字段为空。并发编译时每次调用使用独立的诊断对象。
+
+| 调用 | 可定位的信息 |
+|---|---|
+| `finish(&where)` | 未声明任何访问的第一个通道 |
+| `compile(&where)` | `cycle` 按依赖方向列出一条闭环，首尾同名，排除仅受环阻塞的下游通道 |
+| `plan.validate_recording(&where)` | 缺少回调、录制失败的通道，越界访问或未完整写入时的资源 |
+| `execution.begin(device, inputs, budget, &where)` | 导入槽、超预算资源或通道，以及实际录制时的失败位置 |
+
+`validate_recording` 会运行回调。只想诊断本批执行时直接向 `begin` 传入诊断对象。
+若计划没有可执行操作，检查 `order()` 和 `pass_decisions()`，确认通道有输出或副作用。
+
 ## 执行与恢复
 
 `execution` 绑定一个计划，在设备线程串行使用。每个对象同时只准备一批工作。

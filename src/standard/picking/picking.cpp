@@ -51,8 +51,7 @@ struct pick_request::state {
   bool build(const gpu::device& d) {
     rg::builder graph;
     auto draw = graph.add_pass("pick");
-    auto read = graph.add_pass("pick.read");
-    if (draw.failed() || read.failed())
+    if (draw.failed())
       return false;
     auto attachment = [&](std::string_view name, gpu::texture_format f,
                           gpu::texture_usage usage) -> caors::result<rg::version, rg::issue> {
@@ -79,17 +78,9 @@ struct pick_request::state {
                       r.draw_opaque(out.first, out.second, draws);
                     })
             .failed() ||
-        graph.read(read.value(), color.value()).failed() ||
-        graph.side_effect(read.value()).failed() ||
-        graph
-            .record(read.value(), color.value(),
-                    [](const auto& v, rg::recorder& r) { r.read_texture(v); })
-            .failed())
+        graph.read_texture("pick.read", color.value()).failed())
       return false;
-    auto frozen = std::move(graph).finish();
-    if (frozen.failed())
-      return false;
-    auto plan = frozen.value().compile();
+    auto plan = std::move(graph).compile();
     if (plan.failed())
       return false;
     execution.emplace(std::move(plan).value());

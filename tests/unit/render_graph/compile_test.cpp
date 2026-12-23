@@ -151,11 +151,17 @@ TEST_CASE("计划保活只移动数据，编译不调用，重复录制核对范
       CHECK(calls == 0);
       REQUIRE_FALSE(weak.expired());
       for (unsigned i = 0; i < 2; ++i) {
-        auto result = plan.validate_recording();
-        if (bytes == 8)
+        diagnostic where;
+        where.pass_name = "old";
+        auto result = plan.validate_recording(&where);
+        if (bytes == 8) {
           CHECK(result.ok());
-        else
+          CHECK(where.pass_name.empty());
+        } else {
           CHECK(result.error() == (bytes == 4 ? issue::uninitialized : issue::undeclared_access));
+          CHECK(where.pass_name == "clear");
+          CHECK(where.resource_name == "x");
+        }
       }
       CHECK(calls == 2);
     }
@@ -210,5 +216,77 @@ TEST_CASE("窗口全屏输出必须声明采样输入并提供有效管线", "[g
     REQUIRE(result.failed());
     CHECK(result.error() == (declared ? issue::recording_failed : issue::undeclared_access));
   }
+}
+
+TEST_CASE("清零和回读只声明指定范围，失败后可重用名称与版本", "[graph]") {
+  builder b, other;
+  auto v = b.create_buffer("data", 16, both).value();
+  auto wrong = other.create_buffer("data", 16, both).value();
+  CHECK(b.clear_buffer("clear", wrong, {0, 4}).error() == issue::invalid_resource);
+  CHECK(b.clear_buffer("clear", v, {2, 4}).error() == issue::invalid_range);
+  CHECK(b.clear_buffer("clear", v, {16, 4}).error() == issue::invalid_range);
+  CHECK(b.read_texture("read", v).error() == issue::incompatible_resource);
+  auto ready = b.clear_buffer("clear", v, {4, 8}).value();
+  CHECK(b.clear_buffer("read", v, {4, 8}).error() == issue::stale_version);
+  CHECK(b.read_buffer("read", ready, {0, 8}).error() == issue::uninitialized);
+  auto read = b.read_buffer("read", ready, {4, 8}).value();
+  pass_observer observer;
+  REQUIRE(b.observe(read, observer).ok());
+  CHECK(b.read_buffer("read", ready, {4, 8}).error() == issue::invalid_pass);
+  auto plan = std::move(b).compile().value();
+  REQUIRE(plan.order().size() == 2);
+  CHECK(plan.pass_decisions()[0].reason == pass_reason::data_dependency);
+  CHECK(plan.pass_decisions()[1].reason == pass_reason::side_effect);
+  CHECK(plan.validate_recording().ok());
+  CHECK_FALSE(observer.latest());
+}
+
+TEST_CASE("纹理回读自动保留指定子资源，重复下载定位到第二个通道", "[graph]") {
+  builder b;
+  auto usage = gpu::texture_usage::render_attachment | gpu::texture_usage::copy_src;
+  auto t = b.create_texture("target", {8, 4, 2, 2, {}, usage}).value();
+  auto src = b.create_buffer("only_dst", 4, gpu::buffer_usage::copy_dst).value();
+  CHECK(b.read_buffer("first", src, {0, 4}).error() == issue::incompatible_resource);
+  CHECK(b.clear_texture("clear", t, 2, 1).error() == issue::invalid_range);
+  auto ready = b.clear_texture("clear", t, 1, 1).value();
+  CHECK(b.read_texture("first", ready, 1, 0).error() == issue::uninitialized);
+  REQUIRE(b.read_texture("first", ready, 1, 1).ok());
+  REQUIRE(b.read_texture("second", ready, 1, 1).ok());
+  diagnostic where;
+  auto plan = std::move(b).compile().value();
+  CHECK(plan.validate_recording(&where).error() == issue::recording_failed);
+  CHECK(where.pass_name == "second");
+}
+
+TEST_CASE("闭环按依赖方向报告，排除下游节点且名称可独立保存", "[graph]") {
+  diagnostic where;
+  {
+    builder b;
+    auto input = b.import_buffer("data", 4, both).value().initial();
+    auto tail = b.add_pass("tail").value();
+    CHECK(std::move(b).compile(&where).error() == issue::invalid_definition);
+    CHECK(where.pass_name == "tail");
+    auto a = b.add_pass("a").value();
+    auto c = b.add_pass("c").value();
+    auto d = b.add_pass("d").value();
+    for (auto p : {a, c, d, tail})
+      REQUIRE(b.read(p, input).ok());
+    REQUIRE(b.after(tail, a).ok());
+    REQUIRE(b.after(c, a).ok());
+    REQUIRE(b.after(d, c).ok());
+    REQUIRE(b.after(a, d).ok());
+    CHECK(std::move(b).compile(&where).error() == issue::cycle);
+  }
+  REQUIRE(where.cycle.size() == 4);
+  CHECK(where.cycle[0] == "a");
+  CHECK(where.cycle[1] == "c");
+  CHECK(where.cycle[2] == "d");
+  CHECK(where.cycle[3] == "a");
+  builder clean;
+  auto x = clean.import_buffer("input", 4, both).value();
+  REQUIRE(clean.read_buffer("download", x.initial(), {0, 4}).ok());
+  REQUIRE(std::move(clean).compile(&where).ok());
+  CHECK(where.cycle.empty());
+  CHECK(where.pass_name.empty());
 }
 } // namespace granit::render_graph

@@ -241,13 +241,20 @@ void execution::abandon() noexcept {
 }
 std::size_t execution::reused() const noexcept { return state_ ? state_->reused : 0; }
 caors::result<void, issue> execution::begin(const gpu::device& device,
-                                            std::span<const binding> inputs, std::uint64_t budget) {
+                                            std::span<const binding> inputs, std::uint64_t budget,
+                                            diagnostic* where) {
+  if (where)
+    *where = {};
   if (!plan_.data_ || (state_ && !state_->submitted))
     return caors::unexpected{issue::invalid_execution};
   auto& plan = *plan_.data_;
-  auto checked = graph(plan.source).validate_imports(device, inputs);
-  if (checked.failed())
+  std::string_view failed;
+  auto checked = graph(plan.source).check_imports(device, inputs, where ? &failed : nullptr);
+  if (checked.failed()) {
+    if (where)
+      where->resource_name = failed;
     return checked;
+  }
   auto batch = std::make_unique<state>();
   batch->queue = device.default_queue();
   if (batch->queue.check(device, gpu::queue_operation::transfer).failed())
@@ -276,6 +283,8 @@ caors::result<void, issue> execution::begin(const gpu::device& device,
     auto bytes =
         buffer ? buffer->size : gpu::detail::texture_bytes(std::get<gpu::texture_desc>(desc));
     if (!bytes || bytes > budget) {
+      if (where)
+        where->resource_name = resources[i].name;
       if (decisions_) {
         auto& item = (*decisions_)[i];
         item.status = allocation_status::budget_exceeded;
@@ -287,15 +296,18 @@ caors::result<void, issue> execution::begin(const gpu::device& device,
     budget -= bytes;
   }
   batch->inputs.assign(inputs.begin(), inputs.end());
-  auto recorded = plan_.record(batch->operations);
+  auto recorded = plan_.record(batch->operations, where);
   if (recorded.failed())
     return recorded;
   if (batch->operations.empty())
     return caors::unexpected{issue::invalid_execution};
   for (auto& op : batch->operations)
     if (op.op == detail::action::fullscreen) {
-      if (budget < sizeof(op.constants))
+      if (budget < sizeof(op.constants)) {
+        if (where)
+          where->pass_name = op.label;
         return caors::unexpected{issue::budget_exceeded};
+      }
       budget -= sizeof(op.constants);
       if (op.surface) {
         auto& src = std::get<gpu::texture_desc>(resources[op.target].desc);

@@ -3,6 +3,7 @@
 
 #pragma once
 #include <array>
+#include <caors/containers/string.h>
 #include <caors/containers/vector.h>
 #include <caors/core/unique_function.h>
 #include <granit/gpu/device.h>
@@ -40,6 +41,12 @@ enum class issue {
   allocation_failed,
   budget_exceeded,
   invalid_execution
+};
+/** 可选的失败位置。每次调用清空，名称独立于图和计划。未定位的字段为空。
+ * cycle 按依赖方向给出一条闭环，末尾重复起点。 */
+struct diagnostic {
+  caors::string pass_name, resource_name;
+  caors::vector<caors::string> cycle;
 };
 /** 保留写依赖旧内容，丢弃写不保证完整初始化。 */
 enum class write_mode { preserve, discard };
@@ -223,7 +230,7 @@ class compiled_plan {
   friend class graph;
   friend class execution;
   std::shared_ptr<const detail::plan> data_;
-  caors::result<void, issue> record(caors::vector<detail::command>&) const;
+  caors::result<void, issue> record(caors::vector<detail::command>&, diagnostic*) const;
   explicit compiled_plan(std::shared_ptr<const detail::plan> p) : data_(std::move(p)) {}
 
 public:
@@ -234,7 +241,7 @@ public:
   /** 按定义顺序列出全部通道及保留或裁剪原因。 */
   [[nodiscard]] std::span<const pass_decision> pass_decisions() const noexcept;
   /** 独立检查实际回调声明，执行时仍会重新录制。 */
-  [[nodiscard]] caors::result<void, issue> validate_recording() const;
+  [[nodiscard]] caors::result<void, issue> validate_recording(diagnostic* where = nullptr) const;
 };
 
 /** 冻结的图定义，可共享，不存放执行资源。 */
@@ -242,14 +249,18 @@ class graph {
   friend class execution;
   friend class builder;
   std::shared_ptr<const detail::definition> data_;
+  caors::result<void, issue> check_imports(const gpu::device&, std::span<const binding>,
+                                           std::string_view* failed) const noexcept;
   explicit graph(std::shared_ptr<const detail::definition> data) : data_(std::move(data)) {}
 
 public:
   /** 按资源版本建立依赖、检查循环并从输出和副作用裁剪。 */
-  [[nodiscard]] caors::result<compiled_plan, issue> compile() const;
+  [[nodiscard]] caors::result<compiled_plan, issue> compile(diagnostic* where = nullptr) const;
   /** 设备线程检查完整绑定表，拒绝失效、描述不兼容及槽间别名。只借用至返回。 */
   [[nodiscard]] caors::result<void, issue>
-  validate_imports(const gpu::device& device, std::span<const binding> inputs) const noexcept;
+  validate_imports(const gpu::device& device, std::span<const binding> inputs) const noexcept {
+    return check_imports(device, inputs, nullptr);
+  }
 };
 
 /** 单计划的设备线程执行对象。持有一次准备和至多一批可复用临时资源。 */
@@ -273,7 +284,8 @@ public:
   /** 复制借用标识，宿主保活外部资源至提交完成接纳。预算以逻辑字节计。 */
   [[nodiscard]] caors::result<void, issue> begin(const gpu::device&,
                                                  std::span<const binding> inputs = {},
-                                                 std::uint64_t budget = UINT64_MAX);
+                                                 std::uint64_t budget = UINT64_MAX,
+                                                 diagnostic* where = nullptr);
   /** 不推进实例。返回 false 时由宿主继续推进，失败丢弃本批工作。 */
   [[nodiscard]] caors::result<bool, issue> poll(const gpu::device&);
   /** 仅准备完成后可用。只有本地拒绝且命令仍有效时可重试。 */
@@ -293,6 +305,7 @@ class builder {
   std::shared_ptr<detail::definition> data_;
   caors::result<version, issue> access(pass, version, std::optional<write_mode>, access_range,
                                        coverage);
+  caors::result<pass, issue> transfer(std::string_view, version&, access_range, bool clear);
   caors::result<void, issue> attach(pass, caors::unique_function<void(recorder&)>);
 
 public:
@@ -316,6 +329,18 @@ public:
   /** 声明执行时分配的临时纹理，各层各级初始无效。 */
   [[nodiscard]] caors::result<version, issue> create_texture(std::string_view name,
                                                              gpu::texture_desc desc);
+  /** 新增清零通道，返回覆盖指定字节范围的后继版本。偏移与长度须为 4 的倍数。 */
+  [[nodiscard]] caors::result<version, issue> clear_buffer(std::string_view name, version dst,
+                                                           buffer_range range);
+  /** 新增清零通道，返回只覆盖指定颜色子资源的后继版本。 */
+  [[nodiscard]] caors::result<version, issue>
+  clear_texture(std::string_view name, version dst, std::uint32_t mip = 0, std::uint32_t layer = 0);
+  /** 新增回读副作用通道。每批仅允许一次回读，从提交回执取数据。 */
+  [[nodiscard]] caors::result<pass, issue> read_buffer(std::string_view name, version src,
+                                                       buffer_range range);
+  /** 回读指定层级与层，自动声明读取和副作用。与缓冲区回读共用一次额度。 */
+  [[nodiscard]] caors::result<pass, issue>
+  read_texture(std::string_view name, version src, std::uint32_t mip = 0, std::uint32_t layer = 0);
   /** 声明具有唯一名称的 Pass，尚未指定执行顺序。 */
   [[nodiscard]] caors::result<pass, issue> add_pass(std::string_view name);
   /** 可读任意已有版本，同一 Pass 对同一槽仅声明一次。 */
@@ -343,6 +368,8 @@ public:
   /** 只约束先后关系，不使前驱免于裁剪。 */
   [[nodiscard]] caors::result<void, issue> after(pass current, pass predecessor);
   /** 拒绝空图或没有声明访问的 Pass。成功后构建器失效。 */
-  [[nodiscard]] caors::result<graph, issue> finish() &&;
+  [[nodiscard]] caors::result<graph, issue> finish(diagnostic* where = nullptr) &&;
+  /** 一次性冻结并编译。冻结成功即消耗构建器，包含后续发现环的情况。 */
+  [[nodiscard]] caors::result<compiled_plan, issue> compile(diagnostic* where = nullptr) &&;
 };
 } // namespace granit::render_graph

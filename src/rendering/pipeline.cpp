@@ -55,11 +55,7 @@ pipeline_result<built_frame> pipeline::build(const gpu::device& d, const frame& 
       }
       ++index;
     }
-    auto frozen = std::move(graph).finish();
-    if (frozen.failed())
-      return caors::unexpected{
-          pipeline_error{pipeline_issue::graph, SIZE_MAX, readiness::ready, frozen.error()}};
-    auto plan = frozen.value().compile();
+    auto plan = std::move(graph).compile();
     if (plan.failed())
       return caors::unexpected{
           pipeline_error{pipeline_issue::graph, SIZE_MAX, readiness::ready, plan.error()}};

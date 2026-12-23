@@ -15,6 +15,7 @@ struct recording {
   std::optional<issue> error;
   bool& download;
   bool& surface;
+  std::string_view resource{};
 };
 }
 void recorder::fail() noexcept {
@@ -29,6 +30,7 @@ bool recorder::check(const version& v, access_range range, bool write, bool samp
   if (v.owner_.lock().get() != &s.graph)
     return false;
   auto& r = s.graph.resources[v.index_];
+  s.resource = r.name;
   auto actual = detail::normalize(r, range);
   if (actual.empty())
     return false;
@@ -61,6 +63,7 @@ bool recorder::check(const version& v, access_range range, bool write, bool samp
     if (write)
       detail::subtract(s.missing[i], actual);
     s.error.reset();
+    s.resource = {};
     return true;
   }
   return false;
@@ -233,7 +236,8 @@ void recorder::read_texture(version src, std::uint32_t mip, std::uint32_t layer)
     state_.commands.push_back({detail::action::read_texture, src.index_, {}, 0, 0, view});
   }
 }
-caors::result<void, issue> compiled_plan::record(caors::vector<detail::command>& commands) const {
+caors::result<void, issue> compiled_plan::record(caors::vector<detail::command>& commands,
+                                                 diagnostic* where) const {
   if (!data_)
     return caors::unexpected{issue::invalid_definition};
   // 同一定义编译出的多份计划共享回调，连同递归调用一起拒绝。
@@ -247,8 +251,15 @@ caors::result<void, issue> compiled_plan::record(caors::vector<detail::command>&
   bool download = false, surface = false;
   for (auto i : data_->schedule) {
     auto& p = data_->source->passes[i];
+    auto failure = [&](issue why, std::string_view resource = {}) {
+      if (where) {
+        where->pass_name = p.name;
+        where->resource_name = resource;
+      }
+      return caors::unexpected{why};
+    };
     if (!p.record)
-      return caors::unexpected{issue::invalid_pass};
+      return failure(issue::invalid_pass);
     auto first = commands.size();
     detail::recording state{*data_->source, p, commands, {}, {}, download, surface};
     for (auto& a : p.accesses)
@@ -260,21 +271,24 @@ caors::result<void, issue> compiled_plan::record(caors::vector<detail::command>&
       p.record(r);
 #if defined(__cpp_exceptions)
     } catch (...) {
-      return caors::unexpected{issue::recording_failed};
+      return failure(issue::recording_failed);
     }
 #endif
     for (auto j = first; j < commands.size(); ++j)
       commands[j].label = p.name;
     if (state.error)
-      return caors::unexpected{*state.error};
-    for (auto& missing : state.missing)
-      if (!missing.empty())
-        return caors::unexpected{issue::uninitialized};
+      return failure(*state.error, state.resource);
+    for (std::size_t j = 0; j < state.missing.size(); ++j)
+      if (!state.missing[j].empty())
+        return failure(issue::uninitialized,
+                       state.graph.resources[p.accesses[j].resource_index].name);
   }
   return {};
 }
-caors::result<void, issue> compiled_plan::validate_recording() const {
+caors::result<void, issue> compiled_plan::validate_recording(diagnostic* where) const {
+  if (where)
+    *where = {};
   caors::vector<detail::command> commands;
-  return record(commands);
+  return record(commands, where);
 }
 } // namespace granit::render_graph

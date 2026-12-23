@@ -11,7 +11,7 @@
 | 示例及链接目标 | 运行结果 | 重点 |
 |---|---|---|
 | [gpu_minimal](gpu_minimal.cpp) · `granit::gpu` | 读回 4 字节，小端设备首字节 42 | 同一编码器中先上传后回读 |
-| [graph_minimal](graph_minimal.cpp) · `granit::render_graph` | 读回 4 字节零值 | 显式声明清零与下载依赖，下载是副作用 |
+| [graph_minimal](graph_minimal.cpp) · `granit::render_graph` | 读回 4 字节零值 | 清零产生新版本，回读自动保留副作用 |
 | [forward_rendering](forward_rendering.cpp) · `granit::standard` | 读回 128×128 RGBA8，共 65536 字节 | 创建三角形、批量编辑材质、发布场景并追加回读 Pass |
 
 ## 从根工程运行

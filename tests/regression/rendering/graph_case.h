@@ -83,15 +83,7 @@ class scenario {
       GRAPH_CHECK(!board.get(output));
       auto usage = gpu::texture_usage::render_attachment | gpu::texture_usage::copy_src;
       auto color = graph.create_texture("color", {8, 4, 2, 2, {}, usage}).value();
-      auto clear = graph.add_pass("clear").value();
-      gpu::texture_view_desc range{1, 1, 1, 1};
-      auto ready =
-          graph.write(clear, color, rg::write_mode::discard, range, rg::coverage::full).value();
-      GRAPH_CHECK(graph
-                      .record(clear, ready,
-                              [](const auto& v, rg::recorder& r) { r.clear_texture(v, 1, 1); })
-                      .ok());
-
+      auto ready = graph.clear_texture("clear", color, 1, 1).value();
       return board.put(output, ready);
     }
   };
@@ -102,14 +94,7 @@ class scenario {
     }
     bool build(const rd::feature_input& ctx, rd::blackboard&, rg::builder& graph) {
       auto ready = *ctx.inputs.get(input);
-      gpu::texture_view_desc range{1, 1, 1, 1};
-      auto read = graph.add_pass("download").value();
-      GRAPH_CHECK(graph.read(read, ready, range).ok());
-      GRAPH_CHECK(graph.side_effect(read).ok());
-      GRAPH_CHECK(
-          graph.record(read, ready, [](const auto& v, rg::recorder& r) { r.read_texture(v, 1, 1); })
-              .ok());
-
+      GRAPH_CHECK(graph.read_texture("download", ready, 1, 1).ok());
       return true;
     }
   };

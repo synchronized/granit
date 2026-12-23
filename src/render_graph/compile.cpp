@@ -85,7 +85,8 @@ pass_reason explain(const edges& node, bool side_effect) noexcept {
     return pass_reason::consumers_culled;
   return node.outgoing.empty() ? pass_reason::unused : pass_reason::ordering_only;
 }
-void sort_nodes(const dag& nodes, bool live_only, caors::vector<std::size_t>& order) {
+void sort_nodes(const dag& nodes, bool live_only, caors::vector<std::size_t>& order,
+                const detail::definition& graph, diagnostic* where) {
   caors::vector<std::size_t> degree(nodes.size(), nodes.get_allocator());
   order.reserve(nodes.size());
   std::priority_queue<std::size_t, caors::vector<std::size_t>, std::greater<>> ready(
@@ -107,9 +108,33 @@ void sort_nodes(const dag& nodes, bool live_only, caors::vector<std::size_t>& or
       if ((!live_only || nodes[next].live) && !--degree[next])
         ready.push(next);
   }
+  if (!where || order.size() == nodes.size())
+    return;
+
+  // 残图也含环下游的节点。逆向沿未消除的前驱走到首次重复，再按依赖方向输出闭环。
+  auto current = std::size_t{0};
+  while (!degree[current])
+    ++current;
+  caors::vector<std::size_t> path(nodes.get_allocator());
+  caors::vector<std::size_t> position(nodes.size(), nodes.size(), nodes.get_allocator());
+  while (position[current] == nodes.size()) {
+    position[current] = path.size();
+    path.push_back(current);
+    for (const auto& edge : nodes[current].incoming)
+      if (degree[edge.first]) {
+        current = edge.first;
+        break;
+      }
+  }
+  where->pass_name = graph.passes[current].name;
+  where->cycle.push_back(where->pass_name);
+  for (auto i = path.size(); i > position[current]; --i)
+    where->cycle.push_back(graph.passes[path[i - 1]].name);
 }
 }
-caors::result<compiled_plan, issue> graph::compile() const {
+caors::result<compiled_plan, issue> graph::compile(diagnostic* where) const {
+  if (where)
+    *where = {};
   if (!data_)
     return caors::unexpected{issue::invalid_definition};
   // 仅同步编译的工作集借用当前线程。计划和最终调度表保留自己的分配器。
@@ -121,7 +146,7 @@ caors::result<compiled_plan, issue> graph::compile() const {
     nodes.emplace_back(scratch);
   dependencies(*data_, nodes);
   caors::vector<std::size_t> all(scratch);
-  sort_nodes(nodes, false, all);
+  sort_nodes(nodes, false, all, *data_, where);
   if (all.size() != nodes.size())
     return caors::unexpected{issue::cycle};
   for (auto it = all.rbegin(); it != all.rend(); ++it)
@@ -131,7 +156,7 @@ caors::result<compiled_plan, issue> graph::compile() const {
           nodes[prior].live = true;
   auto out = std::make_shared<detail::plan>();
   out->source = data_;
-  sort_nodes(nodes, true, out->schedule);
+  sort_nodes(nodes, true, out->schedule, *data_, nullptr);
   out->decisions.reserve(nodes.size());
   for (std::size_t i = 0; i < nodes.size(); ++i) {
     auto& pass = data_->passes[i];
