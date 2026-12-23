@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Granit contributors
 
 #include "shader.h"
+#include "shader/formats/spirv.h"
 
 namespace granit::gpu::detail {
 module_allocation::~module_allocation() {
@@ -11,7 +12,9 @@ module_allocation::~module_allocation() {
     task.functions.vkDestroyShaderModule(task.device, handle, nullptr);
 }
 
-shader_format shader_target() noexcept { return shader_format::spirv; }
+const shader_format_ops& target_shader_ops() noexcept {
+  return shader_format_ops_v<shader_format::spirv>;
+}
 native_resource* create_shader(native_task& task, shader_code code) noexcept {
   auto* out = new (std::nothrow) module_allocation(task);
   if (!out)

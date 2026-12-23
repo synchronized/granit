@@ -45,7 +45,7 @@ GPU 反向包含工具或渲染层，也未发现工具包含设备头。
    同名不同格式可共存，重复名称与格式组合整批拒绝。此时无需设备，允许检查另一目标。
 3. [设备请求](../../src/gpu/core/device.cpp)先比较后端目标，再检查代码结构。
    格式不匹配为 `wrong_shader_target`，结构非法为 `invalid_shader`。
-   结构检查无法替代宿主完整验证。Vulkan 和 WebGPU 各自实现 `shader_target()`。
+   结构检查无法替代宿主完整验证。当时 Vulkan 和 WebGPU 各自实现 `shader_target()`。
 4. Rendering 和 Standard 的 8 个实现文件共有 13 处 `gpu::target_shader_format()`。
    它们传递当前目标，没有自行判断平台。[阴影缓存](../../src/standard/shadow/shadow_cache.cpp)
    还要比较两个库中制品的指针身份，查找时不能临时复制制品。
@@ -136,9 +136,12 @@ if (shader) {
   返回空指针。显式目标查询用于诊断。两种查询命中同一条目时返回同一地址，
   借用至最后一份库快照释放。迁移取成员函数地址的消费者时显式选择重载。
 - 工具侧完整验证。GPU 通用层检查封装、长度、摘要、布局和制品格式是否匹配。
-  [格式分派](../../src/gpu/shader/backend.cpp)按制品格式选择 CPU 实现。
-  SPIR-V 按小端读取到对齐的字存储，WGSL 按字节读取并拒绝内嵌空字符。
-  模块快照按格式持有代码，缓存命中还须比较格式和完整内容。
+  [格式操作表](../../src/gpu/shader/backend.h)由 `shader_format_model<Format>` 特化生成。
+  Vulkan 与 WebGPU 各自通过 `target_shader_ops()` 返回固定表，目标格式查询和设备请求
+  复用同一份定义。CPU 库按[归档格式](../../src/gpu/shader/backend.cpp)查找同一组操作表。
+- 原生视图先验证再复制。归档解码直接写入 [module_source](../../src/gpu/shader/module_source.h)
+  持有的 Caors 内存块。SPIR-V 按小端读入对齐的字数组，WGSL 按字节读取并拒绝内嵌空字符。
+  移动只转交内存块，已交付视图的地址保持稳定。缓存命中还须比较格式和完整内容。
   设备后端只创建当前目标的原生模块并处理驱动诊断。
   目标不匹配优先返回 `wrong_shader_target`，当前目标结构错误返回 `invalid_shader`。
 - 多目标库需要保留另一端数据。将文件编号和载荷规则集中到私有制品适配代码，
@@ -176,9 +179,11 @@ src/
     library.cpp       制品库加载与查询
     interface.h       阶段集合与绑定分类
     module_source.cpp 模块快照与缓存比较
-    backend.cpp       按制品格式分派
-    spirv.cpp         SPIR-V 载荷、结构检查与存储
-    wgsl.cpp          WGSL 载荷、结构检查与存储
+    backend.h         格式模型与静态操作表
+    backend.cpp       CPU 制品库按格式查表
+    formats/
+      spirv.h/.cpp    SPIR-V 载荷、结构检查与存储
+      wgsl.h/.cpp     WGSL 载荷、结构检查与存储
   gpu/backends/
     vulkan/shader.cpp Vulkan 模块与反射
     webgpu/shader.cpp WebGPU 模块与异步诊断

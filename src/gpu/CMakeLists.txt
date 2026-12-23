@@ -41,8 +41,8 @@ set(gpu_common_sources
   "${CMAKE_CURRENT_SOURCE_DIR}/shader/decode.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/shader/library.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/shader/module_source.cpp"
-  "${CMAKE_CURRENT_SOURCE_DIR}/shader/spirv.cpp"
-  "${CMAKE_CURRENT_SOURCE_DIR}/shader/wgsl.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/shader/formats/spirv.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/shader/formats/wgsl.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/command/recording.cpp"
 )
 add_library(granit_gpu ${linkage} core/runtime.cpp ${gpu_common_sources})

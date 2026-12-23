@@ -28,10 +28,9 @@ struct reader : wire::reader {
 
 }
 
-caors::result<shader_artifact> detail::decode_stage_body(encoded_shader shader,
-                                                         decode_storage& scratch) {
+caors::result<detail::decoded_stage> detail::decode_stage_body(std::span<const std::byte> body) {
   auto fail = [] { return caors::unexpected{caors::error{invalid}}; };
-  reader in{shader.bytes};
+  reader in{body};
   auto magic = in.u32();
   auto version = in.u32();
   if (magic != wire::magic || !wire::supported_version(version))
@@ -101,38 +100,16 @@ caors::result<shader_artifact> detail::decode_stage_body(encoded_shader shader,
   auto length = in.u32();
   if (!in.ok || !length || length != in.rest.size())
     return fail();
-  auto code = detail::decode_payload(*format, in.rest, scratch);
-  if (!code.data())
+  const auto* ops = find_shader_ops(*format);
+  if (!ops)
     return fail();
+  auto source = ops->decode(in.rest);
+  if (source.failed())
+    return caors::unexpected{source.error()};
   reflected_entry entry{name, *stage, bindings, members, constants};
   auto reflection = shader_reflection::create(std::span(&entry, 1));
   if (reflection.failed())
     return caors::unexpected{reflection.error()};
-  return shader_artifact{shader.name, code, std::move(reflection).value()};
-}
-
-caors::result<shader_library>
-shader_library::load_encoded(std::span<const encoded_shader> shaders) noexcept {
-#if defined(__cpp_exceptions)
-  try {
-#endif
-    caors::vector<detail::decode_storage> scratch(shaders.size());
-    caors::vector<shader_artifact> artifacts;
-    for (std::size_t i = 0; i < shaders.size(); ++i) {
-      auto stage = shaders[i];
-      if (!wire::valid_digest(stage.bytes))
-        return caors::unexpected{caors::error{invalid}};
-      stage.bytes = stage.bytes.first(stage.bytes.size() - wire::digest_size);
-      auto item = detail::decode_stage_body(stage, scratch[i]);
-      if (item.failed())
-        return caors::unexpected{item.error()};
-      artifacts.push_back(std::move(item).value());
-    }
-    return load(artifacts);
-#if defined(__cpp_exceptions)
-  } catch (...) {
-    return caors::unexpected{caors::error{caors::errc::out_of_memory}};
-  }
-#endif
+  return decoded_stage{std::move(source).value(), std::move(reflection).value()};
 }
 } // namespace granit::gpu

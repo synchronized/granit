@@ -1,9 +1,13 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Granit contributors
 
+#include "../../../support/shaders/library.h"
+#include "shader/formats/spirv.h"
+#include "shader/formats/wgsl.h"
 #include <algorithm>
 #include <caors/base/sha256.h>
 #include <catch2/catch_test_macros.hpp>
+#include <cstring>
 #include <granit/gpu/shader_library.h>
 #include <optional>
 #include <vector>
@@ -23,6 +27,57 @@ TEST_CASE("原生代码视图借用原地址，按目标单位保留输入范围
   CHECK(source.format() == shader_format::wgsl);
   CHECK(source.data() == text);
   CHECK(source.count() == 2);
+}
+
+TEST_CASE("格式操作表按目标校验，移动后的模块自持最终存储", "[resource]") {
+  constexpr auto& spirv = detail::shader_format_ops_v<shader_format::spirv>;
+  constexpr auto& wgsl = detail::shader_format_ops_v<shader_format::wgsl>;
+  CHECK(detail::find_shader_ops(spirv.format) == &spirv);
+  CHECK(detail::find_shader_ops(wgsl.format) == &wgsl);
+  CHECK_FALSE(detail::find_shader_ops(shader_format::invalid));
+  const auto binary = portable::artifact("fixed", spirv.format).code;
+  REQUIRE(spirv.validate(binary));
+  CHECK_FALSE(wgsl.validate(binary));
+  CHECK(wgsl.copy(binary).failed());
+  CHECK(wgsl.decode({}).failed());
+  CHECK(spirv.decode({}).failed());
+  auto copy = spirv.copy(binary);
+  REQUIRE(copy.ok());
+  CHECK(copy.value().view().data() != binary.data());
+
+  // 刻意偏移一字节，不能把归档地址直接当作字数组使用。
+  std::vector<std::byte> input{std::byte{}};
+  for (auto word : std::span(static_cast<const std::uint32_t*>(binary.data()),
+                             static_cast<std::size_t>(binary.count())))
+    for (unsigned i = 0; i < 4; ++i)
+      input.push_back(static_cast<std::byte>(word >> (8 * i)));
+  auto bytes = std::span(input).subspan(1);
+  CHECK(spirv.decode(bytes.subspan(1)).failed());
+  auto decoded = spirv.decode(bytes);
+  REQUIRE(decoded.ok());
+  auto original = decoded.value().view();
+  auto moved = std::move(decoded).value();
+  CHECK_FALSE(decoded.value().view().data());
+  CHECK(moved.view().data() == original.data());
+  CHECK(reinterpret_cast<std::uintptr_t>(moved.view().data()) % alignof(std::uint32_t) == 0);
+  std::ranges::fill(input, std::byte{});
+  CHECK(spirv.decode(bytes).failed());
+  CHECK(moved == copy.value());
+
+  char text[] = {'a', 'b', 'c'};
+  auto source = shader_code::from_native<shader_format::wgsl>({text, sizeof(text)});
+  REQUIRE(wgsl.validate(source));
+  CHECK_FALSE(spirv.validate(source));
+  CHECK(spirv.copy(source).failed());
+  auto from_text = wgsl.decode(std::as_bytes(std::span(text)));
+  REQUIRE(from_text.ok());
+  text[1] = 0;
+  CHECK(wgsl.decode(std::as_bytes(std::span(text))).failed());
+  moved = std::move(from_text).value();
+  CHECK_FALSE(from_text.value().view().data());
+  CHECK(moved.view().count() == 3);
+  CHECK(std::memcmp(moved.view().data(), "abc", 3) == 0);
+  CHECK_FALSE(moved == copy.value());
 }
 
 // 独立构造 v2 小端样本，覆盖长度字段和重新计算摘要后的非法内容。

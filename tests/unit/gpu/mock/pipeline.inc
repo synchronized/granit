@@ -302,11 +302,15 @@ TEST_CASE("模块快照独立持有载荷，哈希碰撞时仍区分格式", "[p
   // 用完全相同的字节隔离存储行为，不提交给设备。
   std::array<std::uint32_t, 1> words{0x41414141u};
   std::string text = "AAAA";
-  impl::module_source binary(shader_code::from_native<shader_format::spirv>(words));
-  impl::module_source source(shader_code::from_native<shader_format::wgsl>(text));
+  auto binary = impl::find_shader_ops(shader_format::spirv)
+                    ->copy(shader_code::from_native<shader_format::spirv>(words))
+                    .value();
+  auto source = impl::find_shader_ops(shader_format::wgsl)
+                    ->copy(shader_code::from_native<shader_format::wgsl>(text))
+                    .value();
   words[0] = 0;
   text[0] = 'B';
-  source.hash = binary.hash;
+  REQUIRE(source.hash == binary.hash);
   CHECK_FALSE(binary == source);
   REQUIRE(binary.view().format() == shader_format::spirv);
   REQUIRE(binary.view().count() == 1);
@@ -322,7 +326,9 @@ TEST_CASE("管线索引碰撞仍需比较模块原文与固定状态", "[pipelin
   auto make = [&](std::string_view fixture) {
     auto module = std::make_shared<impl::resource_record>();
     module->source = std::make_unique<impl::module_source>(
-        portable::artifact(fixture, shader_format::wgsl).code);
+        impl::find_shader_ops(shader_format::wgsl)
+            ->copy(portable::artifact(fixture, shader_format::wgsl).code)
+            .value());
     module->source->hash = 7;
     auto p = std::make_shared<impl::resource_record>();
     p->kind = request_stage::compute_pipeline;

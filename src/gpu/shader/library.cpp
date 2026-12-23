@@ -2,10 +2,10 @@
 // Copyright (c) 2026 Granit contributors
 
 #include "../../formats/shader/archive.h"
+#include "../../formats/shader/codec.h"
 #include "../../shared/reflected_entry.h"
 #include "backends/device_backend.h"
 #include "decode.h"
-#include "module_source.h"
 #include <algorithm>
 #include <bit>
 #include <caors/containers/deque.h>
@@ -82,7 +82,7 @@ const reflected_entry* shader_reflection::find(std::string_view name,
       return &entry;
   return nullptr;
 }
-shader_format target_shader_format() noexcept { return detail::shader_target(); }
+shader_format target_shader_format() noexcept { return detail::target_shader_ops().format; }
 
 namespace ar = granit::detail::archive;
 struct shader_library::storage {
@@ -90,8 +90,20 @@ struct shader_library::storage {
   caors::vector<std::pair<shader_program_key, shader_program::stages>> programs;
   caors::map<std::pair<std::string_view, shader_format>, shader_artifact> aliases;
   caors::deque<caors::string> names;
-  caors::deque<detail::module_source> sources;
+  caors::vector<detail::module_source> sources;
   caors::vector<shader_artifact> items;
+
+  bool accepts(std::string_view name, shader_format format) const {
+    return valid_name(name) && std::ranges::none_of(items, [&](const auto& item) {
+             return item.name == name && item.code.format() == format;
+           });
+  }
+
+  void append(std::string_view name, detail::module_source source, shader_reflection reflection) {
+    auto& stored = sources.emplace_back(std::move(source));
+    items.push_back({name.empty() ? name : std::string_view(names.emplace_back(name)),
+                     stored.view(), std::move(reflection)});
+  }
 };
 
 caors::result<shader_library>
@@ -102,15 +114,49 @@ shader_library::load(std::span<const shader_artifact> artifacts) noexcept {
   try {
 #endif
     auto data = std::make_shared<storage>();
+    data->sources.reserve(artifacts.size());
     for (auto& artifact : artifacts) {
-      if (!valid_name(artifact.name) || artifact.reflection.entries().empty() ||
-          !detail::valid_module(artifact.code) || std::ranges::any_of(data->items, [&](auto& item) {
-            return item.name == artifact.name && item.code.format() == artifact.code.format();
-          }))
+      auto format = artifact.code.format();
+      const auto* ops = detail::find_shader_ops(format);
+      if (!data->accepts(artifact.name, format) || artifact.reflection.entries().empty() || !ops ||
+          !ops->validate(artifact.code))
         return caors::unexpected{caors::error{invalid}};
-      auto& code = data->sources.emplace_back(artifact.code);
-      data->items.push_back(
-          {data->names.emplace_back(artifact.name), code.view(), artifact.reflection});
+      auto source = ops->copy(artifact.code);
+      if (source.failed())
+        return caors::unexpected{source.error()};
+      data->append(artifact.name, std::move(source).value(), artifact.reflection);
+    }
+    shader_library result;
+    result.data_ = std::move(data);
+    return result;
+#if defined(__cpp_exceptions)
+  } catch (...) {
+    return caors::unexpected{caors::error{caors::errc::out_of_memory}};
+  }
+#endif
+}
+
+caors::result<shader_library>
+shader_library::load_encoded(std::span<const encoded_shader> shaders) noexcept {
+  namespace wire = granit::detail::shader_codec;
+  if (shaders.empty())
+    return caors::unexpected{caors::error{invalid}};
+#if defined(__cpp_exceptions)
+  try {
+#endif
+    auto data = std::make_shared<storage>();
+    data->sources.reserve(shaders.size());
+    for (auto stage : shaders) {
+      if (!wire::valid_digest(stage.bytes))
+        return caors::unexpected{caors::error{invalid}};
+      auto decoded =
+          detail::decode_stage_body(stage.bytes.first(stage.bytes.size() - wire::digest_size));
+      if (decoded.failed())
+        return caors::unexpected{decoded.error()};
+      auto& item = decoded.value();
+      if (!data->accepts(stage.name, item.source.view().format()))
+        return caors::unexpected{caors::error{invalid}};
+      data->append(stage.name, std::move(item.source), std::move(item.reflection));
     }
     shader_library result;
     result.data_ = std::move(data);
@@ -154,18 +200,15 @@ shader_library::load_parts(const shader_library_parts& parts) noexcept {
     if (!ar::parse({data->directory, parts.payloads}, records))
       return fail();
     data->items.reserve(parts.payloads.size());
+    data->sources.reserve(parts.payloads.size());
     for (auto bytes : parts.payloads) {
-      detail::decode_storage scratch;
       // parse 已校验目录中的分块摘要和 GRSH 自身的摘要。
       auto body = bytes.first(bytes.size() - ar::wire::digest_size);
-      auto item = detail::decode_stage_body({{}, body}, scratch);
+      auto item = detail::decode_stage_body(body);
       if (item.failed())
         return caors::unexpected{item.error()};
       auto& artifact = item.value();
-      if (!detail::valid_module(artifact.code))
-        return fail();
-      auto& code = data->sources.emplace_back(artifact.code);
-      data->items.push_back({{}, code.view(), artifact.reflection});
+      data->append({}, std::move(artifact.source), std::move(artifact.reflection));
     }
     for (const auto& record : records) {
       shader_program::stages program;

@@ -2,21 +2,23 @@
 // Copyright (c) 2026 Granit contributors
 
 #pragma once
-#include "backend.h"
-#include <variant>
+#include <caors/memory/memory_block.h>
+#include <granit/gpu/shader/artifact.h>
 
 namespace granit::gpu::detail {
-struct module_source {
-  explicit module_source(shader_code);
-  shader_code view() const noexcept;
-  std::size_t hash{};
+template <shader_format> struct shader_format_model;
+
+// 只移动分配句柄，代码视图始终引用同一块不可变存储。
+class module_source {
+public:
+  shader_code view() const noexcept { return storage_ ? code_ : shader_code{}; }
+  std::size_t hash;
   bool operator==(const module_source&) const noexcept;
 
 private:
-  using storage =
-      std::variant<shader_backend<shader_format::spirv>, shader_backend<shader_format::wgsl>>;
-  static storage copy(shader_code);
-  storage data;
-  std::span<const std::byte> bytes() const noexcept;
+  template <shader_format> friend struct shader_format_model;
+  module_source(caors::memory_block storage, shader_code code) noexcept;
+  caors::memory_block storage_;
+  shader_code code_;
 };
 } // namespace granit::gpu::detail

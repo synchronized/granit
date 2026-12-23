@@ -6,6 +6,11 @@
 #include <granit/gpu/shader_library.h>
 
 namespace granit::gpu::detail {
-// 输入为已校验并去掉摘要的 GRSH 正文。返回的代码借用输入及临时存储，反射已复制。
-caors::result<shader_artifact> decode_stage_body(encoded_shader shader, decode_storage& scratch);
+struct decoded_stage {
+  module_source source;
+  shader_reflection reflection;
+};
+
+// 输入为已校验并去掉摘要的 GRSH 正文，返回值独立持有代码与反射。
+caors::result<decoded_stage> decode_stage_body(std::span<const std::byte> body);
 }

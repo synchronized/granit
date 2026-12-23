@@ -872,11 +872,12 @@ link link::allocate(request_stage kind, const resource_params& params,
     op->warmup = true;
   }
   if (kind == request_stage::shader_module) {
-    if (shader.format() != shader_target()) {
+    const auto& ops = target_shader_ops();
+    if (shader.format() != ops.format) {
       op->failure = {caors::errc::unsupported, kind, 0, 0, request_issue::wrong_shader_target};
       return link(op.release());
     }
-    if (!valid_module(shader)) {
+    if (!ops.validate(shader)) {
       op->failure = {caors::errc::invalid_argument, kind, 0, 0, request_issue::invalid_shader};
       backend_error{op->diagnostic, backend_failure::invalid_shader}.emit();
       return link(op.release());
@@ -940,7 +941,10 @@ link link::allocate(request_stage kind, const resource_params& params,
     try {
 #endif
       if (kind == request_stage::shader_module) {
-        record.source = std::make_unique<module_source>(shader);
+        auto source = target_shader_ops().copy(shader);
+        if (source.failed())
+          return out;
+        record.source = std::make_unique<module_source>(std::move(source).value());
         if (!ptr_->pipelines)
           ptr_->pipelines = std::make_unique<pipeline_cache>();
         if (!ptr_->pipelines->reuse_or_track(record.source->hash, op->creating))
