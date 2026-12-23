@@ -5,13 +5,13 @@
 
 ## 依赖来源
 
-[CaorsBuild v0.2.2](https://github.com/synchronized/caors-build/tree/v0.2.2)
+[CaorsBuild v0.3.0](https://github.com/synchronized/caors-build/tree/v0.3.0)
 为 MIT 许可的 CMake 工具，独立于 Caors 运行库版本，不增加链接依赖。
 使用方式见[构建指南](build.md#选择源码入口)。
-[Caors 0.20.1](https://github.com/synchronized/caors-core/releases/tag/v0.20.1)
-使用 MIT 许可的 `caors-0.20.1.tar.gz` 发布附件，摘要来自同一发布的 `SHA256SUMS`。
+[Caors 0.20.2](https://github.com/synchronized/caors-core/releases/tag/v0.20.2)
+使用 MIT 许可的 `caors-0.20.2.tar.gz` 发布附件，摘要来自同一发布的 `SHA256SUMS`。
 该版本在上游标记为预发布。默认关闭分析。原生构建显式开启时由
-[Caors 的依赖清单](https://github.com/synchronized/caors-core/blob/v0.20.1/cmake/caors_dependency_catalog.cmake)
+[Caors 的依赖清单](https://github.com/synchronized/caors-core/blob/v0.20.2/cmake/caors_dependency_catalog.cmake)
 锁定 Tracy 0.15.0（BSD-3-Clause），复用同一源码缓存或匹配的宿主包。
 使用方式见[查看器 CPU 分析](../../examples/model_viewer/README.md#cpu-分析)。
 最外层通过 `caors_configure_dependencies` 统一设置缓存、离线策略和锁超时，
@@ -74,7 +74,7 @@ SDL 通过 `caors_detect_compiler` 同时检查编译器标识、前端风格和
 
 ### 宿主工具缓存
 
-父工程须在引入 Granit 前加载 CaorsBuild 0.2.2。已加载其他版本时配置会失败，
+父工程须在引入 Granit 前加载 CaorsBuild 0.3.0。已加载其他版本时配置会失败，
 请更新宿主工具或 `CaorsBuild_DIR`，用新构建目录重配。离线自举需要缓存根下的
 `archives/caors-build-<摘要>.tar.gz`，两个归档的版本和摘要见
 [Caors 版本锁](../../cmake/dependencies/caors_pin.cmake)。

@@ -16,7 +16,7 @@
 按以下顺序升级，避免将旧头文件、旧静态库或旧着色器制品混入新构建。
 
 1. 开发期使用同一提交的源码。正式发布后按下节接入源码包，内部验收 SDK 不作为下载入口。
-   父工程统一选择 Caors 0.20.1 或同一小版本的更新补丁，重编宿主和插件，动态部署时共用一份运行库。
+   父工程统一选择 Caors 0.20.2 或同一小版本的更新补丁，重编宿主和插件，动态部署时共用一份运行库。
 2. 将渲染层的 `float2/3/4` 数组别名改为 `caors::vec2/3/4`，检查数组专属操作。
    顶点格式和着色器字节布局保持原契约。
 3. 用配套的[宿主着色器工具](#宿主着色器工具)从 Slang 重建阶段制品和程序库，
@@ -113,7 +113,7 @@ Windows 静态库使用 `windows-clang-static-debug`。Linux 可使用 `linux-cl
 安装整个 SDK 前仍需构建全部运行库。旧入口见[0.80.0 迁移指南](migrate-0.80.0.md)。
 
 根目录按所选目标初始化[依赖入口](../../cmake/dependencies/granit.cmake)。
-最外层加载 CaorsBuild 0.2.2，配置缓存并锁定源码。可用 `CaorsBuild_DIR` 指定已安装的工具；
+最外层加载 CaorsBuild 0.3.0，配置缓存并锁定源码。可用 `CaorsBuild_DIR` 指定已安装的工具；
 未提供时按 SHA256 校验并解包。下面用空缓存联网配置，再用同一缓存离线独立构建。
 
 ```sh
@@ -154,10 +154,10 @@ Linux 共享版安装的 Granit GPU 使用 `$ORIGIN` 查找同目录的 Caors。
 将 Caors 的共享库目录加入 `LD_LIBRARY_PATH`。同目录部署示例见
 [独立消费者](../../tests/packaging/gpu/CMakeLists.txt)。
 
-独立构建精确使用 Caors 0.20.1。可通过 `caors_DIR` 指定安装包目录。
+独立构建精确使用 Caors 0.20.2。可通过 `caors_DIR` 指定安装包目录。
 未找到 SDK 时从[锁定的发布附件](../../cmake/dependencies/caors_pin.cmake)构建。
 作为子工程时，父工程可直接提供目标，或只锁定 `caors` 让 Granit 引入。
-后者不会自动搜索系统 SDK。子工程接受 `0.20.1 <= 版本 < 0.21.0`。
+后者不会自动搜索系统 SDK。子工程接受 `0.20.2 <= 版本 < 0.21.0`。
 安装包要求与构建时的版本和链接模式一致。
 `GRANIT_CAORS_SOURCE_DIR` 可显式指定该运行库源码，优先于自动查包。
 安装 Granit 不会安装 Caors。根 CI 的 `scripts/check_core.cmake` 使用相同入口。
