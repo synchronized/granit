@@ -25,7 +25,7 @@ caors::math::frustum box() {
           {{0, -1, 0}, 1}, {{0, 0, 1}, 1},  {{0, 0, -1}, 1}};
 }
 }
-TEST_CASE("独立快照复制输入并隔离对象身份", "[scene]") {
+TEST_CASE("独立快照复制输入并隔离对象身份", "[rendering_scene]") {
   object items[] = {placeholder(0)};
   auto source = snapshot::create(items).value();
   REQUIRE(source.objects().size() == 1);

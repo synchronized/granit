@@ -952,7 +952,7 @@ public:
       return std::nullopt;
     if (code != caors::errc::success)
       return caors::unexpected{caors::error{code}};
-    return caors::result<void>{};
+    return std::optional<caors::result<void>>{std::in_place};
   }
 
 private:
