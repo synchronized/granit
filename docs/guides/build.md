@@ -369,15 +369,18 @@ ctest --test-dir build/asset-client --output-on-failure
 激活 Emscripten SDK，确认 `EMSDK` 指向其根目录。Web 构建使用新的构建目录。
 用以下参数替换桌面示例中的共享开关与安装前缀，
 保留两项测试资源路径。将 `web_gpu` 和 `web_caors` 设为对应的 Web SDK 前缀。
-Emscripten 默认限制包的搜索根目录。v0.85.0 的安装消费者使用 `rendering` 或
-`standard` 时，须同时指定目标 SDK 的 `GranitMaterialLayout_DIR`。
+当前源码安装的 `rendering` 和 `standard` 从 Granit 同一前缀加载材质布局包。
+Web 布局签名包含目标平台和指针宽度。升级时一起重装运行库和布局包，
+换前缀时使用新消费构建目录，避免复用旧包路径。
+
+使用已发布的 [v0.85.0](../records/v0.85-audit.md) 时，以上两个组件还需在下列命令中追加
+`"-DGranitMaterialLayout_DIR=$web_gpu/lib/cmake/GranitMaterialLayout"`。
 只使用 `gpu` 或直接以源码子工程构建时无需此参数。
 
 ```sh
 cmake -S tests/packaging/gpu -B build/web-asset-client -G Ninja \
   "-DCMAKE_TOOLCHAIN_FILE=$EMSDK/upstream/emscripten/cmake/Modules/Platform/Emscripten.cmake" \
   -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF \
-  "-DGranitMaterialLayout_DIR=$web_gpu/lib/cmake/GranitMaterialLayout" \
   "-DGranit_DIR=$web_gpu/lib/cmake/Granit" "-Dcaors_DIR=$web_caors/lib/cmake/caors" \
   "-DGRANIT_TEST_SHADER_DIR=$PWD/build/shader-consumer/assets" \
   "-DGRANIT_TEST_ENCODED_HEADER=$PWD/build/shader-consumer/assets/standard.h"

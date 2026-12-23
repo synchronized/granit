@@ -3,6 +3,10 @@
 
 # 两个独立 SDK 可以安装到不同前缀。按接口与实现内容识别布局库，防止混装。
 set(layout_signature "${granit_caors_version}/${caors_linkage}")
+# Web 与宿主静态库可能使用完全相同的源码和 Caors 链接方式，不能混用。
+if(granit_platform_SYSTEM STREQUAL "Emscripten")
+  string(APPEND layout_signature "/Emscripten/${CMAKE_SIZEOF_VOID_P}")
+endif()
 foreach(file IN ITEMS include/granit/rendering/material_layout.h
     include/granit/gpu/shader/reflection.h include/granit/gpu/shader/binding.h
     src/material_layout/layout.cpp src/material_layout/layout.h src/shared/reflected_entry.h)

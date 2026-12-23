@@ -12,7 +12,7 @@
 并引入依赖归档清单校验。
 [v0.85.0](versions/v0.85.0.md) 扩展设备能力和纹理格式，统一离线与运行时材质布局，
 支持按依赖复用着色器、批量构建变体和复用标准效果。
-[GRANIT-216](records/v0.85-audit.md) 待修复 Web 安装包的材质布局查找并复验。
+[GRANIT-216](plans/implementation.md#gneiss-交付缺口核对) 等待包含 Web 布局包修复的候选验收。
 待办见[实施计划](plans/implementation.md)，按编号查询[任务与前置](plans/task-catalog.md)。
 
 ## 后续方向

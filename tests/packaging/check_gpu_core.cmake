@@ -93,7 +93,8 @@ include("${CMAKE_CURRENT_LIST_DIR}/../../cmake/dependencies/caors_pin.cmake")
 list(APPEND args "-Dcaors_DIR=${runtime_dir}")
 set(layout_dir "${prefix}/${libdir}/cmake/GranitMaterialLayout")
 run("${CMAKE_COMMAND}" -S "${CMAKE_CURRENT_LIST_DIR}/layout" -B "${work}/layout"
-  ${args} "-DGranitMaterialLayout_DIR=${layout_dir}")
+  ${args} "-DGranitMaterialLayout_DIR=${layout_dir}" -DORDER=verify_runtime
+  "-DGranit_DIR=${prefix}/${libdir}/cmake/Granit")
 run("${CMAKE_COMMAND}" --build "${work}/layout" ${configuration})
 foreach(mode IN ITEMS installed parent)
   set(dir "${work}/${mode}")
@@ -103,7 +104,8 @@ foreach(mode IN ITEMS installed parent)
     set(client "${work}/fixture/tests/packaging/gpu")
     set(dir "${work}/isolated")
     copy_consumer_fixture()
-    set(inputs "-DGranitMaterialLayout_DIR=${layout_dir}" "-DGranit_DIR=${prefix}/${libdir}/cmake/Granit"
+    # 重用消费构建树时也要从本次迁移后的 Granit 自动发现布局包。
+    set(inputs -UGranitMaterialLayout_DIR "-DGranit_DIR=${prefix}/${libdir}/cmake/Granit"
       "-DEXPECTED_CAORS_BUILD=${granit_caors_build_version}"
       -DCMAKE_FIND_USE_PACKAGE_REGISTRY=OFF -DCMAKE_FIND_USE_SYSTEM_PACKAGE_REGISTRY=OFF)
   else()

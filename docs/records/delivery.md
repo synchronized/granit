@@ -32,6 +32,33 @@ Windows 共享的导入表中宿主、插件和 Granit 引用同名 Caors DLL，
 [列明文件](../guides/third-party-dependencies.md#sdk-许可文件)，尚未完成 216 的逐制品复核。
 211 的 202 前置仍有缺口。本次不涉及真实 Gneiss 接入。
 
+### 213 Web 布局包查找
+
+2026-12-23，在 `2c7ee241` 上应用本轮包配置和测试修改，使用 Emscripten 5.0.6、
+Caors 0.20.1 和 Ninja。复现[原始失败](v0.85-audit.md#211213-隔离消费)时，
+只提供已迁移的 Granit 和 Caors 包目录，使用工具链原有的包搜索规则。
+
+| 消费输入 | 配置结果 |
+|---|---|
+| v0.85.0 Web 候选包 | 找不到 `GranitMaterialLayoutConfig.cmake` |
+| 新安装树迁移至新目录，复用原 Web Caors | 只指定两个包目录即可导入 rendering 和 standard |
+| 同一安装树，显式指定相邻布局包 | 导入成功 |
+| 同一安装树，显式指定 v0.85.0 Windows MSVC 静态布局包 | 布局签名不匹配，拒绝导入 |
+| 新安装树副本省略布局包 | 查找失败，未回退到其他安装 |
+
+[安装测试](../../tests/packaging/check_gpu_core.cmake)清除复用构建目录中缓存的布局包路径，
+[消费者](../../tests/packaging/gpu/CMakeLists.txt)检查实际解析位置。
+[显式导入测试](../../tests/packaging/layout/CMakeLists.txt)模拟已导入目标签名冲突，
+确认拒绝后恢复签名可以重试。Windows 共享 Release 的显式导入另行配置和构建。
+
+Windows Clang 23.1.7 共享 Release 27/27、静态 Debug 28/28。Emscripten Release
+24/24，其中安装消费者 3/3、父工程 4/4。Chrome 158.0.8127.108 从部署目录的 HTML、
+JS 和 Wasm 运行正常、双画布、两种丢失通知顺序、启动期关闭、缓冲错误和压力场景，
+七项通过。压力场景提交 2,304 次，关闭时 8 次在途，最终排空。
+
+本轮使用本地安装树，未重跑 Linux 或生成同提交的七份候选归档。
+[216 交接](../plans/implementation.md#gneiss-交付缺口核对)仍需对新候选执行归档隔离复核。
+
 ### 213 候选 SDK 逐文件复核
 
 以 `3a998660` 加本轮打包修改，Caors 0.17.0、CaorsBuild 0.1.0、Release，

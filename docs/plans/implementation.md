@@ -7,16 +7,15 @@
 
 ## Gneiss 交付缺口核对
 
-**GRANIT-216 暂不签发。** [v0.85.0 交接审计](../records/v0.85-audit.md)已复核生产诊断、
-基准和七份 SDK。剩余阻塞为 213 的 Web 安装消费。
+**GRANIT-216 等待固定候选复验。** [v0.85.0 交接审计](../records/v0.85-audit.md)发现
+Web 安装消费缺口。[本地复验](../records/delivery.md#213-web-布局包查找)覆盖了源码修复，
+已公开归档仍按[构建指南](../guides/build.md)显式指定布局包。
 
-1. 修复 [Granit 包配置](../../cmake/packaging/GranitConfig.cmake.in)在交叉工具链下查找
-   同前缀材质布局包的行为。保留布局签名检查，拒绝缺包、错包和误用宿主库。
-2. 用原始 Emscripten 工具链迁移安装前缀，清空消费缓存，只指定 Granit 与 Caors
-   包目录。[隔离脚本](../../tests/packaging/isolated.cmake)应直接通过，浏览器运行部署目录。
-   保留显式指定布局包的用例，补充默认查找路径回归。
-3. 按[交接条件](task-catalog.md#独立构建与交接演练)复核修复后的固定候选，
-   区分可复用的历史证据和新制品结果。下游宿主接入由消费方负责。
+1. 以包含修复的同一提交生成候选源码与 SDK，按[交接条件](task-catalog.md#独立构建与交接演练)
+   核对版本、依赖和制品，区分可复用的历史证据与新候选结果。
+2. 对新 Web 归档运行[隔离脚本](../../tests/packaging/isolated.cmake)，
+   使用原始 Emscripten 工具链，不指定布局目录，复验迁移、链接和浏览器部署。
+   下游宿主接入由消费方负责。
 
 ## 可选工作
 
