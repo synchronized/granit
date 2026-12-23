@@ -5,27 +5,18 @@
 
 [路线图](../roadmap.md) · [任务与前置](task-catalog.md) · [阶段证据](../records/acceptance.md)
 
-## 通用渲染能力
-
-按[v0.85.0 分阶段开发计划](reusable-rendering.md)推进。GPU-Q 和 GPU-R 已接入两个后端。
-GPU-T 的[双端像素复验](../records/device.md#镜像斜面像素复验)已覆盖镜像、斜率和钳制。
-阶段 2 的[视图与反射](../design/gpu/texture-sampling.md)已贯通双端采样、绑定和归档。
-阶段 3 已接入[无设备材质布局](../design/rendering/material-layout.md)。阶段 4 已加入[增量复用和批处理](../reference/shader-tools.md#缓存与运行库交接)。
-阶段 5 已接入[标准效果复用](../reference/standard.md#从自定义-shader-复用计算)。
-可选离线工具的范围见[阶段 6](reusable-rendering.md#阶段-6--可选宿主工具)。
-阶段 7 已接入[压缩纹理与块布局](../design/gpu/texture-blocks.md)。
-下列交接复验独立跟踪。
-
 ## Gneiss 交付缺口核对
 
-**GRANIT-216 暂不签发。** [v0.82.0 审计](../records/v0.82-audit.md)发现的生产诊断缺口
-已在后续源码中补齐，见 [007 复验](../records/diagnostics.md#007-生产诊断)。
+**GRANIT-216 暂不签发。** [v0.85.0 交接审计](../records/v0.85-audit.md)已复核生产诊断、
+基准和七份 SDK。剩余阻塞为 213 的 Web 安装消费。
 
-在包含修复的固定候选上，按[交接条件](task-catalog.md#独立构建与交接演练)核对
-023、024、200、201、203、204 的回归结果，复跑受影响的基准和同轮 SDK 隔离消费。
-记录可复用的证据及适用范围，核实依赖、许可和制品摘要后再决定是否签发。
-
-下游宿主接入由消费方负责。
+1. 修复 [Granit 包配置](../../cmake/packaging/GranitConfig.cmake.in)在交叉工具链下查找
+   同前缀材质布局包的行为。保留布局签名检查，拒绝缺包、错包和误用宿主库。
+2. 用原始 Emscripten 工具链迁移安装前缀，清空消费缓存，只指定 Granit 与 Caors
+   包目录。[隔离脚本](../../tests/packaging/isolated.cmake)应直接通过，浏览器运行部署目录。
+   保留显式指定布局包的用例，补充默认查找路径回归。
+3. 按[交接条件](task-catalog.md#独立构建与交接演练)复核修复后的固定候选，
+   区分可复用的历史证据和新制品结果。下游宿主接入由消费方负责。
 
 ## 可选工作
 

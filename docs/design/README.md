@@ -3,7 +3,8 @@
 
 # Granit 重建目标设计
 
-这里以 Granit 开发准备包 v0.269 为基线。Shader Tools 另核对联合设计 v0.280。
+本索引保留 v0.269 的任务编号，按联合设计 v0.280 核对跨项目边界。
+项目已接受的契约以本仓库的领域设计和[架构决策](../decisions/README.md)为准。
 查当前接口先看[组件参考](../reference/modules.md)与[公共头](../../include/granit)。
 GAF、GRO 等编号表达目标约束，不能据此推断所有路径都已实现。查运行结果时按
 [验收记录](../records/acceptance.md)区分平台、测试替身与实际后端。
@@ -12,6 +13,20 @@ GAF、GRO 等编号表达目标约束，不能据此推断所有路径都已实�
 [设计核对记录](../records/design-audit.md)列出本次检查的源码依据和验证边界。
 
 [模块边界与着色器制品](module-boundaries.md)记录 v0.81.0 的依赖方向与接口草案。
+
+## 联合设计的适用范围
+
+- [Shader Tools](rendering/shader-tools-api.md)用 Slang 构建 Program，校验 Feature
+  与入口组合。[材质布局](rendering/material-layout.md)按调用方提供的 GUID 关联物理字段。
+  资产语法、GUID 生成、资源选择和持久化由宿主负责。
+- [绑定与管线](gpu/binding-pipeline.md)核对实际视图、采样器和设备身份。
+  [材质系统](rendering/material.md)按完整候选发布，已提交命令保留旧资源。
+  [流送](integration/streaming.md)分别核对可见 mip 范围和实际驻留。
+- [渲染管线](rendering/render-pipeline.md)区分 Feature 与图中的 Pass。
+  宿主选择策略，记录阶段使用已准备的输入。[诊断](diagnostics-testing.md)按实际设备、
+  提交和保活关系报告，外部资产身份由宿主关联。
+- [构建契约](build-platform.md)的 PKG02 沿用独立发布的 CaorsBuild 与 Caors，
+  分别锁定版本和摘要。联合设计中两者同版的假设不适用于当前依赖。
 
 ## 从哪里开始
 

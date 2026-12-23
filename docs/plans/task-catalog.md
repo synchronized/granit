@@ -3,7 +3,7 @@
 
 # 重建任务与前置索引
 
-这里保存 v0.269 的 M3–M9 共 135 项任务定义，供按编号追溯范围和依赖。
+沿用 v0.269 的 M3–M9 共 135 项任务编号，089 的验收条件按联合设计 v0.280 更新。
 M0–M2 的 43 项见[阶段记录](../records/acceptance.md)。完整编号见[逐项审计](../records/v0.76-audit.md#逐项索引)。
 表内的验收条件不表示当前完成度。下一步工作见[活动清单](implementation.md)。
 
@@ -104,7 +104,7 @@ M0–M2 的 43 项见[阶段记录](../records/acceptance.md)。完整编号见[
 | GRANIT-086 | Reflection | GSH11–15：独立不可变 Reflection、Entry/Binding/Layout，不替代 Access Tracking。 | 004 | — |
 | GRANIT-087 | Shader Library | 无 Device 加载 CPU Library，验证多设备 Module Cache 隔离，更新失败不替换可用版本。 | 086, 033 | — |
 | GRANIT-088 | Compiler | GSH01–08/GSL：按[Slang 编译基线](../design/rendering/shader.md#语言与编译)实现独立于 Device 的宿主编译器，注入 Include Resolver，验证实际目标格式。 | 003 | — |
-| GRANIT-089 | Definition IR | 从 Definition IR 验证 pass、property、variant 与 state 的关联。错误引用给出可定位诊断，避免依赖特定文件语法。 | 003 | — |
+| GRANIT-089 | Definition IR | 验证 Program、Feature 与合法组合，用材质定义样例核对 Pass、Property 和 State 映射。错误引用给出可定位诊断，避免依赖特定文件语法。 | 003 | — |
 | GRANIT-090 | Portable Profile | 用同一份 Slang 源码在声明的 Native 与 Web 目标编译并核对反射和布局。越过 portable 限制应诊断，未运行目标单列。对照 Native Vulkan 的 SPIR-V 与浏览器 WebGPU 的 WGSL 实际输出。 | 086, 088, 089 | — |
 | GRANIT-091 | Resource Table | GBP18–29：可选 Resource Table，版本保活、容量、Slot Generation 与保守访问。不阻塞 Explicit Binding。 | 035, 020 | — |
 | GRANIT-092 | Timestamp | 可选。验证时间戳支持探测、可用性和时钟域。不可用时继续渲染，不以 CPU 时间填补 GPU 结果。 | 039, 019 | — |

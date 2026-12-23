@@ -38,10 +38,16 @@
 核对摘要后解包。归档根目录 `granit/` 包含 CMake 工程、许可、公共头和源码。
 v0.76.0 仍使用[该版本的二进制包](../versions/v0.76.0.md)。
 
+复现 [v0.85.0 预发布](https://github.com/synchronized/granit/releases/tag/v0.85.0)
+时，选择发布附件 `granit-0.85.0.tar.gz`，用[交接审计](../records/v0.85-audit.md)中的
+SHA256 核对下载文件。GitHub 自动生成的源码快照和验收用 SDK 不能替代这份归档。
+
 父工程可直接消费解包目录，复用[宿主的 CaorsBuild 和 Caors](third-party-dependencies.md)。
 宿主与插件应链接同一共享运行库。
 
 ```cmake
+set(GRANIT_BUILD_RUNTIME ON)
+set(GRANIT_BUILD_SHADER_TOOLS OFF)
 add_subdirectory(granit)
 target_link_libraries(app PRIVATE granit::standard)
 ```
@@ -363,12 +369,15 @@ ctest --test-dir build/asset-client --output-on-failure
 激活 Emscripten SDK，确认 `EMSDK` 指向其根目录。Web 构建使用新的构建目录。
 用以下参数替换桌面示例中的共享开关与安装前缀，
 保留两项测试资源路径。将 `web_gpu` 和 `web_caors` 设为对应的 Web SDK 前缀。
-仅指定 `CMAKE_PREFIX_PATH` 时，交叉工具链可能把搜索限制在系统根目录。
+Emscripten 默认限制包的搜索根目录。v0.85.0 的安装消费者使用 `rendering` 或
+`standard` 时，须同时指定目标 SDK 的 `GranitMaterialLayout_DIR`。
+只使用 `gpu` 或直接以源码子工程构建时无需此参数。
 
 ```sh
 cmake -S tests/packaging/gpu -B build/web-asset-client -G Ninja \
   "-DCMAKE_TOOLCHAIN_FILE=$EMSDK/upstream/emscripten/cmake/Modules/Platform/Emscripten.cmake" \
   -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF \
+  "-DGranitMaterialLayout_DIR=$web_gpu/lib/cmake/GranitMaterialLayout" \
   "-DGranit_DIR=$web_gpu/lib/cmake/Granit" "-Dcaors_DIR=$web_caors/lib/cmake/caors" \
   "-DGRANIT_TEST_SHADER_DIR=$PWD/build/shader-consumer/assets" \
   "-DGRANIT_TEST_ENCODED_HEADER=$PWD/build/shader-consumer/assets/standard.h"
