@@ -140,6 +140,7 @@ class Scope(unittest.TestCase):
         for path in ("include/granit/rendering/material_layout.h", "src/material_layout/layout.cpp",
                      "include/granit/shader_tools/compiler.h", "cmake/dependencies/slang.cmake",
                      "cmake/toolchain/download_shader_toolchain.cmake", "cmake/granit_imgui.cmake",
+                     "cmake/granit_embed_shader_library.cmake",
                      "cmake/dependencies/spirv.cmake", "CMakeLists.txt", "src/CMakeLists.txt",
                      "cmake/packaging/install.cmake", "cmake/dependencies/granit.cmake",
                      "cmake/dependencies/caors_pin.cmake", "cmake/dependencies/caors_build.cmake",

@@ -48,8 +48,10 @@ int main(int argc, char** argv) try {
   if (command == "compile" || command == "standard") {
     cli::compile(std::span(argv, static_cast<std::size_t>(argc)).subspan(2), command == "standard");
   } else if (command == "inspect" || command == "embed") {
-    if (argc != (command == "inspect" ? 3 : 4))
-      throw std::runtime_error("inspect <文件> 或 embed <文件> <输出头>");
+    const bool named =
+        command == "embed" && argc == 6 && std::string_view(argv[4]) == "--namespace";
+    if (!named && argc != (command == "inspect" ? 3 : 4))
+      throw std::runtime_error("inspect <文件> 或 embed <文件> <输出头> [--namespace <名称>]");
     if (command == "embed" && cli::fs::exists(argv[3]) && cli::fs::equivalent(argv[2], argv[3]))
       throw std::runtime_error("输出头不能覆盖输入归档");
     auto data = cli::read(argv[2]);
@@ -60,7 +62,7 @@ int main(int argc, char** argv) try {
     if (command == "inspect")
       cli::inspect(index.value());
     else
-      cli::embed(bytes, argv[3]);
+      cli::embed(bytes, argv[3], named ? argv[5] : "standard_shaders");
   } else {
     throw std::runtime_error("用法：granit_shader_compiler compile|standard|inspect|embed ...");
   }

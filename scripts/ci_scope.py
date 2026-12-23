@@ -65,7 +65,8 @@ def classify(paths):
         if path.startswith(("include/granit/integrations/", "cmake/dependencies/integrations",
                             "include/granit/shader_tools/", "cmake/toolchain/")) or path in (
             "cmake/dependencies/slang.cmake", "cmake/dependencies/spirv.cmake",
-            "cmake/granit_imgui.cmake", "CMakeLists.txt", "src/CMakeLists.txt",
+            "cmake/granit_imgui.cmake",
+            "cmake/granit_embed_shader_library.cmake", "CMakeLists.txt", "src/CMakeLists.txt",
             "cmake/packaging/install.cmake", "cmake/packaging/GranitShaderToolsConfig.cmake.in",
             "cmake/dependencies/caors_pin.cmake", "cmake/dependencies/caors_build.cmake",
             "cmake/dependencies/caors_consumer.cmake.in", "cmake/dependencies/granit.cmake",

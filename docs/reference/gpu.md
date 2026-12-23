@@ -96,7 +96,10 @@ pipeline.raster.bias = {1, 1.5f, 0.0f};
 ## 选择着色器
 
 完整程序库用 `shader_library::load_archive` 或 `load_parts` 加载。`has_programs()` 表示
-库含程序目录。`find_program(key)` 返回可复制的 `shader_program`。先检查 `if (program)`，
+库含程序目录。用 `find_program("standard", "mesh_unlit")` 查询当前构建目标的程序。
+第三个参数是可选的选择字节，省略时只匹配空选择。需要显式指定格式时使用
+`find_program(key)`，完整键省略格式时为 `shader_format::invalid`，查询未命中。
+两种查询都返回可复制的 `shader_program`。先检查 `if (program)`，
 再访问 `program->vertex`、`program->fragment` 或 `program->compute`，未参与的阶段为空。
 程序保留原库的不可变快照，可跨换库操作保存。长期持有单个程序也会保留整库的 CPU 数据。
 阶段指针和代码视图仅在对应快照存活时有效。见[程序库交付](shader-tools.md#程序库交付)。

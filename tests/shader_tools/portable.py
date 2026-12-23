@@ -37,6 +37,16 @@ def check_library(compiler, headers, temp, validator, tint):
     run(compiler, "embed", archive, header)
     if header.read_text("utf8") != embedded or sentinel.read_bytes() != b"keep":
         raise RuntimeError("嵌入头替换影响了相邻文件")
+    run(compiler, "embed", archive, header, "--namespace", "app::shaders::terrain")
+    named = embedded.replace("namespace standard_shaders {", "namespace app::shaders::terrain {")
+    if named == embedded or header.read_text("utf8") != named:
+        raise RuntimeError("自定义命名空间改变了嵌入内容")
+    for ns in ("", "::a", "a::", "a::::b", "a:b", "2d", "a::class", "a-b", "std", "a__b",
+               "a { } //"):
+        failed = subprocess.run([compiler, "embed", archive, header, "--namespace", ns],
+                                capture_output=True)
+        if failed.returncode != 1 or header.read_text("utf8") != named:
+            raise RuntimeError(f"非法命名空间 {ns!r} 未被拒绝或破坏了旧输出")
     original = archive.read_bytes()
     for destination in (archive, folder / "blocked"):
         if destination != archive:

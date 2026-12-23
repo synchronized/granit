@@ -32,6 +32,7 @@ if("@granit_cpu_trace@" AND NOT TARGET caors::profiling)
 endif()
 @granit_caors_consumer@
 include("${CMAKE_CURRENT_LIST_DIR}/GranitGPUTargets.cmake")
+include("${CMAKE_CURRENT_LIST_DIR}/granit_embed_shader_library.cmake")
 set(Granit_gpu_FOUND TRUE)
 set(Granit_render_graph_FOUND TRUE)
 if("rendering" IN_LIST Granit_FIND_COMPONENTS OR "standard" IN_LIST Granit_FIND_COMPONENTS)

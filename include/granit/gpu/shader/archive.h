@@ -17,7 +17,7 @@ struct shader_library_parts {
 /** portable 程序的精确查询键。selection 是离线投影与入口实参的规范字节，无选择时为空。 */
 struct shader_program_key {
   std::string_view shader, program;
-  shader_format format;
+  shader_format format = shader_format::invalid;
   std::span<const std::byte> selection{};
 };
 } // namespace granit::gpu

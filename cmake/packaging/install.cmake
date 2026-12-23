@@ -28,6 +28,7 @@ if(GRANIT_BUILD_RUNTIME)
   set(package_dir "${CMAKE_INSTALL_LIBDIR}/cmake/Granit")
   install(FILES LICENSE DESTINATION "${CMAKE_INSTALL_DATADIR}/licenses/Granit")
   install(FILES "${root}/cmake/granit_imgui.cmake"
+    "${root}/cmake/granit_embed_shader_library.cmake"
     DESTINATION "${package_dir}")
   configure_file("${CMAKE_CURRENT_LIST_DIR}/GranitConfig.cmake.in" GranitConfig.cmake @ONLY)
   install(FILES "${CMAKE_CURRENT_BINARY_DIR}/GranitConfig.cmake"

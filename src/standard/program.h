@@ -14,7 +14,7 @@ inline gpu::shader_program::stages standard_stages(const gpu::shader_library& li
     return {library.find(vertex), library.find(fragment)};
   namespace standard = granit::detail::standard_program;
   auto name = standard::name(vertex, fragment);
-  auto program = library.find_program({standard::shader, name, gpu::target_shader_format()});
+  auto program = library.find_program(standard::shader, name);
   if (!program || !program->vertex || !program->fragment)
     return {};
   return {program->vertex, program->fragment};

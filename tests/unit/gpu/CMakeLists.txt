@@ -11,6 +11,14 @@ target_sources(granit_gpu_contract PRIVATE
   mock/lifecycle_test.cpp
   mock/mock_backend_test.cpp
 )
+if(GRANIT_BUILD_SHADER_TOOLS)
+  granit_embed_shader_library(TARGET granit_gpu_contract
+    INPUT "${GRANIT_TEST_SHADER_DIR}/standard.grshlib" OUTPUT generated/embedded_standard.h)
+  granit_embed_shader_library(TARGET granit_gpu_contract
+    INPUT "${GRANIT_TEST_SHADER_DIR}/test.grshlib" OUTPUT generated/embedded_test.h
+    NAMESPACE app::shaders::test)
+  target_sources(granit_gpu_contract PRIVATE core/embedded_test.cpp)
+endif()
 foreach(tag IN ITEMS submission mock fault resource lifecycle pipeline transfer presentation readback)
   granit_contract(gpu.${tag} "[${tag}]" gpu ${tag})
 endforeach()

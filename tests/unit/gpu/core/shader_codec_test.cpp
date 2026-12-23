@@ -161,6 +161,7 @@ TEST_CASE("单目标程序库校验文件、分块与精确查询", "[resource]"
   name("test");
   name("task");
   put(dir, 1);
+  auto selection_offset = dir.size();
   put(dir, 0);
   put(dir, 1);
   put(dir, 3);
@@ -183,6 +184,21 @@ TEST_CASE("单目标程序库校验文件、分块与精确查询", "[resource]"
   REQUIRE(loaded.ok());
   REQUIRE(parts.ok());
   CHECK(shader_library::load_parts({dir, {}}).failed());
+  // 一个计算入口，带一个整型泛型实参。空选择不能匹配这个变体。
+  std::vector<std::byte> selection;
+  for (auto word : {0, 3, 1, 2, 42})
+    put(selection, word);
+  auto variant = dir;
+  variant.resize(variant.size() - 32);
+  variant[selection_offset] = static_cast<std::byte>(selection.size());
+  variant.insert(variant.begin() + selection_offset + 4, selection.begin(), selection.end());
+  seal(variant);
+  auto selected = shader_library::load_parts({variant, blocks});
+  REQUIRE(selected.ok());
+  CHECK(selected.value().find_program("test", "task", selection));
+  CHECK_FALSE(selected.value().find_program("test", "task"));
+  selection.back() ^= std::byte{1};
+  CHECK_FALSE(selected.value().find_program("test", "task", selection));
   // 分块和目录摘要均正确，只有 GRSH 自身的摘要损坏。
   auto corrupt = payload;
   corrupt.back() ^= std::byte{1};
@@ -211,7 +227,10 @@ TEST_CASE("单目标程序库校验文件、分块与精确查询", "[resource]"
   auto retained = parts.value().find_program({"test", "task", target_shader_format()});
   REQUIRE(retained);
   for (auto lib : {loaded.value(), parts.value()}) {
-    auto program = lib.find_program({"test", "task", target_shader_format()});
+    auto program = lib.find_program("test", "task");
+    CHECK_FALSE(lib.find_program("test", "missing"));
+    CHECK_FALSE(lib.find_program("test", "task", hash));
+    CHECK_FALSE(lib.find_program({"test", "task"}));
     REQUIRE(program);
     REQUIRE(program->compute);
     CHECK_FALSE(program->vertex);

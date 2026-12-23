@@ -120,7 +120,7 @@ if (file.failed()) return report(file.error());
   `caors::vector<std::span<const std::byte>> views;`，传入
   `gpu::shader_library::load_parts(archive.value().view(views))`。视图列表、目录和各块均须
   保持有效至加载返回。外部容器也可直接传入 `{directory, blocks}`。
-- `find_program({shader, program, format, selection})` 精确查询。无 Feature 和入口泛型时
+- 运行时用 `find_program(shader, program, selection)` 精确查询当前目标。无 Feature 和入口泛型时
   可省略最后一项。其他情况由宿主保存 `selection_key(compiled)` 返回的字节供查询。
   命中后可直接交给[材质模板](rendering.md#程序与材质)，未命中返回空程序。
   阶段别名可选，`find("mesh")` 返回当前平台顶点的借用指针，未命中返回空指针。

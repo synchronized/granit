@@ -83,6 +83,12 @@ public:
   [[nodiscard]] explicit operator bool() const noexcept { return bool(data_); }
   /** 有程序目录的库按完整配对消费，独立阶段库不含目录。 */
   [[nodiscard]] GRANIT_GPU_API bool has_programs() const noexcept;
+  /** 按当前构建目标精确查询程序。省略选择只匹配空选择，缺失时返回空程序。 */
+  [[nodiscard]] shader_program
+  find_program(std::string_view shader, std::string_view program,
+               std::span<const std::byte> selection = {}) const noexcept {
+    return find_program({shader, program, target_shader_format(), selection});
+  }
   /** 精确匹配，不回退到别名或其他格式。返回的程序可独立于库变量持有。 */
   [[nodiscard]] GRANIT_GPU_API shader_program find_program(shader_program_key key) const noexcept;
   /** 只查当前构建目标，不回退到同名的其他格式。借用期同显式查询。 */

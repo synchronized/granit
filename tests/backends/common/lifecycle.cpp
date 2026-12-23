@@ -649,7 +649,7 @@ struct session {
                        : gpu::shader_code::from_native<gpu::shader_format::wgsl>(
                              "@compute @workgroup_size(1) fn main() {}");
       {
-        auto temporary = portable::load_fixtures().find_program({"test", "empty", format});
+        auto temporary = portable::load_fixtures().find_program("test", "empty");
         CHECK_STEP(temporary && temporary->compute);
         valid_module = first->request_shader_module(temporary->compute->code);
       }

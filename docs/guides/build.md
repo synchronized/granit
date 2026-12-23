@@ -319,8 +319,29 @@ granit_shader_compiler embed out/standard.grshlib out/standard.h
 从旧命令迁移时，将 `build-library` 改为 `standard`，目标 `all` 改为 `both`，
 输出目录改为完整的 `.grshlib` 路径。原来的无子命令调用改用 `standard`，
 需要嵌入头时再运行 `embed`，见[查看器](../../examples/model_viewer/README.md)。
-嵌入头沿用 `standard_shaders::archive()`，不重复编译源码。`embed` 拒绝用输出头覆盖输入归档。
+默认嵌入头提供 `standard_shaders::archive()`。同一程序嵌入多个库时，为每份不同的归档
+指定唯一命名空间，例如 `granit_shader_compiler embed terrain.grshlib terrain.h --namespace app::shaders::terrain`。
+用 `gpu::shader_library::load_archive(app::shaders::terrain::archive())` 加载。
+每段名称以 ASCII 字母开头，只用字母、数字或下划线，禁止双下划线、C++20 关键字和顶层 `std`。
+`embed` 拒绝用输出头覆盖输入归档。
 `compile`、`standard` 和 `embed` 在目标目录内完成临时写入，关闭文件成功后再替换输出。
+
+通过 `find_package(Granit CONFIG REQUIRED)` 或源码子工程引入运行库后，可按需嵌入已有归档。
+
+```cmake
+target_link_libraries(my_application PRIVATE granit::gpu)
+granit_embed_shader_library(
+  TARGET my_application
+  INPUT "${CMAKE_CURRENT_BINARY_DIR}/terrain.grshlib"
+  OUTPUT generated/terrain.h
+  NAMESPACE app::shaders::terrain)
+```
+
+调用方先创建目标并提供归档文件或生成它的构建规则。相对输入从当前源码目录解析，
+相对输出从当前构建目录解析。生成头的父目录只对该目标可见，源码中用 `#include <terrain.h>`。
+省略 `NAMESPACE` 沿用默认名称。函数优先使用本机构建或导入的 `granit_shader_compiler`
+目标，找不到时搜索宿主程序。交叉编译可传 `COMPILER` 指定宿主可执行文件的绝对路径。
+未调用该函数时无须提供宿主工具。
 
 自定义 Shader 用 `compile`。在工具路径后依次传 Shader 名、Program 名和阶段描述。
 图形程序按顶点、片元顺序指定两个入口，计算程序只指定一个。以下示例使用仓库样本。

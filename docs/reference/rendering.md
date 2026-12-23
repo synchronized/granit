@@ -60,7 +60,7 @@
 以下示例中 `fields` 是与片元反射匹配的参数声明，`selection` 来自宿主的 `selection_key`。
 
 ```cpp
-auto program = library.find_program({"material", "surface", gpu::target_shader_format(), selection});
+auto program = library.find_program("material", "surface", selection);
 if (!program) return report_missing_program();
 auto layout = material_template::create(program, {.family = "surface", .parameters = fields});
 if (layout.failed()) return report(layout.error());
