@@ -12,6 +12,7 @@
 | 图与场景 | `ctest --preset windows-clang-debug -L "^(render_graph|rendering)$"` | 依赖、录制、快照与历史 |
 | 公共头、链接和安装 | `ctest --preset windows-clang-debug -R granit.gpu.packaging -V` | 安装包和父工程消费，另跑静态预设 |
 | 真实后端 | [实机步骤](build.md#验证无窗口设备) | 分列 Vulkan、浏览器 WebGPU 和注入故障 |
+| Web 查看器 | [浏览器回归](../../examples/model_viewer/README.md#查看器回归) | 用真实 Chrome 检查头盔像素、缩放、加载中取消和退出排空 |
 | 桌面查看器 | [示例验证](../../examples/model_viewer/README.md) | 启用示例和实机开关，检查离屏像素与窗口呈现 |
 
 ```sh

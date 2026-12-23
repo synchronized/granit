@@ -8,6 +8,13 @@
 
 ## Unreleased
 
+- 标准 Forward 支持基色、金属粗糙度、法线、遮蔽和自发光贴图。可在无设备端预检
+  贴图参数和 UV、切线布局。环境光照在立方体面边界和粗糙反射末级连续采样。
+- Render Graph 绘制支持有序多组绑定。标准光照入口将材质移至组 1，
+  升级须重编译并重新生成标准着色器归档与嵌入头，见[升级说明](docs/versions/v0.88.0.md#接入与升级)。
+- [模型查看器](examples/model_viewer/README.md)在桌面 Vulkan 与浏览器 WebGPU 共用
+  异步渲染流程，支持 glTF/GLB 贴图、可选 FlightHelmet 和 Radiance HDR。
+
 ## 0.87.0 - 2026-12-23
 
 - `granit::rendering::object_id` 可直接作为 Caors 和标准库哈希容器的键，
