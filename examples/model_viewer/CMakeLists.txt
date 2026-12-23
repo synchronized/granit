@@ -22,6 +22,14 @@ if(NOT TARGET granit::imgui)
   granit_add_imgui_renderer("${GRANIT_IMGUI_TARGET}")
 endif()
 granit_declare_cgltf()
+granit_declare_stb()
+caors_cache_source(stb_src NAME stb MARKER stb_image.h)
+option(GRANIT_VIEWER_HELMET "下载并使用多材质 FlightHelmet" OFF)
+set(GRANIT_VIEWER_HELMET_DIR "" CACHE PATH "已准备的 FlightHelmet 目录，包含 glTF 和 LICENSE.md")
+if(GRANIT_VIEWER_HELMET)
+  include(assets/helmet.cmake)
+  granit_viewer_helmet(helmet)
+endif()
 caors_cache_source(cgltf_src NAME cgltf MARKER cgltf.h)
 if(NOT TARGET caors::profiling OR NOT TARGET caors::async)
   find_package(caors CONFIG REQUIRED COMPONENTS profiling async)
@@ -58,9 +66,17 @@ add_custom_target(granit_viewer_assets
     "${sample}/Suzanne_MetallicRoughness.png" "${sample}/README.md" "${sample_dir}"
   VERBATIM)
 
+if(GRANIT_VIEWER_HELMET)
+  add_custom_command(TARGET granit_viewer_assets POST_BUILD COMMAND "${CMAKE_COMMAND}" -E
+    copy_directory "${helmet}" "$<TARGET_FILE_DIR:granit_model_viewer>/assets/FlightHelmet")
+endif()
+
 function(granit_add_viewer target entry)
   add_executable(${target} "${entry}" model.cpp)
-  target_include_directories(${target} SYSTEM PRIVATE "${cgltf_src}")
+  target_include_directories(${target} SYSTEM PRIVATE "${cgltf_src}" "${stb_src}")
+  if(GRANIT_VIEWER_HELMET)
+    target_compile_definitions(${target} PRIVATE GRANIT_VIEWER_HELMET=1)
+  endif()
   target_include_directories(${target} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}"
     "${CMAKE_CURRENT_BINARY_DIR}/generated")
   target_link_libraries(${target} PRIVATE granit::imgui ${sdl} caors::profiling caors::async)

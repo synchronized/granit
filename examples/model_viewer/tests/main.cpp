@@ -8,6 +8,7 @@
 
 namespace {
 struct regression {
+  bool helmet = false;
   caors::vector<std::byte> previous;
   auto encode_surface(display& out, rd::post_filter& tone, auto color) {
     check(tone.to_surface(color).failed());
@@ -45,7 +46,7 @@ struct regression {
     co_return true;
   }
   bool readback(unsigned frame, SDL_Window* window, auto bytes, const auto& orbit) {
-    auto* surface = update_window(window, bytes);
+    update_window(window, bytes);
     namespace m = caors::math;
     auto drag = [&](Uint8 button, float x, float y) {
       SDL_Event event{};
@@ -79,17 +80,28 @@ struct regression {
     }
     previous.assign(bytes.begin(), bytes.end());
     if (frame == 1) {
-      check(SDL_SavePNG(surface, "viewer.png"));
+      if (helmet) {
+        unsigned brown = 0;
+        for (unsigned y = 80; y < height - 80; ++y)
+          for (unsigned x = 260; x < width - 120; ++x) {
+            auto i = (y * width + x) * 4;
+            if (std::to_integer<int>(bytes[i]) > std::to_integer<int>(bytes[i + 2]) + 15)
+              ++brown;
+          }
+        check(brown > 1000);
+      }
       drag(SDL_BUTTON_LEFT, 0, 80);
     } else if (frame == 2) {
       check(orbit.pitch > .45f && orbit.yaw == orbit.home_yaw);
-      check(SDL_SavePNG(surface, "viewer-pitch.png"));
+
       // 固定俯仰角下的头顶内部，粗糙反射不应沿环境面边界突然变亮。
-      for (unsigned x = 400; x < 565; ++x)
-        for (unsigned c = 0; c < 3; ++c) {
-          auto i = (150 * width + x) * 4 + c;
-          check(std::abs(std::to_integer<int>(bytes[i]) - std::to_integer<int>(bytes[i + 4])) <= 8);
-        }
+      if (!helmet)
+        for (unsigned x = 400; x < 565; ++x)
+          for (unsigned c = 0; c < 3; ++c) {
+            auto i = (150 * width + x) * 4 + c;
+            check(std::abs(std::to_integer<int>(bytes[i]) - std::to_integer<int>(bytes[i + 4])) <=
+                  8);
+          }
       drag(SDL_BUTTON_RIGHT, 80, 0);
     } else if (frame == 3) {
       check(orbit.yaw < 0);
@@ -150,12 +162,22 @@ int main(int argc, char** argv) {
     }
     bool dual = mode == "--present-smoke";
     bool cancel = mode == "--cancel";
-    bool smoke = mode == "--smoke" || cancel;
+    bool helmet = mode == "--helmet";
+    bool smoke = mode == "--smoke" || cancel || helmet;
     check(smoke || dual || mode == "--check");
-    auto path = sample_path();
+    auto path = argc > 2 ? caors::string(argv[2]) : sample_path(helmet);
     auto parts = viewer::load(path.c_str());
+    if (helmet) {
+      check(parts.size() == 6);
+      for (auto& part : parts)
+        check(part.textures.base && part.textures.normal && part.textures.metal &&
+              part.textures.metal == part.textures.occlusion);
+    }
     if (mode == "--check") {
       check(parts.size() == 1 && parts.front().indices.size() == 11808 && parts.front().textures);
+      const auto& maps = parts.front().textures;
+      check(maps.base && maps.metal && viewer::decode(*maps.base).width &&
+            viewer::decode(*maps.metal).height);
       return 0;
     }
     check(SDL_Init(SDL_INIT_VIDEO));
@@ -177,6 +199,7 @@ int main(int argc, char** argv) {
         desc.presentation_sources = std::span(&kind.value(), 1);
       host h{get(gpu::create_instance(desc))};
       regression output;
+      output.helmet = helmet;
       // 第一次事件推进发生在发起设备请求之后。
       if (cancel) {
         SDL_Event quit{};

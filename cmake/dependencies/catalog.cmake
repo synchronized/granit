@@ -49,3 +49,9 @@ function(granit_declare_cgltf)
     URL "https://codeload.github.com/jkuhlmann/cgltf/tar.gz/360db1a95480fe102ae9c69b27c5d101167ff5ba"
     SHA256 445d135cf793232ae6a585ca1404e4ff28d4f4dbca070689034fe780370ac84a)
 endfunction()
+
+function(granit_declare_stb)
+  caors_declare_dependency(stb ${granit_defaults} VERSION 2.30
+    URL "https://codeload.github.com/nothings/stb/tar.gz/013ac3beddff3dbffafd5177e7972067cd2b5083"
+    SHA256 b01aa93e1a968aed55f43e072c98ee401d2f20e897aabdb1a166c7166886ed11)
+endfunction()

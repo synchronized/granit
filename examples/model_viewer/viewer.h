@@ -175,15 +175,86 @@ struct display {
     }
   }
 };
-caors::task<rd::object> upload(gpu::device& d, const gpu::shader_library& lib,
+// 同一张 ORM 图像可供多个槽或材质复用。颜色和数据视图必须分开。
+struct textures {
+  struct entry {
+    const viewer::image* source;
+    bool color;
+    gpu::texture texture;
+    gpu::texture_view view;
+  };
+  caors::vector<entry> entries;
+  gpu::sampler sampler;
+  rd::surface_defaults defaults{};
+
+  caors::task<gpu::texture_view_ref> add(gpu::device& d, const viewer::image* source, bool color,
+                                         std::array<unsigned char, 4> fallback = {}) {
+    auto w = 1u, h = 1u;
+    std::optional<viewer::pixels> decoded;
+    if (source) {
+      for (auto& e : entries)
+        if (e.source == source && e.color == color)
+          co_return e.view.ref();
+      co_await next_tick();
+      decoded.emplace(viewer::decode(*source));
+      w = decoded->width;
+      h = decoded->height;
+    }
+    auto usage = gpu::texture_usage::sampled | gpu::texture_usage::copy_dst;
+    auto texture = completed(co_await d.request_texture(
+        {w, h, 1, 1, color ? gpu::texture_format::rgba8_unorm_srgb : rgba, usage}));
+    auto batch = get(d.create_upload_batch());
+    auto pixels = std::span(decoded ? decoded->data.get() : fallback.data(), size_t(w) * h * 4);
+    check(batch.upload_texture(texture.ref(), {0, 0, 0, 0, w, h}, {}, std::as_bytes(pixels)).ok());
+    auto commands = get(std::move(batch).finish());
+    auto sent = d.default_queue().submit(commands);
+    while (sent.retry_after_poll()) {
+      co_await next_tick();
+      sent = d.default_queue().submit(commands);
+    }
+    granit_examples::check_submit(sent);
+    completed(co_await std::move(*sent.observer));
+    auto view = completed(co_await d.request_texture_view(texture.ref()));
+    entries.push_back({source, color, std::move(texture), std::move(view)});
+    co_return entries.back().view.ref();
+  }
+
+  caors::task<rd::surface_maps> prepare(gpu::device& d, const viewer::maps& maps) {
+    if (entries.empty()) {
+      constexpr auto filter = gpu::filter_mode::linear;
+      constexpr auto wrap = gpu::address_mode::repeat;
+      sampler = completed(co_await d.request_sampler({filter, filter, filter, wrap, wrap}));
+      defaults.sampler = sampler.ref();
+      defaults.white = co_await add(d, nullptr, false, {255, 255, 255, 255});
+      defaults.flat_normal = co_await add(d, nullptr, false, {128, 128, 255, 255});
+    }
+    rd::surface_maps result;
+    auto bind = [&](const auto& src, auto& dst, bool color = false) -> caors::task<void> {
+      if (src) {
+        auto view = co_await add(d, src.get(), color);
+        dst = rd::surface_map{view, sampler.ref()};
+      }
+    };
+    co_await bind(maps.base, result.base_color, true);
+    co_await bind(maps.metal, result.metallic_roughness);
+    co_await bind(maps.normal, result.normal);
+    co_await bind(maps.occlusion, result.occlusion);
+    co_await bind(maps.emission, result.emission, true);
+    co_return result;
+  }
+};
+caors::task<rd::object> upload(textures& cache, gpu::device& d, const gpu::shader_library& lib,
                                const viewer::part& part) {
   rd::vertex_data streams[] = {{std::as_bytes(std::span(part.vertices)), sizeof(viewer::vertex)}};
   rd::vertex_attribute attrs[] = {{0, 0, 0, rd::vertex_format::float3},
-                                  {1, 0, 12, rd::vertex_format::float3}};
+                                  {1, 0, 12, rd::vertex_format::float3},
+                                  {2, 0, 24, rd::vertex_format::float2},
+                                  {3, 0, 32, rd::vertex_format::float4}};
   check(part.vertices.size() <= UINT32_MAX);
   rd::index_data indices{std::as_bytes(std::span(part.indices)), rd::index_format::uint32};
   auto request = get(rd::geometry_upload_request::begin(
-      d, {static_cast<std::uint32_t>(part.vertices.size()), streams, attrs, indices}));
+      d, {static_cast<std::uint32_t>(part.vertices.size()), streams,
+          std::span(attrs).first(part.textures ? 4 : 2), indices}));
   auto geo = completed(co_await rd::await_geometry(d, std::move(request)));
   rd::object obj;
   obj.levels = {{0, get(rd::mesh::create(d, geo))}};
@@ -191,11 +262,16 @@ caors::task<rd::object> upload(gpu::device& d, const gpu::shader_library& lib,
     obj.world[i / 4][i % 4] = part.world[i];
   obj.bounds = caors::math::sphere{{0, 0, 0}, 1.4f};
   using schema = rd::standard_surface;
-  rd::material_instance mat(get(schema::create(lib.find_program("standard", "mesh_unlit"))));
-  check(schema::apply(
-            mat, {.base_color = part.color, .metallic = part.metallic, .roughness = part.roughness})
-            .ok());
-  auto pending = get(mat.prepare(d));
+  auto name = part.textures ? "mapped_mesh_mapped_ibl" : "mesh_unlit";
+  rd::material_instance mat(get(schema::create(lib.find_program("standard", name))));
+  rd::surface_values values{part.color,     part.emission,  part.metallic,
+                            part.roughness, part.occlusion, part.normal_scale};
+  if (part.textures) {
+    auto maps = co_await cache.prepare(d, part.textures);
+    check(schema::apply(d, mat, values, maps).ok());
+  } else
+    check(schema::apply(mat, values).ok());
+  auto pending = get(part.textures ? schema::prepare(d, mat, cache.defaults) : mat.prepare(d));
   for (;;) {
     if (auto result = mat.try_publish(d, pending)) {
       obj.materials.push_back(get(std::move(*result)));
@@ -274,11 +350,12 @@ caors::task<void> render_scene(host& h, window_owner& window,
   auto lib = get(gpu::shader_library::load_archive(standard_shaders::archive()));
   caors::vector<rd::object> objects;
   size_t triangles = 0;
-  bool textures = false;
+  textures cache;
+  bool mapped = false;
   for (auto& part : parts) {
-    objects.push_back(co_await upload(d, lib, part));
+    objects.push_back(co_await upload(cache, d, lib, part));
     triangles += part.indices.size() / 3;
-    textures |= part.textures;
+    mapped |= bool(part.textures);
   }
   auto source = get(rd::snapshot::create(objects));
   auto filter = [&](rd::post_effect effect,
@@ -338,7 +415,7 @@ caors::task<void> render_scene(host& h, window_owner& window,
     ImGui::SetNextWindowSize({226, 274}, ImGuiCond_Once);
     if (ImGui::Begin("Granit / Forward PBR")) {
       ImGui::Text("%zu triangles", triangles);
-      ImGui::TextUnformatted(textures ? "PBR factors / maps omitted" : "PBR factors");
+      ImGui::TextUnformatted(mapped ? "PBR / textured" : "PBR factors");
       ImGui::SliderFloat("Sun", &h.light, 0, 10);
       ImGui::SliderFloat("EV", &h.exposure, -3, 3);
       ImGui::SliderAngle("Yaw", &orbit.yaw, -180, 180);
@@ -438,9 +515,10 @@ void run(host& h, window_owner& window, const caors::vector<viewer::part>& parts
   }
 }
 
-caors::string sample_path() {
+caors::string sample_path(bool helmet = false) {
   const char* base = SDL_GetBasePath();
   check(base != nullptr);
-  return caors::string(base) + "assets/Suzanne/Suzanne.gltf";
+  return caors::string(base) +
+         (helmet ? "assets/FlightHelmet/glTF/FlightHelmet.gltf" : "assets/Suzanne/Suzanne.gltf");
 }
 } // namespace

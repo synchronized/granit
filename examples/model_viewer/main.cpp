@@ -27,7 +27,12 @@ struct window_output {
 
 int main(int argc, char** argv) {
   try {
-    auto path = argc > 1 ? caors::string(argv[1]) : sample_path();
+#ifdef GRANIT_VIEWER_HELMET
+    constexpr bool helmet = true;
+#else
+    constexpr bool helmet = false;
+#endif
+    auto path = argc > 1 ? caors::string(argv[1]) : sample_path(helmet);
     auto parts = viewer::load(path.c_str());
     check(SDL_Init(SDL_INIT_VIDEO));
     window_owner window(SDL_CreateWindow("Granit", width, height, 0), SDL_DestroyWindow);

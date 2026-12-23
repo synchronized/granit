@@ -7,7 +7,7 @@
 
 在仓库根目录使用 Windows Clang Debug preset 时，首次配置显式打开示例。
 [查看器](main.cpp)通过 `granit::imgui` 使用当前构建的 `granit::standard`，
-无需安装 SDK。首次配置可能下载 SDL3、ImGui、cgltf 和宿主 Slang SDK。
+无需安装 SDK。首次配置可能下载 SDL3、ImGui、cgltf、stb 和宿主 Slang SDK。
 请确保 PATH 或 Vulkan SDK 的 Bin 目录中有 `spirv-val`。
 默认由[宿主工具](../../docs/guides/build.md#宿主着色器工具)生成 Vulkan 标准库，查看器无需 Tint。
 
@@ -53,7 +53,15 @@ cmake --build build/viewer
 默认模型从可执行文件所在目录加载，启动时的工作目录可以不同。
 也可以把可信本地 glTF 或 GLB 路径作为唯一参数。使用活动场景的静态不透明三角网格，
 需要位置和法线。读取节点世界变换、基色、金属度和粗糙度因子，并统一取景。
-当前网格着色器未采样材质贴图，面板会提示省略纹理。暂不支持动画、蒙皮和变形。
+贴图使用 UV0，法线贴图还需切线。支持外部 PNG/JPEG 和 GLB 内嵌图像。
+基色和自发光按 sRGB 采样，金属度、粗糙度、遮蔽与法线按线性数据采样。
+示例统一使用线性过滤、重复寻址和单级纹理。暂不支持 data URI 图像、纹理变换、
+动画、蒙皮和变形。
+
+配置时添加 `-DGRANIT_VIEWER_HELMET=ON` 选择 FlightHelmet。首次配置按
+[资产清单](assets/FlightHelmet.manifest.json)下载 Khronos 的 CC0 样例到依赖缓存，
+校验每个文件后连同许可证部署。可用 `-DGRANIT_VIEWER_HELMET_DIR=/path/to/FlightHelmet`
+指定含 `LICENSE.md` 与 `glTF/` 的本地目录。离线配置不会补下载。
 加载器、示例模型和调试面板不进入 SDK。
 
 在面板外按住左键或右键拖动，相机围绕目标水平旋转和俯仰。中键拖动平移目标，
@@ -92,8 +100,9 @@ Windows 打开 `GRANIT_GPU_TEST_LIVE` 后可用 `ctest --preset windows-clang-de
 [无桌面的复验方式](../../docs/guides/ci.md#桌面安装消费者)使用 Weston。该测试不捕获桌面像素。
 
 `--check` 检查默认资产。`--smoke` 保留隐藏窗口的离屏回读路径，
-在工作目录写入 `viewer.png` 和 `viewer-pitch.png`，依次验证俯仰、水平旋转、平移、
-缩放和复位后的模型区域像素。
+在内存中比较各帧，依次验证俯仰、水平旋转、平移、
+缩放和复位后的模型区域像素。启用头盔后，`--helmet` 另验六个部件、共享纹理与颜色。
+有 Python 3 时，`viewer.embedded` 从 Suzanne 构造 GLB 并验证损坏图像和缺少 UV 的输入。
 
 ## CPU 分析
 

@@ -7,7 +7,14 @@
 #include <algorithm>
 #include <cgltf.h>
 #include <cmath>
+#include <filesystem>
 #include <memory>
+#define STB_IMAGE_IMPLEMENTATION
+#define STBI_ONLY_PNG
+#define STBI_ONLY_JPEG
+#define STBI_ONLY_HDR
+#define STBI_MAX_DIMENSIONS 8192
+#include <stb_image.h>
 #include <stdexcept>
 
 namespace viewer {
@@ -17,6 +24,17 @@ void require(bool ok) {
     throw std::runtime_error("无效或不支持的静态 glTF 网格");
 }
 }
+pixels decode(const image& input) {
+  int w = 0, h = 0;
+  auto* data = input.path.empty() ? stbi_load_from_memory(input.encoded.data(),
+                                                          static_cast<int>(input.encoded.size()),
+                                                          &w, &h, nullptr, 4)
+                                  : stbi_load(input.path.c_str(), &w, &h, nullptr, 4);
+  if (!data)
+    throw std::runtime_error("无法解码模型贴图");
+  return {static_cast<unsigned>(w), static_cast<unsigned>(h), {data, stbi_image_free}};
+}
+
 caors::vector<part> load(const char* path) {
   cgltf_options options{};
   cgltf_data* raw = nullptr;
@@ -24,6 +42,30 @@ caors::vector<part> load(const char* path) {
   std::unique_ptr<cgltf_data, decltype(&cgltf_free)> doc(raw, cgltf_free);
   require(cgltf_load_buffers(&options, raw, path) == cgltf_result_success);
   require(cgltf_validate(raw) == cgltf_result_success && !raw->extensions_required_count);
+  caors::vector<std::shared_ptr<image>> images(raw->images_count);
+  auto texture = [&](const cgltf_texture_view& slot) -> std::shared_ptr<image> {
+    if (!slot.texture)
+      return {};
+    auto* source = slot.texture->image;
+    require(source && slot.texcoord == 0 && !slot.has_transform);
+    auto& result = images[cgltf_image_index(raw, source)];
+    if (result)
+      return result;
+    result = std::make_shared<image>();
+    if (auto* view = source->buffer_view) {
+      auto* start = cgltf_buffer_view_data(view);
+      require(!source->uri && start && view->size && view->size <= INT_MAX);
+      result->encoded.assign(start, start + view->size);
+    } else {
+      require(source->uri && *source->uri);
+      caors::string uri(source->uri);
+      require(uri.find(':') == caors::string::npos);
+      cgltf_decode_uri(uri.data());
+      auto file = std::filesystem::path(path).parent_path() / uri.c_str();
+      result->path = file.string().c_str();
+    }
+    return result;
+  };
   caors::vector<part> parts;
   float low[3]{INFINITY, INFINITY, INFINITY}, high[3]{-INFINITY, -INFINITY, -INFINITY};
   auto* scene = raw->scene ? raw->scene : raw->scenes;
@@ -56,11 +98,33 @@ caors::vector<part> load(const char* path) {
         out.color = {rgba[0], rgba[1], rgba[2], rgba[3]};
         out.metallic = p.metallic_factor;
         out.roughness = p.roughness_factor;
-        out.textures = p.base_color_texture.texture || p.metallic_roughness_texture.texture;
+        out.textures = {texture(p.base_color_texture), texture(p.metallic_roughness_texture),
+                        texture(mat->normal_texture), texture(mat->occlusion_texture),
+                        texture(mat->emissive_texture)};
+        out.emission = {mat->emissive_factor[0], mat->emissive_factor[1], mat->emissive_factor[2]};
+        if (out.textures.normal)
+          out.normal_scale = mat->normal_texture.scale;
+        if (out.textures.occlusion)
+          out.occlusion = mat->occlusion_texture.scale;
       }
+      auto* uv = cgltf_find_accessor(&prim, cgltf_attribute_type_texcoord, 0);
+      auto* tangent = cgltf_find_accessor(&prim, cgltf_attribute_type_tangent, 0);
+      if (out.textures)
+        require(uv && uv->type == cgltf_type_vec2 && uv->count == pos->count);
+      if (out.textures.normal)
+        require(tangent && tangent->type == cgltf_type_vec4 && tangent->count == pos->count);
       out.vertices.resize(pos->count);
       for (size_t i = 0; i < pos->count; i++) {
         auto& v = out.vertices[i];
+        if (out.textures)
+          require(cgltf_accessor_read_float(uv, i, v.uv, 2) && std::isfinite(v.uv[0]) &&
+                  std::isfinite(v.uv[1]));
+        if (out.textures.normal) {
+          require(cgltf_accessor_read_float(tangent, i, v.tangent, 4) &&
+                  std::abs(v.tangent[3]) == 1);
+          for (float x : v.tangent)
+            require(std::isfinite(x));
+        }
         require(cgltf_accessor_read_float(pos, i, v.position, 3) &&
                 cgltf_accessor_read_float(normal, i, v.normal, 3));
         for (unsigned j = 0; j < 3; ++j) {
