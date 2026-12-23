@@ -2,51 +2,25 @@
 // Copyright (c) 2026 Granit contributors
 
 #pragma once
-#include <cstdio>
-#include <granit/gpu/device.h>
-#include <source_location>
-#include <stdexcept>
+#include "../common/desktop_wait.h"
 #include <thread>
 
 namespace sample {
 namespace gpu = granit::gpu;
-inline void check(bool ok, std::source_location where = std::source_location::current()) {
-  if (!ok)
-    throw std::runtime_error(std::string(where.file_name()) + ":" + std::to_string(where.line()));
-}
+using granit_examples::check;
+using granit_examples::get;
+using granit_examples::wait;
 
-template <class R>
-auto get(R result, std::source_location where = std::source_location::current()) {
-  check(result.ok(), where);
-  return std::move(result).value();
-}
-
-// 仅用于桌面命令行程序。浏览器需在每轮轮询后让出事件循环。
 struct host {
   gpu::instance root;
-  auto wait(auto poll) {
-    for (;;) {
-      root.poll();
-      if (auto ready = poll())
-        return get(std::move(*ready));
-      std::this_thread::yield();
-    }
-  }
-  void finish(auto poll) {
-    while (!get(poll())) {
-      root.poll();
-      std::this_thread::yield();
-    }
-  }
+  void pump() { root.poll(); }
+  void pause() { std::this_thread::yield(); }
+
   void submit(gpu::submit_receipt receipt) {
-    // 示例只提交一次，任何拒绝或接纳不明都停止工作并排空。
-    if (receipt.status != gpu::submit_status::accepted)
-      std::fprintf(stderr, "submit status=%u issue=%u\n", unsigned(receipt.status),
-                   unsigned(receipt.issue));
-    check(receipt.status == gpu::submit_status::accepted && receipt.observer);
-    wait([&] { return receipt.observer->status(); });
+    granit_examples::check_submit(receipt);
+    wait(*this, *receipt.observer);
     check(receipt.download.has_value());
-    auto result = wait([&] { return receipt.download->status(); });
+    auto result = wait(*this, *receipt.download);
     auto bytes = result.bytes.view();
     check(!bytes.empty());
     std::printf("read %zu bytes, first byte %u\n", bytes.size(),
@@ -56,21 +30,19 @@ struct host {
 
 inline int run(auto render) {
   auto created = gpu::create_instance();
-  if (created.failed())
+  if (created.failed()) {
+    std::fprintf(stderr, "create_instance: %s\n", created.error().code().message().c_str());
     return 1;
+  }
   host h{std::move(created).value()};
   int code = 0;
   try {
-    auto opening = h.root.request_device();
-    auto device = h.wait([&] { return opening.try_take(); });
+    auto device = wait(h, h.root.request_device());
     render(h, device);
   } catch (const std::exception& e) {
     std::fprintf(stderr, "%s\n", e.what());
     code = 1;
   }
-  h.root.request_close();
-  while (!h.root.close_status().drained())
-    h.root.poll();
-  return h.root.close_status().error().ok() ? code : 1;
+  return granit_examples::drain(h) ? code : 1;
 }
 } // namespace sample

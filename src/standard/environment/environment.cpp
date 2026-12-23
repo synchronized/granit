@@ -229,10 +229,9 @@ environment_result<bool> environment_request::advance(const gpu::device& d) {
     if (cmd.failed())
       return caors::unexpected{environment_issue::upload};
     auto receipt = s.queue.submit(cmd.value());
-    if (receipt.status == gpu::submit_status::rejected_reusable &&
-        receipt.issue == gpu::submit_issue::capacity)
+    if (receipt.retry_after_poll())
       return false;
-    if (!receipt.observer || receipt.status != gpu::submit_status::accepted)
+    if (!receipt.observer || !receipt.accepted())
       return caors::unexpected{environment_issue::upload};
     s.sent = receipt.observer;
   }

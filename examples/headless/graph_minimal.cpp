@@ -26,8 +26,8 @@ int main() {
               .ok());
     auto plan = get(get(std::move(graph).finish()).compile());
     rg::execution execution(std::move(plan));
-    check(execution.begin(d).ok());
-    h.finish([&] { return execution.poll(d); });
+    get(execution.begin(d));
+    wait(h, [&] { return execution.poll(d); });
     h.submit(get(execution.submit(d)));
   });
 }

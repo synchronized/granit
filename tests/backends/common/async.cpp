@@ -40,6 +40,13 @@ struct probe {
   bool closing{};
 
   caors::task<void> run() {
+    // 即时失败也要保留 GPU 领域错误，不能混淆为等待取消或调度失败。
+    auto empty = co_await gpu::buffer_request{};
+    check(empty.failed());
+    auto failure = std::get_if<gpu::request_error>(&empty.error());
+    char report[256];
+    check(failure && failure->issue == gpu::request_issue::empty &&
+          failure->format_fault(report).find("issue=empty ") != std::string_view::npos);
     auto opened = co_await root.request_device();
     auto device = std::move(opened).value();
     const std::uint32_t number = 42;
@@ -52,7 +59,7 @@ struct probe {
     check(encoder.read_buffer(buffer.ref(), 0, sizeof(number)).ok());
     auto commands = std::move(encoder).finish().value();
     auto receipt = device.default_queue().submit(commands);
-    check(receipt.status == gpu::submit_status::accepted && receipt.observer && receipt.download);
+    check(receipt.accepted() && receipt.observer && receipt.download);
     cancelled.emplace(runtime.root_scope()
                           .spawn(observe(*receipt.observer), caors::executor_ref{render})
                           .value());

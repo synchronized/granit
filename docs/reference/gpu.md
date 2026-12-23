@@ -149,6 +149,8 @@ shader_module_request submit(device& gpu, std::span<const std::uint32_t> words,
   后从实例重新选择。窗口的来源在实例创建时声明，必需目标通过 `required_surfaces` 传入。
 - `request<T>` 只能移动。宿主串行调用 `try_take()`，外层空时保存请求并返回事件循环。
   有结果后区分成功值和 `request_error`。重复取值返回 `already_taken`。
+  `request_error::format_fault(buffer)` 输出阶段、问题、错误码、所需量、可用量及着色器行列。
+  返回的视图借用调用方字符缓冲，不追加终止符。空间不足时返回空视图，缓冲内容不变。
   `cancel()` 或销毁放弃未交付结果。取值和取消都不能代替 `instance.poll()`。
 - `device.request_buffer(desc)` 成功后取得 `buffer`。`ref()` 借出身份，移动所有者不改变身份。
   `reset()` 后旧引用不能建立新依赖。`device.contains(ref)` 只检查此刻，不能延长寿命。
@@ -165,8 +167,10 @@ shader_module_request submit(device& gpu, std::span<const std::uint32_t> words,
 
 ## 提交回执
 
-`queue.submit(commands)` 接收可变的命令对象。先检查 `submit_receipt.status`，
-再按 `issue` 和 `reason` 处理原因。仅 `accepted` 提供完成观察者。
+`queue.submit(commands)` 接收可变的命令对象。`receipt.accepted()` 只表示队列已接纳，
+此时可使用完成观察者。`receipt.retry_after_poll()` 仅在命令可复用且容量不足时为真。
+其他情况按 `status`、`issue` 和 `reason` 处理。`receipt.format_fault(buffer)` 输出状态、
+问题和错误码，缓冲约定与请求相同。已接纳时返回空视图。
 
 | `submit_status` | 下一步 |
 |---|---|

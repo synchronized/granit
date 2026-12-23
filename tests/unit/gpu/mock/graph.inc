@@ -70,6 +70,10 @@ TEST_CASE("后续图提交接纳不明不覆盖已接纳点，两批临时资源
   auto result = exec.submit(d).value();
   CHECK(result.status == submit_status::indeterminate);
   CHECK(result.issue == submit_issue::admission_unknown);
+  CHECK_FALSE(result.accepted());
+  CHECK_FALSE(result.retry_after_poll());
+  char report[256];
+  CHECK(result.format_fault(report).starts_with("status=indeterminate issue=admission_unknown "));
   CHECK_FALSE(result.observer);
   CHECK(exec.allocations()[0].status == rg::allocation_status::allocated);
   CHECK(exec.submit(d).failed());
@@ -247,7 +251,9 @@ TEST_CASE("图执行在设备预算不足时回滚，在途资源不回池，完
   CHECK(d.memory_usage().value().resources.backing == 64);
   REQUIRE(run.poll(d).value());
   impl::latest_commands->decision = impl::submission_evidence::rejected_consumed;
-  CHECK(run.submit(d).value().status == submit_status::rejected_consumed);
+  auto rejected = run.submit(d).value();
+  CHECK(rejected.status == submit_status::rejected_consumed);
+  CHECK_FALSE(rejected.retry_after_poll());
   CHECK(run.submit(d).failed());
   CHECK(tracked.latest()->point() == second.observer->point());
   CHECK_FALSE(culled.latest());

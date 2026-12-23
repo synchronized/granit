@@ -242,10 +242,9 @@ std::optional<text_result<void>> glyph_upload::try_take(const gpu::device& d) {
     if (cmd.failed())
       return fail(upload_failed);
     auto sent = a.queue.submit(cmd.value());
-    if (sent.status == gpu::submit_status::rejected_reusable &&
-        sent.issue == gpu::submit_issue::capacity)
+    if (sent.retry_after_poll())
       return std::nullopt;
-    if (sent.status != gpu::submit_status::accepted)
+    if (!sent.accepted())
       return fail(upload_failed);
     s.transfer = sent.observer;
     return std::nullopt;

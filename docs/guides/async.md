@@ -9,8 +9,9 @@
 ## 在事件循环中推进异步操作
 
 在设备线程每轮调用一次 `instance.poll()`，随后检查各个在途操作。等待时保留请求，
-返回宿主循环。不要在回调里重入推进，也不要每帧重新发起同一个请求。桌面示例中的
-`host.wait` 和 `host.finish` 仅供命令行使用。浏览器要让出事件循环才能收到后端通知。
+返回宿主循环。不要在回调里重入推进，也不要每帧重新发起同一个请求。[桌面示例的等待函数](../../examples/common/desktop_wait.h)
+用 `wait(h, request)` 取走结果，用 `wait(h, *receipt.observer)` 等待已接纳的提交。
+窗口示例在等待期间继续处理退出事件。浏览器要让出事件循环才能收到后端通知。
 
 | 操作 | 每轮检查 | 完成、取消与资源寿命 |
 |---|---|---|
@@ -25,6 +26,20 @@
 
 提交后先按[提交回执](../reference/gpu.md#提交回执)判断能否重试。通过图执行时，
 先检查[图执行错误](../reference/render-graph.md#执行与恢复)，外层成功后再检查回执。
+
+```cpp
+auto receipt = queue.submit(commands);
+if (receipt.retry_after_poll())
+  return; // 保留命令，下轮推进后再试
+if (!receipt.accepted()) {
+  char text[256];
+  report(receipt.format_fault(text)); // 宿主立即记录，按 status 决定恢复或关闭
+  return;
+}
+observe(std::move(receipt)); // 宿主保存完成和回读观察者，停止提交这批命令
+```
+
+即使原命令可复用，未初始化读取也要先补写资源。遇到 `indeterminate` 必须停止新工作并排空。
 
 例如，首次调用 `auto candidate = mat.prepare(device);`，准备失败时保留旧快照。
 成功后将候选保存在宿主状态中。每轮推进后只做以下检查，终态后停止轮询该候选。

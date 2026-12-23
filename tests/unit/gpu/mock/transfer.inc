@@ -65,6 +65,21 @@ TEST_CASE("底层预算跟随分配寿命，多个提交共享同一资源只计
   auto failure = denied.try_take()->error();
   CHECK(failure.reason.code() == caors::make_error_code(caors::errc::out_of_memory));
   CHECK(failure.issue == request_issue::budget_limit);
+  char report[256];
+  auto text = failure.format_fault(report);
+  CHECK(text.starts_with("stage=buffer issue=budget_limit code="));
+  CHECK(text.ends_with(" required=64 available=0 line=0 column=0"));
+  char small[] = "keep";
+  CHECK(failure.format_fault(small).empty());
+  CHECK(std::string_view(small, 4) == "keep");
+  auto compile = request_error{caors::errc::invalid_argument,
+                               request_stage::shader_module,
+                               0,
+                               0,
+                               request_issue::invalid_shader,
+                               42,
+                               7};
+  CHECK(compile.format_fault(report).ends_with(" line=42 column=7"));
   CHECK(failure.required == 64);
   CHECK(failure.available == 0);
   auto ref = target.ref();
@@ -226,7 +241,10 @@ TEST_CASE("批量上传限制、纹理边界与部分初始化在提交时复核
   impl::latest_commands->safe = true;
   auto patch = std::move(batch).finish().value();
   auto q = d.default_queue();
-  CHECK(q.submit(patch).issue == submit_issue::uninitialized_read);
+  auto missing = q.submit(patch);
+  CHECK(missing.issue == submit_issue::uninitialized_read);
+  CHECK(missing.status == submit_status::rejected_reusable);
+  CHECK_FALSE(missing.retry_after_poll());
   batch = d.create_upload_batch().value();
   REQUIRE(batch.upload_texture(image.ref(), {0, 0, 0, 0, 3, 2}, {4, 16}, data).ok());
   auto bytes = std::span(data).first(4);

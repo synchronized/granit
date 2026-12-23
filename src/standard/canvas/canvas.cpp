@@ -241,10 +241,9 @@ std::optional<material_result<canvas_layer>> canvas_request::try_take(const gpu:
     if (cmd.failed())
       return fail(upload_failed);
     auto sent = out.queue.submit(cmd.value());
-    if (sent.status == gpu::submit_status::rejected_reusable &&
-        sent.issue == gpu::submit_issue::capacity)
+    if (sent.retry_after_poll())
       return std::nullopt;
-    if (sent.status != gpu::submit_status::accepted)
+    if (!sent.accepted())
       return fail(upload_failed);
     s.upload = sent.observer;
   }

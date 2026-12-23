@@ -465,10 +465,9 @@ material_result<bool> opaque_request::prepare_lighting(const gpu::device& d) {
     if (cmd.failed())
       return caors::unexpected{material_issue::upload_failed};
     auto sent = data_->queue.submit(cmd.value());
-    if (sent.status == gpu::submit_status::rejected_reusable &&
-        sent.issue == gpu::submit_issue::capacity)
+    if (sent.retry_after_poll())
       return false;
-    if (sent.status != gpu::submit_status::accepted)
+    if (!sent.accepted())
       return caors::unexpected{material_issue::upload_failed};
     job.upload = sent.observer;
     // 各绘制共享同一份光照上传，已发布材质不因相机或灯光变化重新打包。

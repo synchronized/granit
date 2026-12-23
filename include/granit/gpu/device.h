@@ -447,12 +447,16 @@ enum class request_issue : std::uint8_t {
 };
 struct request_error {
   caors::error reason;
-  request_stage stage;
+  request_stage stage{};
   std::uint64_t required{};
   std::uint64_t available{};
   request_issue issue{};
   /** 目标代码首个编译错误的位置，零表示后端未提供。 */
   std::uint64_t line{}, column{};
+  /** 输出请求阶段、原因、限制及源码位置。返回值借用缓冲区，不追加终止符。
+   * 容量不足时不写入并返回空视图。 */
+  [[nodiscard]] GRANIT_GPU_API std::string_view
+  format_fault(std::span<char> storage) const noexcept;
 };
 enum class queue_operation : std::uint8_t { graphics, compute, transfer };
 enum class close_blocker : std::uint8_t {
@@ -1303,6 +1307,16 @@ struct submit_receipt {
   submit_issue issue{};
   caors::error reason{};
   std::optional<readback> download{};
+  /** 只表示队列已接纳。提交完成与回读仍须分别观察。 */
+  [[nodiscard]] bool accepted() const noexcept { return status == submit_status::accepted; }
+  /** 仅容量不足且原命令可复用时为真。宿主可推进后重试，不保证下次成功。 */
+  [[nodiscard]] bool retry_after_poll() const noexcept {
+    return status == submit_status::rejected_reusable && issue == submit_issue::capacity;
+  }
+  /** 输出未接纳时的状态、原因与错误码，返回值借用缓冲区，不追加终止符。
+   * 已接纳或容量不足时不写入并返回空视图。 */
+  [[nodiscard]] GRANIT_GPU_API std::string_view
+  format_fault(std::span<char> storage) const noexcept;
 };
 /** 借用通用队列。设备移动后仍有效，关闭后不能再接纳工作。 */
 class queue {

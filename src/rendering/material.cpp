@@ -530,10 +530,9 @@ struct prepared_material::state {
       if (command.failed())
         return caors::unexpected{upload_failed};
       auto receipt = queue.submit(command.value());
-      if (receipt.status == gpu::submit_status::rejected_reusable &&
-          receipt.issue == gpu::submit_issue::capacity)
+      if (receipt.retry_after_poll())
         return false;
-      if (receipt.status != gpu::submit_status::accepted)
+      if (!receipt.accepted())
         return caors::unexpected{upload_failed};
       submission = receipt.observer;
     }

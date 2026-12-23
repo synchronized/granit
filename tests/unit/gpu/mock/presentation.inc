@@ -337,6 +337,10 @@ TEST_CASE("取得资格绑定目标和一次提交，未释放录制阻止退休
   latest->busy = true;
   auto deferred = d.default_queue().submit(cmd);
   CHECK(deferred.issue == submit_issue::capacity);
+  CHECK_FALSE(deferred.accepted());
+  CHECK(deferred.retry_after_poll());
+  char report[256];
+  CHECK(deferred.format_fault(report).starts_with("status=rejected_reusable issue=capacity "));
   CHECK(deferred.status == submit_status::rejected_reusable);
   CHECK_FALSE(cmd.empty());
   CHECK(second.try_acquire().error().issue == acquire_issue::not_ready);
@@ -344,6 +348,9 @@ TEST_CASE("取得资格绑定目标和一次提交，未释放录制阻止退休
   auto receipt = d.default_queue().submit(cmd);
   REQUIRE(receipt.observer);
   auto point = receipt.observer->point();
+  CHECK(receipt.accepted());
+  CHECK_FALSE(receipt.retry_after_poll());
+  CHECK(receipt.format_fault(report).empty());
   CHECK(second.present(img, point).disposition == present_disposition::retained);
   CHECK_FALSE(img.empty());
   latest->busy = true;

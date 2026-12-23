@@ -302,10 +302,9 @@ class renderer {
       if (cmd.failed())
         return caors::unexpected{issue::upload_failed};
       auto sent = queue_->submit(cmd.value());
-      if (sent.status == gpu::submit_status::rejected_reusable &&
-          sent.issue == gpu::submit_issue::capacity)
+      if (sent.retry_after_poll())
         return false;
-      if (sent.status != gpu::submit_status::accepted)
+      if (!sent.accepted())
         return caors::unexpected{issue::upload_failed};
       f.transfer = sent.observer;
       return false;

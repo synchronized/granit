@@ -403,7 +403,7 @@ caors::result<gpu::submit_receipt, issue> execution::submit_impl(const gpu::devi
     }
   }
   auto receipt = state_->queue.submit(*state_->commands);
-  if (receipt.status == gpu::submit_status::accepted) {
+  if (receipt.accepted()) {
     state_->submitted = receipt.observer;
     // 只有保留在最终调度中的 Pass 才真正写入本批命令。
     for (auto i : plan_.data_->schedule)

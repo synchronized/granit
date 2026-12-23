@@ -36,10 +36,6 @@ struct group {
   variant* layout;
   rg::opaque_draw draw;
 };
-bool retry(const gpu::submit_receipt& sent) {
-  return sent.status == gpu::submit_status::rejected_reusable &&
-         sent.issue == gpu::submit_issue::capacity;
-}
 }
 struct pick_request::state {
   gpu::queue queue;
@@ -222,9 +218,9 @@ std::optional<pick_result<std::optional<object_id>>> pick_request::try_take(cons
     if (cmd.failed())
       return fail(upload_failed);
     auto sent = s.queue.submit(cmd.value());
-    if (retry(sent))
+    if (sent.retry_after_poll())
       return std::nullopt;
-    if (sent.status != gpu::submit_status::accepted)
+    if (!sent.accepted())
       return fail(upload_failed);
     s.upload = sent.observer;
   }
@@ -257,9 +253,9 @@ std::optional<pick_result<std::optional<object_id>>> pick_request::try_take(cons
     auto sent = s.execution->submit(d);
     if (sent.failed())
       return fail(execution_failed);
-    if (retry(sent.value()))
+    if (sent.value().retry_after_poll())
       return std::nullopt;
-    if (sent.value().status != gpu::submit_status::accepted || !sent.value().download)
+    if (!sent.value().accepted() || !sent.value().download)
       return fail(execution_failed);
     s.download = sent.value().download;
   }

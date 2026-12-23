@@ -32,13 +32,13 @@ rd::object triangle(host& h, gpu::device& d, const gpu::shader_library& lib) {
       {-.7f, -.6f, 0, 0, 0, 1}, {.7f, -.6f, 0, 0, 0, 1}, {0, .7f, 0, 0, 0, 1}};
   auto req =
       d.request_buffer({sizeof(vertices), gpu::buffer_usage::vertex | gpu::buffer_usage::copy_dst});
-  auto buffer = get(rd::geometry_buffer::adopt(d, h.wait([&] { return req.try_take(); })));
+  auto buffer = get(rd::geometry_buffer::adopt(d, wait(h, req)));
   auto encoder = get(d.create_command_encoder());
   check(encoder.upload_buffer(buffer.ref(), 0, std::as_bytes(std::span{vertices})).ok());
   auto commands = get(std::move(encoder).finish());
   auto receipt = d.default_queue().submit(commands);
-  check(receipt.status == gpu::submit_status::accepted && receipt.observer);
-  h.wait([&] { return receipt.observer->status(); });
+  granit_examples::check_submit(receipt);
+  wait(h, *receipt.observer);
   rd::vertex_stream stream[] = {{buffer, 0, sizeof(vertices[0])}};
   rd::vertex_attribute attrs[] = {{0, 0, 0, rd::vertex_format::float3},
                                   {1, 0, 12, rd::vertex_format::float3}};
@@ -53,7 +53,7 @@ rd::object triangle(host& h, gpu::device& d, const gpu::shader_library& lib) {
                                 {surface::surface_factors, caors::vec4{.5f, 1, 1, .5f}}};
   check(mat.edit(edits).ok());
   auto pending = get(mat.prepare(d));
-  obj.materials.push_back(h.wait([&] { return mat.try_publish(d, pending); }));
+  obj.materials.push_back(wait(h, [&] { return mat.try_publish(d, pending); }));
   return obj;
 }
 
@@ -67,8 +67,8 @@ void render(host& h, gpu::device& d) {
       rd::post_request::begin(d, lib, rd::post_effect::tone_map, gpu::texture_format::rgba8_unorm));
   caors::vector<caors::vec3> sky(96, {.2f, .3f, .5f});
   rd::environment_request env(d, get(rd::environment_asset::bake(4, sky, 64)));
-  auto tone = h.wait([&] { return mapping.try_take(d); });
-  rd::environment_light light{h.wait([&] { return env.try_take(d); })};
+  auto tone = wait(h, [&] { return mapping.try_take(d); });
+  rd::environment_light light{wait(h, [&] { return env.try_take(d); })};
   auto renderer = get(rd::forward_renderer::create(d, lib, tone, light));
   rd::forward_view_state state;
   rd::camera camera;
@@ -79,14 +79,14 @@ void render(host& h, gpu::device& d) {
       renderer
           .begin(d, state, {.scene_view = view, .shadows = {.resolution = 256, .cascade_count = 1}})
           .ok());
-  auto recipe = h.wait([&] { return state.try_take(d); });
+  auto recipe = wait(h, [&] { return state.try_take(d); });
   recipe.definition.add(rd::requirement::required,
                         [key = recipe.color](const auto&) { return download{key}; });
   auto runtime = get(recipe.definition.instantiate(d));
   auto frame = get(runtime.build(d, {1, 1, 1, 128, 128, gpu::texture_format::rgba16_float}));
   rg::execution execution(std::move(frame.plan));
-  check(execution.begin(d).ok());
-  h.finish([&] { return execution.poll(d); });
+  get(execution.begin(d));
+  wait(h, [&] { return execution.poll(d); });
   h.submit(get(execution.submit(d)));
 }
 }
