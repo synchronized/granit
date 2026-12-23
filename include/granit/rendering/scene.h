@@ -68,6 +68,8 @@ class snapshot {
   explicit snapshot(std::shared_ptr<const data> data) : data_(std::move(data)) {}
 
 public:
+  /** 复制一次性场景，基线为 {1, 0}。身份仅供本快照使用，增量更新请保留 scene。 */
+  [[nodiscard]] static scene_result<snapshot> create(std::span<const object>);
   [[nodiscard]] sync_point applied() const noexcept;
   [[nodiscard]] std::uint64_t revision() const noexcept;
   /** 借用至该版本最后一个持有者释放。 */

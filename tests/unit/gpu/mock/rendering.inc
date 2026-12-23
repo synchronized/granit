@@ -676,6 +676,15 @@ TEST_CASE("几何共享范围并核对布局、索引及材质槽", "[rendering_
     CHECK(rd::geometry::create(d, UINT32_MAX, streams, attrs).failed());
     rd::index_stream index{data, 48, 4, rd::index_format::uint32};
     auto indexed = rd::geometry::create(d, 3, streams, attrs, index).value();
+    auto single = rd::mesh::create(d, indexed).value();
+    REQUIRE(single.primitives().size() == 1);
+    CHECK(single.material_slots() == 1);
+    CHECK(single.primitives()[0].material_slot == 0);
+    CHECK(single.primitives()[0].first == 0);
+    CHECK(single.primitives()[0].count == 4);
+    CHECK(rd::mesh::create(d, triangles).value().primitives()[0].count == 3);
+    CHECK(rd::mesh::create(peer, indexed).failed());
+    CHECK(rd::mesh::create(d, {}).failed());
     index.count = 5;
     CHECK(rd::geometry::create(d, 3, streams, attrs, index).failed());
     index.count = 3;

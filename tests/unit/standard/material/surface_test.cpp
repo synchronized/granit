@@ -28,6 +28,28 @@ TEST_CASE("标准材质按逻辑名称识别并拒绝物理错位", "[standard_m
   std::array<float, 12> expected = {1, 1, 1, 1, 0, 0, 0, 0, 1, 1, 1, 0.5f};
   REQUIRE(packed.view().size() == sizeof(expected));
   CHECK(std::memcmp(packed.view().data(), expected.data(), sizeof(expected)) == 0);
+  auto revision = instance.revision();
+  surface_values values{.base_color = {.1f, .2f, .3f, .4f},
+                        .emission = {1, 2, 3},
+                        .metallic = .5f,
+                        .roughness = .6f,
+                        .occlusion = .7f,
+                        .normal_scale = .8f,
+                        .alpha_cutoff = .9f};
+  REQUIRE(standard_surface::apply(instance, values).ok());
+  CHECK(instance.revision() == revision + 1);
+  expected = {.1f, .2f, .3f, .4f, 1, 2, 3, .5f, .6f, .7f, .8f, .9f};
+  CHECK(std::memcmp(instance.pack().value().view().data(), expected.data(), sizeof(expected)) == 0);
+  REQUIRE(standard_surface::apply(instance, values).ok());
+  CHECK(instance.revision() == revision + 1);
+  values.metallic = 0;
+  values.alpha_cutoff = NAN;
+  CHECK(standard_surface::apply(instance, values).failed());
+  CHECK(instance.revision() == revision + 1);
+  CHECK(std::memcmp(instance.pack().value().view().data(), expected.data(), sizeof(expected)) == 0);
+  REQUIRE(standard_surface::apply(instance, {}).ok());
+  CHECK(std::memcmp(instance.pack().value().view().data(), packed.view().data(),
+                    sizeof(expected)) == 0);
   std::swap(fields[0].offset, fields[1].offset);
   CHECK(make().error() == material_issue::incompatible);
   std::swap(fields[0].offset, fields[1].offset);

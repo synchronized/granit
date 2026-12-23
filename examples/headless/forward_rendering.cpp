@@ -40,16 +40,14 @@ rd::object triangle(host& h, gpu::device& d, const gpu::shader_library& lib) {
   rd::vertex_stream stream[] = {{buffer, 0, sizeof(vertices[0])}};
   rd::vertex_attribute attrs[] = {{0, 0, 0, rd::vertex_format::float3},
                                   {1, 0, 12, rd::vertex_format::float3}};
-  rd::primitive parts[] = {{get(rd::geometry::create(d, 3, stream, attrs)), 0, 3, 0}};
+  auto geo = get(rd::geometry::create(d, 3, stream, attrs));
   rd::object obj;
-  obj.levels = {{0, get(rd::mesh::create(d, parts, 1))}};
+  obj.levels = {{0, get(rd::mesh::create(d, geo))}};
   obj.bounds = m::sphere{{0, 0, 0}, 1};
   using surface = rd::standard_surface;
   rd::material_instance mat(get(surface::create(lib.find_program("standard", "mesh_unlit"))));
-  rd::parameter_edit edits[] = {{surface::base_color, caors::vec4{1, .2f, .05f, 1}},
-                                {surface::emission_metallic, caors::vec4{0, 0, 0, .2f}},
-                                {surface::surface_factors, caors::vec4{.5f, 1, 1, .5f}}};
-  check(mat.edit(edits).ok());
+  check(surface::apply(mat, {.base_color = {1, .2f, .05f, 1}, .metallic = .2f, .roughness = .5f})
+            .ok());
   auto pending = get(mat.prepare(d));
   obj.materials.push_back(wait(h, [&] { return mat.try_publish(d, pending); }));
   return obj;
@@ -57,10 +55,8 @@ rd::object triangle(host& h, gpu::device& d, const gpu::shader_library& lib) {
 
 void render(host& h, gpu::device& d) {
   auto lib = get(gpu::shader_library::load_archive(standard_shaders::archive()));
-  rd::scene world(1);
   rd::object objects[] = {triangle(h, d, lib)};
-  check(world.replace({1, 0}, objects).ok());
-  auto source = get(world.publish());
+  auto source = get(rd::snapshot::create(objects));
   auto mapping = get(
       rd::post_request::begin(d, lib, rd::post_effect::tone_map, gpu::texture_format::rgba8_unorm));
   caors::vector<caors::vec3> sky(96, {.2f, .3f, .5f});

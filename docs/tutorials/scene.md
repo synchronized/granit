@@ -15,16 +15,15 @@
 
 上传过程沿用[缓冲区练习](buffer.md)，这次给缓冲区声明 `vertex` 和 `copy_dst`。
 `geometry_buffer::adopt` 接管缓冲区所有权。几何描述指定三个顶点，
-网格图元引用第 0 个材质槽。接下来要让这个槽有可用的材质。
+`mesh::create(d, geo)` 使用全部顶点，唯一图元引用第 0 个材质槽。接下来要让这个槽有可用的材质。
 
 ## 2. 将材质交给场景
 
-找到 `mat.edit(edits)`。一次编辑写入基色等参数。`prepare(d)` 产生候选，
+找到 `surface::apply(mat, ...)`。一次编辑写入基色等参数。`prepare(d)` 产生候选，
 `mat.try_publish(d, pending)` 成功后才把材质快照放进 `obj.materials`。
 
-返回 `render`，跟踪 `world.replace({1, 0}, objects)` 与 `world.publish()`。
-前者安装场景基线，后者产生相机可观察的快照 `source`。
-`world(1)` 中的 1 限制同时存活的快照数量，与场景能容纳的对象数无关。
+返回 `render`，找到 `snapshot::create(objects)`。它复制这组对象，生成相机可观察的
+独立快照 `source`。本例只渲染一次，无需保留可更新的场景。
 
 ## 3. 把相机移到三角形背后
 
@@ -33,8 +32,7 @@
 这次只检查场景和视图，所以不会打印图像回读长度。
 
 ```cpp
-std::printf("scene %zu visible %zu
-", source.objects().size(), view.objects().visible().size());
+std::printf("scene %zu visible %zu\n", source.objects().size(), view.objects().visible().size());
 return;
 ```
 

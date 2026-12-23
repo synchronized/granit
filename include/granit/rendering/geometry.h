@@ -68,6 +68,8 @@ class mesh {
 
 public:
   mesh() = default;
+  /** 设备线程用完整索引或顶点范围创建单图元网格，使用材质槽 0。 */
+  [[nodiscard]] static caors::result<mesh> create(const gpu::device&, const geometry&);
   /** 设备线程验证每个绘制范围和材质槽编号，成功后拥有描述副本。 */
   [[nodiscard]] static caors::result<mesh> create(const gpu::device&, std::span<const primitive>,
                                                   std::uint32_t material_slots);

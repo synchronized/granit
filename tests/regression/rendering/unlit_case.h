@@ -751,7 +751,8 @@ class scenario {
           buffer, 72, 4, scene_case == 17 ? rd::index_format::uint16 : rd::index_format::uint32};
     auto geo = rd::geometry::create(device, 3, streams, attrs, indices).value();
     rd::primitive parts[] = {{geo, indices ? 1u : 0u, 3, 0}};
-    auto mesh = rd::mesh::create(device, parts, 1).value();
+    auto mesh =
+        (indices ? rd::mesh::create(device, parts, 1) : rd::mesh::create(device, geo)).value();
     std::vector<rd::object> objects(2);
     for (unsigned i = 0; i < 2; ++i) {
       auto& obj = objects[i];
@@ -785,8 +786,8 @@ class scenario {
         std::swap(stack[0], stack[1]);
       objects = std::move(stack);
     }
-    rd::scene scene(1);
-    UNLIT_CHECK(scene.replace({1, 0}, objects).ok());
+    auto source = rd::snapshot::create(objects);
+    UNLIT_CHECK(source.ok());
     rd::visibility camera;
     caors::math::frustum clip = {{{1, 0, 0}, 1},  {{-1, 0, 0}, 1}, {{0, 1, 0}, 1},
                                  {{0, -1, 0}, 1}, {{0, 0, 1}, 1},  {{0, 0, -1}, 1}};
@@ -794,7 +795,7 @@ class scenario {
       transition_.objects = objects;
       picking_.emplace().start(device, objects, clip);
     }
-    UNLIT_CHECK(camera.consume(scene.publish().value(), clip, {0, 0, 100}).ok());
+    UNLIT_CHECK(camera.consume(source.value(), clip, {0, 0, 100}).ok());
     auto list = rd::draw_list::collect(device, camera).value();
     if (scene_case >= 26) {
       UNLIT_CHECK(list.packets().size() == 4);
@@ -1352,13 +1353,11 @@ public:
       } else {
         edited_.emplace(schema::create(library(), round_ ? "custom" : "unlit").value());
       }
-      UNLIT_CHECK(edited_->set(schema::base_color, caors::vec4{1, 0, 0, 1}).ok());
-      UNLIT_CHECK(edited_
-                      ->set(schema::emission_metallic,
-                            caors::vec4{0, 0, 64.f / 255.f, round_ == 15 ? 1.f : 0.f})
+      UNLIT_CHECK(schema::apply(*edited_, {.base_color = {1, 0, 0, 1},
+                                           .emission = {0, 0, 64.f / 255.f},
+                                           .metallic = round_ == 15 ? 1.f : 0.f,
+                                           .occlusion = 128.f / 255.f})
                       .ok());
-      UNLIT_CHECK(
-          edited_->set(schema::surface_factors, caors::vec4{1, 128.f / 255.f, 1, 0.5f}).ok());
       if (round_ >= 26) {
         auto id = surfaces_.size();
         UNLIT_CHECK(

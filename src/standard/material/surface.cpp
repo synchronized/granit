@@ -30,6 +30,14 @@ bool surface_layout(const gpu::reflected_entry* info) noexcept {
   return true;
 }
 }
+material_result<void> standard_surface::apply(material_instance& instance,
+                                              const surface_values& v) {
+  const parameter_edit edits[] = {
+      {base_color, v.base_color},
+      {emission_metallic, caors::vec4{v.emission.x, v.emission.y, v.emission.z, v.metallic}},
+      {surface_factors, caors::vec4{v.roughness, v.occlusion, v.normal_scale, v.alpha_cutoff}}};
+  return instance.edit(edits);
+}
 bool standard_surface::matches(const material_template& t) noexcept {
   if (!surface_layout(detail::draw_access::reflection(t)))
     return false;

@@ -177,17 +177,16 @@ rd::object upload(host& h, gpu::device& d, const gpu::shader_library& lib,
   auto geo = get(rd::geometry::create(
       d, static_cast<std::uint32_t>(part.vertices.size()), streams, attrs,
       rd::index_stream{buffer, vertices.size(), count, rd::index_format::uint32}));
-  rd::primitive parts[] = {{geo, 0, count, 0}};
   rd::object obj;
-  obj.levels = {{0, get(rd::mesh::create(d, parts, 1))}};
+  obj.levels = {{0, get(rd::mesh::create(d, geo))}};
   for (unsigned i = 0; i < 16; i++)
     obj.world[i / 4][i % 4] = part.world[i];
   obj.bounds = caors::math::sphere{{0, 0, 0}, 1.4f};
   using schema = rd::standard_surface;
   rd::material_instance mat(get(schema::create(lib.find_program("standard", "mesh_unlit"))));
-  check(mat.set(schema::base_color, part.color).ok());
-  check(mat.set(schema::emission_metallic, caors::vec4{0, 0, 0, part.metallic}).ok());
-  check(mat.set(schema::surface_factors, caors::vec4{part.roughness, 1, 1, .5f}).ok());
+  check(schema::apply(
+            mat, {.base_color = part.color, .metallic = part.metallic, .roughness = part.roughness})
+            .ok());
   auto pending = get(mat.prepare(d));
   obj.materials.push_back(wait(h, [&] { return mat.try_publish(d, pending); }));
   return obj;
@@ -250,9 +249,7 @@ void run(host& h, window_owner& window, const caors::vector<viewer::part>& parts
     triangles += part.indices.size() / 3;
     textures |= part.textures;
   }
-  rd::scene scene(1);
-  check(scene.replace({1, 0}, objects).ok());
-  auto source = get(scene.publish());
+  auto source = get(rd::snapshot::create(objects));
   auto filter = [&](rd::post_effect effect, gpu::texture_format format = rgba) {
     auto request = get(rd::post_request::begin(d, lib, effect, format));
     return wait(h, [&] { return request.try_take(d); });

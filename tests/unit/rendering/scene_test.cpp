@@ -23,6 +23,22 @@ caors::math::frustum box() {
           {{0, -1, 0}, 1}, {{0, 0, 1}, 1},  {{0, 0, -1}, 1}};
 }
 }
+TEST_CASE("独立快照复制输入并隔离对象身份", "[scene]") {
+  object items[] = {placeholder(0)};
+  auto source = snapshot::create(items).value();
+  REQUIRE(source.objects().size() == 1);
+  CHECK(source.applied() == sync_point{1, 0});
+  scene world(1);
+  REQUIRE(world.replace({1, 0}, items).ok());
+  CHECK_FALSE(world.contains(source.objects().front().id));
+  items[0].levels.clear();
+  CHECK(snapshot::create(items).error() == scene_issue::invalid_object);
+  visibility camera;
+  REQUIRE(camera.consume(source, box(), {}).ok());
+  CHECK(camera.visible().size() == 1);
+  CHECK(snapshot::create({}).value().objects().empty());
+}
+
 TEST_CASE("场景身份、增量强保证和全量替换拒绝旧代", "[rendering_scene]") {
   scene world(2), peer(2);
   object items[] = {placeholder(0), placeholder(2)};

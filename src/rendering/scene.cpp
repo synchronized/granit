@@ -99,6 +99,15 @@ struct snapshot::data {
     budget->stats.bytes -= bytes;
   }
 };
+scene_result<snapshot> snapshot::create(std::span<const object> items) {
+  return guarded([&]() -> scene_result<snapshot> {
+    scene world(1);
+    auto ids = world.replace({1, 0}, items);
+    if (ids.failed())
+      return caors::unexpected{ids.error()};
+    return world.publish();
+  });
+}
 sync_point snapshot::applied() const noexcept { return data_->point; }
 std::uint64_t snapshot::revision() const noexcept { return data_->revision; }
 std::span<const snapshot_object> snapshot::objects() const noexcept { return data_->objects; }

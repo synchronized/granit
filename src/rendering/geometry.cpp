@@ -93,6 +93,11 @@ bool geometry::valid_for(const gpu::device& d) const noexcept {
     return false;
   return std::ranges::all_of(streams(), [&](auto& s) { return d.contains(s.buffer.ref()); });
 }
+caors::result<mesh> mesh::create(const gpu::device& device, const geometry& source) {
+  const auto* indices = source.indices();
+  const primitive part{source, 0, indices ? indices->count : source.vertex_count(), 0};
+  return create(device, {&part, 1}, 1);
+}
 caors::result<mesh> mesh::create(const gpu::device& device, std::span<const primitive> parts,
                                  std::uint32_t slots) {
   if (parts.empty() || !slots)

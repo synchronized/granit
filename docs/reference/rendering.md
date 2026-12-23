@@ -6,6 +6,21 @@
 链接 `granit::rendering`。本页的类型位于 `granit::rendering`。
 [标准前向](standard.md)沿用这个命名空间，需另选 `standard` 组件。
 
+## 单材质网格与静态场景
+
+[几何](../../include/granit/rendering/geometry.h)创建成功后，调用 `mesh::create(device, geo)`
+绘制完整范围。存在索引流时使用索引数，否则使用顶点数。唯一图元使用材质槽 0。
+子范围、多图元或多槽网格仍传入图元列表和槽数。
+
+[无窗口示例](../../examples/headless/forward_rendering.cpp)用 `standard_surface::apply(mat, values)`
+一次覆盖基色、自发光、金属度、粗糙度、遮蔽、法线强度和透明裁剪阈值。
+`surface_values` 省略项使用标准默认值。此操作按三个 GUID 调用批量编辑，保留透明模式，
+只改部分参数时直接使用 `set` 或 `edit`。准备与发布仍由调用方推进。
+
+只读场景可用 `snapshot::create(objects)` 复制对象并发布独立快照。每次创建都有独立的
+对象身份域，起始同步点为 `{1, 0}`。快照共享几何和已发布的材质。需要增量更新、
+跨帧回查身份或控制快照容量时使用下面的长期场景。
+
 ## 场景更新与快照
 
 [scene](../../include/granit/rendering/scene.h) 在单一控制线程更新。
