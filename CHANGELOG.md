@@ -8,20 +8,17 @@
 
 ## Unreleased
 
-- `granit_shader_compiler standard` 新增 `--features` 按需编译标准程序，默认仍为全量。
-  `standard_surface::create(library, inputs)` 可按几何输入从裁剪库创建材质。
+## 0.88.0 - 2026-12-24
 
-- 标准 Forward 通过片元特化常量共享透明与不透明代码。逻辑程序名保留，
-  直接创建混合管线时须设置 `granit_blend`，见[标准材质](docs/reference/standard.md#标准贴图材质)。
-- 着色器工具新增 `inspect --stats` 和可选的 `--spirv-opt`。宿主 C++ 调用方需重新编译。
-
-- 仅含基色贴图时可选 `textured_mesh_textured_ibl` 和 `forward_inputs::textured`，
-  只需 UV0、基色纹理和采样器。纯色网格继续支持无 UV 布局。
-
-- 标准 Forward 支持基色、金属粗糙度、法线、遮蔽和自发光贴图。可在无设备端预检
-  贴图参数和 UV、切线布局。环境光照在立方体面边界和粗糙反射末级连续采样。
-- Render Graph 绘制支持有序多组绑定。标准光照入口将材质移至组 1，
-  升级须重编译并重新生成标准着色器归档与嵌入头，见[升级说明](docs/versions/v0.88.0.md#接入与升级)。
+- 标准 Forward 支持基色、金属粗糙度、法线、遮蔽和自发光贴图。无设备时可预检贴图参数、
+  UV 和切线布局。仅基色贴图使用 `forward_inputs::textured`，无需切线。纯色网格仍可省略 UV。
+- 环境光照在立方体面边界和粗糙反射末级连续采样。
+- Render Graph 绘制支持有序多组绑定。标准光照入口将材质移至组 1。升级须重编译宿主和
+  运行库，并重新生成标准归档与嵌入头，见[升级说明](docs/versions/v0.88.0.md#接入与升级)。
+- 透明与不透明程序共享片元代码。直接创建混合管线时须设置 `granit_blend`，
+  见[标准材质](docs/reference/standard.md#标准贴图材质)。
+- 着色器工具新增 `--features` 按需编译标准程序、`inspect --stats` 统计归档体积和可选的
+  `--spirv-opt` 优化。`standard_surface::create(library, inputs)` 可从裁剪库创建材质。
 - [模型查看器](examples/model_viewer/README.md)在桌面 Vulkan 与浏览器 WebGPU 共用
   异步渲染流程，支持 glTF/GLB 贴图、可选 FlightHelmet 和 Radiance HDR。
 
