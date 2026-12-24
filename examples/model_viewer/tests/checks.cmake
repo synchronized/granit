@@ -6,6 +6,9 @@ add_test(NAME viewer.model COMMAND granit_viewer_tests --check)
 add_test(NAME viewer.camera COMMAND granit_viewer_tests --camera-check)
 find_package(Python3 QUIET COMPONENTS Interpreter)
 if(Python3_Interpreter_FOUND)
+  add_test(NAME viewer.cli COMMAND Python3::Interpreter "${CMAKE_CURRENT_LIST_DIR}/cli.py"
+    "$<TARGET_FILE:granit_model_viewer>")
+  set_tests_properties(viewer.cli PROPERTIES LABELS "examples;model_viewer")
   add_test(NAME viewer.embedded COMMAND Python3::Interpreter "${CMAKE_CURRENT_LIST_DIR}/embedded.py"
     "$<TARGET_FILE:granit_viewer_tests>" "${sample}/Suzanne.gltf")
   set_tests_properties(viewer.embedded PROPERTIES LABELS "examples;model_viewer")

@@ -7,6 +7,9 @@
 #include <functional>
 #include <granit/shader_tools/library.h>
 #include <iosfwd>
+#include <string>
+#include <utility>
+#include <vector>
 
 namespace granit::cli {
 namespace fs = std::filesystem;
@@ -30,7 +33,15 @@ struct program {
 
 std::string_view standard_inputs(const fs::path&, std::string_view features, sources_map&,
                                  caors::vector<program>&);
-void compile(std::span<char*> args, bool standard);
+// 选项对象持有 CLI11 解析出的字符串，程序入口只在编译期间借用。
+struct compile_options {
+  std::string target, features;
+  fs::path root, output, validator, optimizer;
+  bool dependencies{};
+  std::vector<std::string> tail;
+  std::pair<std::string, std::string> compute, vertex, fragment;
+};
+void compile(const compile_options&, bool standard);
 void statistics(std::span<const shader_tools::library_program_info>, std::span<const std::byte>);
 void inspect(std::span<const shader_tools::library_program_info> programs);
 void embed(std::span<const std::byte> bytes, const fs::path& header, std::string_view ns);

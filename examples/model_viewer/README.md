@@ -93,8 +93,18 @@ python -m http.server 8080 --bind 127.0.0.1 --directory build/web-viewer
 加载期间可以操作相机，模型首次出现时会重新取景。
 
 默认模型从可执行文件所在目录加载，启动时的工作目录可以不同。
-桌面可将可信本地 glTF 或 GLB 路径作为第一个参数，第二个可选参数为 2:1 等距柱状
-Radiance HDR 环境图路径。Web 构建用 `-DGRANIT_VIEWER_HDR=/path/to/sky.hdr` 预载环境。
+桌面保留 `granit_model_viewer [模型] [环境图]` 位置参数。使用可信本地 glTF 或 GLB，
+环境图为 2:1 等距柱状 Radiance HDR。也可用命名选项单独替换环境图并沿用默认模型。
+
+```sh
+granit_model_viewer --help
+granit_model_viewer --model scene.glb --environment studio.hdr --width 1280 --height 720 --exposure 0.45
+```
+
+窗口默认 768 × 512，宽高接受 1 到 16384 的整数，实际可用尺寸受设备与窗口系统限制。
+曝光补偿默认为 0.45 EV，范围为 −3 到 3。帮助在创建窗口前退出并返回 0，错误返回 1。
+分发桌面程序时请携带[解析器许可](../../docs/guides/third-party-dependencies.md)。
+Web 构建用 `-DGRANIT_VIEWER_HDR=/path/to/sky.hdr` 预载环境。
 缺省使用程序生成的天空。使用活动场景的静态不透明三角网格，
 需要位置和法线。读取节点世界变换、基色、金属度和粗糙度因子，并统一取景。
 仅含基色贴图时使用 UV0 和一对纹理与采样器，无需切线或额外缺省贴图。

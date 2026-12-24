@@ -8,6 +8,8 @@
 
 ## Unreleased
 
+- 桌面模型查看器新增模型、环境、曝光和窗口尺寸选项。着色器编译器支持子命令帮助和
+  命名路径，保留原位置参数。离线编译这两个程序需准备 [CLI11](docs/guides/third-party-dependencies.md)。
 - 模型查看器默认展示 FlightHelmet，支持逐部件显示、后台解码和逐张更新贴图。
   Web 部署需附带 `viewer_decoder.js`，离线轻量构建可用 `-DGRANIT_VIEWER_HELMET=OFF`。
   详见[查看器指南](examples/model_viewer/README.md)。

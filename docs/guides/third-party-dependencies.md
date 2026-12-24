@@ -24,10 +24,20 @@
 | --- | --- | --- |
 | `Vulkan-Headers`、`volk` | 1.4.350 | 桌面 GPU，保持配对及编译期检查 |
 | `SPIRV-Headers`、`SPIRV-Reflect` | 1.4.350.0 | Vulkan 和 Shader Tools 共用反射对象 |
+| `CLI11` | 2.7.2 | 宿主着色器编译器、桌面模型查看器私有使用，BSD-3-Clause |
 | `SDL3` | 3.4.10 | 可选窗口宿主，源码回退使用 `caors_add_dependency` |
 | `imgui` | 1.92.9 | 可选 UI 依赖，仅提供库目标，不创建 Context |
 | `stb` | stb_image 2.30 | 模型查看器私有图像解码，MIT 许可，不进入 SDK |
 | `cgltf` | 1.15 | 仅供模型查看器读取 glTF，MIT 许可，私有编译 |
+
+父工程在 `add_subdirectory(granit)` 前可提供 `CLI11::CLI11`，或者用
+`caors_declare_dependency(CLI11 ...)` 统一指定版本、归档地址和摘要。
+已有目标优先，其余情况使用 [CLI11 源码声明](../../cmake/dependencies/catalog.cmake)
+与 CaorsBuild 缓存。独立构建首次需要联网或预先缓存源码。离线构建宿主工具前，
+请额外准备 CLI11 归档，Core 运行库的缓存清单不包含它。
+源码回退会将上游许可复制到可执行文件旁的 `CLI11-LICENSE.txt`，分发时请一并携带。
+父工程提供目标时由父工程随程序分发对应版本的许可。运行库、Shader Tools 库和
+Web 查看器均不链接 CLI11，消费已安装的库不需要解析器。
 
 根工程默认不查找或获取 SDL3 和 ImGui。
 WebGPU 使用 Emscripten Port。预编译宿主工具包保留独立验证流程。

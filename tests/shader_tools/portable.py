@@ -150,6 +150,10 @@ def check_library(compiler, headers, temp, validator, tint):
 
 
 def check_custom(compiler, source, temp, validator, tint, optimizer):
+    for command in ([], ["compile"], ["standard"], ["inspect"], ["embed"]):
+        help_text = subprocess.check_output([compiler, *command, "--help"])
+        if b"--help" not in help_text:
+            raise RuntimeError(f"缺少命令帮助 {command}")
     out = Path(temp, "custom.grshlib")
     cmd = [compiler, "compile", "--dependencies", "--target", "both", source, out,
            validator, tint, "demo", "draw"]
@@ -198,7 +202,9 @@ def check_custom(compiler, source, temp, validator, tint, optimizer):
             or b'  fragment "" "blue"' not in index or b'"red"' in index or b"vulkan" in index):
         raise RuntimeError("同一模块中的入口选择错误")
     saved = out.read_bytes()
-    for invalid in (stages[:-1] + ["missing"], stages[:3], ["--compute", "../empty.slang", "main"]):
+    for invalid in (stages[:-1] + ["missing"], stages[:3], ["--compute", "../empty.slang", "main"],
+                    stages + ["--compute", "empty.slang", "main"], stages + ["--unknown"],
+                    stages + ["--dependencies"], stages + ["--target", "vulkan"]):
         failed = subprocess.run(cmd + invalid, capture_output=True)
         if failed.returncode != 1 or out.read_bytes() != saved:
             raise RuntimeError("非法请求未失败或覆盖了旧程序")
@@ -207,6 +213,11 @@ def check_custom(compiler, source, temp, validator, tint, optimizer):
     index = subprocess.check_output([compiler, "inspect", out])
     if b'"demo" "task" vulkan' not in index or b"webgpu" in index or b"  compute " not in index:
         raise RuntimeError("单目标计算程序不匹配")
+    named = Path(temp, "named output.grshlib")
+    run(compiler, "compile", "--input", source, "--output", named, "--target", "vulkan",
+        "--spirv-val", validator, "demo", "task", "--compute", "empty.slang", "main")
+    if named.read_bytes() != out.read_bytes():
+        raise RuntimeError("命名选项与位置参数产物不同")
 
 
 def locations(path):

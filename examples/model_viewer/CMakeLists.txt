@@ -115,6 +115,9 @@ function(granit_add_viewer target entry)
 endfunction()
 
 granit_add_viewer(granit_model_viewer main.cpp)
+if(NOT viewer_web)
+  granit_use_cli11(granit_model_viewer)
+endif()
 if(viewer_web)
   # 独立解码器不需要 SharedArrayBuffer 或跨源隔离。
   add_executable(viewer_decoder image_decoder.cpp)

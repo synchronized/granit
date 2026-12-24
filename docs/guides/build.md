@@ -346,6 +346,11 @@ granit_embed_shader_library(
 目标，找不到时搜索宿主程序。交叉编译可传 `COMPILER` 指定宿主可执行文件的绝对路径。
 未调用该函数时无须提供宿主工具。
 
+用 `granit_shader_compiler --help` 列出子命令，子命令后加 `--help` 查看参数。
+帮助和正常执行返回 0，参数或编译错误返回 1。`standard` 和 `compile` 的源码根目录、
+归档路径、验证器也可分别用 `--input`、`--output`、`--spirv-val` 指定。
+`--input` 接受目录，阶段文件相对此目录解析。WebGPU 和双目标仍需在程序描述前传入 Tint。
+
 自定义 Shader 用 `compile`。在工具路径后依次传 Shader 名、Program 名和阶段描述。
 图形程序按顶点、片元顺序指定两个入口，计算程序只指定一个。以下示例使用仓库样本。
 

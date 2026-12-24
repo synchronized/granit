@@ -80,6 +80,8 @@ struct host {
   const char* environment = nullptr;
   granit_examples::orbit_camera orbit{};
   float exposure{.45f}, light = 4;
+  gpu::pixel_extent extent{width, height};
+  float aspect() const { return float(extent.width) / extent.height; }
   int drag = -1;
   bool process_events() {
     SDL_Event e;
@@ -96,14 +98,14 @@ struct host {
         if (e.key.key == SDLK_HOME)
           orbit.reset();
         if (e.key.key == SDLK_F)
-          orbit.focus(float(width) / height);
+          orbit.focus(aspect());
       }
       if (e.type == SDL_EVENT_MOUSE_MOTION) {
         io.AddMousePosEvent(e.motion.x, e.motion.y);
         if (drag == 2)
-          orbit.pan(e.motion.xrel, e.motion.yrel, height);
+          orbit.pan(e.motion.xrel, e.motion.yrel, extent.height);
         else if (drag >= 0)
-          orbit.orbit(e.motion.xrel, e.motion.yrel, height);
+          orbit.orbit(e.motion.xrel, e.motion.yrel, extent.height);
       }
       if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN || e.type == SDL_EVENT_MOUSE_BUTTON_UP) {
         int button = e.button.button == SDL_BUTTON_LEFT     ? 0
@@ -339,7 +341,8 @@ struct model_stream {
     source = get(world.publish());
   }
 
-  void initialize(const caors::vector<viewer::part>& parts, granit_examples::orbit_camera& orbit) {
+  void initialize(const caors::vector<viewer::part>& parts, granit_examples::orbit_camera& orbit,
+                  float aspect) {
     orbit.radius = 0;
     // 加载器已将整个场景居中。按变换后的顶点计算实际包围球。
     for (auto& part : parts) {
@@ -353,7 +356,7 @@ struct model_stream {
       }
     }
     check(orbit.radius > 0 && std::isfinite(orbit.radius));
-    orbit.focus(float(width) / height);
+    orbit.focus(aspect);
 
     total = parts.size();
     queue = image_queue(parts);
@@ -425,11 +428,11 @@ struct overlay {
 };
 using window_owner = std::unique_ptr<SDL_Window, decltype(&SDL_DestroyWindow)>;
 SDL_Surface* update_window(SDL_Window* window, std::span<const std::byte> bytes) {
-  check(bytes.size() == width * height * 4);
   auto* surface = SDL_GetWindowSurface(window);
-  check(surface && surface->w == width && surface->h == height);
-  check(SDL_ConvertPixels(width, height, SDL_PIXELFORMAT_RGBA32, bytes.data(), width * 4,
-                          surface->format, surface->pixels, surface->pitch));
+  check(surface && surface->w > 0 && surface->h > 0 &&
+        bytes.size() == size_t(surface->w) * surface->h * 4);
+  check(SDL_ConvertPixels(surface->w, surface->h, SDL_PIXELFORMAT_RGBA32, bytes.data(),
+                          surface->w * 4, surface->format, surface->pixels, surface->pitch));
   check(SDL_UpdateWindowSurface(window));
   return surface;
 }
@@ -457,7 +460,7 @@ caors::task<void> render_scene(host& h, window_owner& window, caors::vector<view
                                const char* path = nullptr) {
   auto& orbit = h.orbit;
   orbit.radius = 1;
-  orbit.focus(float(width) / height);
+  orbit.focus(h.aspect());
   caors::vector<gpu::surface> surfaces;
   caors::vector<gpu::surface_ref> targets;
   if (direct) {
@@ -492,7 +495,7 @@ caors::task<void> render_scene(host& h, window_owner& window, caors::vector<view
   caors::vector<display> displays;
   for (auto& surface : surfaces) {
     auto caps = get(d.query_surface(surface.ref()));
-    auto size = displays.empty() ? gpu::pixel_extent{width, height} : secondary_size;
+    auto size = displays.empty() ? h.extent : secondary_size;
     auto config = get(caps.recommend(size));
     auto request = d.request_swapchain(surface.ref(), config);
     auto chain = completed(co_await std::move(request));
@@ -519,7 +522,7 @@ caors::task<void> render_scene(host& h, window_owner& window, caors::vector<view
     co_await next_tick();
     const unsigned index = second && ready_frames % 2 ? 1u : 0u;
     auto& state = views[index];
-    gpu::pixel_extent pixels{width, height};
+    gpu::pixel_extent pixels = h.extent;
     if (direct) {
       auto& out = displays[index];
       co_await out.settle();
@@ -544,7 +547,7 @@ caors::task<void> render_scene(host& h, window_owner& window, caors::vector<view
         if (path)
           parts = viewer::load(path);
         check(!parts.empty());
-        model.initialize(parts, orbit);
+        model.initialize(parts, orbit, h.aspect());
       }
       const bool geometry = model.objects.size() < parts.size();
       co_await model.advance(parts, d, lib);
@@ -574,7 +577,7 @@ caors::task<void> render_scene(host& h, window_owner& window, caors::vector<view
       ImGui::SliderAngle("Pitch", &orbit.pitch, -89.4f, 89.4f);
       ImGui::SliderFloat("Distance", &orbit.distance, orbit.nearest(), orbit.farthest());
       if (ImGui::Button("Fit (F)"))
-        orbit.focus(float(width) / height);
+        orbit.focus(h.aspect());
       ImGui::SameLine();
       if (ImGui::Button("Home"))
         orbit.reset();

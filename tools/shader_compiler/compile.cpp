@@ -16,18 +16,17 @@ void check(bool ok, const char* message) {
     throw std::runtime_error(message);
 }
 
-program custom_program(std::span<char*> args) {
-  check(args.size() == 4 || args.size() == 7, "需要 <程序名> --compute <文件> <入口> 或 <程序名> "
-                                              "--vertex <文件> <入口> --fragment <文件> <入口>");
-  program p{args[0], {}};
-  if (args.size() == 4) {
-    check(std::string_view(args[1]) == "--compute", "计算程序需要 --compute");
-    p.entries.push_back({args[2], args[3], stage::compute});
+program custom_program(const compile_options& options, const std::string& name) {
+  program p{caors::string(name.data(), name.size()), {}};
+  auto add = [&](const auto& entry, stage kind) {
+    check(!entry.first.empty() && !entry.second.empty(), "缺少阶段文件或入口");
+    p.entries.push_back({entry.first, entry.second, kind});
+  };
+  if (!options.compute.first.empty()) {
+    add(options.compute, stage::compute);
   } else {
-    check(std::string_view(args[1]) == "--vertex" && std::string_view(args[4]) == "--fragment",
-          "图形程序需要 --vertex 和 --fragment");
-    p.entries.push_back({args[2], args[3], stage::vertex});
-    p.entries.push_back({args[5], args[6], stage::fragment});
+    add(options.vertex, stage::vertex);
+    add(options.fragment, stage::fragment);
   }
   return p;
 }
@@ -70,36 +69,15 @@ program_artifact build(build_session& session, const program& p,
 }
 }
 
-void compile(std::span<char*> args, bool builtin) {
-  bool dependencies = false;
-  fs::path optimizer;
-  std::string_view features;
-  while (!args.empty() && std::string_view(args.front()) != "--target") {
-    std::string_view option = args.front();
-    args = args.subspan(1);
-    if (option == "--dependencies" && !dependencies) {
-      dependencies = true;
-    } else if (option == "--spirv-opt" && optimizer.empty() && !args.empty()) {
-      optimizer = args.front();
-      check(optimizer.is_absolute(), "spirv-opt 需要绝对路径");
-      args = args.subspan(1);
-    } else if (option == "--features" && builtin && features.empty() && !args.empty()) {
-      features = args.front();
-      check(!features.empty(), "标准功能列表不能为空");
-      args = args.subspan(1);
-    } else {
-      throw std::runtime_error("未知或重复的构建选项，或缺少参数：" + std::string(option));
-    }
-  }
-  check(args.size() >= 5 && std::string_view(args[0]) == "--target",
-        "--target vulkan|webgpu|both <源码根> <输出文件> <spirv-val> [Tint]");
-  std::string_view target = args[1];
-  fs::path root = args[2], output = args[3];
+void compile(const compile_options& options, bool builtin) {
+  const auto& target = options.target;
+  const auto& root = options.root;
+  const auto& output = options.output;
   check(output.extension() == ".grshlib", "输出文件须使用 .grshlib 扩展名");
-  validation_tools tools{args[4], {}};
-  check(optimizer.empty() || target != "webgpu", "仅 WebGPU 输出不使用 spirv-opt");
-  tools.spirv_opt = std::move(optimizer);
-  args = args.subspan(5);
+  validation_tools tools{options.validator, {}};
+  check(options.optimizer.empty() || target != "webgpu", "仅 WebGPU 输出不使用 spirv-opt");
+  tools.spirv_opt = options.optimizer;
+  std::span<const std::string> args(options.tail);
   caors::vector<target_profile> targets;
   caors::vector<shader_format> formats;
   for (auto item : supported) {
@@ -119,11 +97,11 @@ void compile(std::span<char*> args, bool builtin) {
   std::string_view shader;
   if (builtin) {
     check(args.empty(), "standard 参数过多");
-    shader = standard_inputs(root, features, sources, programs);
+    shader = standard_inputs(root, options.features, sources, programs);
   } else {
-    check(!args.empty(), "需要 Shader 名称和程序描述");
+    check(args.size() == 2, "需要 Shader 名称和程序名，WebGPU 目标须在其前提供 Tint");
     shader = args.front();
-    programs.push_back(custom_program(args.subspan(1)));
+    programs.push_back(custom_program(options, args[1]));
     for (auto& file : fs::recursive_directory_iterator(root)) {
       auto ext = file.path().extension();
       if ((ext == ".slang" || ext == ".slangh") && !file.is_symlink() && file.is_regular_file()) {
@@ -173,7 +151,7 @@ void compile(std::span<char*> args, bool builtin) {
     binary.write(reinterpret_cast<const char*>(file_bytes.value().data()),
                  static_cast<std::streamsize>(file_bytes.value().size()));
   });
-  if (!dependencies)
+  if (!options.dependencies)
     return;
   for (auto& artifact : artifacts)
     for (auto& dep : artifact.dependencies)

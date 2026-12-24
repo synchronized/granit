@@ -7,6 +7,8 @@
 
 #if CAORS_PLATFORM_WEB
 #include <emscripten.h>
+#else
+#include <CLI/CLI.hpp>
 #endif
 
 namespace {
@@ -88,9 +90,43 @@ void frame(void* data) {
 
 int main(int argc, char** argv) {
   try {
+    gpu::pixel_extent extent{width, height};
+    float exposure = .45f;
+#if CAORS_PLATFORM_WEB
+    const char* model = argc > 1 ? argv[1] : nullptr;
+    const char* env = argc > 2 ? argv[2] : nullptr;
+#ifdef GRANIT_VIEWER_HDR
+    env = "/sky.hdr";
+#endif
+#else
+    std::string model_path, environment;
+    CLI::App app{"Granit 模型查看器"};
+    app.add_option("model,--model", model_path, "glTF 或 GLB 模型")->check(CLI::ExistingFile);
+    app.add_option("environment,--environment", environment, "等距柱状 HDR 环境图")
+        ->check(CLI::ExistingFile);
+    app.add_option("--width", extent.width, "窗口宽度")
+        ->check(CLI::Range(1, 16384))
+        ->capture_default_str();
+    app.add_option("--height", extent.height, "窗口高度")
+        ->check(CLI::Range(1, 16384))
+        ->capture_default_str();
+    app.add_option("--exposure", exposure, "曝光补偿 EV")
+        ->check(CLI::Range(-3.f, 3.f))
+        ->capture_default_str();
+    try {
+      app.parse(argc, argv);
+    } catch (const CLI::ParseError& error) {
+      return app.exit(error) == 0 ? 0 : 1;
+    }
+    if (!std::isfinite(exposure))
+      throw std::runtime_error("曝光补偿必须是有限数值");
+    const char* model = model_path.empty() ? nullptr : model_path.c_str();
+    const char* env = environment.empty() ? nullptr : environment.c_str();
+#endif
     check(SDL_Init(SDL_INIT_VIDEO));
-    window_owner window(SDL_CreateWindow("Granit · 正在加载模型", width, height, 0),
-                        SDL_DestroyWindow);
+    window_owner window(
+        SDL_CreateWindow("Granit · 正在加载模型", int(extent.width), int(extent.height), 0),
+        SDL_DestroyWindow);
     check(window != nullptr);
     auto kind = sdl::presentation_source();
     ImGui::CreateContext();
@@ -102,13 +138,11 @@ int main(int argc, char** argv) {
 #else
     constexpr bool helmet = false;
 #endif
-    auto path = argc > 1 ? caors::string(argv[1]) : sample_path(helmet);
-    const char* env = argc > 2 ? argv[2] : nullptr;
-#ifdef GRANIT_VIEWER_HDR
-    env = "/sky.hdr";
-#endif
+    auto path = model ? caors::string(model) : sample_path(helmet);
     auto current = std::make_unique<session>(std::move(window), get(gpu::create_instance(desc)),
                                              std::move(path), env, kind.ok());
+    current->h.extent = extent;
+    current->h.exposure = exposure;
 #if CAORS_PLATFORM_WEB
     // 浏览器持有回调状态，关闭排空后由末次回调释放。
     emscripten_set_main_loop_arg(frame, current.release(), 0, 0);

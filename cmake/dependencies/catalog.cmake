@@ -55,3 +55,18 @@ function(granit_declare_stb)
     URL "https://codeload.github.com/nothings/stb/tar.gz/013ac3beddff3dbffafd5177e7972067cd2b5083"
     SHA256 b01aa93e1a968aed55f43e072c98ee401d2f20e897aabdb1a166c7166886ed11)
 endfunction()
+
+# 仅宿主命令行程序消费。父工程可以提供目标，或通过 CaorsBuild 统一锁定源码。
+function(granit_use_cli11 target)
+  if(TARGET CLI11::CLI11)
+    target_link_libraries(${target} PRIVATE CLI11::CLI11)
+    return()
+  endif()
+  caors_declare_dependency(CLI11 ${granit_defaults} VERSION 2.7.2
+    URL "https://codeload.github.com/CLIUtils/CLI11/tar.gz/cbd58a3696887b34c70949aef21a71735a0c2ad5"
+    SHA256 729e78cdd45a84aacd665c07566749487e2a9b86116cf059b8d513444d4ea1be)
+  caors_cache_source(cli11 NAME CLI11 MARKER include/CLI/CLI.hpp)
+  target_include_directories(${target} SYSTEM PRIVATE "${cli11}/include")
+  add_custom_command(TARGET ${target} POST_BUILD COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+    "${cli11}/LICENSE" "$<TARGET_FILE_DIR:${target}>/CLI11-LICENSE.txt" VERBATIM)
+endfunction()
