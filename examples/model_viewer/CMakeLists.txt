@@ -116,6 +116,16 @@ endfunction()
 
 granit_add_viewer(granit_model_viewer main.cpp)
 if(viewer_web)
+  # 独立解码器不需要 SharedArrayBuffer 或跨源隔离。
+  add_executable(viewer_decoder image_decoder.cpp)
+  target_include_directories(viewer_decoder SYSTEM PRIVATE "${stb_src}")
+  caors_target_warnings(viewer_decoder LEVEL STRICT WARNINGS_AS_ERRORS ON)
+  set(worker "${CMAKE_CURRENT_SOURCE_DIR}/decoder.js")
+  target_link_options(viewer_decoder PRIVATE --no-entry -sENVIRONMENT=worker
+    -sALLOW_MEMORY_GROWTH=1 -sSINGLE_FILE=1 -sEXPORTED_FUNCTIONS=_malloc,_free,_stbi_load_from_memory
+    --pre-js "${worker}")
+  set_property(TARGET viewer_decoder APPEND PROPERTY LINK_DEPENDS "${worker}")
+  add_dependencies(granit_model_viewer viewer_decoder)
   set(web_target granit_model_viewer)
   target_compile_options(${web_target} PRIVATE -fexceptions)
   target_link_options(${web_target} PRIVATE -fexceptions -sALLOW_MEMORY_GROWTH=1

@@ -5,6 +5,7 @@
 #include "../common/desktop_wait.h"
 #include "../common/orbit_camera.h"
 #include "application.h"
+#include "decode_job.h"
 #include "model.h"
 #include <SDL3/SDL.h>
 #include <algorithm>
@@ -190,15 +191,10 @@ struct textures {
   rd::surface_defaults defaults{};
 
   caors::task<gpu::texture_view_ref> add(gpu::device& d, const viewer::image* source, bool color,
-                                         std::array<unsigned char, 4> fallback = {}) {
+                                         std::array<unsigned char, 4> fallback = {},
+                                         const viewer::pixels* decoded = nullptr) {
     auto w = 1u, h = 1u;
-    std::optional<viewer::pixels> decoded;
-    if (source) {
-      for (auto& e : entries)
-        if (e.source == source && e.color == color)
-          co_return e.view.ref();
-      co_await next_tick();
-      decoded.emplace(viewer::decode(*source));
+    if (decoded) {
       w = decoded->width;
       h = decoded->height;
     }
@@ -221,34 +217,63 @@ struct textures {
     co_return entries.back().view.ref();
   }
 
-  caors::task<rd::surface_maps> prepare(gpu::device& d, const viewer::maps& maps) {
+  caors::task<void> init(gpu::device& d, const viewer::maps& maps) {
     if (sampler.empty()) {
       constexpr auto filter = gpu::filter_mode::linear;
       constexpr auto wrap = gpu::address_mode::repeat;
       sampler = completed(co_await d.request_sampler({filter, filter, filter, wrap, wrap}));
       defaults.sampler = sampler.ref();
     }
-    if (!maps.base_only() && defaults.white == gpu::texture_view_ref{}) {
+    if (defaults.white == gpu::texture_view_ref{})
       defaults.white = co_await add(d, nullptr, false, {255, 255, 255, 255});
+    if (!maps.base_only() && defaults.flat_normal == gpu::texture_view_ref{}) {
       defaults.flat_normal = co_await add(d, nullptr, false, {128, 128, 255, 255});
     }
-    rd::surface_maps result;
-    auto bind = [&](const auto& src, auto& dst, bool color = false) -> caors::task<void> {
-      if (src) {
-        auto view = co_await add(d, src.get(), color);
-        dst = rd::surface_map{view, sampler.ref()};
-      }
-    };
-    co_await bind(maps.base, result.base_color, true);
-    co_await bind(maps.metal, result.metallic_roughness);
-    co_await bind(maps.normal, result.normal);
-    co_await bind(maps.occlusion, result.occlusion);
-    co_await bind(maps.emission, result.emission, true);
-    co_return result;
+  }
+
+  std::optional<rd::surface_map> find(const std::shared_ptr<viewer::image>& src, bool color) const {
+    if (src)
+      for (auto& e : entries)
+        if (e.source == src.get() && e.color == color)
+          return rd::surface_map{e.view.ref(), sampler.ref()};
+    return {};
+  }
+  rd::surface_maps available(const viewer::maps& m) const {
+    return {find(m.base, true), find(m.metal, false), find(m.normal, false),
+            find(m.occlusion, false), find(m.emission, true)};
   }
 };
-caors::task<rd::object> upload(textures& cache, gpu::device& d, const gpu::shader_library& lib,
-                               const viewer::part& part) {
+
+struct image_request {
+  std::shared_ptr<viewer::image> src;
+  bool color;
+  bool used_by(const viewer::maps& m) const {
+    return color ? (m.base == src || m.emission == src)
+                 : (m.metal == src || m.normal == src || m.occlusion == src);
+  }
+};
+
+// 先补齐所有部件的基色。共享 ORM 只解码一次，同图不同颜色空间分别上传。
+auto image_queue(const caors::vector<viewer::part>& parts) {
+  caors::vector<image_request> queue;
+  using maps = viewer::maps;
+  for (auto slot : {&maps::base, &maps::metal, &maps::normal, &maps::occlusion, &maps::emission}) {
+    bool color = slot == &maps::base || slot == &maps::emission;
+    for (auto& part : parts) {
+      auto& src = part.textures.*slot;
+      if (src && std::none_of(queue.begin(), queue.end(),
+                              [&](auto& q) { return q.src == src && q.color == color; }))
+        queue.push_back({src, color});
+    }
+  }
+  return queue;
+}
+auto inputs_for(const viewer::part& part) {
+  return part.textures.base_only() ? rd::forward_inputs::textured
+         : part.textures           ? rd::forward_inputs::mapped
+                                   : rd::forward_inputs::basic;
+}
+caors::task<rd::object> upload(gpu::device& d, const viewer::part& part) {
   rd::vertex_data streams[] = {{std::as_bytes(std::span(part.vertices)), sizeof(viewer::vertex)}};
   rd::vertex_attribute attrs[] = {{0, 0, 0, rd::vertex_format::float3},
                                   {1, 0, 12, rd::vertex_format::float3},
@@ -256,11 +281,7 @@ caors::task<rd::object> upload(textures& cache, gpu::device& d, const gpu::shade
                                   {3, 0, 32, rd::vertex_format::float4}};
   check(part.vertices.size() <= UINT32_MAX);
   rd::index_data indices{std::as_bytes(std::span(part.indices)), rd::index_format::uint32};
-  using schema = rd::standard_surface;
-  auto inputs = part.textures.base_only() ? rd::forward_inputs::textured
-                : part.textures           ? rd::forward_inputs::mapped
-                                          : rd::forward_inputs::basic;
-  rd::material_instance mat(get(schema::create(lib, inputs)));
+  auto inputs = inputs_for(part);
   auto count = inputs == rd::forward_inputs::basic      ? 2u
                : inputs == rd::forward_inputs::textured ? 3u
                                                         : 4u;
@@ -273,23 +294,125 @@ caors::task<rd::object> upload(textures& cache, gpu::device& d, const gpu::shade
   for (unsigned i = 0; i < 16; i++)
     obj.world[i / 4][i % 4] = part.world[i];
   obj.bounds = caors::math::sphere{{0, 0, 0}, 1.4f};
+  co_return obj;
+}
+
+caors::task<void> publish(textures& cache, gpu::device& d, const viewer::part& part,
+                          rd::material_instance& mat, rd::object& obj) {
+  using schema = rd::standard_surface;
   rd::surface_values values{part.color,     part.emission,  part.metallic,
                             part.roughness, part.occlusion, part.normal_scale};
   if (part.textures) {
-    auto maps = co_await cache.prepare(d, part.textures);
+    auto maps = cache.available(part.textures);
+    if (part.textures.emission && !maps.emission)
+      values.emission = {};
     check(schema::apply(d, mat, values, maps).ok());
   } else
     check(schema::apply(mat, values).ok());
   auto pending = get(part.textures ? schema::prepare(d, mat, cache.defaults) : mat.prepare(d));
   for (;;) {
     if (auto result = mat.try_publish(d, pending)) {
-      obj.materials.push_back(get(std::move(*result)));
+      auto material = get(std::move(*result));
+      if (obj.materials.empty())
+        obj.materials.push_back(std::move(material));
+      else
+        obj.materials.front() = std::move(material);
       break;
     }
     co_await next_tick();
   }
-  co_return obj;
 }
+// 保留已发布快照直到下一批全部就绪。几何和材质更新使用同一组对象身份。
+struct model_stream {
+  rd::scene world{2};
+  std::optional<rd::snapshot> source;
+  caors::vector<rd::object> objects;
+  caors::vector<rd::object_id> ids;
+  caors::vector<rd::material_instance> materials;
+  textures cache;
+  caors::vector<image_request> queue;
+  std::optional<viewer::decode_job> decoder;
+  size_t triangles{}, total{}, loaded{};
+
+  model_stream() {
+    get(world.replace({1, 0}, {}));
+    source = get(world.publish());
+  }
+
+  void initialize(const caors::vector<viewer::part>& parts, granit_examples::orbit_camera& orbit) {
+    orbit.radius = 0;
+    // 加载器已将整个场景居中。按变换后的顶点计算实际包围球。
+    for (auto& part : parts) {
+      const auto& a = part.world;
+      for (auto& v : part.vertices) {
+        auto p = v.position;
+        auto axis = [&](int i) {
+          return a[i] * p[0] + a[i + 4] * p[1] + a[i + 8] * p[2] + a[i + 12];
+        };
+        orbit.radius = std::max(orbit.radius, std::hypot(axis(0), axis(1), axis(2)));
+      }
+    }
+    check(orbit.radius > 0 && std::isfinite(orbit.radius));
+    orbit.focus(float(width) / height);
+
+    total = parts.size();
+    queue = image_queue(parts);
+  }
+  bool ready() const { return total && total == objects.size() && loaded == queue.size(); }
+
+  void draw_status(bool sky) const {
+    ImGui::Text("%zu triangles", triangles);
+    if (ready()) {
+      ImGui::TextUnformatted(queue.empty() ? "PBR factors" : "PBR / textured");
+    } else if (!total) {
+      ImGui::TextUnformatted(sky ? "Loading geometry..." : "Preparing lighting...");
+    } else {
+      if (objects.size() != total)
+        ImGui::Text("Meshes %zu / %zu", objects.size(), total);
+      else
+        ImGui::Text("Textures %zu / %zu", loaded, queue.size());
+      ImGui::ProgressBar(float(objects.size() + loaded) / float(total + queue.size()), {-1, 0});
+    }
+  }
+  caors::task<void> advance(const caors::vector<viewer::part>& parts, gpu::device& d,
+                            const gpu::shader_library& lib) {
+    const rd::sync_point next{1, world.applied().sequence + 1};
+    if (objects.size() < total) {
+      auto& part = parts[objects.size()];
+      objects.push_back(co_await upload(d, part));
+      if (part.textures)
+        co_await cache.init(d, part.textures);
+      materials.emplace_back(get(rd::standard_surface::create(lib, inputs_for(part))));
+      co_await publish(cache, d, part, materials.back(), objects.back());
+      rd::change add{rd::operation::create, {}, objects.back()};
+      ids.push_back(get(world.apply(next, {&add, 1})).front());
+      triangles += part.indices.size() / 3;
+    } else {
+      auto pixels = decoder->poll();
+      if (!pixels)
+        co_return;
+      auto& request = queue[loaded];
+      co_await cache.add(d, request.src.get(), request.color, {}, &*pixels);
+      caors::vector<rd::change> updates;
+      for (size_t i = 0; i < parts.size(); ++i) {
+        if (!request.used_by(parts[i].textures))
+          continue;
+        co_await publish(cache, d, parts[i], materials[i], objects[i]);
+        updates.push_back({rd::operation::update, ids[i], objects[i]});
+      }
+      get(world.apply(next, updates));
+      ++loaded;
+    }
+    source = get(world.publish());
+    if (objects.size() == total && loaded < queue.size()) {
+      if (!decoder)
+        decoder.emplace();
+      decoder->start(queue[loaded].src);
+    } else
+      decoder.reset();
+  }
+};
+
 struct overlay {
   ui::renderer renderer;
   explicit overlay(gpu::shader_library lib) : renderer(lib, rgba) {}
@@ -329,22 +452,11 @@ rd::environment_asset environment(const char* path) {
   return get(rd::environment_asset::bake(n, pixels, 128));
 }
 
-caors::task<void> render_scene(host& h, window_owner& window,
-                               const caors::vector<viewer::part>& parts, bool direct, auto& output,
-                               SDL_Window* second = nullptr) {
+caors::task<void> render_scene(host& h, window_owner& window, caors::vector<viewer::part> parts,
+                               bool direct, auto& output, SDL_Window* second = nullptr,
+                               const char* path = nullptr) {
   auto& orbit = h.orbit;
-  // 加载器已将整个场景居中。按变换后的顶点计算实际包围球。
-  for (auto& part : parts) {
-    const auto& a = part.world;
-    for (auto& v : part.vertices) {
-      auto p = v.position;
-      auto axis = [&](int i) {
-        return a[i] * p[0] + a[i + 4] * p[1] + a[i + 8] * p[2] + a[i + 12];
-      };
-      orbit.radius = std::max(orbit.radius, std::hypot(axis(0), axis(1), axis(2)));
-    }
-  }
-  check(orbit.radius > 0 && std::isfinite(orbit.radius));
+  orbit.radius = 1;
   orbit.focus(float(width) / height);
   caors::vector<gpu::surface> surfaces;
   caors::vector<gpu::surface_ref> targets;
@@ -367,21 +479,7 @@ caors::task<void> render_scene(host& h, window_owner& window,
   auto opening = h.root.request_device({.required_surfaces = targets});
   auto d = completed(co_await std::move(opening));
   auto lib = get(gpu::shader_library::load_archive(standard_shaders::archive()));
-  caors::vector<rd::object> objects;
-  size_t triangles = 0;
-  textures cache;
-  bool mapped = false;
-  for (auto& part : parts) {
-    char label[96];
-    std::snprintf(label, sizeof(label), "Granit · 正在准备网格和材质 %zu/%zu", objects.size() + 1,
-                  parts.size());
-    progress(label);
-    objects.push_back(co_await upload(cache, d, lib, part));
-    triangles += part.indices.size() / 3;
-    mapped |= bool(part.textures);
-  }
-  progress("Granit · 正在准备光照和首帧");
-  auto source = get(rd::snapshot::create(objects));
+  model_stream model;
   auto filter = [&](rd::post_effect effect,
                     gpu::texture_format format = rgba) -> caors::task<rd::post_filter> {
     auto request = get(rd::post_request::begin(d, lib, effect, format));
@@ -402,18 +500,24 @@ caors::task<void> render_scene(host& h, window_owner& window,
     auto output_filter = co_await filter(rd::post_effect::encode_srgb, actual.color.format);
     displays.push_back({std::move(surface), std::move(chain), config, std::move(output_filter)});
   }
-  rd::environment_request env(d, environment(h.environment));
-  rd::environment_light lighting{co_await take(env, d), .7f};
-  auto forward = get(rd::forward_renderer::create(d, lib, tone, lighting));
+  std::optional<rd::environment_light> lighting;
+  std::optional<rd::forward_renderer> forward;
   rd::forward_view_state views[2];
   overlay panel(lib);
   auto& io = ImGui::GetIO();
   io.IniFilename = nullptr;
   io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures | ImGuiBackendFlags_RendererHasVtxOffset;
+  auto& style = ImGui::GetStyle();
+  style.WindowRounding = 8;
+  style.Colors[ImGuiCol_WindowBg] = {.055f, .067f, .10f, .98f};
+  style.Colors[ImGuiCol_TitleBgActive] = style.Colors[ImGuiCol_FrameBg] = {.105f, .125f, .18f, 1};
+  style.Colors[ImGuiCol_TitleBg] = {.071f, .086f, .125f, 1};
+  style.Colors[ImGuiCol_PlotHistogram] = style.Colors[ImGuiCol_SliderGrab] = {.55f, .46f, .96f, 1};
   Uint64 last = SDL_GetTicks();
-  for (unsigned frame = 1;; frame++) {
+  unsigned frame = 0, ready_frames = 0;
+  for (;;) {
     co_await next_tick();
-    const unsigned index = second && frame % 2 == 0 ? 1u : 0u;
+    const unsigned index = second && ready_frames % 2 ? 1u : 0u;
     auto& state = views[index];
     gpu::pixel_extent pixels{width, height};
     if (direct) {
@@ -429,17 +533,41 @@ caors::task<void> render_scene(host& h, window_owner& window,
       auto actual = get(out.chain.configuration());
       pixels = actual.pixels;
     }
+    // 首帧仅画 Canvas。天空、几何、每张已就绪的贴图依次在帧边界发布。
+    if (frame && !lighting) {
+      rd::environment_request env(d, environment(h.environment));
+      lighting.emplace(rd::environment_light{co_await take(env, d), .7f});
+      forward.emplace(get(rd::forward_renderer::create(d, lib, tone, *lighting)));
+      progress("Granit · 正在加载模型");
+    } else if (lighting && !model.ready()) {
+      if (model.objects.empty()) {
+        if (path)
+          parts = viewer::load(path);
+        check(!parts.empty());
+        model.initialize(parts, orbit);
+      }
+      const bool geometry = model.objects.size() < parts.size();
+      co_await model.advance(parts, d, lib);
+      if (geometry && model.objects.size() == parts.size() && !model.loaded && !model.queue.empty())
+        progress("Granit · 正在加载贴图");
+    }
+    const bool ready = model.ready();
+    ++frame;
+    if (ready)
+      ++ready_frames;
     CAORS_PROFILE_SCOPE("viewer.render");
     io.DisplaySize = {float(pixels.width), float(pixels.height)};
     auto now = SDL_GetTicks();
     io.DeltaTime = std::max(.001f, float(now - last) / 1000);
     last = now;
     ImGui::NewFrame();
+    if (!lighting)
+      ImGui::GetBackgroundDrawList()->AddRectFilled({0, 0}, io.DisplaySize,
+                                                    IM_COL32(14, 17, 26, 255));
     ImGui::SetNextWindowPos({12, 12}, ImGuiCond_Once);
-    ImGui::SetNextWindowSize({226, 274}, ImGuiCond_Once);
+    ImGui::SetNextWindowSize({226, 300}, ImGuiCond_Once);
     if (ImGui::Begin("Granit / Forward PBR")) {
-      ImGui::Text("%zu triangles", triangles);
-      ImGui::TextUnformatted(mapped ? "PBR / textured" : "PBR factors");
+      model.draw_status(bool(lighting));
       ImGui::SliderFloat("Sun", &h.light, 0, 10);
       ImGui::SliderFloat("EV", &h.exposure, -3, 3);
       ImGui::SliderAngle("Yaw", &orbit.yaw, -180, 180);
@@ -471,19 +599,29 @@ caors::task<void> render_scene(host& h, window_owner& window,
     camera.vertical_fov = orbit.fov;
     camera.horizontal_shift = .23f; // 给左侧面板留空。
     rd::view view;
-    check(view.consume(source, camera, pixels).ok());
-    check(forward
-              .begin(d, state,
-                     {.scene_view = view,
-                      .sun = {{.5f, -.8f, -1}, h.light},
-                      .shadows = {.resolution = 1024, .cascade_count = 1, .depth_bias = .004f},
-                      .exposure = {0, h.exposure}})
-              .ok());
-    auto recipe = co_await take(state, d);
+    check(view.consume(*model.source, camera, pixels).ok());
+    rd::forward_recipe recipe{};
+    if (lighting && model.objects.empty()) {
+      auto sky = get(
+          rd::opaque_request::begin_sky(d, hdr, view.inverse_view_projection(), lib, *lighting));
+      auto background = co_await take(sky, d);
+      recipe = get(rd::forward_recipe::compose(background, tone, {0, h.exposure}));
+    } else if (forward) {
+      check(forward
+                ->begin(d, state,
+                        {.scene_view = view,
+                         .sun = {{.5f, -.8f, -1}, h.light},
+                         .shadows = {.resolution = 1024, .cascade_count = 1, .depth_bias = .004f},
+                         .exposure = {0, h.exposure}})
+                .ok());
+      recipe = co_await take(state, d);
+    }
     while (!get(renderer.advance(d)))
       co_await next_tick();
     check(renderer.publish(ImGui::GetDrawData()->Textures).ok());
-    auto layer = get(renderer.take()).over(recipe.color);
+    auto layer = get(renderer.take());
+    if (lighting)
+      layer = layer.over(recipe.color);
     auto add = [&](auto feature) {
       recipe.definition.add(rd::requirement::required, [feature](const auto&) { return feature; });
     };
@@ -496,13 +634,14 @@ caors::task<void> render_scene(host& h, window_owner& window,
       add(download{encoded.color()});
     }
     auto runtime = get(recipe.definition.instantiate(d));
-    auto built = get(runtime.build(d, {frame, 1, 1, pixels.width, pixels.height, hdr}));
+    auto built =
+        get(runtime.build(d, {frame, 1, 1, pixels.width, pixels.height, lighting ? hdr : rgba}));
     rg::execution exec(std::move(built.plan));
     get(exec.begin(d));
     while (!get(exec.poll(d)))
       co_await next_tick();
     if (direct) {
-      if (!(co_await output.present(window, d, exec, displays, index, frame)))
+      if (!(co_await output.present(window, d, exec, displays, index, ready_frames)))
         co_return;
       CAORS_PROFILE_FRAME_MARK();
       continue;
@@ -512,7 +651,7 @@ caors::task<void> render_scene(host& h, window_owner& window,
     check(receipt.download.has_value());
     auto image = completed(co_await std::move(*receipt.download));
     auto bytes = image.bytes.view();
-    if (!output.readback(frame, window.get(), bytes, orbit))
+    if (!output.readback(ready_frames, window.get(), bytes, orbit, model))
       co_return;
     CAORS_PROFILE_FRAME_MARK();
   }

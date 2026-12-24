@@ -9,6 +9,12 @@
 namespace {
 struct regression {
   bool helmet = false;
+  bool cancel_decode = false;
+  unsigned loading_frames = 0;
+  size_t last_count = 0, last_loaded = 0;
+  bool preview = false;
+  caors::vector<std::byte> sky_pixels;
+
   caors::vector<std::byte> previous;
   auto encode_surface(display& out, rd::post_filter& tone, auto color) {
     check(tone.to_surface(color).failed());
@@ -20,6 +26,8 @@ struct regression {
     auto image = co_await out.acquire();
     check(image.has_value());
     check((co_await out.show(d, exec, *image)));
+    if (!frame)
+      co_return true;
     auto& left = displays.front();
     if (frame == 1) {
       auto pause = left.config;
@@ -45,8 +53,48 @@ struct regression {
 
     co_return true;
   }
-  bool readback(unsigned frame, SDL_Window* window, auto bytes, const auto& orbit) {
+  bool readback(unsigned frame, SDL_Window* window, auto bytes, const auto& orbit,
+                const model_stream& model) {
     update_window(window, bytes);
+    if (!frame) {
+      ++loading_frames;
+      const size_t center = 4 * (width * (height / 2) + width / 2);
+      if (loading_frames == 1) {
+        check(bytes[center] == bytes[center + 240] && std::to_integer<int>(bytes[center]) < 40);
+      } else if (loading_frames == 2) {
+        check(model.objects.empty());
+        sky_pixels.assign(bytes.begin(), bytes.end());
+      } else {
+        check(model.objects.size() >= last_count && model.objects.size() <= last_count + 1);
+        check(model.loaded >= last_loaded && model.loaded <= last_loaded + 1);
+        last_count = model.objects.size();
+        last_loaded = model.loaded;
+        if (last_count == model.total && !model.loaded) {
+          size_t changed = 0;
+          for (unsigned y = 80; y < height - 80; ++y)
+            for (unsigned x = 260; x < width - 120; ++x) {
+              auto i = 4 * (y * width + x);
+              if (bytes[i] != sky_pixels[i])
+                ++changed;
+            }
+          check(changed > 1000);
+          preview = true;
+          if (cancel_decode) {
+            check(model.decoder.has_value());
+            SDL_Event quit{};
+            quit.type = SDL_EVENT_QUIT;
+            check(SDL_PushEvent(&quit));
+          }
+          previous.assign(bytes.begin(), bytes.end());
+        }
+      }
+      return true;
+    }
+    if (frame == 1) {
+      check(preview && model.loaded == last_loaded + 1 && model.ready());
+      if (helmet)
+        check(last_count == 6 && model.loaded == 15);
+    }
     namespace m = caors::math;
     auto drag = [&](Uint8 button, float x, float y) {
       SDL_Event event{};
@@ -67,7 +115,7 @@ struct regression {
       event.button.down = false;
       check(SDL_PushEvent(&event));
     };
-    if (frame > 1) {
+    if (frame > 1 || helmet) {
       size_t changed = 0;
       for (unsigned y = 80; y < height - 80; ++y)
         for (unsigned x = 260; x < width - 120; ++x) {
@@ -168,7 +216,8 @@ int main(int argc, char** argv) {
       return 0;
     }
     bool dual = mode == "--present-smoke";
-    bool cancel = mode == "--cancel";
+    bool cancel_decode = mode == "--cancel-decode";
+    bool cancel = mode == "--cancel" || cancel_decode;
     bool helmet = mode == "--helmet";
     bool base = mode == "--base-only";
     bool smoke = mode == "--smoke" || cancel || helmet || base;
@@ -206,6 +255,7 @@ int main(int argc, char** argv) {
     bool direct = !smoke && kind.ok();
     check(!dual || direct);
     ImGui::CreateContext();
+    regression output;
     try {
       gpu::instance_desc desc;
       if (direct)
@@ -213,18 +263,18 @@ int main(int argc, char** argv) {
       host h{get(gpu::create_instance(desc))};
       if (argc > 3)
         h.environment = argv[3];
-      regression output;
+      output.cancel_decode = cancel_decode;
       output.helmet = helmet;
       // 第一次事件推进发生在发起设备请求之后。
-      if (cancel) {
+      if (cancel && !cancel_decode) {
         SDL_Event quit{};
         quit.type = SDL_EVENT_QUIT;
         check(SDL_PushEvent(&quit));
       }
-      loop(h, render_scene(h, window, parts, direct, output, second.get())).drive();
+      loop(h, render_scene(h, window, std::move(parts), direct, output, second.get())).drive();
       check(!cancel);
     } catch (const stopped&) {
-      if ((smoke && !cancel) || dual) {
+      if ((smoke && !cancel) || dual || (cancel_decode && !output.preview)) {
         ImGui::DestroyContext();
         throw std::runtime_error("冒烟测试未完成");
       }

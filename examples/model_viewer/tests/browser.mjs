@@ -14,6 +14,7 @@ if (!folder || !chrome) throw Error('需要查看器输出目录和 Chrome 可�
 
 const script = readFileSync(new URL('./browser.js', import.meta.url), 'utf8');
 const files = new Map([['/index.html', 'text/html; charset=utf-8'],
+  ['/viewer_decoder.js', 'text/javascript'],
   ['/granit_model_viewer.js', 'text/javascript'],
   ['/granit_model_viewer.wasm', 'application/wasm'],
   ['/granit_model_viewer.data', 'application/octet-stream']]);
@@ -65,4 +66,6 @@ async function run(query) {
 }
 
 await run('?cancel');
+await run('?decode');
+await run('?corrupt');
 await run('');

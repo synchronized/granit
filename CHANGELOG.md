@@ -8,6 +8,10 @@
 
 ## Unreleased
 
+- 模型查看器默认展示 FlightHelmet，支持逐部件显示、后台解码和逐张更新贴图。
+  Web 部署需附带 `viewer_decoder.js`，离线轻量构建可用 `-DGRANIT_VIEWER_HELMET=OFF`。
+  详见[查看器指南](examples/model_viewer/README.md)。
+
 ## 0.88.0 - 2026-12-24
 
 - 标准 Forward 支持基色、金属粗糙度、法线、遮蔽和自发光贴图。无设备时可预检贴图参数、

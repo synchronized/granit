@@ -4,25 +4,46 @@
 // 由回归宿主在 Emscripten 脚本前注入，直接读取提交后的 Canvas，不保存图像。
 (() => {
   const report = body => fetch('/result', {method: 'POST', body});
-  const cancel = location.search === '?cancel';
+  const corrupt = location.search === '?corrupt';
+  const duringDecode = location.search === '?decode';
+  const cancel = location.search === '?cancel' || duringDecode;
   const exit = () => canvas.dispatchEvent(new KeyboardEvent('keydown', {
     key: 'Escape', code: 'Escape', keyCode: 27, bubbles: true
   }));
   let requested = false, previous, changed = 0, brown = 0;
   window.addEventListener('error', e => report('ERROR ' + e.message));
   window.addEventListener('unhandledrejection', e => report('ERROR ' + e.reason));
-  let prepared = false, ready = false;
+  let ready = false, images = 0, sky = false, preview = false;
+  const send = Worker.prototype.postMessage;
+  Worker.prototype.postMessage = function(...args) {
+    if (corrupt) args[0].fill(0);
+    const result = send.apply(this, args);
+    ++images;
+    if (duringDecode && !requested) {
+      requested = true;
+      exit();
+    }
+    return result;
+  };
   const print = Module.print;
-  Module.printErr = text => report('ERROR ' + text);
+  Module.printErr = text => {
+    if (corrupt && images === 1 && text.includes('无法解码模型贴图'))
+      report('DONE corrupt texture rejected');
+    else report('ERROR ' + text);
+  };
   Module.print = text => {
     print(text);
-    if (text.includes('网格和材质 6/6')) prepared = true;
-    if (text.includes('拖动旋转')) ready = prepared;
+    if (text.includes('正在加载模型')) sky = true;
+    if (text.includes('拖动旋转')) {
+      ready = images === 15 && sky && preview;
+      if (!ready) report('ERROR missing progressive frames, images ' + images);
+    }
     if (!text.includes('已关闭')) return;
     if (cancel && requested) report('DONE cancelled and drained');
     else if (!cancel && ready && changed > 1000) report('DONE drained ' + brown + ' warm, ' + changed + ' changed');
     else report('ERROR unexpected shutdown');
   };
+  if (duringDecode || corrupt) return;
   if (cancel) {
     const open = GPU.prototype.requestAdapter;
     GPU.prototype.requestAdapter = function(...args) {
@@ -49,6 +70,10 @@
       for (let i = 0; i < pixels.length; i += 4) {
         if (pixels[i] > pixels[i + 2] + 15) warm++;
         if (previous && Math.abs(pixels[i] - previous[i]) > 8) delta++;
+      }
+      if (!ready) {
+        if (images > 0 && images < 15 && warm > 1000) preview = true;
+        return;
       }
       if (warm < 1000) return;
       if (!previous) {

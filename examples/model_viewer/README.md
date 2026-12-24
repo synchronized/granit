@@ -69,17 +69,29 @@ python -m http.server 8080 --bind 127.0.0.1 --directory build/web-viewer
 ```
 
 在支持 WebGPU 的浏览器打开 `http://127.0.0.1:8080/`。部署时一起提供 `index.html`
-和同目录的 `granit_model_viewer.js`、`.wasm`、`.data`。在根工程交叉编译时也可启用
+和同目录的 `granit_model_viewer.js`、`.wasm`、`.data` 以及 `viewer_decoder.js`。
+后者是自带 Wasm 的专用 Worker。页面须允许从同源加载 Worker，无需共享内存。
+在根工程交叉编译时也可启用
 `GRANIT_BUILD_EXAMPLES` 并传入预生成头，页面位于构建目录下的 `examples/model_viewer/`。
 浏览器先异步预载资源包，再启动 SDL 和帧回调。按 Esc 在页面存活期间执行有序退出，
-直接关闭标签页无法保证后续回调。大模型的单次解析、单张贴图解码和环境烘焙仍可能占用一帧。
+直接关闭标签页无法保证后续回调。
 
 ## 加载模型和控制相机
 
 构建时将默认启用的头盔和轻量样例 [Suzanne](assets/Suzanne/README.md) 部署到
 可执行文件旁的 `assets/`。移动程序时连同运行库和该目录一起复制。
-首帧前，桌面标题栏和浏览器状态栏显示设备初始化、网格和材质准备进度以及光照准备阶段。
-每张贴图在 CPU 上同步解码，部件计数不代表耗时百分比。
+
+设备和呈现通道就绪后，先显示深色背景与 ImGui 面板，再显示天空。按整个模型取景后，
+每帧加入一个部件，使用材质常量、白色贴图与平坦法线。自发光贴图就绪前暂时关闭该槽。
+随后优先补齐各部件的基色，再加载金属粗糙度、法线、遮蔽和自发光。共享图像按颜色空间
+去重，一张图影响的所有材质在同一场景快照里生效。进度条按已完成部件与贴图计数，
+不估计剩余时间。没有贴图的模型在最后一个部件就绪时完成。
+
+[解码任务](decode_job.h)每次只处理一张图。桌面使用后台任务，浏览器使用
+[独立 Worker](decoder.js)，两者均使用 stb。GPU 上传、材质发布与呈现留在设备线程。
+解码失败会报告错误并关闭查看器。取消时桌面等当前解码结束，Web 终止 Worker。
+加载期间可以操作相机，模型首次出现时会重新取景。
+
 默认模型从可执行文件所在目录加载，启动时的工作目录可以不同。
 桌面可将可信本地 glTF 或 GLB 路径作为第一个参数，第二个可选参数为 2:1 等距柱状
 Radiance HDR 环境图路径。Web 构建用 `-DGRANIT_VIEWER_HDR=/path/to/sky.hdr` 预载环境。
@@ -120,8 +132,8 @@ Radiance HDR 环境图路径。Web 构建用 `-DGRANIT_VIEWER_HDR=/path/to/sky.h
 `--base-only` 单独验证仅基色贴图的绘制路径。
 浏览器回归使用已构建的 FlightHelmet 页面，在仓库根目录执行
 `node examples/model_viewer/tests/browser.mjs build/web-viewer /path/to/chrome`。
-脚本使用独立的 Chrome 临时目录和本机 HTTP 服务，分别验证加载中取消与呈现后滚轮缩放、
-退出和排空。像素只在浏览器内存中比较。颜色阈值适用于默认光照和中性 HDR 测试环境。
+脚本使用独立的 Chrome 临时目录和本机 HTTP 服务，验证设备初始化及解码时取消、
+损坏贴图报错、部分贴图就绪时的颜色、完整呈现后的滚轮缩放与退出排空。像素只在浏览器内存中比较。颜色阈值适用于默认光照和中性 HDR 测试环境。
 
 `--progress` 用真实设备检查跨轮次恢复，并注入异常验证宿主在实例排空后才收到错误。
 `--cancel` 在设备请求发起后注入关闭事件，验证主动退出路径。
@@ -137,8 +149,9 @@ Windows 打开 `GRANIT_GPU_TEST_LIVE` 后可用 `ctest --preset windows-clang-de
 [无桌面的复验方式](../../docs/guides/ci.md#桌面安装消费者)使用 Weston。该测试不捕获桌面像素。
 
 `--check` 固定检查 Suzanne。`--smoke` 保留隐藏窗口的离屏回读路径，
-在内存中比较各帧，依次验证俯仰、水平旋转、平移、
+在内存中检查深色首帧、天空、缺省材质预览，再验证俯仰、水平旋转、平移、
 缩放和复位后的模型区域像素。启用头盔后，`--helmet` 另验六个部件、共享纹理与颜色。
+`--cancel-decode` 在提交首张贴图解码后请求退出并检查排空。
 有 Python 3 时，`viewer.embedded` 从 Suzanne 构造 GLB，检查损坏图像、缺少 UV、HDR 亮度与上下方向。
 
 ## CPU 分析

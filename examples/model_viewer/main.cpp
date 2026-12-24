@@ -24,22 +24,25 @@ struct window_output {
     return get(out.encode.to_surface(color));
   }
   caors::task<bool> present(window_owner& window, gpu::device& d, rg::execution& exec,
-                            caors::vector<display>& displays, unsigned index, unsigned) {
+                            caors::vector<display>& displays, unsigned index,
+                            unsigned ready_frames) {
     auto& out = displays[index];
     auto image = co_await out.acquire();
     if (!image || !(co_await out.show(d, exec, *image)))
       check(out.chain.request_reconfigure(out.config).ok());
-    else
+    else if (ready_frames)
       ready(window.get());
     co_return true;
   }
-  bool readback(unsigned, SDL_Window* window, auto bytes, const auto&) {
+  bool readback(unsigned ready_frames, SDL_Window* window, auto bytes, const auto&,
+                const model_stream&) {
     update_window(window, bytes);
-    ready(window);
+    if (ready_frames)
+      ready(window);
     return true;
   }
 };
-// 文件解析及每张贴图的解码是同步工作，GPU 等待和图像之间让回宿主。
+// 会话持有模型路径，窗口与实例保留到所有任务退出。
 struct session {
   window_owner window;
   host h;
@@ -48,8 +51,7 @@ struct session {
   loop driver;
   caors::task<void> start(bool direct) {
     co_await next_tick();
-    auto parts = viewer::load(path.c_str());
-    co_await render_scene(h, window, parts, direct, output);
+    co_await render_scene(h, window, {}, direct, output, nullptr, path.c_str());
   }
   session(window_owner w, gpu::instance root, caors::string model, const char* env, bool direct)
       : window(std::move(w)), h{std::move(root), env}, path(std::move(model)),
