@@ -19,7 +19,7 @@ ctest --preset windows-clang-debug --output-on-failure
 .\build\windows-clang-debug\bin\granit_model_viewer.exe
 ```
 
-[桌面查看器](examples/model_viewer/README.md)默认展示 Suzanne。按住鼠标左键拖动旋转，
+[桌面查看器](examples/model_viewer/README.md)默认展示 FlightHelmet。按住鼠标左键拖动旋转，
 滚轮缩放。其他平台、离线构建和安装步骤见[构建指南](docs/guides/build.md)。
 
 ## 接入应用

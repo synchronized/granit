@@ -12,23 +12,30 @@
 namespace {
 struct window_output {
   bool shown = false;
+  void ready(SDL_Window* window) {
+    if (shown)
+      return;
+    shown = true;
+    SDL_SetWindowTitle(window, "Granit");
+    std::puts("拖动旋转 · 中键平移 · 滚轮缩放 · Home 复位 · Esc 退出");
+  }
+
   auto encode_surface(display& out, rd::post_filter&, auto color) {
     return get(out.encode.to_surface(color));
   }
-  caors::task<bool> present(window_owner&, gpu::device& d, rg::execution& exec,
+  caors::task<bool> present(window_owner& window, gpu::device& d, rg::execution& exec,
                             caors::vector<display>& displays, unsigned index, unsigned) {
     auto& out = displays[index];
     auto image = co_await out.acquire();
     if (!image || !(co_await out.show(d, exec, *image)))
       check(out.chain.request_reconfigure(out.config).ok());
-    else if (!shown) {
-      shown = true;
-      std::puts("拖动旋转 · 中键平移 · 滚轮缩放 · Home 复位 · Esc 退出");
-    }
+    else
+      ready(window.get());
     co_return true;
   }
   bool readback(unsigned, SDL_Window* window, auto bytes, const auto&) {
     update_window(window, bytes);
+    ready(window);
     return true;
   }
 };
@@ -80,7 +87,8 @@ void frame(void* data) {
 int main(int argc, char** argv) {
   try {
     check(SDL_Init(SDL_INIT_VIDEO));
-    window_owner window(SDL_CreateWindow("Granit", width, height, 0), SDL_DestroyWindow);
+    window_owner window(SDL_CreateWindow("Granit · 正在加载模型", width, height, 0),
+                        SDL_DestroyWindow);
     check(window != nullptr);
     auto kind = sdl::presentation_source();
     ImGui::CreateContext();

@@ -356,6 +356,14 @@ caors::task<void> render_scene(host& h, window_owner& window,
       targets.push_back(surfaces.back().ref());
     }
   }
+  auto progress = [&](const char* message) {
+#if CAORS_PLATFORM_WEB
+    std::puts(message);
+#else
+    SDL_SetWindowTitle(window.get(), message);
+#endif
+  };
+  progress("Granit · 正在初始化设备");
   auto opening = h.root.request_device({.required_surfaces = targets});
   auto d = completed(co_await std::move(opening));
   auto lib = get(gpu::shader_library::load_archive(standard_shaders::archive()));
@@ -364,10 +372,15 @@ caors::task<void> render_scene(host& h, window_owner& window,
   textures cache;
   bool mapped = false;
   for (auto& part : parts) {
+    char label[96];
+    std::snprintf(label, sizeof(label), "Granit · 正在准备网格和材质 %zu/%zu", objects.size() + 1,
+                  parts.size());
+    progress(label);
     objects.push_back(co_await upload(cache, d, lib, part));
     triangles += part.indices.size() / 3;
     mapped |= bool(part.textures);
   }
+  progress("Granit · 正在准备光照和首帧");
   auto source = get(rd::snapshot::create(objects));
   auto filter = [&](rd::post_effect effect,
                     gpu::texture_format format = rgba) -> caors::task<rd::post_filter> {

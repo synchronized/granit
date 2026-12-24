@@ -7,7 +7,7 @@
 
 在仓库根目录使用 Windows Clang Debug preset 时，首次配置显式打开示例。
 [查看器](main.cpp)通过 `granit::imgui` 使用当前构建的 `granit::standard`，
-无需安装 SDK。首次配置可能下载 SDL3、ImGui、cgltf、stb 和宿主 Slang SDK。
+无需安装 SDK。首次配置可能下载 SDL3、ImGui、cgltf、stb、宿主 Slang SDK 和 FlightHelmet。
 请确保 PATH 或 Vulkan SDK 的 Bin 目录中有 `spirv-val`。
 默认由[宿主工具](../../docs/guides/build.md#宿主着色器工具)生成 Vulkan 标准库，桌面查看器无需 Tint。
 
@@ -17,7 +17,11 @@ cmake --build --preset windows-clang-debug
 .\build\windows-clang-debug\bin\granit_model_viewer.exe
 ```
 
-同一构建目录会保留开关。只编译查看器及其依赖时使用
+桌面和 Web 新构建默认展示 FlightHelmet。同一构建目录会保留旧开关。
+若仍显示 Suzanne，重新配置时加 `-DGRANIT_VIEWER_HELMET=ON`，再构建查看器。
+使用轻量样例可显式传入 `-DGRANIT_VIEWER_HELMET=OFF`，无需下载头盔。
+
+只编译查看器及其依赖时使用
 `cmake --build --preset windows-clang-debug --target granit_model_viewer`。
 关闭时重新配置并传入 `-DGRANIT_BUILD_EXAMPLES=OFF`。
 
@@ -72,8 +76,10 @@ python -m http.server 8080 --bind 127.0.0.1 --directory build/web-viewer
 
 ## 加载模型和控制相机
 
-构建时将 [Suzanne](assets/Suzanne/README.md) 复制到
-可执行文件旁的 `assets/Suzanne/`。移动程序时连同运行库和该目录一起复制。
+构建时将默认启用的头盔和轻量样例 [Suzanne](assets/Suzanne/README.md) 部署到
+可执行文件旁的 `assets/`。移动程序时连同运行库和该目录一起复制。
+首帧前，桌面标题栏和浏览器状态栏显示设备初始化、网格和材质准备进度以及光照准备阶段。
+每张贴图在 CPU 上同步解码，部件计数不代表耗时百分比。
 默认模型从可执行文件所在目录加载，启动时的工作目录可以不同。
 桌面可将可信本地 glTF 或 GLB 路径作为第一个参数，第二个可选参数为 2:1 等距柱状
 Radiance HDR 环境图路径。Web 构建用 `-DGRANIT_VIEWER_HDR=/path/to/sky.hdr` 预载环境。
@@ -85,7 +91,7 @@ Radiance HDR 环境图路径。Web 构建用 `-DGRANIT_VIEWER_HDR=/path/to/sky.h
 示例统一使用线性过滤、重复寻址和单级纹理。暂不支持 data URI 图像、纹理变换、
 动画、蒙皮和变形。
 
-配置时添加 `-DGRANIT_VIEWER_HELMET=ON` 选择 FlightHelmet。首次配置按
+启用 FlightHelmet 时，首次配置按
 [资产清单](assets/FlightHelmet.manifest.json)下载 Khronos 的 CC0 样例到依赖缓存，
 校验每个文件后连同许可证部署。可用 `-DGRANIT_VIEWER_HELMET_DIR=/path/to/FlightHelmet`
 指定含 `LICENSE.md` 与 `glTF/` 的本地目录。离线配置不会补下载。
@@ -130,7 +136,7 @@ Windows 打开 `GRANIT_GPU_TEST_LIVE` 后可用 `ctest --preset windows-clang-de
 该用例强制 SDL3 选择 Wayland，需要真正取得并呈现两张窗口表面的图像。
 [无桌面的复验方式](../../docs/guides/ci.md#桌面安装消费者)使用 Weston。该测试不捕获桌面像素。
 
-`--check` 检查默认资产。`--smoke` 保留隐藏窗口的离屏回读路径，
+`--check` 固定检查 Suzanne。`--smoke` 保留隐藏窗口的离屏回读路径，
 在内存中比较各帧，依次验证俯仰、水平旋转、平移、
 缩放和复位后的模型区域像素。启用头盔后，`--helmet` 另验六个部件、共享纹理与颜色。
 有 Python 3 时，`viewer.embedded` 从 Suzanne 构造 GLB，检查损坏图像、缺少 UV、HDR 亮度与上下方向。

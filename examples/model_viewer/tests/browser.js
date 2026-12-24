@@ -11,13 +11,16 @@
   let requested = false, previous, changed = 0, brown = 0;
   window.addEventListener('error', e => report('ERROR ' + e.message));
   window.addEventListener('unhandledrejection', e => report('ERROR ' + e.reason));
+  let prepared = false, ready = false;
   const print = Module.print;
   Module.printErr = text => report('ERROR ' + text);
   Module.print = text => {
     print(text);
+    if (text.includes('网格和材质 6/6')) prepared = true;
+    if (text.includes('拖动旋转')) ready = prepared;
     if (!text.includes('已关闭')) return;
     if (cancel && requested) report('DONE cancelled and drained');
-    else if (!cancel && changed > 1000) report('DONE drained ' + brown + ' warm, ' + changed + ' changed');
+    else if (!cancel && ready && changed > 1000) report('DONE drained ' + brown + ' warm, ' + changed + ' changed');
     else report('ERROR unexpected shutdown');
   };
   if (cancel) {

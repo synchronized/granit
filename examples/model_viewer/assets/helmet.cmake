@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Granit contributors
 
-# 仅在显式选择头盔时配置。离线宿主也可直接提供已下载的目录。
+# 启用头盔时校验并部署。离线宿主也可直接提供已下载的目录。
 function(granit_viewer_helmet output)
   set(dir "${GRANIT_VIEWER_HELMET_DIR}")
   if(NOT dir)
@@ -19,7 +19,7 @@ function(granit_viewer_helmet output)
     if(NOT EXISTS "${file}")
       if(GRANIT_VIEWER_HELMET_DIR OR CAORS_BUILD_OFFLINE OR GRANIT_DEPENDENCY_OFFLINE
           OR FETCHCONTENT_FULLY_DISCONNECTED)
-        message(FATAL_ERROR "缺少离线资产 ${file}")
+        message(FATAL_ERROR "缺少离线资产 ${file}，可用 -DGRANIT_VIEWER_HELMET=OFF 选择 Suzanne")
       endif()
       get_filename_component(folder "${file}" DIRECTORY)
       file(MAKE_DIRECTORY "${folder}")
