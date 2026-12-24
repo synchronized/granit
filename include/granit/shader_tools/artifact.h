@@ -11,6 +11,9 @@
 #include <variant>
 
 namespace granit::shader_tools {
+namespace detail {
+struct artifact_validator;
+}
 /** 入口使用的有符号 32 位管线特化项。声明名为逻辑键，编号仅适用于本目标阶段。 */
 struct specialization_constant {
   caors::string name;
@@ -29,6 +32,7 @@ struct entry_artifact {
 
 private:
   friend class build_session;
+  friend struct detail::artifact_validator;
   payload code_;
   caors::vector<generic_argument> arguments_;
 

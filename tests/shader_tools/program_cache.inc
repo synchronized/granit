@@ -220,6 +220,10 @@ import palette_color;
                                                        }),
         "新会话未选择新增的优先路径");
   preferred = false;
+  auto no_optimizer = tools;
+  no_optimizer.spirv_opt = std::filesystem::absolute("missing-granit-spirv-opt");
+  auto different = open(no_optimizer);
+  check(cache.compile(different, plan(different, both)).failed(), "改变优化策略不应命中原缓存");
   auto invalid = tools;
   invalid.tint.clear();
   auto broken = open(invalid);

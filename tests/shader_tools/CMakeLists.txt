@@ -51,7 +51,13 @@ set(portable_command "${Python3_EXECUTABLE}"
   "${CMAKE_CURRENT_SOURCE_DIR}/portable.py" "$<TARGET_FILE:host_contract>"
   "${GRANIT_TINT_EXECUTABLE}" "${spirv_val}" "${GRANIT_VALIDATE_SCRIPT}"
   "${GRANIT_TEST_STANDARD_INCLUDE_DIR}" "$<TARGET_FILE:granit_shader_compiler>")
-add_test(NAME granit.shader.portable COMMAND ${portable_command})
+# 有 SPIRV-Tools 时额外验证优化路径，基准归档始终使用默认策略。
+find_program(spirv_opt spirv-opt HINTS "$ENV{VULKAN_SDK}/Bin")
+set(optimization_test_args)
+if(spirv_opt)
+  set(optimization_test_args --spirv-opt "${spirv_opt}")
+endif()
+add_test(NAME granit.shader.portable COMMAND ${portable_command} ${optimization_test_args})
 add_custom_target(granit_test_assets
   COMMAND ${portable_command} --output-dir "${CMAKE_CURRENT_BINARY_DIR}/assets"
   DEPENDS host_contract granit_shader_compiler VERBATIM)

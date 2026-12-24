@@ -232,8 +232,10 @@ bool compatible(const resource_layout& a, const resource_layout& b) {
 }
 
 }
-build_result<void> validate_artifact(program_artifact& artifact, const validation_tools& tools,
-                                     const caors::sha256_digest& plan, bool witness) try {
+build_result<void> artifact_validator::validate(program_artifact& artifact,
+                                                const validation_tools& tools,
+                                                const caors::sha256_digest& plan,
+                                                bool witness) try {
   workspace tmp;
   std::random_device random;
   auto dir = fs::temp_directory_path() /
@@ -286,6 +288,14 @@ build_result<void> validate_artifact(program_artifact& artifact, const validatio
       }
       if (!hash.stage(entry.source.execution))
         return fail(where, "阶段摘要失败");
+      // 仅修改最终交付的原生代码。WGSL 的配对参考保持原样。
+      std::optional<portable_interface> unoptimized;
+      if (native && !witness && !tools.spirv_opt.empty()) {
+        auto optimized = optimize_spirv(entry.code_, tools, dir, where);
+        if (optimized.failed())
+          return caors::unexpected{optimized.error()};
+        unoptimized = std::move(optimized).value();
+      }
       auto code = entry.code_view();
       if (code.format() != target->format)
         return fail(where, "载荷与目标不匹配");
@@ -297,6 +307,8 @@ build_result<void> validate_artifact(program_artifact& artifact, const validatio
       auto layout = reflect_portable(words);
       if (layout.failed())
         return fail(where, layout.error().location + " " + layout.error().message);
+      if (unoptimized && *unoptimized != layout.value())
+        return fail(where, "SPIR-V 优化改变了入口或资源反射");
       entry.layout = std::move(layout.value());
       entry.emitted_name = entry.layout.entry;
       auto budget = validate_portable_budget(entry.layout);

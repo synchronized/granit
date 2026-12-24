@@ -5,6 +5,8 @@
 #include <granit/shader_tools/artifact.h>
 
 namespace granit::shader_tools::detail {
-build_result<void> validate_artifact(program_artifact& artifact, const validation_tools& tools,
+struct artifact_validator {
+  static build_result<void> validate(program_artifact& artifact, const validation_tools& tools,
                                      const caors::sha256_digest& plan, bool witness);
+};
 }

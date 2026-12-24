@@ -63,6 +63,14 @@ def check_library(compiler, headers, temp, validator, tint):
         index = subprocess.check_output([compiler, "inspect", path])
         return [line for line in index.splitlines() if line.startswith(b'"standard" ')]
 
+    stats = subprocess.check_output([compiler, "inspect", "--stats", archive], text=True).splitlines()
+    if len(stats) != 3 or any(not line.startswith(f"{target} programs=34 stages=28 code=")
+                               for line, target in zip(stats, ("vulkan", "webgpu"))):
+        raise RuntimeError(f"标准库共享阶段计数错误 {stats}")
+    code = sum(int(line.split("code=")[1]) for line in stats[:2])
+    size = archive.stat().st_size
+    if not 0 < code < size or stats[2] != f"archive bytes={size} code={code} metadata={size-code}":
+        raise RuntimeError(f"归档字节统计错误 {stats}")
     both = programs(archive)
     if len(both) != 68:
         raise RuntimeError("双目标程序数量错误")
@@ -85,7 +93,7 @@ def check_library(compiler, headers, temp, validator, tint):
             raise RuntimeError(f"{target} 裁剪结果错误")
 
 
-def check_custom(compiler, source, temp, validator, tint):
+def check_custom(compiler, source, temp, validator, tint, optimizer):
     out = Path(temp, "custom.grshlib")
     cmd = [compiler, "compile", "--dependencies", "--target", "both", source, out,
            validator, tint, "demo", "draw"]
@@ -99,6 +107,26 @@ def check_custom(compiler, source, temp, validator, tint):
     if (index.count(b'"demo" "draw"') != 2 or index.count(b"  vertex ") != 2
             or index.count(b"  fragment ") != 2):
         raise RuntimeError("自定义图形程序缺少目标或阶段")
+    saved = out.read_bytes()
+    for opt in ("relative", str(Path(temp, "missing-spirv-opt").resolve())):
+        failed = subprocess.run(cmd[:3] + ["--spirv-opt", opt] + cmd[3:] + stages,
+                                capture_output=True)
+        if failed.returncode != 1 or out.read_bytes() != saved:
+            raise RuntimeError("优化器无效时未失败或覆盖了旧归档")
+    if optimizer:
+        run(*cmd[:3], "--spirv-opt", optimizer, *cmd[3:], *stages)
+        optimized = subprocess.check_output([compiler, "inspect", out])
+        # 编号可随原生载荷变化，WGSL 内容摘要必须保持一致。
+        def web_digests(result):
+            web = False
+            for line in result.splitlines():
+                if line.startswith(b'"'):
+                    web = b" webgpu " in line
+                elif web:
+                    yield line.split(b"sha256=")[1]
+        if (b'"demo" "draw" vulkan' not in optimized
+                or list(web_digests(index)) != list(web_digests(optimized))):
+            raise RuntimeError("优化丢失原生程序或改变了 WGSL")
     # 同一模块还声明了未选择的片元入口，必须严格按命令中的配对构建。
     module = Path(temp, "named")
     module.mkdir()
@@ -197,6 +225,7 @@ def publish(target, data):
 def main():
     parser = argparse.ArgumentParser()
     mode = parser.add_mutually_exclusive_group()
+    parser.add_argument("--spirv-opt", type=Path)
     mode.add_argument("--write", action="store_true")
     mode.add_argument("--output-dir", type=Path)
     args = parser.parse_args(sys.argv[7:])
@@ -219,7 +248,7 @@ def main():
         run(host, "--standard-stages", temp)
         if not args.output_dir and not args.write:
             check_library(sys.argv[6], headers, temp, validator, tint)
-            check_custom(sys.argv[6], source, temp, validator, tint)
+            check_custom(sys.argv[6], source, temp, validator, tint, args.spirv_opt)
         reload_header = Path(temp, "reload.h")
         run(host, "--reload", validator, tint, reload_header)
         encoded = Path(temp, "standard.h").read_bytes() + b"\n" + reload_header.read_bytes()

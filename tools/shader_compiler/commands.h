@@ -30,6 +30,7 @@ struct program {
 
 std::string_view standard_inputs(const fs::path&, sources_map&, caors::vector<program>&);
 void compile(std::span<char*> args, bool standard);
+void statistics(std::span<const shader_tools::library_program_info>, std::span<const std::byte>);
 void inspect(std::span<const shader_tools::library_program_info> programs);
 void embed(std::span<const std::byte> bytes, const fs::path& header, std::string_view ns);
 } // namespace granit::cli

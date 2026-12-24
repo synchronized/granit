@@ -43,6 +43,8 @@ SlangInt target_slot(const compiler_target& target) noexcept;
 
 bool run(caors::vector<std::filesystem::path> args);
 bool write(const std::filesystem::path& path, std::span<const std::byte> data);
+build_result<portable_interface> optimize_spirv(entry_artifact::payload&, const validation_tools&,
+                                                const std::filesystem::path&, const caors::string&);
 bool validate_spirv_file(const validation_tools& tools, const std::filesystem::path& path);
 inline auto validation_failure(const validation_input& in, caors::string message) {
   return caors::unexpected{build_error{step::validate, {in.where, std::move(message)}, {}}};

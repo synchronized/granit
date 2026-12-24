@@ -50,16 +50,20 @@ int main(int argc, char** argv) try {
   } else if (command == "inspect" || command == "embed") {
     const bool named =
         command == "embed" && argc == 6 && std::string_view(argv[4]) == "--namespace";
-    if (!named && argc != (command == "inspect" ? 3 : 4))
-      throw std::runtime_error("inspect <文件> 或 embed <文件> <输出头> [--namespace <名称>]");
+    const bool stats = command == "inspect" && argc == 4 && std::string_view(argv[2]) == "--stats";
+    if (!stats && !named && argc != (command == "inspect" ? 3 : 4))
+      throw std::runtime_error(
+          "inspect [--stats] <文件> 或 embed <文件> <输出头> [--namespace <名称>]");
     if (command == "embed" && cli::fs::exists(argv[3]) && cli::fs::equivalent(argv[2], argv[3]))
       throw std::runtime_error("输出头不能覆盖输入归档");
-    auto data = cli::read(argv[2]);
+    auto data = cli::read(argv[stats ? 3 : 2]);
     auto bytes = std::as_bytes(std::span(data));
     auto index = shader_tools::inspect_library(bytes);
     if (index.failed())
       throw std::runtime_error(index.error().message.c_str());
-    if (command == "inspect")
+    if (stats)
+      cli::statistics(index.value(), bytes);
+    else if (command == "inspect")
       cli::inspect(index.value());
     else
       cli::embed(bytes, argv[3], named ? argv[5] : "standard_shaders");

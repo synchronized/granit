@@ -74,12 +74,20 @@ void compile(std::span<char*> args, bool builtin) {
   const bool dependencies = !args.empty() && std::string_view(args.front()) == "--dependencies";
   if (dependencies)
     args = args.subspan(1);
+  fs::path optimizer;
+  if (args.size() >= 2 && std::string_view(args[0]) == "--spirv-opt") {
+    optimizer = args[1];
+    check(optimizer.is_absolute(), "spirv-opt 需要绝对路径");
+    args = args.subspan(2);
+  }
   check(args.size() >= 5 && std::string_view(args[0]) == "--target",
         "--target vulkan|webgpu|both <源码根> <输出文件> <spirv-val> [Tint]");
   std::string_view target = args[1];
   fs::path root = args[2], output = args[3];
   check(output.extension() == ".grshlib", "输出文件须使用 .grshlib 扩展名");
   validation_tools tools{args[4], {}};
+  check(optimizer.empty() || target != "webgpu", "仅 WebGPU 输出不使用 spirv-opt");
+  tools.spirv_opt = std::move(optimizer);
   args = args.subspan(5);
   caors::vector<target_profile> targets;
   caors::vector<shader_format> formats;

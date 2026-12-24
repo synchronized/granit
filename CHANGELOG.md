@@ -8,6 +8,10 @@
 
 ## Unreleased
 
+- 标准 Forward 通过片元特化常量共享透明与不透明代码。逻辑程序名保留，
+  直接创建混合管线时须设置 `granit_blend`，见[标准材质](docs/reference/standard.md#标准贴图材质)。
+- 着色器工具新增 `inspect --stats` 和可选的 `--spirv-opt`。宿主 C++ 调用方需重新编译。
+
 - 仅含基色贴图时可选 `textured_mesh_textured_ibl` 和 `forward_inputs::textured`，
   只需 UV0、基色纹理和采样器。纯色网格继续支持无 UV 布局。
 

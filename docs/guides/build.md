@@ -315,6 +315,7 @@ granit_shader_compiler standard --target vulkan include out/standard.grshlib /pa
 granit_shader_compiler standard --target webgpu include web/standard.grshlib /path/to/spirv-val /path/to/tint
 granit_shader_compiler standard --target both include dual/standard.grshlib /path/to/spirv-val /path/to/tint
 granit_shader_compiler inspect out/standard.grshlib
+granit_shader_compiler inspect --stats out/standard.grshlib
 granit_shader_compiler embed out/standard.grshlib out/standard.h
 ```
 
@@ -362,6 +363,19 @@ granit_shader_compiler compile --target vulkan tests/shader_tools out/task.grshl
 两条构建命令均只写入指定归档。在 `--target` 前加 `--dependencies`，成功后向标准输出
 逐行打印带引号的 Program 名和实际依赖路径。
 `vulkan` 只传 spirv-val，`webgpu` 和 `both` 还需 Tint。
+
+`inspect --stats` 按目标列出程序数、去重后的物理阶段数和代码字节数。末行给出文件总字节数、
+代码字节数与其余开销（目录、反射、摘要等）。统计基于未压缩归档。
+
+需要进一步减小 Vulkan 代码时，可在 `--dependencies` 之后、`--target` 之前传入
+`--spirv-opt` 和可信 SPIRV-Tools 的绝对路径。默认不调用优化器，仅 WebGPU 输出拒绝该选项。
+
+```sh
+granit_shader_compiler standard --spirv-opt /path/to/spirv-opt --target vulkan include out/standard.grshlib /path/to/spirv-val
+```
+
+优化仅处理最终输出的 SPIR-V。优化前后均验证模块并比较入口与资源反射。
+工具失败或接口发生变化时构建失败，原有输出保留。
 
 ### 双目标回归制品
 

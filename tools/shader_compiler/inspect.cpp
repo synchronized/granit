@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Granit contributors
 
 #include "commands.h"
+#include <caors/containers/set.h>
 #include <iomanip>
 #include <iostream>
 #include <stdexcept>
@@ -29,6 +30,40 @@ const char* stage_name(stage value) {
 }
 
 }
+void statistics(std::span<const shader_tools::library_program_info> programs,
+                std::span<const std::byte> file) {
+  auto reader = shader_tools::library_reader::load(file);
+  if (reader.failed())
+    throw std::runtime_error(reader.error().message.c_str());
+  // 按物理载荷计数，别名和多个程序对同一阶段的引用只计一次。
+  caors::set<std::uint32_t> seen;
+  std::size_t code = 0;
+  for (auto& target : supported) {
+    std::size_t count = 0, stages = 0, bytes = 0;
+    for (auto& p : programs) {
+      if (p.format != target.format)
+        continue;
+      ++count;
+      for (auto& ref : p.stages) {
+        if (!seen.insert(ref.payload).second)
+          continue;
+        auto stage =
+            reader.value().find({p.shader, p.program, p.format, p.selection}, ref.execution);
+        if (!stage)
+          throw std::runtime_error("归档缺少阶段");
+        ++stages;
+        bytes += stage->code.size();
+      }
+    }
+    if (count)
+      std::cout << target.name << " programs=" << count << " stages=" << stages << " code=" << bytes
+                << '\n';
+    code += bytes;
+  }
+  std::cout << "archive bytes=" << file.size() << " code=" << code
+            << " metadata=" << file.size() - code << '\n';
+}
+
 void inspect(std::span<const shader_tools::library_program_info> programs) {
   auto hex = [](auto& data) {
     for (auto b : data)

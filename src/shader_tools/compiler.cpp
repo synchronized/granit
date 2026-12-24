@@ -403,6 +403,8 @@ caors::result<void, diagnostic> discover(module_input input, const include_resol
 build_result<build_session> build_session::open(source_snapshot snapshot, validation_tools tools) {
   if (!snapshot.read)
     return caors::unexpected{build_error{step::read, {"", "缺少快照读取器"}, {}}};
+  if (!tools.spirv_opt.empty() && !tools.spirv_opt.is_absolute())
+    return caors::unexpected{build_error{step::validate, {"", "spirv-opt 需要绝对路径"}, {}}};
   build_session session(std::move(snapshot));
   session.tools_ = std::move(tools);
   return session;
@@ -690,7 +692,8 @@ build_result<program_artifact> build_session::compile(const program_plan& plan) 
   for (auto& [path, value] : inputs)
     if (value)
       artifact.dependencies.push_back({path, std::move(*value)});
-  auto checked = detail::validate_artifact(artifact, tools_, plan.request_fingerprint(), witness);
+  auto checked =
+      detail::artifact_validator::validate(artifact, tools_, plan.request_fingerprint(), witness);
   if (checked.failed()) {
     checked.error().condition = plan.entries_.front().condition;
     return caors::unexpected{std::move(checked.error())};
@@ -715,7 +718,8 @@ build_result<program_build_result> program_cache::compile_one(build_session& ses
   });
   auto matches = [&](const entry& e) {
     return e.request == plan.request_fingerprint() && e.artifact->key == plan.key() &&
-           e.tools.spirv_val == tools.spirv_val && (!web || e.tools.tint == tools.tint) &&
+           e.tools.spirv_opt == tools.spirv_opt && e.tools.spirv_val == tools.spirv_val &&
+           (!web || e.tools.tint == tools.tint) &&
            (e.creator.lock() == session.snapshot_ ||
             (tools.revision && tools.revision == e.tools.revision));
   };
@@ -729,6 +733,10 @@ build_result<program_build_result> program_cache::compile_one(build_session& ses
     const auto& condition = found->artifact->targets.front().entries.front().source.condition;
     std::error_code ec;
     if (!std::filesystem::is_regular_file(tools.spirv_val, ec) ||
+        (!tools.spirv_opt.empty() &&
+         std::ranges::any_of(plan.targets(),
+                             [](const auto& t) { return t.format == gpu::shader_format::spirv; }) &&
+         !std::filesystem::is_regular_file(tools.spirv_opt, ec)) ||
         (web && !std::filesystem::is_regular_file(tools.tint, ec)))
       return caors::unexpected{
           build_error{step::validate, {plan.key().program, "缺少已锁定的验证器"}, condition}};
