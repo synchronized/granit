@@ -377,6 +377,40 @@ granit_shader_compiler standard --spirv-opt /path/to/spirv-opt --target vulkan i
 优化仅处理最终输出的 SPIR-V。优化前后均验证模块并比较入口与资源反射。
 工具失败或接口发生变化时构建失败，原有输出保留。
 
+### 按功能裁剪标准着色器
+
+`standard` 默认构建全量库。可在 `--target` 前加 `--features`，使用逗号分隔的功能名，
+不加空格。列表顺序和重复项不影响选择。空项、未知名称和重复传入选项会报错。
+`compile` 自定义程序不接受此选项。
+
+```sh
+granit_shader_compiler standard --features forward,base-color --target vulkan include out/lit.grshlib /path/to/spirv-val
+granit_shader_compiler standard --features canvas --target webgpu include out/ui.grshlib /path/to/spirv-val /path/to/tint
+```
+
+| 功能 | 选中的标准程序和依赖 |
+|---|---|
+| `unlit` | 无光照和纯色材质模板 |
+| `forward` | 直接光照及 `unlit` |
+| `base-color`、`pbr` | 分别为所选光照路径增加仅基色贴图、完整贴图程序。两者独立，单独选时默认带直接光 |
+| `shadow` | 直接光、阴影生成及阴影接收 |
+| `ibl` | 直接光和环境光照。与 `shadow` 同选时还生成组合程序 |
+| `sky` | 天空背景 |
+| `forward-renderer` | 高层 Forward 所需的纯色模板、阴影生成、阴影与环境光组合、天空和色调映射 |
+| `canvas` | 二维纯色与图像绘制，含 ImGui 使用的程序 |
+| `debug` | 屏幕和世界调试绘制，包含 Canvas |
+| `picking` | 拾取程序，可独立使用 |
+| `post` | 色调映射、FXAA 和 sRGB 编码 |
+
+使用 `forward_renderer` 时先选 `forward-renderer`，再按材质和输出需要添加贴图与后处理。
+它只打包协调器实际使用的组合光照路径。若还要独立调用直接光、阴影或 IBL Pass，
+显式追加对应功能。每条光照路径保留透明与不透明程序。只选择 `pbr` 不包含
+仅基色贴图的无切线路径，混合场景还需选择 `base-color`。
+
+用 `inspect` 核对程序列表，`inspect --stats` 核对去重后的体积。
+裁剪发生在编译前，归档格式与程序名保持不变。运行时缺少请求的程序会失败。
+[标准材质](../reference/standard.md#标准贴图材质)说明如何按输入选择模板。
+
 ### 双目标回归制品
 
 [双端检查](../../tests/shader_tools/portable.py)默认逐字节核对

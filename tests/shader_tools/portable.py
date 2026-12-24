@@ -19,6 +19,61 @@ def run(*args):
     subprocess.run(args, check=True)
 
 
+def check_features(compiler, headers, temp, validator, tint, full):
+    output = Path(temp, "subset.grshlib")
+
+    def stages(path):
+        result = {}
+        for line in subprocess.check_output([compiler, "inspect", path], text=True).splitlines():
+            if line.startswith('"'):
+                _, program, target, _ = shlex.split(line)
+                result[program, target] = []
+            else:
+                result[program, target].append(line.split("sha256=")[1])
+        return result
+
+    reference = stages(full)
+    def subset(features, names, root=headers):
+        deps = subprocess.check_output(
+            [compiler, "standard", "--features", features, "--dependencies", "--target", "both",
+             root, output, validator, tint], text=True)
+        expected = {(name, target): reference[name, target]
+                    for name in names for target in ("vulkan", "webgpu")}
+        if stages(output) != expected or {shlex.split(line)[0] for line in deps.splitlines()} != names:
+            raise RuntimeError(f"裁剪改变了阶段、程序集合或依赖 {features}")
+        if output.stat().st_size >= full.stat().st_size:
+            raise RuntimeError("裁剪未减小标准归档")
+
+    def lit(mesh, fragment):
+        name = mesh + "_" + fragment
+        return {name, name + "_blend"}
+
+    # 只复制所需根模块。未选中的入口和头文件均可缺失。
+    root = Path(temp, "canvas-only")
+    directory = Path("granit/standard/slang")
+    (root / directory).mkdir(parents=True)
+    for name in ("canvas_vertex.slang", "canvas_image.slang", "canvas_solid.slang"):
+        (root / directory / name).write_bytes((Path(headers) / directory / name).read_bytes())
+    canvas = {"canvas_vertex_canvas_solid", "canvas_vertex_canvas_image"}
+    subset("canvas", canvas, root)
+    subset("picking,debug", canvas | {"canvas_world_canvas_solid", "pick_vertex_canvas_solid"})
+    subset("base-color", {"mesh_unlit"} | lit("mesh", "forward")
+           | lit("textured_mesh", "textured_forward"))
+    paths = {"mesh_unlit", "mesh_cast"}
+    for fragment in ("forward", "shadowed", "ibl", "shadow_ibl"):
+        paths |= lit("mesh", fragment) | lit("mapped_mesh", "mapped_" + fragment)
+    subset("shadow,pbr,ibl", paths)
+    renderer = {"mesh_unlit", "mesh_cast", "sky_vertex_sky", "fullscreen_filmic"}
+    subset("forward-renderer,base-color,pbr", renderer | lit("mesh", "shadow_ibl")
+           | lit("mapped_mesh", "mapped_shadow_ibl") | lit("textured_mesh", "textured_shadow_ibl"))
+    saved = output.read_bytes()
+    for features in ("", "unknown", "canvas,", "forward,,pbr"):
+        bad = subprocess.run([compiler, "standard", "--features", features, "--target", "vulkan",
+                              headers, output, validator], capture_output=True)
+        if bad.returncode != 1 or output.read_bytes() != saved:
+            raise RuntimeError("无效功能请求未被拒绝或覆盖了旧归档")
+
+
 def check_library(compiler, headers, temp, validator, tint):
     archive = Path(temp, "standard.grshlib")
     # 解析头中的实际字节，与归档直接对照。
@@ -71,6 +126,7 @@ def check_library(compiler, headers, temp, validator, tint):
     size = archive.stat().st_size
     if not 0 < code < size or stats[2] != f"archive bytes={size} code={code} metadata={size-code}":
         raise RuntimeError(f"归档字节统计错误 {stats}")
+    check_features(compiler, headers, temp, validator, tint, archive)
     both = programs(archive)
     if len(both) != 68:
         raise RuntimeError("双目标程序数量错误")

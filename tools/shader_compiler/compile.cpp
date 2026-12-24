@@ -71,14 +71,25 @@ program_artifact build(build_session& session, const program& p,
 }
 
 void compile(std::span<char*> args, bool builtin) {
-  const bool dependencies = !args.empty() && std::string_view(args.front()) == "--dependencies";
-  if (dependencies)
-    args = args.subspan(1);
+  bool dependencies = false;
   fs::path optimizer;
-  if (args.size() >= 2 && std::string_view(args[0]) == "--spirv-opt") {
-    optimizer = args[1];
-    check(optimizer.is_absolute(), "spirv-opt 需要绝对路径");
-    args = args.subspan(2);
+  std::string_view features;
+  while (!args.empty() && std::string_view(args.front()) != "--target") {
+    std::string_view option = args.front();
+    args = args.subspan(1);
+    if (option == "--dependencies" && !dependencies) {
+      dependencies = true;
+    } else if (option == "--spirv-opt" && optimizer.empty() && !args.empty()) {
+      optimizer = args.front();
+      check(optimizer.is_absolute(), "spirv-opt 需要绝对路径");
+      args = args.subspan(1);
+    } else if (option == "--features" && builtin && features.empty() && !args.empty()) {
+      features = args.front();
+      check(!features.empty(), "标准功能列表不能为空");
+      args = args.subspan(1);
+    } else {
+      throw std::runtime_error("未知或重复的构建选项，或缺少参数：" + std::string(option));
+    }
   }
   check(args.size() >= 5 && std::string_view(args[0]) == "--target",
         "--target vulkan|webgpu|both <源码根> <输出文件> <spirv-val> [Tint]");
@@ -108,7 +119,7 @@ void compile(std::span<char*> args, bool builtin) {
   std::string_view shader;
   if (builtin) {
     check(args.empty(), "standard 参数过多");
-    shader = standard_inputs(root, sources, programs);
+    shader = standard_inputs(root, features, sources, programs);
   } else {
     check(!args.empty(), "需要 Shader 名称和程序描述");
     shader = args.front();

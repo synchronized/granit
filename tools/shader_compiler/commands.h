@@ -28,7 +28,8 @@ struct program {
   std::string_view vertex{}, fragment{};
 };
 
-std::string_view standard_inputs(const fs::path&, sources_map&, caors::vector<program>&);
+std::string_view standard_inputs(const fs::path&, std::string_view features, sources_map&,
+                                 caors::vector<program>&);
 void compile(std::span<char*> args, bool standard);
 void statistics(std::span<const shader_tools::library_program_info>, std::span<const std::byte>);
 void inspect(std::span<const shader_tools::library_program_info> programs);
