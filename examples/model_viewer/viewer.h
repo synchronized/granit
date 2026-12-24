@@ -256,23 +256,23 @@ caors::task<rd::object> upload(textures& cache, gpu::device& d, const gpu::shade
                                   {3, 0, 32, rd::vertex_format::float4}};
   check(part.vertices.size() <= UINT32_MAX);
   rd::index_data indices{std::as_bytes(std::span(part.indices)), rd::index_format::uint32};
-  auto request = get(rd::geometry_upload_request::begin(
-      d, {static_cast<std::uint32_t>(part.vertices.size()), streams,
-          std::span(attrs).first(part.textures.base_only() ? 3
-                                 : part.textures           ? 4
-                                                           : 2),
-          indices}));
+  using schema = rd::standard_surface;
+  auto inputs = part.textures.base_only() ? rd::forward_inputs::textured
+                : part.textures           ? rd::forward_inputs::mapped
+                                          : rd::forward_inputs::basic;
+  rd::material_instance mat(get(schema::create(lib, inputs)));
+  auto count = inputs == rd::forward_inputs::basic      ? 2u
+               : inputs == rd::forward_inputs::textured ? 3u
+                                                        : 4u;
+  auto request =
+      get(rd::geometry_upload_request::begin(d, {static_cast<std::uint32_t>(part.vertices.size()),
+                                                 streams, std::span(attrs).first(count), indices}));
   auto geo = completed(co_await rd::await_geometry(d, std::move(request)));
   rd::object obj;
   obj.levels = {{0, get(rd::mesh::create(d, geo))}};
   for (unsigned i = 0; i < 16; i++)
     obj.world[i / 4][i % 4] = part.world[i];
   obj.bounds = caors::math::sphere{{0, 0, 0}, 1.4f};
-  using schema = rd::standard_surface;
-  auto name = part.textures.base_only() ? "textured_mesh_textured_ibl"
-              : part.textures           ? "mapped_mesh_mapped_ibl"
-                                        : "mesh_unlit";
-  rd::material_instance mat(get(schema::create(lib.find_program("standard", name))));
   rd::surface_values values{part.color,     part.emission,  part.metallic,
                             part.roughness, part.occlusion, part.normal_scale};
   if (part.textures) {

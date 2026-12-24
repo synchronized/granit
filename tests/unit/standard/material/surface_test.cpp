@@ -9,6 +9,20 @@
 #include <granit/standard/material/surface.h>
 
 namespace granit::rendering {
+TEST_CASE("从归档按几何输入选择标准模板，不依赖固定光照名称", "[standard_material]") {
+  const auto& library = portable::standard();
+  for (auto inputs : {forward_inputs::basic, forward_inputs::textured, forward_inputs::mapped}) {
+    auto result = standard_surface::create(library, inputs);
+    REQUIRE(result.ok());
+    CHECK(standard_surface::matches(result.value()));
+    CHECK(result.value().resource_parameters().size() == (inputs == forward_inputs::basic ? 0u
+                                                          : inputs == forward_inputs::textured
+                                                              ? 2u
+                                                              : 10u));
+    CHECK(standard_surface::create(gpu::shader_library{}, inputs).failed());
+  }
+}
+
 TEST_CASE("基色贴图仅绑定一对纹理与采样器，离线与运行时校验一致", "[standard_material]") {
   using surface = standard_surface;
   auto program = portable::standard().find_program("standard", "textured_mesh_textured_ibl");

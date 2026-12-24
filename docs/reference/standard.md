@@ -44,14 +44,20 @@ auto bytes = layout.value().pack(values.edits());
 
 ### 标准贴图材质
 
-按网格属性和材质需求选择标准程序。Forward 根据已发布的材质模板选择光照、
-阴影、环境与混合变体，同一视图可以混用三种模板。
+按几何输入调用 `standard_surface::create(library, inputs)`。无需 GPU 设备。
+Forward 根据已发布的材质模板选择光照、阴影、环境与混合变体，同一视图可混用三种模板。
 
-| 用途 | standard 程序 | standard_surface_layout 描述 | 额外顶点输入 |
+| 用途 | forward_inputs | standard_surface_layout 描述 | 额外顶点输入 |
 |---|---|---|---|
-| 纯色 | `mesh_unlit` | `description()` | 无 |
-| 仅基色贴图 | `textured_mesh_textured_ibl` | `textured_description()` | UV0 |
-| 完整 PBR 贴图 | `mapped_mesh_mapped_ibl` | `mapped_description()` | UV0 和切线 |
+| 纯色 | `basic` | `description()` | 无 |
+| 仅基色贴图 | `textured` | `textured_description()` | UV0 |
+| 完整 PBR 贴图 | `mapped` | `mapped_description()` | UV0 和切线 |
+
+纯色使用 `mesh_unlit`。贴图模板依次查找直接光、阴影与 IBL 组合、IBL、阴影路径的同类
+不透明程序。首个命中项必须通过布局校验，失败时保留错误。缺少同类程序时返回
+`invalid_definition`，不自动降级材质。绘制时仍须提供实际光照路径的程序。
+自定义程序或需指定程序身份时直接传 `shader_program`。
+构建时见[按功能裁剪](../guides/build.md#按功能裁剪标准着色器)。
 
 两种贴图模板共享常量块和 `base_color_map`、`base_color_sampler` 的 GUID。
 仅基色模板只声明下表第一行。向它提交其他贴图会拒绝整次编辑，修订保持不变。
@@ -72,8 +78,8 @@ Alpha 保持线性。已在线性空间的颜色和其余数据贴图使用线�
 ```cpp
 namespace rd = granit::rendering;
 using surface = rd::standard_surface;
-auto program = library.find_program("standard", "textured_mesh_textured_ibl");
-rd::material_instance instance(surface::create(program).value());
+auto definition = surface::create(library, rd::forward_inputs::textured);
+rd::material_instance instance(definition.value());
 rd::surface_maps maps{.base_color = rd::surface_map{color.ref(), sampler.ref()}};
 auto edited = surface::apply(device, instance, values, maps);
 auto candidate = instance.prepare(device);

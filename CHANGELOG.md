@@ -8,6 +8,9 @@
 
 ## Unreleased
 
+- `granit_shader_compiler standard` 新增 `--features` 按需编译标准程序，默认仍为全量。
+  `standard_surface::create(library, inputs)` 可按几何输入从裁剪库创建材质。
+
 - 标准 Forward 通过片元特化常量共享透明与不透明代码。逻辑程序名保留，
   直接创建混合管线时须设置 `granit_blend`，见[标准材质](docs/reference/standard.md#标准贴图材质)。
 - 着色器工具新增 `inspect --stats` 和可选的 `--spirv-opt`。宿主 C++ 调用方需重新编译。

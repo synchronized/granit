@@ -3,6 +3,7 @@
 
 #pragma once
 #include <granit/rendering/material.h>
+#include <granit/standard/forward/layout.h>
 #include <granit/standard/material/surface_layout.h>
 
 namespace granit::rendering {
@@ -32,6 +33,10 @@ struct standard_surface : standard_surface_layout {
   [[nodiscard]] static material_result<prepared_material>
   prepare(const gpu::device&, material_instance&, surface_defaults);
   [[nodiscard]] static bool matches(const material_template&) noexcept;
+  /** 按几何输入从标准归档选择材质模板。无需设备，成功后模板保留库快照。
+   * 不要求 IBL。缺少对应程序或布局不符时失败，不回退到另一种输入。 */
+  [[nodiscard]] static material_result<material_template> create(const gpu::shader_library&,
+                                                                 forward_inputs);
   /** 按完整程序创建标准材质，模板保留库快照。 */
   [[nodiscard]] static material_result<material_template> create(gpu::shader_program program);
   /** 校验目标对应的完整入口反射。失败不发起设备请求。 */

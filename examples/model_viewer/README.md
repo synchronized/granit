@@ -31,7 +31,8 @@ cmake --build --preset windows-clang-debug
 cmake -S . -B build/host -G Ninja -DCMAKE_BUILD_TYPE=Release \
   -DGRANIT_BUILD_RUNTIME=OFF -DGRANIT_BUILD_SHADER_TOOLS=ON -DBUILD_TESTING=OFF
 cmake --build build/host --target granit_shader_compiler
-build/host/bin/granit_shader_compiler standard --target vulkan /path/to/granit/include \
+build/host/bin/granit_shader_compiler standard --features forward-renderer,base-color,pbr,post,canvas \
+  --target vulkan /path/to/granit/include \
   build/generated/standard.grshlib "$(command -v spirv-val)"
 build/host/bin/granit_shader_compiler embed build/generated/standard.grshlib build/generated/standard.h
 cmake -S examples/model_viewer -B build/viewer -G Ninja -DCMAKE_BUILD_TYPE=Release \
@@ -44,6 +45,8 @@ cmake --build build/viewer
 单独取出示例源码时，保留 `examples/model_viewer`、`examples/common` 以及
 `cmake/dependencies/` 下的 `caors_build.cmake`、`caors_pin.cmake`、`catalog.cmake` 和
 `integrations.cmake` 的相对位置。渲染库由安装包提供。
+自动构建按上面的功能列表生成当前平台的单目标库。
+传入预生成头时，可提供相同[功能组合](../../docs/guides/build.md#按功能裁剪标准着色器)或全量库。
 传入预生成头后无需携带宿主工具、测试源码或回归基准。升级 SDK 后需重新生成。
 
 ## 浏览器 WebGPU

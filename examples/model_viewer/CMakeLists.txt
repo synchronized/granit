@@ -58,7 +58,8 @@ else()
   file(GLOB sources CONFIGURE_DEPENDS "${headers}/granit/standard/slang/*.slang*")
   add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/generated/standard.h"
     BYPRODUCTS "${CMAKE_CURRENT_BINARY_DIR}/generated/standard.grshlib"
-    COMMAND granit_shader_compiler standard --target ${shader_target} "${headers}"
+    COMMAND granit_shader_compiler standard --features forward-renderer,base-color,pbr,post,canvas
+      --target ${shader_target} "${headers}"
       "${CMAKE_CURRENT_BINARY_DIR}/generated/standard.grshlib" "${spirv_val}" ${extra_tools}
     COMMAND granit_shader_compiler embed "${CMAKE_CURRENT_BINARY_DIR}/generated/standard.grshlib"
       "${CMAKE_CURRENT_BINARY_DIR}/generated/standard.h"

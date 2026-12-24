@@ -26,7 +26,7 @@ rd::object triangle(host& h, gpu::device& d, const gpu::shader_library& lib) {
   obj.levels = {{0, get(rd::mesh::create(d, geo))}};
   obj.bounds = m::sphere{{0, 0, 0}, 1};
   using surface = rd::standard_surface;
-  rd::material_instance mat(get(surface::create(lib.find_program("standard", "mesh_unlit"))));
+  rd::material_instance mat(get(surface::create(lib, rd::forward_inputs::basic)));
   check(surface::apply(mat, {.base_color = {1, .2f, .05f, 1}, .metallic = .2f, .roughness = .5f})
             .ok());
   auto pending = get(mat.prepare(d));

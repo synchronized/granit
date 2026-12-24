@@ -62,7 +62,7 @@ set(compiler "${host}/bin/granit_shader_compiler")
 if(CMAKE_HOST_WIN32)
   string(APPEND compiler ".exe")
 endif()
-run("${compiler}" standard --target vulkan "${sdk}/include"
+run("${compiler}" standard --features forward-renderer,base-color,pbr,post,canvas --target vulkan "${sdk}/include"
   "${sample}/generated/standard.grshlib" "${validator}")
 run("${compiler}" embed "${sample}/generated/standard.grshlib" "${sample}/generated/standard.h")
 run("${CMAKE_COMMAND}" -S "${root}/tests/packaging/gpu" -B "${work}/bench"

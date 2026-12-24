@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Granit contributors
 
+#include "../../formats/shader/standard_program.h"
 #include "../../rendering/draw_access.h"
+#include "../shader_programs.h"
 #include <algorithm>
 #include <granit/standard/material/surface.h>
 
@@ -94,6 +96,49 @@ bool standard_surface::matches(const material_template& t) noexcept {
   }
   return true;
 }
+material_result<material_template> standard_surface::create(const gpu::shader_library& library,
+                                                            forward_inputs inputs) {
+  namespace standard = granit::detail::standard_program;
+  // 只为材质取布局。绘制时仍按当前视图明确选择光照程序。
+  unsigned maps = 0;
+  switch (inputs) {
+  case forward_inputs::basic:
+    break;
+  case forward_inputs::textured:
+    maps = standard::base_color;
+    break;
+  case forward_inputs::mapped:
+    maps = standard::pbr;
+    break;
+  default:
+    return caors::unexpected{material_issue::invalid_definition};
+  }
+  for (auto path :
+       {standard::unlit, standard::forward, standard::combined, standard::ibl, standard::shadow}) {
+    if ((path == standard::unlit) != (maps == 0))
+      continue;
+    for (auto pair : standard::programs) {
+      if (pair.required != (path | maps) || pair.fragment.ends_with("_blend"))
+        continue;
+      auto program =
+          library.find_program(standard::shader, standard::name(pair.vertex, pair.fragment));
+      if (!program)
+        continue;
+      auto result = create(std::move(program));
+      if (result.failed())
+        return result;
+      auto expected = inputs == forward_inputs::basic      ? description()
+                      : inputs == forward_inputs::textured ? textured_description()
+                                                           : mapped_description();
+      if (result.value().group_index() != expected.group ||
+          result.value().resource_parameters().size() != expected.resources.size())
+        return caors::unexpected{material_issue::incompatible};
+      return result;
+    }
+  }
+  return caors::unexpected{material_issue::invalid_definition};
+}
+
 material_result<material_template> standard_surface::create(gpu::shader_program program) {
   auto desc = description();
   if (program && program->fragment && !program->fragment->reflection.entries().empty()) {
