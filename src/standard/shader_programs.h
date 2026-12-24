@@ -5,7 +5,7 @@
 #include <string_view>
 
 namespace granit::detail::standard_program {
-// 宿主构建的标准图形程序，阶段名同时作为源文件名和库内别名。
+// 宿主构建的标准图形程序，片元别名的 _blend 后缀只标记混合模式。
 struct combination {
   std::string_view vertex, fragment;
 };

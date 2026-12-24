@@ -89,6 +89,12 @@ auto result = instance.try_publish(device, candidate.value());
 为基色提供白色和普通采样器。完整模板缺法线时还要提供 `flat_normal`，线性值为
 (0.5, 0.5, 1)。缺省资源由调用方按设备共享并保活至发布，不进入持久覆盖或待恢复列表。
 切换设备时先 `detach_device()`，在新设备上重新关联资源后再准备。
+标准 Forward 按材质的 Alpha 模式自动设置片元特化常量 `granit_blend`。
+普通与 `_blend` 程序仍可分别查找，二者共享片元代码。直接创建底层管线时，
+用 `entry.specialize("granit_blend", 1)` 设置混合片元，并选择 `source_over`，
+关闭深度写入。省略常量时默认值为 0，输出 Alpha 为 1。程序名不会自动修改管线状态。
+自定义片元如声明同名常量，即采用上述约定。
+
 标准混合路径使用采样后的覆盖率。遮罩仍只按常量判断整块图元，不支持逐像素裁剪。
 
 ### Forward 几何

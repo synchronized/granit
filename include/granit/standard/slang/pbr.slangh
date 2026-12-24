@@ -9,13 +9,11 @@
 #undef GRANIT_FORWARD_SURFACE
 #include "lighting.slangh"
 
-// 线性空间直接光照。相机、光源和表面位置均以米为单位。
+// 透明和不透明程序共用片元代码，输出覆盖率在创建管线时选择。
+[SpecializationConstant] const int granit_blend = 0;
+
 float4 granit_output(float3 radiance, GranitSurface surface) {
-#ifdef GRANIT_BLEND
-  return float4(radiance, saturate(surface.base_color.a));
-#else
-  return float4(radiance, 1.0);
-#endif
+  return float4(radiance, granit_blend != 0 ? saturate(surface.base_color.a) : 1.0);
 }
 
 float4 granit_output(float3 radiance) {

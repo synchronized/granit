@@ -1,6 +1,0 @@
-// SPDX-License-Identifier: MIT
-// Copyright (c) 2026 Granit contributors
-
-#define GRANIT_MAPPED
-#define GRANIT_BLEND
-#include "granit/standard/slang/ibl.slangh"

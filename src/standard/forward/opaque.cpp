@@ -549,12 +549,18 @@ material_result<bool> opaque_request::prepare_lighting(const gpu::device& d) {
         fragment = selected.stages.fragment;
         entry = selected.entry;
       }
+      // 按目标反射取编号。自定义片元没有此常量时保持其独立的 Alpha 实现。
+      auto alpha = entry->specialize("granit_blend", blend ? 1 : 0);
+      gpu::graphics_specialization specialization{};
+      if (job.lights && alpha)
+        specialization.fragment = {&*alpha, 1};
       auto request = detail::draw_access::prepare(
           d, m, vertex, vs.entry, data_->format, {gpu::compare_mode::less, !data_->sky && !blend},
           job.layout.ref(), *fragment, *entry, {vs.streams, vs.fields},
           blend ? gpu::blend_mode::source_over : gpu::blend_mode::replace,
           job.lights ? std::span<const gpu::bind_group_layout_ref>(layouts)
-                     : std::span<const gpu::bind_group_layout_ref>{});
+                     : std::span<const gpu::bind_group_layout_ref>{},
+          specialization);
       if (request.failed())
         return caors::unexpected{request.error()};
       requests_.push_back(std::move(request).value());

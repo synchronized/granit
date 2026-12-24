@@ -22,7 +22,11 @@ std::string_view standard_inputs(const fs::path& root, sources_map& sources,
       p.entries.push_back({it->first, "main", execution});
     };
     add(pair.vertex, stage::vertex);
-    add(pair.fragment, stage::fragment);
+    // 保留逻辑程序与阶段别名，两种 Alpha 模式从同一模块生成。
+    auto fragment = pair.fragment;
+    if (fragment.ends_with("_blend"))
+      fragment.remove_suffix(6);
+    add(fragment, stage::fragment);
     programs.push_back(std::move(p));
   }
   for (auto name : standard::headers) {
