@@ -9,10 +9,11 @@ import {createServer} from 'node:http';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 
-const [, , folder, chrome] = process.argv;
-if (!folder || !chrome) throw Error('需要查看器输出目录和 Chrome 可执行路径');
+const [, , folder, chrome, mode] = process.argv;
+if (!folder || !chrome || (mode && mode !== '--timing'))
+  throw Error('需要查看器输出目录和 Chrome 可执行路径，可选 --timing');
 
-const script = readFileSync(new URL('./browser.js', import.meta.url), 'utf8');
+const script = readFileSync(new URL(mode ? './timing.js' : './browser.js', import.meta.url), 'utf8');
 const files = new Map([['/index.html', 'text/html; charset=utf-8'],
   ['/granit_model_viewer.js', 'text/javascript'],
   ['/granit_model_viewer.wasm', 'application/wasm'],
@@ -65,7 +66,9 @@ async function run(query) {
   }
 }
 
-await run('?cancel');
-await run('?decode');
-await run('?corrupt');
+if (!mode) {
+  await run('?cancel');
+  await run('?decode');
+  await run('?corrupt');
+}
 await run('');
