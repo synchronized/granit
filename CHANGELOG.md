@@ -8,6 +8,8 @@
 
 ## Unreleased
 
+- 从根工程构建 Web 查看器时自动构建宿主 Shader Compiler 并生成 WebGPU 着色器，
+  仍可用 `GRANIT_STANDARD_SHADER_HEADER` 提供预生成头。
 - 独立构建升级至 Caors 0.22.0。父工程需同步升级至 0.22.x 并重编宿主与插件。
 - 桌面模型查看器新增模型、环境、曝光和窗口尺寸选项。着色器编译器支持子命令帮助和
   命名路径，保留原位置参数。离线编译这两个程序需准备 [CLI11](docs/guides/third-party-dependencies.md)。

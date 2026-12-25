@@ -39,8 +39,11 @@ if(NOT TARGET caors::profiling OR NOT TARGET caors::async)
 endif()
 
 if(GRANIT_STANDARD_SHADER_HEADER)
-  configure_file("${GRANIT_STANDARD_SHADER_HEADER}" generated/standard.h COPYONLY)
+  # 切换预生成头和自动构建时不能覆盖另一条路径的增量输出。
+  set(shader_dir "${CMAKE_CURRENT_BINARY_DIR}/provided")
+  configure_file("${GRANIT_STANDARD_SHADER_HEADER}" "${shader_dir}/standard.h" COPYONLY)
 else()
+  set(shader_dir "${CMAKE_CURRENT_BINARY_DIR}/generated")
   set(shader_target vulkan)
   set(extra_tools "")
   if(viewer_web)
@@ -48,24 +51,23 @@ else()
     find_program(viewer_tint tint REQUIRED NO_CMAKE_FIND_ROOT_PATH)
     list(APPEND extra_tools "${viewer_tint}")
   endif()
-  find_program(spirv_val spirv-val HINTS "$ENV{VULKAN_SDK}/Bin" REQUIRED)
+  find_program(spirv_val spirv-val HINTS "$ENV{VULKAN_SDK}/Bin" REQUIRED NO_CMAKE_FIND_ROOT_PATH)
   if(NOT TARGET granit_shader_compiler)
-    find_program(granit_shader_compiler granit_shader_compiler REQUIRED)
+    find_program(granit_shader_compiler granit_shader_compiler REQUIRED NO_CMAKE_FIND_ROOT_PATH)
     add_executable(granit_shader_compiler IMPORTED)
     set_property(TARGET granit_shader_compiler PROPERTY IMPORTED_LOCATION "${granit_shader_compiler}")
   endif()
   set(headers "${CMAKE_CURRENT_SOURCE_DIR}/../../include")
   file(GLOB sources CONFIGURE_DEPENDS "${headers}/granit/standard/slang/*.slang*")
-  add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/generated/standard.h"
-    BYPRODUCTS "${CMAKE_CURRENT_BINARY_DIR}/generated/standard.grshlib"
+  add_custom_command(OUTPUT "${shader_dir}/standard.h"
+    BYPRODUCTS "${shader_dir}/standard.grshlib"
     COMMAND granit_shader_compiler standard --features forward-renderer,base-color,pbr,post,canvas
       --target ${shader_target} "${headers}"
-      "${CMAKE_CURRENT_BINARY_DIR}/generated/standard.grshlib" "${spirv_val}" ${extra_tools}
-    COMMAND granit_shader_compiler embed "${CMAKE_CURRENT_BINARY_DIR}/generated/standard.grshlib"
-      "${CMAKE_CURRENT_BINARY_DIR}/generated/standard.h"
+      "${shader_dir}/standard.grshlib" "${spirv_val}" ${extra_tools}
+    COMMAND granit_shader_compiler embed "${shader_dir}/standard.grshlib" "${shader_dir}/standard.h"
     DEPENDS granit_shader_compiler ${sources} "${spirv_val}" ${extra_tools} VERBATIM)
 endif()
-add_custom_target(granit_viewer_shaders DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/generated/standard.h")
+add_custom_target(granit_viewer_shaders DEPENDS "${shader_dir}/standard.h")
 
 # 示例自带模型和来源说明。单独更新资产时也要同步到对应配置的可执行目录。
 set(sample "${CMAKE_CURRENT_SOURCE_DIR}/assets/Suzanne")
@@ -96,7 +98,7 @@ function(granit_add_viewer target entry)
     target_compile_definitions(${target} PRIVATE GRANIT_VIEWER_HELMET=1)
   endif()
   target_include_directories(${target} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}"
-    "${CMAKE_CURRENT_BINARY_DIR}/generated")
+    "${shader_dir}")
   target_link_libraries(${target} PRIVATE granit::imgui ${sdl} caors::profiling caors::async)
   caors_target_warnings(${target} LEVEL STRICT WARNINGS_AS_ERRORS ON)
   add_dependencies(${target} granit_viewer_assets granit_viewer_shaders)
@@ -146,6 +148,9 @@ if(viewer_web)
     list(APPEND inputs ${helmet_files})
   endif()
   set_property(TARGET ${web_target} APPEND PROPERTY LINK_DEPENDS ${inputs})
+  if(BUILD_TESTING AND TARGET granit_viewer_host)
+    include(tests/web_host.cmake)
+  endif()
 elseif(BUILD_TESTING)
   enable_testing()
   include(tests/checks.cmake)

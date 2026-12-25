@@ -55,7 +55,28 @@ cmake --build build/viewer
 
 ## 浏览器 WebGPU
 
-使用 Emscripten 版 Granit 和 Caors 静态安装包。先在本机编译宿主工具，按上节生成头，
+### 从根工程构建
+
+先在当前终端加载 Emscripten SDK 环境，确认 `EMSDK` 指向 SDK 根目录。
+例如在 PowerShell 中运行 `. <SDK目录>\emsdk_env.ps1`。准备好 Ninja、宿主 C/C++ 编译器和
+`spirv-val` 后，在仓库根目录执行以下命令。
+
+```sh
+cmake --preset emscripten-debug -DGRANIT_BUILD_EXAMPLES=ON
+cmake --build --preset emscripten-debug
+python -m http.server 8080 --bind 127.0.0.1 --directory build/emscripten-debug/examples/model_viewer
+```
+
+构建系统在 `build/emscripten-debug/viewer-host/` 单独构建 Release 版宿主编译器，
+使用宿主 Tint 生成 WebGPU 单目标库并嵌入示例。默认优先查找可用的 Tint，缺失时使用锁定缓存。
+首次联网构建后可用 `-DCAORS_BUILD_OFFLINE=ON` 复用缓存。可用
+`GRANIT_HOST_C_COMPILER` 和 `GRANIT_HOST_CXX_COMPILER` 指定宿主编译器，
+用 `GRANIT_TINT_EXECUTABLE` 指定 Tint。已备好 WebGPU 头文件时，指定
+`-DGRANIT_STANDARD_SHADER_HEADER=/path/to/standard.h` 可跳过宿主工具和着色器生成。
+
+### 从安装包构建
+
+使用 Emscripten 版 Granit 和 Caors 静态安装包。先在本机编译宿主工具，按[安装包示例](#从安装包构建)生成头，
 把 `--target vulkan` 改为 `--target webgpu`，在 `spirv-val` 后追加 Tint 可执行文件路径。
 已含两个目标的标准归档也可直接嵌入。使用已激活的 Emscripten 环境执行以下命令。
 
@@ -68,12 +89,12 @@ cmake --build build/web-viewer --target granit_model_viewer
 python -m http.server 8080 --bind 127.0.0.1 --directory build/web-viewer
 ```
 
+### 运行与部署
+
 在支持 WebGPU 的浏览器打开 `http://127.0.0.1:8080/`。部署时一起提供 `index.html`
 和同目录的 `granit_model_viewer.js`、`.wasm`、`.data` 以及 宿主引用的 `viewer_decoder.<SHA256>.js`。
 Caors 为解码模块生成带摘要的独立 Worker。部署时保留构建生成的完整文件名并与页面同步更新。
 页面须允许从同源加载 Worker，无需共享内存。启动及单次解码超时分别为 30 秒。
-在根工程交叉编译时也可启用
-`GRANIT_BUILD_EXAMPLES` 并传入预生成头，页面位于构建目录下的 `examples/model_viewer/`。
 浏览器先异步预载资源包，再启动 SDL。加载期间用 4 ms 定时器推进异步任务，
 实际间隔由浏览器调度。首张完整画面呈现后切回 `requestAnimationFrame`。
 按 Esc 在页面存活期间执行有序退出，
@@ -142,11 +163,14 @@ Web 构建用 `-DGRANIT_VIEWER_HDR=/path/to/sky.hdr` 预载环境。
 
 ## 查看器回归
 
-根工程同时启用 `BUILD_TESTING` 和 `GRANIT_BUILD_EXAMPLES` 时构建
+桌面根工程同时启用 `BUILD_TESTING` 和 `GRANIT_BUILD_EXAMPLES` 时构建
 [granit_viewer_tests](tests/main.cpp)。下列选项只适用于测试程序。
 `--base-only` 单独验证仅基色贴图的绘制路径。
+Web 根工程启用测试并自动构建宿主工具时，用
+`ctest --preset emscripten-debug -R viewer.web_shaders --no-tests=error` 检查归档目标。
 浏览器回归使用已构建的 FlightHelmet 页面，在仓库根目录执行
-`node examples/model_viewer/tests/browser.mjs build/web-viewer /path/to/chrome`。
+`node examples/model_viewer/tests/browser.mjs build/emscripten-debug/examples/model_viewer /path/to/chrome`。
+从安装包构建时将页面目录换为 `build/web-viewer`。
 脚本使用独立的 Chrome 临时目录和本机 HTTP 服务，验证设备初始化及解码时取消、
 损坏贴图报错、部分贴图就绪时的颜色、完整呈现后的滚轮缩放与退出排空。像素只在浏览器内存中比较。颜色阈值适用于默认光照和中性 HDR 测试环境。
 
