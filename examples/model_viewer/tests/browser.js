@@ -14,6 +14,13 @@
   window.addEventListener('error', e => report('ERROR ' + e.message));
   window.addEventListener('unhandledrejection', e => report('ERROR ' + e.reason));
   let ready = false, images = 0, sky = false, preview = false;
+  // 不用加载秒数判定性能。在完整画面之后观察浏览器是否重新驱动交互帧。
+  let resumed = false;
+  const raf = window.requestAnimationFrame.bind(window);
+  window.requestAnimationFrame = callback => raf(time => {
+    if (ready) resumed = true;
+    callback(time);
+  });
   const send = Worker.prototype.postMessage;
   Worker.prototype.postMessage = function(...args) {
     const bytes = args[0]?.buffer;
@@ -42,6 +49,7 @@
     }
     if (!text.includes('已关闭')) return;
     if (cancel && requested) report('DONE cancelled and drained');
+    else if (!cancel && ready && !resumed) report('ERROR animation frames did not resume');
     else if (!cancel && ready && changed > 1000) report('DONE drained ' + brown + ' warm, ' + changed + ' changed');
     else report('ERROR unexpected shutdown');
   };

@@ -17,6 +17,10 @@ struct window_output {
   void ready(SDL_Window* window) {
     if (shown)
       return;
+#if CAORS_PLATFORM_WEB
+    // 第一张完整画面呈现后恢复浏览器帧节奏，避免常驻高频轮询。
+    check(emscripten_set_main_loop_timing(EM_TIMING_RAF, 1) == 0);
+#endif
     shown = true;
     SDL_SetWindowTitle(window, "Granit");
     std::puts("拖动旋转 · 中键平移 · 滚轮缩放 · Home 复位 · Esc 退出");
@@ -144,8 +148,10 @@ int main(int argc, char** argv) {
     current->h.extent = extent;
     current->h.exposure = exposure;
 #if CAORS_PLATFORM_WEB
+    // 加载期每轮只推进一步。用短定时器让异步完成有机会在两次刷新间发布。
     // 浏览器持有回调状态，关闭排空后由末次回调释放。
-    emscripten_set_main_loop_arg(frame, current.release(), 0, 0);
+    constexpr int loading_tick_ms = 4;
+    emscripten_set_main_loop_arg(frame, current.release(), 1000 / loading_tick_ms, 0);
     return 0;
 #else
     current->driver.drive();
