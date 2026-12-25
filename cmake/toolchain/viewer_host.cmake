@@ -27,8 +27,7 @@ function(granit_prepare_viewer_host)
   find_program(GRANIT_HOST_CXX_COMPILER NAMES clang++ g++ cl REQUIRED NO_CMAKE_FIND_ROOT_PATH)
   find_program(GRANIT_HOST_C_COMPILER NAMES clang gcc cl REQUIRED NO_CMAKE_FIND_ROOT_PATH)
   set(args)
-  foreach(key IN ITEMS CAORS_BUILD_OFFLINE CAORS_BUILD_LOCK_TIMEOUT GRANIT_DEPENDENCY_OFFLINE
-      FETCHCONTENT_FULLY_DISCONNECTED GRANIT_CAORS_SOURCE_DIR GRANIT_SLANG_ROOT)
+  foreach(key IN ITEMS GRANIT_CAORS_SOURCE_DIR GRANIT_SLANG_ROOT)
     if(DEFINED ${key})
       list(APPEND args "-D${key}=${${key}}")
     endif()
@@ -43,7 +42,10 @@ function(granit_prepare_viewer_host)
       "-DCMAKE_INSTALL_PREFIX=<INSTALL_DIR>"
       "-DCMAKE_C_COMPILER=${GRANIT_HOST_C_COMPILER}"
       "-DCMAKE_CXX_COMPILER=${GRANIT_HOST_CXX_COMPILER}"
-      "-DCAORS_BUILD_CACHE_DIR=${granit_cache_root}" ${args}
+      # 始终传入解析后的值，外层撤销离线选项后内层缓存也随之恢复。
+      "-DCAORS_BUILD_CACHE_DIR=${granit_cache_root}"
+      "-DCAORS_BUILD_OFFLINE=${granit_cache_offline}"
+      "-DCAORS_BUILD_LOCK_TIMEOUT=${granit_cache_timeout}" ${args}
       -DGRANIT_BUILD_RUNTIME=OFF -DGRANIT_BUILD_SHADER_TOOLS=ON
       -DGRANIT_BUILD_EXAMPLES=OFF -DBUILD_SHARED_LIBS=OFF -DBUILD_TESTING=OFF
     BUILD_COMMAND "${CMAKE_COMMAND}" --build <BINARY_DIR> --target granit_shader_compiler

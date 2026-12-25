@@ -70,6 +70,8 @@ function(granit_configure_build)
     set(offline ON)
   endif()
   set(granit_cache_root "${cache}" PARENT_SCOPE)
+  set(granit_cache_offline "${offline}" PARENT_SCOPE)
+  set(granit_cache_timeout "${timeout}" PARENT_SCOPE)
   granit_load_build("${cache}" "${offline}" "${timeout}")
   caors_configure_dependencies(${granit_defaults}
     ROOT "${cache}" OFFLINE "${offline}" TIMEOUT "${timeout}")
