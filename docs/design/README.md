@@ -34,6 +34,7 @@ GAF、GRO 等编号表达目标约束，不能据此推断所有路径都已实�
 2. [重建策略与审计](reconstruction.md)说明现有模块处置、复用限制和数据保护。
 3. [Caors 接入](caors-integration.md)与[构建和平台](build-platform.md)说明消费和交接条件。
    [Caors Async 需求规格](integration/caors-async-requirements.md)保留上游需求，当前用法见[协程指南](../guides/async.md#在-caors-协程中等待-gpu)。
+   [复合请求的协程适配草案](integration/compound-async.md)区分完成通知、容量重试和宿主发布。
 4. 从[公共 API 使用与验收](public-api.md)走读[设备启动与退出](gpu/device-api.md)和[资源创建、借用与提交](gpu/resource-api.md)。无窗口消费者已覆盖绘制、计算与回读。窗口来源、能力查询、交换链配置、呈现和[帧租约](gpu/presentation-api.md#058059-帧上下文与租约)已接入。
 5. 按[路线图](../roadmap.md)选择阶段，在[实施清单](../plans/implementation.md)核对输入和验收。
 
