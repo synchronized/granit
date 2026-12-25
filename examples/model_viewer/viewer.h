@@ -15,6 +15,7 @@
 #include <caors/profiling/profiling.h>
 #include <cmath>
 #include <cstdio>
+#include <granit/integrations/caors/standard_async.h>
 #include <granit/integrations/imgui/renderer.h>
 #include <granit/integrations/sdl3/gpu_surface.h>
 #include <granit/rendering/geometry_upload.h>
@@ -487,7 +488,7 @@ caors::task<void> render_scene(host& h, window_owner& window, caors::vector<view
   auto filter = [&](rd::post_effect effect,
                     gpu::texture_format format = rgba) -> caors::task<rd::post_filter> {
     auto request = get(rd::post_request::begin(d, lib, effect, format));
-    co_return co_await take(request, d);
+    co_return completed(co_await rd::await_post(d, std::move(request)));
   };
   auto tone = co_await filter(rd::post_effect::tone_map);
   std::optional<rd::post_filter> encode;

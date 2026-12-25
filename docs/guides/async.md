@@ -11,6 +11,20 @@
 包含 [geometry_async.h](../../include/granit/integrations/caors/geometry_async.h)，
 保持设备对象原位存活至协程结束。取消等待后仍须推进实例和执行器，直到生产者排空。
 
+绘制管线与后处理也可以在设备执行器上等待。链接 `caors::async` 和对应的 Granit 目标。
+
+| 目标与适配头 | 移交已创建的请求 | 成功值 |
+|---|---|---|
+| `granit::rendering` · [rendering_async.h](../../include/granit/integrations/caors/rendering_async.h) | `co_await granit::rendering::await_draw_pipeline(device, std::move(request))` | `gpu::graphics_pipeline` |
+| `granit::standard` · [standard_async.h](../../include/granit/integrations/caors/standard_async.h) | `co_await granit::rendering::await_post(device, std::move(request))` | `rendering::post_filter` |
+
+先检查 `begin` 的结果。移交成功创建的请求后，原对象不能再取值。设备须原位存活到
+任务结束。失败时区分 `material_issue`、登记失败 `caors::submit_error` 和等待失败
+`caors::operation_failure`。通过 `spawn` 启动时先检查外层任务结果。首次执行前取消由
+Caors 直接报告，尚无 Granit 返回值。进入等待后取消则由内层结果报告等待失败。
+取消只停止等待与后续创建，宿主仍须推进已接纳的工作。
+可参照[查看器的后处理创建](../../examples/model_viewer/viewer.h)。直接轮询仍可用。
+
 ## 在事件循环中推进异步操作
 
 在设备线程每轮调用一次 `instance.poll()`，随后检查各个在途操作。等待时保留请求，

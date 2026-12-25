@@ -13,6 +13,7 @@
 #include <granit/gpu/shader_library.h>
 #include <granit/gpu/surface_source.h>
 #include <granit/integrations/caors/geometry_async.h>
+#include <granit/integrations/caors/standard_async.h>
 #include <granit/render_graph/graph.h>
 #include <granit/rendering/geometry_upload.h>
 #include <granit/rendering/material.h>
@@ -38,6 +39,7 @@ profile_capabilities timestamp_caps(native_task&) noexcept {
   return {true, true, true, true, true};
 }
 struct native_task {
+  unsigned reject_shader{};
   bool ready{};
   bool busy{};
   unsigned delay{}, retire_calls{}, submits{}, presents{};
@@ -152,8 +154,10 @@ const shader_format_ops& target_shader_ops() noexcept {
 }
 unsigned module_creations{};
 native_resource* last_module{};
-native_resource* create_shader(native_task&, shader_code) noexcept {
+native_resource* create_shader(native_task& task, shader_code) noexcept {
   ++module_creations;
+  if (task.reject_shader && --task.reject_shader == 0)
+    return nullptr;
   last_module = new (std::nothrow) native_resource;
   return last_module;
 }

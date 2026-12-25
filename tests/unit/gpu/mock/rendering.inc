@@ -395,8 +395,101 @@ TEST_CASE("管线实例独立准备，历史只发布已完成的同代输出", 
     root.poll();
   CHECK(root.close_status().drained());
 }
+TEST_CASE("后处理协程按完成通知恢复并在退出时解绑所有分支", "[rendering_device]") {
+  namespace rd = granit::rendering;
+  enum mode {
+    success,
+    early,
+    cancel,
+    notified,
+    rejected,
+    closed,
+    mismatch,
+    vertex,
+    fragment,
+    stop
+  };
+  const auto path = GENERATE(success, early, cancel, notified, rejected, closed, mismatch, vertex,
+                             fragment, stop);
+  CAPTURE(path);
+  auto root = create_instance().value();
+  {
+    auto peer = open_ready(root);
+    auto d = open_ready(root);
+    latest->reject_shader = path == vertex ? 1 : path == fragment ? 2 : 0;
+    auto request = rd::post_request::begin(d, portable::standard(), rd::post_effect::encode_srgb,
+                                           texture_format::rgba8_unorm)
+                       .value();
+    caors::async_runtime runtime;
+    caors::manual_executor render{2, path == rejected ? 0u : 1u};
+    auto task = runtime.root_scope()
+                    .spawn(rd::await_post(path == mismatch ? peer : d, std::move(request)),
+                           caors::executor_ref{render})
+                    .value();
+    CHECK(request.try_take(d)->error() == rd::material_issue::stale);
+    if (path == closed)
+      runtime.close();
+    if (path == early)
+      REQUIRE(task.request_cancel());
+    REQUIRE(render.poll() == 1);
+    CHECK(render.poll() == 0);
+    if (path == stop)
+      d.request_close();
+    if (path == cancel || path == notified) {
+      root.poll();
+      REQUIRE(render.poll() == 1);
+      REQUIRE_FALSE(task.ready());
+      // 在三个并行请求仍等待或已通知但尚未恢复时取消。
+      if (path == notified)
+        root.poll();
+      REQUIRE(task.request_cancel());
+      CHECK(render.poll() == 1);
+    }
+    for (int i = 0; i < 8 && !task.ready(); ++i) {
+      root.poll();
+      CHECK(render.poll() <= 1);
+      CHECK(render.poll() == 0);
+    }
+    REQUIRE(task.ready());
+    auto outcome = std::move(task).try_get();
+    // 首次执行前由 Caors 直接取消外层任务，此时尚未进入 Granit 的等待逻辑。
+    if (path == early) {
+      REQUIRE(outcome.failed());
+      CHECK(outcome.error().code == caors::operation_errc::cancelled);
+    } else {
+      REQUIRE(outcome.ok());
+      auto& result = outcome.value();
+      if (path == success) {
+        REQUIRE(result.ok());
+        CHECK(result->to_surface(rd::key<granit::render_graph::version>{}).ok());
+      } else if (path == closed) {
+        CHECK(std::get<caors::submit_error>(result.error()) == caors::submit_error::closed);
+      } else if (path == mismatch || path == stop || path == vertex || path == fragment) {
+        CHECK(std::get<rd::material_issue>(result.error()) ==
+              (path == mismatch || path == stop ? rd::material_issue::device_mismatch
+                                                : rd::material_issue::allocation_failed));
+      } else {
+        CHECK(std::get<caors::operation_failure>(result.error()).code ==
+              (path == rejected ? caors::operation_errc::no_permit
+                                : caors::operation_errc::cancelled));
+      }
+    }
+    runtime.close();
+    root.poll();
+    CHECK(render.poll() == 0);
+    CHECK(runtime.drained());
+    render.close();
+  }
+  root.request_close();
+  for (int i = 0; i < 8 && !root.close_status().drained(); ++i)
+    root.poll();
+  CHECK(root.close_status().drained());
+}
+
 TEST_CASE("材质重发布按实际程序、附件和深度状态复用管线", "[rendering_device]") {
   namespace rd = granit::rendering;
+  const bool use_async = GENERATE(false, true);
+  CAPTURE(use_async);
   auto root = create_instance().value();
   {
     auto d = open_ready(root);
@@ -482,6 +575,27 @@ TEST_CASE("材质重发布按实际程序、附件和深度状态复用管线", 
     auto pipeline = [&](rd::material m, texture_format format, depth_state state) {
       auto request =
           rd::draw_pipeline_request::begin(d, m, lib, "vs", "main", format, state).value();
+      if (use_async) {
+        caors::async_runtime runtime;
+        caors::manual_executor render{2, 1};
+        auto work =
+            runtime.root_scope()
+                .spawn(rd::await_draw_pipeline(d, std::move(request)), caors::executor_ref{render})
+                .value();
+        REQUIRE(render.poll() == 1);
+        for (int i = 0; i < 8 && !work.ready(); ++i) {
+          CHECK(render.poll() == 0);
+          root.poll();
+          CHECK(render.poll() <= 1);
+        }
+        REQUIRE(work.ready());
+        auto result = std::move(work).try_get().value();
+        REQUIRE(result.ok());
+        owners.push_back(std::move(result).value());
+        CHECK(runtime.drained());
+        render.close();
+        return;
+      }
       for (int i = 0; i < 8; ++i) {
         root.poll();
         if (auto result = request.try_take(d)) {

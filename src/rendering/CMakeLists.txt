@@ -21,6 +21,7 @@ target_sources(granit_rendering PUBLIC FILE_SET HEADERS BASE_DIRS "${root}/inclu
     "${root}/include/granit/rendering/geometry.h"
     "${root}/include/granit/rendering/geometry_upload.h"
     "${root}/include/granit/integrations/caors/geometry_async.h"
+    "${root}/include/granit/integrations/caors/rendering_async.h"
     "${root}/include/granit/rendering/material.h"
     "${root}/include/granit/rendering/pipeline.h"
     "${root}/include/granit/rendering/scene.h"

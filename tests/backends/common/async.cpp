@@ -10,6 +10,7 @@
 #include <granit/integrations/caors/gpu_async.h>
 #ifndef GRANIT_ASYNC_STANDALONE
 #include <granit/integrations/caors/geometry_async.h>
+#include <granit/integrations/caors/standard_async.h>
 #endif
 #include <optional>
 #include <source_location>

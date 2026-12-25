@@ -10,6 +10,7 @@
 namespace granit::rendering {
 namespace detail {
 struct draw_access;
+struct pipeline_async;
 }
 /** 创建期间借用名称和声明，返回后可释放输入。binding 和 group 默认使用零号槽和组。 */
 struct material_template_desc {
@@ -178,6 +179,8 @@ public:
 };
 /** 使用设备管线服务解析三角列表。宿主线程调用，释放请求即取消观察。 */
 class draw_pipeline_request {
+  friend struct detail::pipeline_async;
+  void watch(gpu::detail::notification*) noexcept;
   friend struct detail::draw_access;
   struct state;
   std::unique_ptr<state> state_;

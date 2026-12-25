@@ -8,6 +8,9 @@
 
 ## Unreleased
 
+- 新增可选 Caors 协程入口 `await_draw_pipeline` 和 `await_post`，支持按完成通知等待
+  绘制管线与后处理。模型查看器已改用后者。
+
 - 从根工程构建 Web 查看器时自动构建宿主 Shader Compiler 并生成 WebGPU 着色器，
   仍可用 `GRANIT_STANDARD_SHADER_HEADER` 提供预生成头。
 - 独立构建升级至 Caors 0.22.0。父工程需同步升级至 0.22.x 并重编宿主与插件。

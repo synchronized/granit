@@ -44,6 +44,14 @@ post_request::post_request(std::unique_ptr<state> s) : state_(std::move(s)) {}
 post_request::post_request(post_request&&) noexcept = default;
 post_request& post_request::operator=(post_request&&) noexcept = default;
 post_request::~post_request() = default;
+
+void post_request::watch(gpu::detail::notification* waiter) noexcept {
+  if (state_->pipeline)
+    detail::draw_access::watch(*state_->pipeline, waiter);
+  else
+    gpu::detail::async_access::attach(state_->pending, waiter);
+}
+
 material_result<post_request> post_request::begin(const gpu::device& d, gpu::shader_library library,
                                                   post_effect effect, gpu::texture_format format) {
   std::string_view shader;

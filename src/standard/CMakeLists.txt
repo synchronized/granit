@@ -22,6 +22,7 @@ target_link_libraries(granit_standard PUBLIC granit::rendering)
 caors_target_warnings(granit_standard LEVEL STRICT WARNINGS_AS_ERRORS ON)
 target_sources(granit_standard PUBLIC FILE_SET HEADERS BASE_DIRS "${root}/include"
   FILES
+    "${root}/include/granit/integrations/caors/standard_async.h"
     "${root}/include/granit/standard/canvas/canvas.h"
     "${root}/include/granit/standard/debug/debug_draw.h"
     "${root}/include/granit/standard/environment/environment.h"

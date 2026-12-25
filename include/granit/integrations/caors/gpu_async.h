@@ -16,14 +16,6 @@ using await_result =
     caors::result<T, std::variant<E, caors::submit_error, caors::operation_failure>>;
 
 namespace detail {
-struct async_access {
-  template <class T> static void attach(request<T>& op, notification* n) noexcept {
-    op.link_.subscribe(n);
-  }
-  static void attach(submission& op, notification* n) noexcept { op.subscribe(n, false); }
-  static void attach(readback& op, notification* n) noexcept { op.work_.subscribe(n, true); }
-};
-
 template <class Op> auto inspect_async(Op& op) noexcept {
   if constexpr (requires { op.try_take(); })
     return op.try_take();

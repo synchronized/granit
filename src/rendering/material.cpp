@@ -712,6 +712,23 @@ draw_pipeline_request::draw_pipeline_request(std::unique_ptr<state> s) : state_(
 draw_pipeline_request::draw_pipeline_request(draw_pipeline_request&&) noexcept = default;
 draw_pipeline_request& draw_pipeline_request::operator=(draw_pipeline_request&&) noexcept = default;
 draw_pipeline_request::~draw_pipeline_request() = default;
+
+// 只在 try_take 返回等待后订阅。再次取值前先解除所有分支，期间请求不移动。
+void draw_pipeline_request::watch(gpu::detail::notification* waiter) noexcept {
+  auto& s = *state_;
+  using gpu::detail::async_access;
+  if (s.pipeline) {
+    async_access::attach(*s.pipeline, waiter);
+    return;
+  }
+  if (s.owner.empty())
+    async_access::attach(s.layout, waiter);
+  if (s.vertex.empty())
+    async_access::attach(s.vs, waiter);
+  if (s.fragment.empty())
+    async_access::attach(s.fs, waiter);
+}
+
 material_result<draw_pipeline_request> draw_pipeline_request::begin(
     const gpu::device& d, material m, gpu::texture_format format, gpu::depth_state depth,
     std::span<const gpu::bind_group_layout_ref> groups, gpu::vertex_layout vertices,

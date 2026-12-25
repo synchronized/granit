@@ -1742,4 +1742,14 @@ private:
   return instance(std::move(value));
 }
 
+namespace detail {
+struct async_access {
+  template <class T> static void attach(request<T>& op, notification* n) noexcept {
+    op.link_.subscribe(n);
+  }
+  static void attach(submission& op, notification* n) noexcept { op.subscribe(n, false); }
+  static void attach(readback& op, notification* n) noexcept { op.work_.subscribe(n, true); }
+};
+} // namespace detail
+
 } // namespace granit::gpu
