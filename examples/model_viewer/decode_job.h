@@ -3,87 +3,117 @@
 
 #pragma once
 #include "model.h"
-#include <caors/platform/detection.h>
-#include <optional>
+#include "viewer_decoder.h"
+#include <cstring>
 #include <stdexcept>
-
 #if CAORS_PLATFORM_WEB
-#include <cstdlib>
-#include <emscripten.h>
+#include <fstream>
+#include <stb_image.h>
 #else
-#include <chrono>
-#include <future>
+#include <caors/execution/thread_pool.h>
+#include <thread>
 #endif
 
 namespace viewer {
-#if CAORS_PLATFORM_WEB
-// Worker 使用独立的 Wasm 内存。取消时终止它，回调不持有 C++ 对象地址。
-// clang-format off
-EM_JS(void, stop_decoder, (), {
-  if (Module['decoder']) Module['decoder'].terminate();
-  delete Module['decoder'];
-});
-EM_JS(int, start_decode, (const char* path, const unsigned char* data, unsigned size), {
-  try {
-    let worker = Module['decoder'];
-    if (!worker) {
-      worker = Module['decoder'] = new Worker('viewer_decoder.js');
-      worker.onmessage = e => worker.result = e.data;
-      worker.onerror = () => worker.result = null;
-    }
-    const bytes = size ? HEAPU8.slice(data, data + size) : FS.readFile(UTF8ToString(path));
-    worker.result = undefined;
-    worker.postMessage(bytes, [bytes.buffer]);
-    return 1;
-  } catch (e) { return 0; }
-});
-EM_JS(int, poll_decode, (unsigned* shape), {
-  const worker = Module['decoder'];
-  const result = worker.result;
-  if (result === undefined) return 0;
-  if (!result) return -1;
-  const data = _malloc(result.bytes.length);
-  if (!data) return -1;
-  HEAPU8.set(result.bytes, data);
-  HEAPU32[shape >> 2] = result.width;
-  HEAPU32[(shape >> 2) + 1] = result.height;
-  HEAPU32[(shape >> 2) + 2] = data;
-  worker.result = undefined;
-  return 1;
-});
-// clang-format on
-#endif
+struct decoded_image {
+  unsigned width, height;
+  caors::background::output storage;
+};
 
-// 每个查看器最多保留一张待上传的解码图。后台只接触 CPU 数据。
 class decode_job {
+  using service = caors::background::module_service<viewer_decoder::module>;
+  // 预算是单请求上限，实际像素由 stb 按尺寸分配。
+  static constexpr std::size_t budget = 1536u << 20;
 #if CAORS_PLATFORM_WEB
-public:
-  ~decode_job() { stop_decoder(); }
-  void start(const std::shared_ptr<image>& source) {
-    if (!start_decode(source->path.c_str(), source->encoded.data(), source->encoded.size()))
-      throw std::runtime_error("无法启动贴图解码");
-  }
-  std::optional<pixels> poll() {
-    unsigned shape[3];
-    auto status = poll_decode(shape);
-    if (!status)
-      return {};
-    if (status < 0)
-      throw std::runtime_error("无法解码模型贴图");
-    return pixels{shape[0], shape[1], {reinterpret_cast<unsigned char*>(shape[2]), std::free}};
-  }
+  service worker{caors::background::web_backend{.timeout_ms = 30000}, budget};
 #else
-  std::future<pixels> work;
+  caors::thread_pool pool{{.worker_count = 1, .queue_capacity = 1}};
+  service worker{caors::background::native_backend{caors::executor_ref{pool}}, budget};
+#endif
+  std::shared_ptr<const image> pending;
+
+  void submit() {
+    caors::byte_buffer input;
+    caors::background::limits cap{viewer_decoder::max_output, 256u << 20};
+    if (pending->path.empty()) {
+      if (pending->encoded.size() > viewer_decoder::decode.max_input)
+        throw std::runtime_error("内嵌贴图过大");
+      input.append(std::as_bytes(std::span(pending->encoded)));
+    } else {
+#if CAORS_PLATFORM_WEB
+      // 文件只预载到主模块的虚拟文件系统。
+      std::ifstream stream(pending->path.c_str(), std::ios::binary | std::ios::ate);
+      const auto length = static_cast<std::streamoff>(stream.tellg());
+      if (length <= 0 || length > static_cast<std::streamoff>(viewer_decoder::decode.max_input))
+        throw std::runtime_error("无效的贴图文件大小");
+      input.resize_uninitialized(static_cast<std::size_t>(length));
+      stream.seekg(0);
+      if (!stream.read(reinterpret_cast<char*>(input.data()), static_cast<std::streamsize>(length)))
+        throw std::runtime_error("无法读取模型贴图");
+#else
+      input.append(std::as_bytes(std::span(pending->path.c_str(), pending->path.size() + 1)));
+      if (!worker.try_submit<viewer_decoder::file>(input, cap))
+        throw std::runtime_error("无法提交贴图文件");
+      return;
+#endif
+    }
+#if CAORS_PLATFORM_WEB
+    // Web 宿主按上限预留接收区。只读取文件头，完整解码仍由 Worker 执行。
+    int w{}, h{};
+    if (input.empty() ||
+        !stbi_info_from_memory(reinterpret_cast<const unsigned char*>(input.data()),
+                               static_cast<int>(input.size()), &w, &h, nullptr))
+      throw std::runtime_error("无法读取贴图尺寸");
+    const viewer_decoder::shape shape{static_cast<unsigned>(w), static_cast<unsigned>(h)};
+    if (!shape.valid())
+      throw std::runtime_error("贴图尺寸超出限制");
+    cap.output = sizeof(shape) + shape.size();
+#endif
+    if (!worker.try_submit<viewer_decoder::decode>(input, cap))
+      throw std::runtime_error("无法提交贴图数据");
+  }
 
 public:
-  void start(const std::shared_ptr<image>& source) {
-    work = std::async(std::launch::async, [source] { return decode(*source); });
-  }
-  std::optional<pixels> poll() {
-    if (work.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
-      return {};
-    return work.get();
-  }
+  ~decode_job() {
+    worker.close();
+#if CAORS_PLATFORM_WEB
+    // Web 关闭同步终止 Worker，一次轮询结算取消，不能阻塞事件循环。
+    worker.poll();
+#else
+    while (!worker.drained()) {
+      worker.poll();
+      std::this_thread::yield();
+    }
 #endif
+  }
+  void start(const std::shared_ptr<image>& source) {
+    pending = source;
+    if (worker.status() == caors::background::service_status::ready) {
+      submit();
+      pending.reset();
+    }
+  }
+  std::optional<decoded_image> poll() {
+    worker.poll();
+    if (pending) {
+      if (worker.status() == caors::background::service_status::starting)
+        return {};
+      submit();
+      pending.reset();
+    }
+    auto done = worker.try_receive();
+    if (!done)
+      return {};
+    if (!done->value)
+      throw std::runtime_error("无法解码模型贴图");
+    auto bytes = done->value->view();
+    viewer_decoder::shape shape{};
+    if (bytes.size() < sizeof(shape))
+      throw std::runtime_error("贴图头部不完整");
+    std::memcpy(&shape, bytes.data(), sizeof(shape));
+    if (!shape.valid() || bytes.size() - sizeof(shape) != shape.size())
+      throw std::runtime_error("贴图尺寸与数据不符");
+    return decoded_image{shape.width, shape.height, std::move(*done->value)};
+  }
 };
 } // namespace viewer

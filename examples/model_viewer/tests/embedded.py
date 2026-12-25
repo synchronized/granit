@@ -8,6 +8,17 @@ import struct
 import subprocess
 import sys
 import tempfile
+import zlib
+
+
+def rectangle():
+    def block(kind, data):
+        return (struct.pack(">I", len(data)) + kind + data
+                + struct.pack(">I", zlib.crc32(kind + data)))
+
+    header = struct.pack(">IIBBBBB", 3, 2, 8, 6, 0, 0, 0)
+    return (b"\x89PNG\r\n\x1a\n" + block(b"IHDR", header)
+            + block(b"IDAT", zlib.compress(bytes(2 * (1 + 3 * 4)))) + block(b"IEND", b""))
 
 
 def chunk(kind, data, pad):
@@ -19,9 +30,11 @@ def run(executable, source, output, damage):
     scene = json.loads(source.read_text(encoding="utf-8"))
     buffer = scene["buffers"][0]
     data = bytearray((source.parent / buffer.pop("uri")).read_bytes())
-    for image in scene["images"]:
+    for index, image in enumerate(scene["images"]):
         data.extend(bytes(-len(data) % 4))
         png = (source.parent / image.pop("uri")).read_bytes()
+        if index == 0:
+            png = rectangle()
         image.update(bufferView=len(scene["bufferViews"]), mimeType="image/png")
         scene["bufferViews"].append(dict(buffer=0, byteOffset=len(data), byteLength=len(png)))
         data.extend(bytes(len(png)) if damage == "image" else png)
@@ -30,7 +43,10 @@ def run(executable, source, output, damage):
     buffer["byteLength"] = len(data)
     body = chunk(b"JSON", json.dumps(scene).encode(), b" ") + chunk(b"BIN\0", data, b"\0")
     output.write_bytes(struct.pack("<4sII", b"glTF", 2, len(body) + 12) + body)
-    result = subprocess.run([executable, "--check", output], check=False)
+    result = subprocess.run([executable, "--check", output], check=False,
+                            stdout=subprocess.PIPE, timeout=30)
+    if not damage and b"decoded 3 x 2" not in result.stdout:
+        raise RuntimeError("未保留非方形贴图的尺寸")
     if result.returncode != int(bool(damage)):
         raise RuntimeError(f"GLB {damage}: {result.returncode}")
 

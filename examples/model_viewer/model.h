@@ -17,11 +17,6 @@ struct image {
   caors::string path;
   caors::vector<unsigned char> encoded;
 };
-struct pixels {
-  unsigned width, height;
-  std::unique_ptr<unsigned char, void (*)(void*)> data;
-};
-pixels decode(const image&);
 caors::vector<caors::vec3> load_environment(const char* path, unsigned edge);
 struct maps {
   std::shared_ptr<image> base, metal, normal, occlusion, emission;

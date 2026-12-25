@@ -194,7 +194,7 @@ struct textures {
 
   caors::task<gpu::texture_view_ref> add(gpu::device& d, const viewer::image* source, bool color,
                                          std::array<unsigned char, 4> fallback = {},
-                                         const viewer::pixels* decoded = nullptr) {
+                                         const viewer::decoded_image* decoded = nullptr) {
     auto w = 1u, h = 1u;
     if (decoded) {
       w = decoded->width;
@@ -204,8 +204,9 @@ struct textures {
     auto texture = completed(co_await d.request_texture(
         {w, h, 1, 1, color ? gpu::texture_format::rgba8_unorm_srgb : rgba, usage}));
     auto batch = get(d.create_upload_batch());
-    auto pixels = std::span(decoded ? decoded->data.get() : fallback.data(), size_t(w) * h * 4);
-    check(batch.upload_texture(texture.ref(), {0, 0, 0, 0, w, h}, {}, std::as_bytes(pixels)).ok());
+    auto pixels = decoded ? decoded->storage.view().subspan(sizeof(viewer_decoder::shape))
+                          : std::as_bytes(std::span(fallback));
+    check(batch.upload_texture(texture.ref(), {0, 0, 0, 0, w, h}, {}, pixels).ok());
     auto commands = get(std::move(batch).finish());
     auto sent = d.default_queue().submit(commands);
     while (sent.retry_after_poll()) {

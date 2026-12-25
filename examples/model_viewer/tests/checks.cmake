@@ -3,6 +3,7 @@
 
 granit_add_viewer(granit_viewer_tests "${CMAKE_CURRENT_LIST_DIR}/main.cpp")
 add_test(NAME viewer.model COMMAND granit_viewer_tests --check)
+set_tests_properties(viewer.model PROPERTIES TIMEOUT 30)
 add_test(NAME viewer.camera COMMAND granit_viewer_tests --camera-check)
 find_package(Python3 QUIET COMPONENTS Interpreter)
 if(Python3_Interpreter_FOUND)

@@ -14,7 +14,6 @@ if (!folder || !chrome) throw Error('需要查看器输出目录和 Chrome 可�
 
 const script = readFileSync(new URL('./browser.js', import.meta.url), 'utf8');
 const files = new Map([['/index.html', 'text/html; charset=utf-8'],
-  ['/viewer_decoder.js', 'text/javascript'],
   ['/granit_model_viewer.js', 'text/javascript'],
   ['/granit_model_viewer.wasm', 'application/wasm'],
   ['/granit_model_viewer.data', 'application/octet-stream']]);
@@ -23,6 +22,7 @@ async function run(query) {
   const profile = mkdtempSync(join(tmpdir(), 'granit-viewer-'));
   const server = createServer((request, response) => {
     const path = request.url.split('?')[0];
+    if (/^\/viewer_decoder\.[a-f0-9]{64}\.js$/.test(path)) files.set(path, 'text/javascript');
     if (path === '/result' && request.method === 'POST') {
       let message = '';
       request.on('data', chunk => { message += chunk; });

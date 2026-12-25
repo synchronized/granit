@@ -238,8 +238,17 @@ int main(int argc, char** argv) {
     if (mode == "--check") {
       check(parts.size() == 1 && parts.front().indices.size() == 11808 && parts.front().textures);
       const auto& maps = parts.front().textures;
-      check(maps.base && maps.metal && viewer::decode(*maps.base).width &&
-            viewer::decode(*maps.metal).height);
+      check(maps.base && maps.metal);
+      viewer::decode_job job;
+      for (const auto& source : {maps.base, maps.metal}) {
+        job.start(source);
+        auto result = job.poll();
+        while (!result) {
+          std::this_thread::yield();
+          result = job.poll();
+        }
+        std::printf("decoded %u x %u\n", result->width, result->height);
+      }
       return 0;
     }
     check(SDL_Init(SDL_INIT_VIDEO));

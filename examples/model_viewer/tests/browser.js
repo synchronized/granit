@@ -16,7 +16,9 @@
   let ready = false, images = 0, sky = false, preview = false;
   const send = Worker.prototype.postMessage;
   Worker.prototype.postMessage = function(...args) {
-    if (corrupt) args[0].fill(0);
+    const bytes = args[0]?.buffer;
+    if (!(bytes instanceof ArrayBuffer)) return send.apply(this, args);
+    if (corrupt) new Uint8Array(bytes).fill(0);
     const result = send.apply(this, args);
     ++images;
     if (duringDecode && !requested) {

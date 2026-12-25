@@ -69,8 +69,9 @@ python -m http.server 8080 --bind 127.0.0.1 --directory build/web-viewer
 ```
 
 在支持 WebGPU 的浏览器打开 `http://127.0.0.1:8080/`。部署时一起提供 `index.html`
-和同目录的 `granit_model_viewer.js`、`.wasm`、`.data` 以及 `viewer_decoder.js`。
-后者是自带 Wasm 的专用 Worker。页面须允许从同源加载 Worker，无需共享内存。
+和同目录的 `granit_model_viewer.js`、`.wasm`、`.data` 以及 宿主引用的 `viewer_decoder.<SHA256>.js`。
+Caors 为解码模块生成带摘要的独立 Worker。部署时保留构建生成的完整文件名并与页面同步更新。
+页面须允许从同源加载 Worker，无需共享内存。启动及单次解码超时分别为 30 秒。
 在根工程交叉编译时也可启用
 `GRANIT_BUILD_EXAMPLES` 并传入预生成头，页面位于构建目录下的 `examples/model_viewer/`。
 浏览器先异步预载资源包，再启动 SDL 和帧回调。按 Esc 在页面存活期间执行有序退出，
@@ -87,8 +88,10 @@ python -m http.server 8080 --bind 127.0.0.1 --directory build/web-viewer
 去重，一张图影响的所有材质在同一场景快照里生效。进度条按已完成部件与贴图计数，
 不估计剩余时间。没有贴图的模型在最后一个部件就绪时完成。
 
-[解码任务](decode_job.h)每次只处理一张图。桌面使用后台任务，浏览器使用
-[独立 Worker](decoder.js)，两者均使用 stb。GPU 上传、材质发布与呈现留在设备线程。
+[解码任务](decode_job.h)每次只处理一张图。通过 [Caors 计算模块](viewer_decoder.h)
+在桌面使用单线程池，在浏览器使用独立 Worker，两者均使用 stb。GPU 上传、材质发布与呈现留在设备线程。
+Web 主线程从预加载文件或内嵌数据读取压缩图，按图片头中的宽高预留 RGBA 接收区。
+贴图每边最多 8192 像素。提交给后台的压缩数据最多 512 MiB，实际可用大小还受内存预算限制。
 解码失败会报告错误并关闭查看器。取消时桌面等当前解码结束，Web 终止 Worker。
 加载期间可以操作相机，模型首次出现时会重新取景。
 

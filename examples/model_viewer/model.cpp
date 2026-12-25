@@ -48,17 +48,6 @@ caors::vector<caors::vec3> load_environment(const char* path, unsigned edge) {
   return result;
 }
 
-pixels decode(const image& input) {
-  int w = 0, h = 0;
-  auto* data = input.path.empty() ? stbi_load_from_memory(input.encoded.data(),
-                                                          static_cast<int>(input.encoded.size()),
-                                                          &w, &h, nullptr, 4)
-                                  : stbi_load(input.path.c_str(), &w, &h, nullptr, 4);
-  if (!data)
-    throw std::runtime_error("无法解码模型贴图");
-  return {static_cast<unsigned>(w), static_cast<unsigned>(h), {data, stbi_image_free}};
-}
-
 caors::vector<part> load(const char* path) {
   cgltf_options options{};
   cgltf_data* raw = nullptr;
