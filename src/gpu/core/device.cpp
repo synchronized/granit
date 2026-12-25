@@ -82,6 +82,7 @@ struct mapping_state {
 };
 struct state {
   notification* waiter{};
+  notification* progress{};
   void notify() noexcept {
     if (waiter && (ready || failure.reason.failed()))
       notification::send(waiter);
@@ -1180,6 +1181,8 @@ void link::poll() noexcept {
       root.tail = nullptr;
     item->next = nullptr;
     const bool done = step(*item);
+    // 仅唤醒本轮实际推进过的设备，避免根队列轮转时提前重试。
+    notification::send(item->progress);
     item->notify();
     if (done)
       drop(item);
@@ -1199,6 +1202,9 @@ void link::cancel() noexcept {
     ptr_->stop();
 }
 
+void link::watch_progress(notification& node, bool attach) const noexcept {
+  node.watch(ptr_->progress, attach);
+}
 void link::subscribe(notification* waiter) noexcept {
   // 设备线程在 try_take 返回等待后立即登记，独占请求只有一位消费者。
   ptr_->waiter = waiter;

@@ -187,6 +187,7 @@ struct environment_request::state {
   gpu::texture image;
   gpu::texture_view_request view;
   std::optional<gpu::submission> sent;
+  bool uploaded{};
 };
 environment_request::environment_request(const gpu::device& d, environment_asset asset) {
   if (asset.bytes().empty())
@@ -204,6 +205,15 @@ environment_request::environment_request(const gpu::device& d, environment_asset
 environment_request::environment_request(environment_request&&) noexcept = default;
 environment_request& environment_request::operator=(environment_request&&) noexcept = default;
 environment_request::~environment_request() = default;
+void environment_request::watch(gpu::detail::notification& node, bool attach) noexcept {
+  auto& s = *data_;
+  if (s.image.empty())
+    gpu::detail::async_access::attach(s.request, attach ? &node : nullptr);
+  else if (s.uploaded)
+    gpu::detail::async_access::attach(s.view, attach ? &node : nullptr);
+  else
+    gpu::detail::async_access::watch_upload(s.queue, s.sent, node, attach);
+}
 environment_result<bool> environment_request::advance(const gpu::device& d) {
   auto& s = *data_;
   if (s.queue.check(d, gpu::queue_operation::transfer).failed())
@@ -240,6 +250,7 @@ environment_result<bool> environment_request::advance(const gpu::device& d) {
     return false;
   if (done->failed())
     return caors::unexpected{environment_issue::upload};
+  s.uploaded = true;
   return true;
 }
 std::optional<environment_result<environment_map>>

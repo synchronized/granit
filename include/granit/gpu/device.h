@@ -670,6 +670,21 @@ struct observation;
 struct async_access;
 // 仅传递一次性通知。分配和释放均在消费方，GPU 库无需依赖协程运行时。
 struct notification {
+  // 同一提交或设备可有多个等待者。恢复前通知可能已摘除节点，取消时也可单独解绑。
+  void watch(notification*& head, bool attach) noexcept {
+    if (attach) {
+      next = head;
+      head = this;
+      return;
+    }
+    for (auto** slot = &head; *slot; slot = &(*slot)->next) {
+      if (*slot == this) {
+        *slot = next;
+        next = nullptr;
+        return;
+      }
+    }
+  }
   notification* next{};
   void (*publish)(notification*) noexcept;
   static void send(notification*& head) noexcept {
@@ -758,6 +773,7 @@ public:
   void stop() noexcept;
   void cancel() noexcept;
   void subscribe(notification*) noexcept;
+  void watch_progress(notification&, bool) const noexcept;
   bool take(link& output, request_error& error) noexcept;
   caors::result<texture_format_caps> query_format(texture_format) const noexcept;
   caors::result<void> check_texture(texture_desc) const noexcept;
@@ -959,6 +975,7 @@ private:
   friend struct detail::timeline;
   friend struct detail::async_access;
   void subscribe(detail::notification*, bool download) const noexcept;
+  void unsubscribe(detail::notification&) const noexcept;
   friend class readback;
   explicit submission(detail::observation* record) noexcept : record_(record) {}
   bool read(caors::errc&) const noexcept;
@@ -1306,6 +1323,8 @@ struct submit_receipt {
 };
 /** 借用通用队列。设备移动后仍有效，关闭后不能再接纳工作。 */
 class queue {
+  friend struct detail::async_access;
+
 public:
   queue() noexcept = default;
   /** 宿主线程提交。仅本地拒绝保留有效的原命令。 */
@@ -1744,6 +1763,15 @@ private:
 
 namespace detail {
 struct async_access {
+  static void watch_upload(const queue& q, const std::optional<submission>& sent,
+                           notification& node, bool attach) noexcept {
+    if (!sent)
+      q.link_.watch_progress(node, attach);
+    else if (attach)
+      sent->subscribe(&node, false);
+    else
+      sent->unsubscribe(node);
+  }
   template <class T> static void attach(request<T>& op, notification* n) noexcept {
     op.link_.subscribe(n);
   }

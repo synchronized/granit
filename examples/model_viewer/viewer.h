@@ -314,17 +314,13 @@ caors::task<void> publish(textures& cache, gpu::device& d, const viewer::part& p
   } else
     check(schema::apply(mat, values).ok());
   auto pending = get(part.textures ? schema::prepare(d, mat, cache.defaults) : mat.prepare(d));
-  for (;;) {
-    if (auto result = mat.try_publish(d, pending)) {
-      auto material = get(std::move(*result));
-      if (obj.materials.empty())
-        obj.materials.push_back(std::move(material));
-      else
-        obj.materials.front() = std::move(material);
-      break;
-    }
-    co_await next_tick();
-  }
+  auto ready = completed(co_await rd::await_material_ready(d, std::move(pending)));
+  check(mat.publish(d, std::move(ready)).ok());
+  auto material = get(mat.current(d));
+  if (obj.materials.empty())
+    obj.materials.push_back(std::move(material));
+  else
+    obj.materials.front() = std::move(material);
 }
 // 保留已发布快照直到下一批全部就绪。几何和材质更新使用同一组对象身份。
 struct model_stream {
@@ -541,7 +537,8 @@ caors::task<void> render_scene(host& h, window_owner& window, caors::vector<view
     // 首帧仅画 Canvas。天空、几何、每张已就绪的贴图依次在帧边界发布。
     if (frame && !lighting) {
       rd::environment_request env(d, environment(h.environment));
-      lighting.emplace(rd::environment_light{co_await take(env, d), .7f});
+      lighting.emplace(
+          rd::environment_light{completed(co_await rd::await_environment(d, std::move(env))), .7f});
       forward.emplace(get(rd::forward_renderer::create(d, lib, tone, *lighting)));
       progress("Granit · 正在加载模型");
     } else if (lighting && !model.ready()) {

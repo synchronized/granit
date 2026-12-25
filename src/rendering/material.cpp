@@ -548,6 +548,27 @@ prepared_material::prepared_material(std::unique_ptr<state> s) : state_(std::mov
 prepared_material::prepared_material(prepared_material&&) noexcept = default;
 prepared_material& prepared_material::operator=(prepared_material&&) noexcept = default;
 prepared_material::~prepared_material() = default;
+void prepared_material::watch(gpu::detail::notification& node, bool attach) noexcept {
+  // poll 按主用途、附加用途顺序推进，只等待首个未就绪用途当前停留的步骤。
+  auto* part = state_.get();
+  if (part->ready) {
+    for (auto& projection : part->projections)
+      if (!projection->ready) {
+        part = projection.get();
+        break;
+      }
+  }
+  using gpu::detail::async_access;
+  auto* waiter = attach ? &node : nullptr;
+  if (part->layout.empty())
+    async_access::attach(part->layout_request, waiter);
+  else if (part->buffer.empty())
+    async_access::attach(part->buffer_request, waiter);
+  else if (part->group.empty())
+    async_access::attach(*part->group_request, waiter);
+  else
+    async_access::watch_upload(part->queue, part->submission, node, attach);
+}
 material_result<bool> prepared_material::poll(const gpu::device& device) {
   if (!state_)
     return caors::unexpected{stale};

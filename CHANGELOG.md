@@ -8,6 +8,9 @@
 
 ## Unreleased
 
+- 增加 `await_environment` 和 `await_material_ready`。模型查看器按通知等待环境与材质上传，
+  材质就绪后由宿主显式发布。
+
 - 新增可选 Caors 协程入口 `await_draw_pipeline` 和 `await_post`，支持按完成通知等待
   绘制管线与后处理。模型查看器已改用后者。
 

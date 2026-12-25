@@ -34,8 +34,10 @@ submission::~submission() {
 completion_point submission::point() const noexcept { return {record_->domain, record_->serial}; }
 void submission::subscribe(detail::notification* waiter, bool download) const noexcept {
   auto& head = download ? record_->downloads : record_->submissions;
-  waiter->next = head;
-  head = waiter;
+  waiter->watch(head, true);
+}
+void submission::unsubscribe(detail::notification& waiter) const noexcept {
+  waiter.watch(record_->submissions, false);
 }
 bool submission::read(caors::errc& code) const noexcept {
   if (!record_->code)

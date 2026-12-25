@@ -486,6 +486,80 @@ TEST_CASE("后处理协程按完成通知恢复并在退出时解绑所有分支
   CHECK(root.close_status().drained());
 }
 
+TEST_CASE("环境上传仅在设备推进后重试，接纳后只等完成", "[rendering_device]") {
+  namespace rd = granit::rendering;
+  enum mode { success, cancel_busy, cancel_sent, failed, mismatch, stop };
+  const auto path = GENERATE(success, cancel_busy, cancel_sent, failed, mismatch, stop);
+  CAPTURE(path);
+  auto root = create_instance().value();
+  {
+    auto peer = open_ready(root);
+    auto d = open_ready(root);
+    std::array<caors::vec3, 24> faces;
+    faces.fill(caors::vec3{1});
+    rd::environment_request request(d, rd::environment_asset::bake(2, faces, 16).value());
+    caors::async_runtime runtime;
+    caors::manual_executor render{2, 1};
+    auto task = runtime.root_scope()
+                    .spawn(rd::await_environment(path == mismatch ? peer : d, std::move(request)),
+                           caors::executor_ref{render})
+                    .value();
+    latest->busy = true;
+    REQUIRE(render.poll() == 1);
+    if (path != mismatch) {
+      for (int i = 0; i < 3; ++i) {
+        root.poll();
+        CHECK(render.poll() == 1);
+        CHECK(render.poll() == 0);
+        CHECK_FALSE(task.ready());
+      }
+      CHECK(latest->submits == 0);
+      if (path == cancel_busy)
+        REQUIRE(task.request_cancel());
+      if (path == stop)
+        d.request_close();
+      latest->busy = false;
+      CHECK(render.poll() == (path == cancel_busy ? 1 : 0));
+      root.poll();
+      CHECK(render.poll() == (path == cancel_busy ? 0 : 1));
+      if (path != cancel_busy && path != stop) {
+        REQUIRE(latest->submits == 1);
+        root.poll();
+        CHECK(render.poll() == 0);
+        if (path == cancel_sent) {
+          REQUIRE(task.request_cancel());
+          CHECK(render.poll() == 1);
+        }
+        impl::latest_commands->invalid = path == failed;
+        impl::latest_commands->safe = true;
+        root.poll();
+        CHECK(render.poll() == (path == cancel_sent ? 0 : 1));
+        CHECK(latest->submits == 1);
+      } else
+        CHECK(latest->submits == 0);
+    }
+    REQUIRE(task.ready());
+    auto result = std::move(task).try_get().value();
+    if (path == success)
+      CHECK(result.ok());
+    else if (path == cancel_busy || path == cancel_sent)
+      CHECK(std::get<caors::operation_failure>(result.error()).code ==
+            caors::operation_errc::cancelled);
+    else {
+      // 已接纳的提交完成失败会隔离整条时间线，沿用 try_take 首先检查设备的错误。
+      CHECK(std::get<rd::environment_issue>(result.error()) == rd::environment_issue::device);
+      if (path == failed)
+        CHECK(d.close_status().first_fault() == close_fault::completion_failed);
+    }
+    CHECK(runtime.drained());
+    render.close();
+  }
+  root.request_close();
+  for (int i = 0; i < 8 && !root.close_status().drained(); ++i)
+    root.poll();
+  CHECK(root.close_status().drained());
+}
+
 TEST_CASE("材质重发布按实际程序、附件和深度状态复用管线", "[rendering_device]") {
   namespace rd = granit::rendering;
   const bool use_async = GENERATE(false, true);
@@ -555,7 +629,41 @@ TEST_CASE("材质重发布按实际程序、附件和深度状态复用管线", 
       rd::material_resources resource[] = {{caors::guid::from_bytes({3}), image.ref()}};
       REQUIRE(leaf.edit(d, resource).ok());
     };
+    auto prepare_async = [&] {
+      caors::async_runtime runtime;
+      caors::manual_executor render{2, 1};
+      auto work = runtime.root_scope()
+                      .spawn(rd::await_material_ready(d, leaf.prepare(d).value()),
+                             caors::executor_ref{render})
+                      .value();
+      const auto initial = task->submits;
+      task->busy = true;
+      REQUIRE(render.poll() == 1);
+      for (int i = 0; i < 24 && !work.ready(); ++i) {
+        task->busy = i < 4;
+        CHECK(render.poll() == 0);
+        root.poll();
+        auto before = task->submits;
+        CHECK(render.poll() <= 1);
+        if (task->busy)
+          CHECK(task->submits == initial);
+        if (task->submits != before)
+          impl::latest_commands->safe = true;
+      }
+      REQUIRE(work.ready());
+      CHECK(task->submits == initial + 3);
+      auto result = std::move(work).try_get().value();
+      REQUIRE(result.ok());
+      CHECK(runtime.drained());
+      render.close();
+      return std::move(result).value();
+    };
     auto publish = [&] {
+      if (use_async) {
+        auto candidate = prepare_async();
+        REQUIRE(leaf.publish(d, std::move(candidate)).ok());
+        return leaf.current(d).value();
+      }
       auto candidate = leaf.prepare(d).value();
       for (int i = 0; i < 24; ++i) {
         root.poll();
@@ -634,7 +742,14 @@ TEST_CASE("材质重发布按实际程序、附件和深度状态复用管线", 
     reject(binding_kind::uniform_buffer, d.binding_limits().max_uniform_binding_size + 1);
     draw(first);
     REQUIRE(impl::pipeline_creations == count + 3);
+    std::optional<rd::prepared_material> old;
+    if (use_async) {
+      old.emplace(prepare_async());
+      CHECK(leaf.current(d).value().group() == first.group());
+    }
     REQUIRE(leaf.set(caors::guid::from_bytes({1}), caors::vec4{1, 0, 0, 1}).ok());
+    if (old)
+      CHECK(leaf.publish(d, std::move(*old)).error() == rd::material_issue::stale);
     draw(publish());
     REQUIRE(leaf.set(caors::guid::from_bytes({2}), caors::vec4{0.25f}).ok());
     draw(publish());

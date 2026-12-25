@@ -63,7 +63,7 @@ public:
 };
 /** 设备线程发起并轮询。销毁请求放弃结果。 */
 class post_request {
-  friend struct detail::pipeline_async;
+  friend struct detail::compound_async;
   void watch(gpu::detail::notification*) noexcept;
   struct state;
   std::unique_ptr<state> state_;
