@@ -526,9 +526,41 @@ struct mapped_case {
   std::optional<rd::material_instance> instance;
   std::optional<rd::prepared_material> candidate;
   std::optional<rd::material> surface;
-  bool advance(gpu::device& d, bool textured) {
+  gpu::texture white;
+  gpu::texture_view white_view;
+  bool advance(gpu::device& d, bool textured, bool partial) {
     if (surface)
       return true;
+    // 无切线的组合路径用白色补齐 MR 和自发光，保持原有回读基准。
+    if (partial && white_view.empty()) {
+      if (!request) {
+        request = d.request_texture({1, 1, 1, 1, gpu::texture_format::rgba8_unorm,
+                                     gpu::texture_usage::sampled | gpu::texture_usage::copy_dst});
+        return false;
+      }
+      if (white.empty()) {
+        auto ready = request->try_take();
+        if (!ready)
+          return false;
+        UNLIT_CHECK(ready->ok());
+        white = std::move(*ready).value();
+        auto batch = d.create_upload_batch().value();
+        constexpr unsigned char pixel[]{255, 255, 255, 255};
+        UNLIT_CHECK(batch
+                        .upload_texture(white.ref(), {0, 0, 0, 0, 1, 1}, {},
+                                        std::as_bytes(std::span(pixel)))
+                        .ok());
+        auto commands = std::move(batch).finish().value();
+        UNLIT_CHECK(d.default_queue().submit(commands).accepted());
+        viewing = d.request_texture_view(white.ref());
+      }
+      auto view = viewing.try_take();
+      if (!view)
+        return false;
+      UNLIT_CHECK(view->ok());
+      white_view = std::move(*view).value();
+      request.reset();
+    }
     if (!request) {
       request = d.request_texture(
           {2, 1, 1, 1,
@@ -574,8 +606,9 @@ struct mapped_case {
       using schema = rd::standard_surface;
       if (!instance)
         instance.emplace(schema::create(portable::standard().find_program(
-                                            "standard", textured ? "textured_mesh_textured_ibl"
-                                                                 : "mapped_mesh_mapped_ibl"))
+                                            "standard", partial    ? "textured_mesh_uv_ibl"
+                                                        : textured ? "textured_mesh_textured_ibl"
+                                                                   : "mapped_mesh_mapped_ibl"))
                              .value());
       rd::surface_map map{view->value().ref(), sampler.ref()};
       if (textured) {
@@ -591,14 +624,20 @@ struct mapped_case {
         }
         UNLIT_CHECK(schema::apply(d, *instance, values, {.normal = map}).failed());
         UNLIT_CHECK(instance->revision() == rev);
-        UNLIT_CHECK(schema::apply(d, *instance, values, {.base_color = map}).ok());
+        rd::surface_maps maps{.base_color = map};
+        if (partial)
+          maps.occlusion = rd::surface_map{white_view.ref(), sampler.ref()};
+        UNLIT_CHECK(schema::apply(d, *instance, values, maps).ok());
         UNLIT_CHECK(instance->revision() == rev + 1);
       } else {
         UNLIT_CHECK(schema::apply(d, *instance, {.emission = {1, 1, 1}, .normal_scale = 0},
                                   {map, map, map, map, map})
                         .ok());
       }
-      candidate = instance->prepare(d).value();
+      candidate = partial ? schema::prepare(d, *instance,
+                                            {.white = white_view.ref(), .sampler = sampler.ref()})
+                                .value()
+                          : instance->prepare(d).value();
     }
     auto ready = instance->try_publish(d, *candidate);
     if (!ready)
@@ -825,7 +864,7 @@ class scenario {
     if (scene_case == 25 || textured) {
       if (!mapped_)
         mapped_.emplace();
-      if (!mapped_->advance(device, textured))
+      if (!mapped_->advance(device, textured, scene_case == 22))
         return false;
     }
     if (!mesh_request_) {

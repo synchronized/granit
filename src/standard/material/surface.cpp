@@ -24,19 +24,19 @@ material_result<void> standard_surface::apply(const gpu::device& d, material_ins
   auto definition = instance.definition();
   if (definition.group_index() != 1 || !matches(definition))
     return caors::unexpected{material_issue::incompatible};
-  const auto fields = mapped_description().resources.first(definition.resource_parameters().size());
+  const auto fields = mapped_description().resources;
   std::array<material_resources, 10> set{};
   std::array<parameter_id, 10> clear{};
   std::size_t i = 0, n = 0, c = 0;
   for (const auto& map :
        {maps.base_color, maps.metallic_roughness, maps.normal, maps.occlusion, maps.emission}) {
-    if (i == fields.size()) {
+    auto texture = fields[i++].id;
+    auto sampler = fields[i++].id;
+    if (!definition.layout().resource(texture)) {
       if (map)
         return caors::unexpected{material_issue::incompatible};
       continue;
     }
-    auto texture = fields[i++].id;
-    auto sampler = fields[i++].id;
     if (map) {
       set[n++] = {texture, map->view};
       set[n++] = {sampler, map->sampler};
@@ -75,9 +75,12 @@ bool standard_surface::matches(const material_template& t) noexcept {
   if (t.group_index() == 1) {
     if (!info || !matches_block(*info, 1))
       return false;
-    auto resources = t.resource_parameters().size() == textured_description().resources.size()
-                         ? textured_description().resources
-                         : mapped_description().resources;
+    auto resources =
+        t.resource_parameters().size() == textured_description().resources.size()
+            ? textured_description().resources
+        : t.resource_parameters().size() == mapped_no_normal_description().resources.size()
+            ? mapped_no_normal_description().resources
+            : mapped_description().resources;
     if (t.resource_parameters().size() != resources.size())
       return false;
     for (const auto& expected : resources) {
@@ -107,6 +110,7 @@ material_result<material_template> standard_surface::create(const gpu::shader_li
   case forward_inputs::textured:
     maps = standard::base_color;
     break;
+  case forward_inputs::mapped_no_normal:
   case forward_inputs::mapped:
     maps = standard::pbr;
     break;
@@ -120,6 +124,8 @@ material_result<material_template> standard_surface::create(const gpu::shader_li
     for (auto pair : standard::programs) {
       if (pair.required != (path | maps) || pair.fragment.ends_with("_blend"))
         continue;
+      if (pair.fragment.starts_with("uv_") != (inputs == forward_inputs::mapped_no_normal))
+        continue;
       auto program =
           library.find_program(standard::shader, standard::name(pair.vertex, pair.fragment));
       if (!program)
@@ -127,9 +133,10 @@ material_result<material_template> standard_surface::create(const gpu::shader_li
       auto result = create(std::move(program));
       if (result.failed())
         return result;
-      auto expected = inputs == forward_inputs::basic      ? description()
-                      : inputs == forward_inputs::textured ? textured_description()
-                                                           : mapped_description();
+      auto expected = inputs == forward_inputs::basic              ? description()
+                      : inputs == forward_inputs::textured         ? textured_description()
+                      : inputs == forward_inputs::mapped_no_normal ? mapped_no_normal_description()
+                                                                   : mapped_description();
       if (result.value().group_index() != expected.group ||
           result.value().resource_parameters().size() != expected.resources.size())
         return caors::unexpected{material_issue::incompatible};

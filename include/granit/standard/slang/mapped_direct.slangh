@@ -6,13 +6,15 @@
 float4 main([[vk::location(0)]] float3 world,
             [[vk::location(1)]] float3 normal,
             [[vk::location(2)]] float2 uv
-#ifndef GRANIT_BASE_ONLY
+#if !defined(GRANIT_BASE_ONLY) && !defined(GRANIT_NO_NORMAL)
             , [[vk::location(3)]] float4 tangent
 #endif
             ) : SV_Target0 {
   GranitSurface surface = granit_surface;
 #ifdef GRANIT_BASE_ONLY
   granit_sample_base(uv,surface);
+#elif defined(GRANIT_NO_NORMAL)
+  granit_sample_maps(uv,surface);
 #else
   granit_sample_surface(uv,tangent,normal,surface);
 #endif

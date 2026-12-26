@@ -11,16 +11,44 @@
 namespace granit::rendering {
 TEST_CASE("从归档按几何输入选择标准模板，不依赖固定光照名称", "[standard_material]") {
   const auto& library = portable::standard();
-  for (auto inputs : {forward_inputs::basic, forward_inputs::textured, forward_inputs::mapped}) {
+  for (auto inputs : {forward_inputs::basic, forward_inputs::textured,
+                      forward_inputs::mapped_no_normal, forward_inputs::mapped}) {
     auto result = standard_surface::create(library, inputs);
     REQUIRE(result.ok());
     CHECK(standard_surface::matches(result.value()));
-    CHECK(result.value().resource_parameters().size() == (inputs == forward_inputs::basic ? 0u
-                                                          : inputs == forward_inputs::textured
-                                                              ? 2u
-                                                              : 10u));
+    CHECK(result.value().resource_parameters().size() ==
+          (inputs == forward_inputs::basic              ? 0u
+           : inputs == forward_inputs::textured         ? 2u
+           : inputs == forward_inputs::mapped_no_normal ? 8u
+                                                        : 10u));
     CHECK(standard_surface::create(gpu::shader_library{}, inputs).failed());
   }
+}
+
+TEST_CASE("按最终贴图组合选择布局，未驻留时不需要设备", "[standard_material]") {
+  for (unsigned mask = 0; mask < 32; ++mask) {
+    CAPTURE(mask);
+    surface_maps maps;
+    auto slot = [&](unsigned bit) -> std::optional<surface_map> {
+      if (mask & bit)
+        return surface_map{};
+      return {};
+    };
+    maps = {slot(1), slot(2), slot(4), slot(8), slot(16)};
+    auto selected = standard_surface::select_inputs(maps);
+    CHECK(selected == ((mask & 4) ? forward_inputs::mapped
+                       : mask > 1 ? forward_inputs::mapped_no_normal
+                       : mask     ? forward_inputs::textured
+                                  : forward_inputs::basic));
+  }
+  auto program = portable::standard().find_program("standard", "textured_mesh_uv_ibl");
+  REQUIRE(program);
+  auto layout = standard_surface::resolve(gpu::target_shader_format(),
+                                          program->fragment->reflection.entries().front());
+  REQUIRE(layout.ok());
+  CHECK_FALSE(layout.value().resource(standard_surface::normal_map));
+  REQUIRE(layout.value().resource(standard_surface::occlusion_map));
+  CHECK(layout.value().resource(standard_surface::occlusion_map)->bindings.front() == 7);
 }
 
 TEST_CASE("基色贴图仅绑定一对纹理与采样器，离线与运行时校验一致", "[standard_material]") {

@@ -398,7 +398,7 @@ granit_shader_compiler standard --features canvas --target webgpu include out/ui
 |---|---|
 | `unlit` | 无光照和纯色材质模板 |
 | `forward` | 直接光照及 `unlit` |
-| `base-color`、`pbr` | 分别为所选光照路径增加仅基色贴图、完整贴图程序。两者独立，单独选时默认带直接光 |
+| `base-color`、`pbr` | 分别为所选光照路径增加仅基色贴图、两种 PBR 程序（有或无切线）。两者独立，单独选时默认带直接光 |
 | `shadow` | 直接光、阴影生成及阴影接收 |
 | `ibl` | 直接光和环境光照。与 `shadow` 同选时还生成组合程序 |
 | `sky` | 天空背景 |

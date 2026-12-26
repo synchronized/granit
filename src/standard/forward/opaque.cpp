@@ -62,7 +62,9 @@ forward_inputs required_inputs(const material_template& surface) {
   return surface.resource_parameters().size() ==
                  standard_surface_layout::textured_description().resources.size()
              ? forward_inputs::textured
-             : forward_inputs::mapped;
+         : surface.layout().resource(standard_surface_layout::normal_map)
+             ? forward_inputs::mapped
+             : forward_inputs::mapped_no_normal;
 }
 
 bool compatible(const gpu::reflected_entry& entry, std::span<const gpu::binding_layout> layout,
@@ -124,8 +126,10 @@ struct opaque_request::lighting_job {
     gpu::shader_program::stages stages{};
     const gpu::reflected_entry* entry{};
   };
-  mapped_program mapped[2]{}, textured[2]{};
+  mapped_program mapped[2]{}, textured[2]{}, uv[2]{};
   mapped_program& select(forward_inputs inputs, bool blend) {
+    if (inputs == forward_inputs::mapped_no_normal)
+      return uv[blend];
     return inputs == forward_inputs::textured ? textured[blend] : mapped[blend];
   }
   const gpu::shader_artifact* paired_vertex{};
@@ -286,11 +290,14 @@ opaque_request::start(const gpu::device& d, std::span<const opaque_item> items,
       auto& selected = job.select(inputs, blend);
       if (selected.entry)
         continue;
-      auto prefix = inputs == forward_inputs::textured ? "textured_" : "mapped_";
+      auto prefix = inputs == forward_inputs::textured           ? "textured_"
+                    : inputs == forward_inputs::mapped_no_normal ? "uv_"
+                                                                 : "mapped_";
       auto name = caors::string(prefix) + caors::string(fragment);
       if (blend)
         name += "_blend";
-      selected.stages = detail::standard_stages(job.library, caors::string(prefix) + "mesh", name);
+      selected.stages = detail::standard_stages(
+          job.library, inputs == forward_inputs::mapped ? "mapped_mesh" : "textured_mesh", name);
       if (!selected.stages.vertex || !selected.stages.fragment)
         return caors::unexpected{material_issue::incompatible};
       selected.entry = selected.stages.fragment->reflection.find(entry, fragment_stage);

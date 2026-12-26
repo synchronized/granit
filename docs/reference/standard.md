@@ -45,12 +45,13 @@ auto bytes = layout.value().pack(values.edits());
 ### 标准贴图材质
 
 按几何输入调用 `standard_surface::create(library, inputs)`。无需 GPU 设备。
-Forward 根据已发布的材质模板选择光照、阴影、环境与混合变体，同一视图可混用三种模板。
+Forward 根据已发布的材质模板选择光照、阴影、环境与混合变体，同一视图可混用四种模板。
 
 | 用途 | forward_inputs | standard_surface_layout 描述 | 额外顶点输入 |
 |---|---|---|---|
 | 纯色 | `basic` | `description()` | 无 |
 | 仅基色贴图 | `textured` | `textured_description()` | UV0 |
+| 无法线的多贴图 | `mapped_no_normal` | `mapped_no_normal_description()` | UV0 |
 | 完整 PBR 贴图 | `mapped` | `mapped_description()` | UV0 和切线 |
 
 纯色使用 `mesh_unlit`。贴图模板依次查找直接光、阴影与 IBL 组合、IBL、阴影路径的同类
@@ -59,8 +60,9 @@ Forward 根据已发布的材质模板选择光照、阴影、环境与混合变
 自定义程序或需指定程序身份时直接传 `shader_program`。
 构建时见[按功能裁剪](../guides/build.md#按功能裁剪标准着色器)。
 
-两种贴图模板共享常量块和 `base_color_map`、`base_color_sampler` 的 GUID。
+三种贴图模板共享常量块和 `base_color_map`、`base_color_sampler` 的 GUID。
 仅基色模板只声明下表第一行。向它提交其他贴图会拒绝整次编辑，修订保持不变。
+无切线的多贴图模板省略绑定 5、6，其余槽的 GUID 和绑定号保持不变。
 每一对绑定依次为二维纹理和普通采样器，多个槽可共享资源。
 
 | surface_maps 成员 | 组 1 绑定 | 采样与常量的组合 |
@@ -73,6 +75,40 @@ Forward 根据已发布的材质模板选择光照、阴影、环境与混合变
 
 基色和自发光的 sRGB 输入使用 sRGB 格式，采样时硬件将 RGB 解码为线性值，
 Alpha 保持线性。已在线性空间的颜色和其余数据贴图使用线性格式。
+用 `standard_surface::select_inputs(maps)` 按已知贴图选择最小模板。渐进加载时改用
+`surface_map_usage` 描述最终需求，避免每次上传都改变布局。例如基色、金属粗糙度与
+遮蔽贴图可在没有切线的网格上使用同一模板。旧归档需要用新版工具重新生成才能选择此模板。
+
+```cpp
+#include <granit/integrations/caors/standard_async.h>
+namespace rd = granit::rendering;
+
+// 设备执行器上的协程中，每台设备创建一次并保留 resources。
+auto resources = co_await rd::create_surface_defaults(device);
+if (!resources)
+  co_return;
+rd::surface_map_usage usage{.base_color = true, .metallic_roughness = true, .occlusion = true};
+auto inputs = rd::standard_surface::select_inputs(usage);
+auto definition = rd::standard_surface::create(library, inputs);
+if (!definition)
+  co_return;
+rd::material_instance instance(definition.value());
+// 首次只有基色驻留。后续用同一个实例重新提交当前全部贴图。
+rd::surface_maps maps{.base_color = rd::surface_map{color.ref(), sampler.ref()}};
+if (!rd::standard_surface::apply(device, instance, values, maps))
+  co_return;
+auto pending = rd::standard_surface::prepare(device, instance, resources->refs());
+if (!pending)
+  co_return;
+auto ready = co_await std::move(pending).value();
+if (!ready || !instance.publish(device, std::move(ready).value()))
+  co_return;
+```
+
+两个 1×1 线性纹理及采样器由返回对象持有。白色保持各乘法系数，平坦法线保持几何法线。
+自发光贴图暂未驻留时，如果希望暂时关闭自发光，应同时将自发光系数设为零。
+默认输入只填补省略项，不能替代失效的显式绑定。
+
 下例仅绑定基色和采样器，省略错误分支。
 
 ```cpp
@@ -107,8 +143,8 @@ auto result = instance.try_publish(device, candidate.value());
 
 包含 [layout.h](../../include/granit/standard/forward/layout.h)。
 上传前可用纯值布局检查标准场景路径。位置 0 为位置，位置 1 为法线，均为 `float3`。
-仅基色贴图使用 `check_forward_layout(layout, rd::forward_inputs::textured)`，
-要求位置 2 为 `float2` UV0。缺失或格式错误分别返回 `missing_uv`、`invalid_uv`。
+贴图模板使用 `check_forward_layout(layout, inputs)`，要求位置 2 为 `float2` UV0。
+缺失或格式错误分别返回 `missing_uv`、`invalid_uv`。
 `forward_inputs::mapped` 还要求位置 3 为 `float4` 切线，w 分量表示手性。
 无 UV 的网格使用 `forward_inputs::basic` 和纯色模板。白色缺省贴图不会放宽顶点要求。
 

@@ -16,14 +16,43 @@ struct surface_map {
 struct surface_maps {
   std::optional<surface_map> base_color, metallic_roughness, normal, occlusion, emission;
 };
+/** 描述最终使用的贴图，独立于当前驻留状态。 */
+struct surface_map_usage {
+  bool base_color{}, metallic_roughness{}, normal{}, occlusion{}, emission{};
+};
 /** 按设备共享的中性输入。白色为全一，平坦法线为线性 (0.5, 0.5, 1)。 */
 struct surface_defaults {
   gpu::texture_view_ref white, flat_normal;
   gpu::sampler_ref sampler;
 };
 
+/** 每个设备可共享一份。按视图、纹理的顺序释放，重建设备后重新创建。 */
+struct surface_default_resources {
+  gpu::texture white, flat_normal;
+  gpu::texture_view white_view, normal_view;
+  gpu::sampler sampler;
+  /** 借用至本对象释放。 */
+  [[nodiscard]] surface_defaults refs() const& noexcept {
+    return {white_view.ref(), normal_view.ref(), sampler.ref()};
+  }
+  surface_defaults refs() const&& = delete;
+};
+
 /** 标准颜色材质。逻辑 ID 与 Slang 成员偏移独立，供标准或用户片元入口使用。 */
 struct standard_surface : standard_surface_layout {
+  /** 按最终资产的贴图需求选择最小布局，渐进加载时保持选择不变。 */
+  [[nodiscard]] static constexpr forward_inputs select_inputs(surface_map_usage usage) noexcept {
+    if (usage.normal)
+      return forward_inputs::mapped;
+    if (usage.metallic_roughness || usage.occlusion || usage.emission)
+      return forward_inputs::mapped_no_normal;
+    return usage.base_color ? forward_inputs::textured : forward_inputs::basic;
+  }
+  [[nodiscard]] static constexpr forward_inputs select_inputs(const surface_maps& maps) noexcept {
+    return select_inputs(surface_map_usage{bool(maps.base_color), bool(maps.metallic_roughness),
+                                           bool(maps.normal), bool(maps.occlusion),
+                                           bool(maps.emission)});
+  }
   /** 按三个标准 GUID 原子覆盖全部常量，不修改透明模式。失败保留修订及候选。 */
   [[nodiscard]] static material_result<void> apply(material_instance&, const surface_values&);
   /** 一次提交常量及贴图覆盖。成功后实例保活已选资源，失败保留原候选。 */

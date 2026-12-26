@@ -10,7 +10,7 @@ float4 main([[vk::location(0)]] float3 world : TEXCOORD0,
             [[vk::location(1)]] float3 normal : TEXCOORD1
 #ifdef GRANIT_MAPPED
             , [[vk::location(2)]] float2 uv : TEXCOORD2
-#ifndef GRANIT_BASE_ONLY
+#if !defined(GRANIT_BASE_ONLY) && !defined(GRANIT_NO_NORMAL)
             , [[vk::location(3)]] float4 tangent : TEXCOORD3
 #endif
 #endif
@@ -19,6 +19,8 @@ float4 main([[vk::location(0)]] float3 world : TEXCOORD0,
 #ifdef GRANIT_MAPPED
 #ifdef GRANIT_BASE_ONLY
   granit_sample_base(uv,surface);
+#elif defined(GRANIT_NO_NORMAL)
+  granit_sample_maps(uv,surface);
 #else
   granit_sample_surface(uv,tangent,normal,surface);
 #endif

@@ -61,10 +61,12 @@ def check_features(compiler, headers, temp, validator, tint, full):
            | lit("textured_mesh", "textured_forward"))
     paths = {"mesh_unlit", "mesh_cast"}
     for fragment in ("forward", "shadowed", "ibl", "shadow_ibl"):
+        paths |= lit("textured_mesh", "uv_" + fragment)
         paths |= lit("mesh", fragment) | lit("mapped_mesh", "mapped_" + fragment)
     subset("shadow,pbr,ibl", paths)
     renderer = {"mesh_unlit", "mesh_cast", "sky_vertex_sky", "fullscreen_filmic"}
     subset("forward-renderer,base-color,pbr", renderer | lit("mesh", "shadow_ibl")
+           | lit("textured_mesh", "uv_shadow_ibl")
            | lit("mapped_mesh", "mapped_shadow_ibl") | lit("textured_mesh", "textured_shadow_ibl"))
     saved = output.read_bytes()
     for features in ("", "unknown", "canvas,", "forward,,pbr"):
@@ -119,7 +121,7 @@ def check_library(compiler, headers, temp, validator, tint):
         return [line for line in index.splitlines() if line.startswith(b'"standard" ')]
 
     stats = subprocess.check_output([compiler, "inspect", "--stats", archive], text=True).splitlines()
-    if len(stats) != 3 or any(not line.startswith(f"{target} programs=34 stages=28 code=")
+    if len(stats) != 3 or any(not line.startswith(f"{target} programs=42 stages=32 code=")
                                for line, target in zip(stats, ("vulkan", "webgpu"))):
         raise RuntimeError(f"标准库共享阶段计数错误 {stats}")
     code = sum(int(line.split("code=")[1]) for line in stats[:2])
@@ -128,7 +130,7 @@ def check_library(compiler, headers, temp, validator, tint):
         raise RuntimeError(f"归档字节统计错误 {stats}")
     check_features(compiler, headers, temp, validator, tint, archive)
     both = programs(archive)
-    if len(both) != 68:
+    if len(both) != 84:
         raise RuntimeError("双目标程序数量错误")
     for target in ("unknown", "webgpu"):
         out = Path(temp, "rejected", target)
@@ -145,7 +147,7 @@ def check_library(compiler, headers, temp, validator, tint):
         if set(out.iterdir()) != {out / "standard.grshlib"}:
             raise RuntimeError("单目标构建写出额外文件")
         entries = programs(out / "standard.grshlib")
-        if len(entries) != 34 or entries != [p for p in both if target.encode() in p]:
+        if len(entries) != 42 or entries != [p for p in both if target.encode() in p]:
             raise RuntimeError(f"{target} 裁剪结果错误")
 
 
@@ -348,14 +350,16 @@ def main():
             "canvas_world_canvas_solid": 2,
             "pick_vertex_canvas_solid": 2,
         }
+        expected.update({name.replace("mapped_mesh_mapped_", "textured_mesh_uv_"): count
+                         for name, count in expected.items() if name.startswith("mapped_")})
         expected.update({name.replace("mapped_", "textured_"): count
                          for name, count in expected.items() if name.startswith("mapped_")})
         actual = Counter(shlex.split(line)[0] for line in deps.splitlines())
         if actual != expected:
             sys.exit(f"标准 Program 依赖变化 {actual}")
         for ext in ("spv", "wgsl"):
-            if len(list(Path(temp).glob(f"*.{ext}"))) != 40:
-                sys.exit(f"标准库应输出 40 个 {ext} 入口")
+            if len(list(Path(temp).glob(f"*.{ext}"))) != 48:
+                sys.exit(f"标准库应输出 48 个 {ext} 入口")
         run(host, source, headers, temp)
         for name in (
             "triangle", "pick_vertex", "canvas_world", "canvas_vertex", "canvas_image",
@@ -369,6 +373,14 @@ def main():
             "textured_shadow_ibl_blend",
             "textured_shadowed",
             "textured_shadowed_blend",
+            "uv_ibl",
+            "uv_forward",
+            "uv_forward_blend",
+            "uv_shadowed",
+            "uv_shadowed_blend",
+            "uv_ibl_blend",
+            "uv_shadow_ibl",
+            "uv_shadow_ibl_blend",
             "mapped_forward",
             "mapped_forward_blend",
             "mapped_shadowed",

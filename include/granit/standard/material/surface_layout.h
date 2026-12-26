@@ -48,6 +48,8 @@ struct standard_surface_layout {
   [[nodiscard]] static material_layout_desc textured_description();
   /** 第 1 组标准贴图布局，五对纹理与采样器。资源描述借用至模块卸载。 */
   [[nodiscard]] static material_layout_desc mapped_description();
+  /** 保留原绑定号，省略法线及其采样器。 */
+  [[nodiscard]] static material_layout_desc mapped_no_normal_description();
   /** 只检查片元入口的指定组第 0 绑定，允许其他绑定及缺少类型的旧反射。 */
   [[nodiscard]] static bool matches_block(const gpu::reflected_entry&,
                                           std::uint32_t group = 0) noexcept;

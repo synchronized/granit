@@ -45,6 +45,15 @@ material_layout_desc standard_surface_layout::mapped_description() {
   return result;
 }
 
+material_layout_desc standard_surface_layout::mapped_no_normal_description() {
+  auto result = mapped_description();
+  auto r = result.resources;
+  static const resource_parameter_desc resources[] = {r[0], r[1], r[2], r[3],
+                                                      r[6], r[7], r[8], r[9]};
+  result.resources = resources;
+  return result;
+}
+
 material_layout_desc standard_surface_layout::textured_description() {
   auto result = mapped_description();
   result.resources = result.resources.first(2);
@@ -94,6 +103,8 @@ standard_surface_layout::map_description(gpu::shader_format target,
   }
   if (count == 1 + textured_description().resources.size())
     return textured_description();
+  if (count == 1 + mapped_no_normal_description().resources.size())
+    return mapped_no_normal_description();
   if (count == 1 + mapped_description().resources.size())
     return mapped_description();
   return caors::unexpected{layout_error{material_issue::incompatible, target, 1, 0}};

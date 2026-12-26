@@ -179,23 +179,16 @@ struct textures {
     gpu::texture_view view;
   };
   caors::vector<entry> entries;
-  gpu::sampler sampler;
-  rd::surface_defaults defaults{};
+  rd::surface_default_resources defaults;
 
-  caors::task<gpu::texture_view_ref> add(gpu::device& d, const viewer::image* source, bool color,
-                                         std::array<unsigned char, 4> fallback = {},
-                                         const viewer::decoded_image* decoded = nullptr) {
-    auto w = 1u, h = 1u;
-    if (decoded) {
-      w = decoded->width;
-      h = decoded->height;
-    }
+  caors::task<void> add(gpu::device& d, const viewer::image* source, bool color,
+                        const viewer::decoded_image& decoded) {
+    auto w = decoded.width, h = decoded.height;
     auto usage = gpu::texture_usage::sampled | gpu::texture_usage::copy_dst;
     auto texture = completed(co_await d.request_texture(
         {w, h, 1, 1, color ? gpu::texture_format::rgba8_unorm_srgb : rgba, usage}));
     auto batch = get(d.create_upload_batch());
-    auto pixels = decoded ? decoded->storage.view().subspan(sizeof(viewer_decoder::shape))
-                          : std::as_bytes(std::span(fallback));
+    auto pixels = decoded.storage.view().subspan(sizeof(viewer_decoder::shape));
     check(batch.upload_texture(texture.ref(), {0, 0, 0, 0, w, h}, {}, pixels).ok());
     auto commands = get(std::move(batch).finish());
     auto sent = completed(co_await gpu::submit_request{d.default_queue(), std::move(commands)});
@@ -203,28 +196,13 @@ struct textures {
     completed(co_await std::move(*sent.observer));
     auto view = completed(co_await d.request_texture_view(texture.ref()));
     entries.push_back({source, color, std::move(texture), std::move(view)});
-    co_return entries.back().view.ref();
-  }
-
-  caors::task<void> init(gpu::device& d, const viewer::maps& maps) {
-    if (sampler.empty()) {
-      constexpr auto filter = gpu::filter_mode::linear;
-      constexpr auto wrap = gpu::address_mode::repeat;
-      sampler = completed(co_await d.request_sampler({filter, filter, filter, wrap, wrap}));
-      defaults.sampler = sampler.ref();
-    }
-    if (defaults.white == gpu::texture_view_ref{})
-      defaults.white = co_await add(d, nullptr, false, {255, 255, 255, 255});
-    if (!maps.base_only() && defaults.flat_normal == gpu::texture_view_ref{}) {
-      defaults.flat_normal = co_await add(d, nullptr, false, {128, 128, 255, 255});
-    }
   }
 
   std::optional<rd::surface_map> find(const std::shared_ptr<viewer::image>& src, bool color) const {
     if (src)
       for (auto& e : entries)
         if (e.source == src.get() && e.color == color)
-          return rd::surface_map{e.view.ref(), sampler.ref()};
+          return rd::surface_map{e.view.ref(), defaults.sampler.ref()};
     return {};
   }
   rd::surface_maps available(const viewer::maps& m) const {
@@ -258,9 +236,13 @@ auto image_queue(const caors::vector<viewer::part>& parts) {
   return queue;
 }
 auto inputs_for(const viewer::part& part) {
-  return part.textures.base_only() ? rd::forward_inputs::textured
-         : part.textures           ? rd::forward_inputs::mapped
-                                   : rd::forward_inputs::basic;
+  const auto& m = part.textures;
+  return rd::standard_surface::select_inputs(
+      rd::surface_map_usage{.base_color = bool(m.base),
+                            .metallic_roughness = bool(m.metal),
+                            .normal = bool(m.normal),
+                            .occlusion = bool(m.occlusion),
+                            .emission = bool(m.emission)});
 }
 caors::task<rd::object> upload(gpu::device& d, const viewer::part& part) {
   rd::vertex_data streams[] = {{std::as_bytes(std::span(part.vertices)), sizeof(viewer::vertex)}};
@@ -271,9 +253,9 @@ caors::task<rd::object> upload(gpu::device& d, const viewer::part& part) {
   check(part.vertices.size() <= UINT32_MAX);
   rd::index_data indices{std::as_bytes(std::span(part.indices)), rd::index_format::uint32};
   auto inputs = inputs_for(part);
-  auto count = inputs == rd::forward_inputs::basic      ? 2u
-               : inputs == rd::forward_inputs::textured ? 3u
-                                                        : 4u;
+  auto count = inputs == rd::forward_inputs::basic    ? 2u
+               : inputs == rd::forward_inputs::mapped ? 4u
+                                                      : 3u;
   auto request =
       get(rd::geometry_upload_request::begin(d, {static_cast<std::uint32_t>(part.vertices.size()),
                                                  streams, std::span(attrs).first(count), indices}));
@@ -298,7 +280,8 @@ caors::task<void> publish(textures& cache, gpu::device& d, const viewer::part& p
     check(schema::apply(d, mat, values, maps).ok());
   } else
     check(schema::apply(mat, values).ok());
-  auto pending = get(part.textures ? schema::prepare(d, mat, cache.defaults) : mat.prepare(d));
+  auto pending =
+      get(part.textures ? schema::prepare(d, mat, cache.defaults.refs()) : mat.prepare(d));
   auto ready = completed(co_await std::move(pending));
   check(mat.publish(d, std::move(ready)).ok());
   auto material = get(mat.current(d));
@@ -366,8 +349,8 @@ struct model_stream {
     if (objects.size() < total) {
       auto& part = parts[objects.size()];
       objects.push_back(co_await upload(d, part));
-      if (part.textures)
-        co_await cache.init(d, part.textures);
+      if (part.textures && cache.defaults.sampler.empty())
+        cache.defaults = completed(co_await rd::create_surface_defaults(d));
       materials.emplace_back(get(rd::standard_surface::create(lib, inputs_for(part))));
       co_await publish(cache, d, part, materials.back(), objects.back());
       rd::change add{rd::operation::create, {}, objects.back()};
@@ -378,7 +361,7 @@ struct model_stream {
       if (!pixels)
         co_return;
       auto& request = queue[loaded];
-      co_await cache.add(d, request.src.get(), request.color, {}, &*pixels);
+      co_await cache.add(d, request.src.get(), request.color, *pixels);
       caors::vector<rd::change> updates;
       for (size_t i = 0; i < parts.size(); ++i) {
         if (!request.used_by(parts[i].textures))

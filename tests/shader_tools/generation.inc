@@ -59,6 +59,14 @@ void compare(const fs::path& root) {
                     "textured_shadow_ibl_blend",
                     "textured_shadowed",
                     "textured_shadowed_blend",
+                    "uv_ibl",
+                    "uv_forward",
+                    "uv_forward_blend",
+                    "uv_shadowed",
+                    "uv_shadowed_blend",
+                    "uv_ibl_blend",
+                    "uv_shadow_ibl",
+                    "uv_shadow_ibl_blend",
                     "mapped_forward",
                     "mapped_forward_blend",
                     "mapped_shadowed",
@@ -122,12 +130,15 @@ void compare(const fs::path& root) {
           (caors::string(name) + " " + paired.error().location + ": " + paired.error().message)
               .c_str());
     auto& info = paired.value();
+    const bool uv = std::string_view(name).starts_with("uv_");
     const bool textured = std::string_view(name).starts_with("textured_");
-    if ((textured || std::string_view(name).starts_with("mapped_")) &&
+    if ((uv || textured || std::string_view(name).starts_with("mapped_")) &&
         info.execution == stage::fragment) {
       auto layout = resolve_standard_surface(shader_format::spirv, info);
       check(layout.ok() && layout.value().group_index() == 1 &&
-                info.resources.size() >= (textured ? 3u : 11u),
+                info.resources.size() >= (textured ? 3u
+                                          : uv     ? 9u
+                                                   : 11u),
             "标准贴图离线布局不匹配");
     }
     if (std::string_view(name) == "sample_views") {
@@ -173,6 +184,8 @@ void compare(const fs::path& root) {
     if (id.ends_with("_blend"))
       id.remove_suffix(6);
     bool mapped = id.starts_with("mapped_") && id != "mapped_mesh";
+    if (uv)
+      id.remove_prefix(3);
     if (mapped)
       id.remove_prefix(7);
     if (textured && id != "textured_mesh")
@@ -214,9 +227,12 @@ void compare(const fs::path& root) {
                             0,
                             binding_kind::uniform_buffer,
                             {{0, 16, 1, 0}, {16, 16, 1, 0}, {32, 16, 1, 0}}});
-      if (mapped || textured)
-        for (unsigned i = 1; i <= (textured ? 2u : 10u); ++i)
+      if (uv || mapped || textured)
+        for (unsigned i = 1; i <= (textured ? 2u : 10u); ++i) {
+          if (uv && (i == 5 || i == 6))
+            continue;
           expected.push_back({1, i, i % 2 ? binding_kind::texture : binding_kind::sampler, {}});
+        }
       check(info.execution == stage::fragment && info.resources == expected,
             "标准材质的布局不匹配");
       continue;

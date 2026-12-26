@@ -10,22 +10,28 @@ void granit_sample_base(float2 uv, inout GranitSurface surface) {
 #ifndef GRANIT_BASE_ONLY
 [[vk::binding(3, 1)]] Texture2D<float4> granit_metallic_roughness_map;
 [[vk::binding(4, 1)]] SamplerState granit_metallic_roughness_sampler;
+#ifndef GRANIT_NO_NORMAL
 [[vk::binding(5, 1)]] Texture2D<float4> granit_normal_map;
 [[vk::binding(6, 1)]] SamplerState granit_normal_sampler;
+#endif
 [[vk::binding(7, 1)]] Texture2D<float4> granit_occlusion_map;
 [[vk::binding(8, 1)]] SamplerState granit_occlusion_sampler;
 [[vk::binding(9, 1)]] Texture2D<float4> granit_emission_map;
 [[vk::binding(10, 1)]] SamplerState granit_emission_sampler;
 
 // 颜色纹理通过 sRGB 视图解码，数据纹理直接读取线性值。
-void granit_sample_surface(float2 uv, float4 tangent, inout float3 normal,
-                           inout GranitSurface surface) {
+void granit_sample_maps(float2 uv, inout GranitSurface surface) {
   granit_sample_base(uv,surface);
   float4 mr = granit_metallic_roughness_map.Sample(granit_metallic_roughness_sampler, uv);
   surface.emission_metallic.w *= mr.b;
   surface.surface_factors.x *= mr.g;
   surface.surface_factors.y *= granit_occlusion_map.Sample(granit_occlusion_sampler, uv).r;
   surface.emission_metallic.rgb *= granit_emission_map.Sample(granit_emission_sampler, uv).rgb;
+}
+#ifndef GRANIT_NO_NORMAL
+void granit_sample_surface(float2 uv, float4 tangent, inout float3 normal,
+                           inout GranitSurface surface) {
+  granit_sample_maps(uv,surface);
   float3 local = granit_normal_map.Sample(granit_normal_sampler, uv).xyz*2.0-1.0;
   local.xy *= surface.surface_factors.z;
   if (dot(normal,normal) <= 0.0 || dot(local,local) <= 0.0) return;
@@ -35,4 +41,5 @@ void granit_sample_surface(float2 uv, float4 tangent, inout float3 normal,
   t = normalize(t);
   normal = t*local.x + cross(n,t)*sign(tangent.w)*local.y + n*local.z;
 }
+#endif
 #endif

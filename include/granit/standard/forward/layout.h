@@ -5,8 +5,8 @@
 #include <granit/gpu/vertex_layout.h>
 
 namespace granit::rendering {
-/** 纯色仅需位置与法线。基色贴图增加 UV0，完整 PBR 还需要带手性的切线。 */
-enum class forward_inputs { basic, mapped, textured };
+/** 纯色仅需位置与法线。贴图需要 UV0，法线贴图还需要带手性的切线。 */
+enum class forward_inputs { basic, mapped, textured, mapped_no_normal };
 enum class forward_layout_issue {
   none,
   too_many_streams,
