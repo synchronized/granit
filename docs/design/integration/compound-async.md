@@ -20,7 +20,7 @@ GPU 操作和几何上传已有协程入口。其余操作按下表区分推进�
 | [后处理](../../../src/standard/post/post.cpp)、[无光照](../../../src/standard/forward/unlit.cpp) | 前者先等绑定布局，两者都依赖绘制管线 | 后处理验证嵌套等待。无光照沿用同一机制，按调用需求扩展 |
 | [环境贴图](../../../src/standard/environment/environment.cpp) | 纹理创建后可并行请求视图和上传。提交可能被要求稍后重试 | 第二批。只覆盖 GPU 准备，CPU 烘焙不在等待范围内 |
 | [材质](../../../src/rendering/material.cpp) | 主用途与附加用途各自准备资源和上传。发布另查实例、票据与修订 | 第二批只交还就绪候选。编辑或设备重建后仍可能发布失败 |
-| [Forward](../../../src/standard/forward/renderer.cpp)、[阴影](../../../src/standard/shadow/shadow_cache.cpp)、[不透明绘制](../../../src/standard/forward/opaque.cpp) | 视图状态持有待处理任务和缓存，组合阴影、天空、场景管线与上传 | 内部可复用叶子通知。保留视图失效、重新开始和取配方的时机 |
+| [Forward](../../../src/standard/forward/renderer.cpp)、[阴影](../../../src/standard/shadow/shadow_cache.cpp)、[不透明绘制](../../../src/standard/forward/opaque.cpp) | 视图状态持有待处理任务和缓存，组合阴影、天空、场景管线与上传 | 天空和不透明绘制直接等待。视图通过 `wait()` 交出本轮等待权，保留缓存和失效控制 |
 | [Canvas](../../../src/standard/canvas/canvas.cpp)、[调试绘制](../../../src/standard/debug/debug_world.cpp)、[文字](../../../src/standard/text/text.cpp) | 创建资源、准备管线或分批提交上传，可能涉及图集状态 | 分别验证容量重试、部分成功和图集更新，暂保留分步接口 |
 | [ImGui](../../../include/granit/integrations/imgui/renderer.h) | 纹理和 Canvas 准备后仍需向当前帧发布 | 保留帧内发布与取消、解绑顺序 |
 | [拾取](../../../src/standard/picking/picking.cpp) | 资源、上传、图执行、回读之后还要验证当前场景对象 | 取值时由宿主提供场景，区分等待、背景和对象失效 |
@@ -29,7 +29,7 @@ GPU 操作和几何上传已有协程入口。其余操作按下表区分推进�
 
 ## A2　调用契约
 
-五种请求通过可选头中的 `caors_as_task` 接入当前作用域，见[调用表](../../guides/async.md)。
+复合请求通过可选头中的 `caors_as_task` 接入当前作用域，见[调用表](../../guides/async.md)。
 请求按值移交，保留创建时的队列。每次恢复只在同步推进期间通过该队列借用原设备状态，
 不跨挂起点保存设备对象地址，不取得关闭权。宿主在设备执行器上启动任务，继续推进原实例。
 创建阶段的立即失败仍由 `begin` 或 `prepare` 报告。以材质为例，调用方可以选择在哪一帧发布。
@@ -53,7 +53,10 @@ if (!published)
 
 这里 `report` 由宿主提供。等待期间适配器不借用
 `material_instance`。宿主需要在准备期间尽早拒绝过期候选时，继续调用 `try_publish`。
-暂不提供接受可变视图、场景或图执行引用的通用等待函数。
+Forward 只把本轮等待权移入任务。视图和等待对象通过各自的稳定存储关联。
+等待期间禁止第二个消费者推进同一组子请求。取消解除通知并归还等待权。
+视图失效时先解除子请求通知，再断开关联并唤醒等待者，旧等待不会访问新一轮准备。
+场景与图执行仍由宿主推进。
 
 ### 推进、错误与取消
 

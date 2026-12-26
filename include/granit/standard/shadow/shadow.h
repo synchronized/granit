@@ -80,6 +80,8 @@ public:
 };
 /** 每个投影光源和视图独占一个缓存。设备线程串行调用。 */
 class shadow_cache {
+  friend class forward_view_state;
+  void watch(gpu::detail::notification&, bool) noexcept;
   struct state;
   std::unique_ptr<state> state_;
   material_result<bool> advance(const gpu::device&);

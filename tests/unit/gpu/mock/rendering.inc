@@ -529,6 +529,136 @@ TEST_CASE("后处理协程按完成通知恢复并在退出时解绑所有分支
   CHECK(root.close_status().drained());
 }
 
+TEST_CASE("队列等待仅在推进后重试，交付原始回执", "[rendering_device]") {
+  enum mode { accept, cancel, close };
+  auto path = GENERATE(accept, cancel, close);
+  auto root = create_instance().value();
+  {
+    auto d = open_ready(root);
+    auto opening = d.request_buffer({16, buffer_usage::copy_dst});
+    root.poll();
+    auto buffer = std::move(*opening.try_take()).value();
+    auto encoder = d.create_command_encoder().value();
+    std::array<std::byte, 16> bytes{};
+    REQUIRE(encoder.upload_buffer(buffer.ref(), 0, bytes).ok());
+    auto command = std::move(encoder).finish().value();
+    latest->busy = true;
+    caors::async_runtime runtime;
+    caors::manual_executor render{2, 1};
+    auto task = runtime.root_scope()
+                    .spawn(await_compound(submit_request{d.default_queue(), std::move(command)}),
+                           caors::executor_ref{render})
+                    .value();
+    REQUIRE(render.poll() == 1);
+    CHECK(render.poll() == 0);
+    CHECK(latest->submits == 0);
+    if (path == cancel)
+      REQUIRE(task.request_cancel());
+    if (path == close)
+      d.request_close();
+    latest->busy = false;
+    if (path != cancel)
+      root.poll();
+    REQUIRE(render.poll() == 1);
+    REQUIRE(task.ready());
+    auto result = std::move(task).try_get().value();
+    if (path == cancel) {
+      CHECK(std::get<caors::operation_failure>(result.error()).code ==
+            caors::operation_errc::cancelled);
+    } else if (path == close) {
+      CHECK(result->issue == submit_issue::closed);
+    } else {
+      REQUIRE(result->accepted());
+      CHECK_FALSE(result->observer->status());
+      impl::latest_commands->safe = true;
+    }
+    root.poll();
+    CHECK(latest->submits == (path == accept ? 1 : 0));
+    CHECK(render.poll() == 0);
+    CHECK(runtime.drained());
+    render.close();
+  }
+  root.request_close();
+  for (int i = 0; i < 8 && !root.close_status().drained(); ++i)
+    root.poll();
+  CHECK(root.close_status().drained());
+}
+
+TEST_CASE("Forward 等待随视图移动，取消归还等待权，失效隔离下一轮", "[rendering_device]") {
+  namespace rd = granit::rendering;
+  auto root = create_instance().value();
+  {
+    auto d = open_ready(root);
+    auto finish = [&](auto request) {
+      for (int i = 0; i < 16; ++i) {
+        root.poll();
+        auto before = latest->submits;
+        auto value = request.try_take(d);
+        if (latest->submits != before)
+          impl::latest_commands->safe = true;
+        if (value) {
+          REQUIRE(value->ok());
+          return std::move(*value).value();
+        }
+      }
+      FAIL("准备超时");
+    };
+    std::array<caors::vec3, 24> faces;
+    faces.fill(caors::vec3{1});
+    auto env =
+        finish(rd::environment_request(d, rd::environment_asset::bake(2, faces, 16).value()));
+    auto tone = finish(rd::post_request::begin(d, portable::standard(), rd::post_effect::tone_map,
+                                               texture_format::rgba8_unorm)
+                           .value());
+    auto created = rd::forward_renderer::create(d, portable::standard(), tone, {env});
+    REQUIRE(created.ok());
+    auto renderer = created.value();
+    rd::scene world(1);
+    REQUIRE(world.replace({1, 1}, {}).ok());
+    auto source = world.publish().value();
+    rd::view view;
+    REQUIRE(view.consume(source, {}, {16, 16}).ok());
+    rd::forward_view_state state;
+    REQUIRE(renderer.begin(d, state, {view}).ok());
+    caors::async_runtime runtime;
+    caors::manual_executor render{4, 4};
+    auto start = [&](auto& target) {
+      return runtime.root_scope()
+          .spawn(await_compound(target.wait()), caors::executor_ref{render})
+          .value();
+    };
+    auto first = start(state);
+    REQUIRE(render.poll() == 1);
+    REQUIRE_FALSE(first.ready());
+    auto moved = std::move(state);
+    CHECK(moved.try_take(d)->error() == rd::material_issue::not_ready);
+    auto duplicate = start(moved);
+    REQUIRE(render.poll() == 1);
+    CHECK(std::get<rd::material_issue>(std::move(duplicate).try_get().value().error()) ==
+          rd::material_issue::not_ready);
+    REQUIRE(first.request_cancel());
+    REQUIRE(render.poll() == 1);
+    CHECK(std::get<caors::operation_failure>(std::move(first).try_get().value().error()).code ==
+          caors::operation_errc::cancelled);
+    auto second = start(moved);
+    REQUIRE(render.poll() == 1);
+    REQUIRE_FALSE(second.ready());
+    moved.invalidate();
+    REQUIRE(renderer.begin(d, moved, {view}).ok());
+    REQUIRE(render.poll() == 1);
+    CHECK(std::get<rd::material_issue>(std::move(second).try_get().value().error()) ==
+          rd::material_issue::stale);
+    CHECK_FALSE(moved.try_take(d));
+    moved.invalidate();
+    CHECK(runtime.drained());
+    render.close();
+  }
+  root.request_close();
+  for (int i = 0; i < 12 && !root.close_status().drained(); ++i)
+    root.poll();
+  CHECK(root.close_status().drained());
+}
+
 TEST_CASE("环境上传仅在设备推进后重试，接纳后只等完成", "[rendering_device]") {
   namespace rd = granit::rendering;
   enum mode { success, cancel_busy, cancel_sent, failed, mismatch, stop };

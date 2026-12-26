@@ -16,6 +16,8 @@
 | `granit::rendering` · `rendering_async.h` | `prepared_material` | `prepared_material` |
 | `granit::standard` · [standard_async.h](../../include/granit/integrations/caors/standard_async.h) | `post_request` | `post_filter` |
 | `granit::standard` · `standard_async.h` | `environment_request` | `environment_map` |
+| `granit::standard` · `standard_async.h` | `opaque_request`（含天空） | `forward_opaque` |
+| `granit::standard` · `standard_async.h` | `forward_view_state::request` | `forward_recipe` |
 
 先检查创建结果。等待时移交请求，原对象不能再取值。设备可移动，关闭后请求不会迁移到新设备。
 几何、环境和其余请求的领域错误分别为 `caors::error`、`environment_issue` 和 `material_issue`，
@@ -27,6 +29,51 @@ Caors 直接报告，尚无 Granit 返回值。进入等待后取消则由内层
 实际推进后重试。已接纳的上传只等完成。材质就绪后由宿主调用
 `instance.publish(device, std::move(*ready))`，另查发布结果。期间编辑参数、重新准备或
 更换设备仍可能使候选失效。见[查看器](../../examples/model_viewer/viewer.h)。直接轮询仍可用。
+
+### 等待标准 Forward
+
+每个视图保留一份 `forward_view_state`。在设备线程检查 `begin` 的结果后，直接等待本次准备。
+
+```cpp
+auto started = renderer.begin(device, state, input);
+if (!started) {
+  report(started.error());
+  co_return;
+}
+auto recipe = co_await state.wait();
+if (!recipe) {
+  report(recipe.error());
+  co_return;
+}
+```
+
+`report` 由宿主提供。调用 `wait()` 即取得独占等待权。此时再次等待或调用 `try_take`
+返回 `not_ready`。移动视图状态会转移等待和缓存。等待任务取消并退出后，可以重新等待
+或轮询同一轮准备。放弃整轮时调用 `invalidate()`，旧等待返回 `stale`，可以立即开始新一轮。
+销毁视图也会使等待失效。取得配方后仍由宿主构图和提交。
+
+### 等待队列接纳上传
+
+包含 `gpu_async.h`，在设备执行器上移交命令。仅容量不足且原命令可复用时，
+等待原设备实际推进后再试。取消会放弃尚未接纳的命令。需要自己保留命令时使用同步提交。
+
+```cpp
+auto sent = co_await gpu::submit_request{device.default_queue(), std::move(commands)};
+if (!sent) {
+  report(sent.error());
+  co_return;
+}
+if (!sent->accepted()) {
+  report(*sent);
+  co_return;
+}
+auto done = co_await std::move(*sent->observer);
+if (!done)
+  report(done.error());
+```
+
+外层错误表示登记或等待失败。成功取到回执后仍须检查接纳状态，接纳不明禁止重放。
+如有回读，另行等待 `sent->download` 中的观察者。窗口图像的提交与呈现仍由宿主控制。
 
 ## 在事件循环中推进异步操作
 

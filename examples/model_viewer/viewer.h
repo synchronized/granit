@@ -42,8 +42,8 @@ using granit_examples::get;
 using viewer::next_tick;
 using viewer::stopped;
 
-template <class T, class E>
-T completed(gpu::await_result<T, E> result,
+template <class T, class... E>
+T completed(caors::result<T, std::variant<E...>> result,
             std::source_location where = std::source_location::current()) {
   if (!result) {
     if (auto* failure = std::get_if<caors::operation_failure>(&result.error());
@@ -52,17 +52,6 @@ T completed(gpu::await_result<T, E> result,
     std::visit([&](const auto& error) { granit_examples::fail(error, where); }, result.error());
   }
   return std::move(result).value();
-}
-
-// 上层请求仍由调用方持有，每次推进只检查一次。
-template <class Op>
-auto take(Op& request, gpu::device& d, std::source_location where = std::source_location::current())
-    -> caors::task<typename decltype(request.try_take(d))::value_type::value_type> {
-  for (;;) {
-    if (auto result = request.try_take(d))
-      co_return get(std::move(*result), where);
-    co_await next_tick();
-  }
 }
 
 struct download {
@@ -209,11 +198,7 @@ struct textures {
                           : std::as_bytes(std::span(fallback));
     check(batch.upload_texture(texture.ref(), {0, 0, 0, 0, w, h}, {}, pixels).ok());
     auto commands = get(std::move(batch).finish());
-    auto sent = d.default_queue().submit(commands);
-    while (sent.retry_after_poll()) {
-      co_await next_tick();
-      sent = d.default_queue().submit(commands);
-    }
+    auto sent = completed(co_await gpu::submit_request{d.default_queue(), std::move(commands)});
     granit_examples::check_submit(sent);
     completed(co_await std::move(*sent.observer));
     auto view = completed(co_await d.request_texture_view(texture.ref()));
@@ -605,7 +590,7 @@ caors::task<void> render_scene(host& h, window_owner& window, caors::vector<view
     if (lighting && model.objects.empty()) {
       auto sky = get(
           rd::opaque_request::begin_sky(d, hdr, view.inverse_view_projection(), lib, *lighting));
-      auto background = co_await take(sky, d);
+      auto background = completed(co_await std::move(sky));
       recipe = get(rd::forward_recipe::compose(background, tone, {0, h.exposure}));
     } else if (forward) {
       check(forward
@@ -615,7 +600,7 @@ caors::task<void> render_scene(host& h, window_owner& window, caors::vector<view
                          .shadows = {.resolution = 1024, .cascade_count = 1, .depth_bias = .004f},
                          .exposure = {0, h.exposure}})
                 .ok());
-      recipe = co_await take(state, d);
+      recipe = completed(co_await state.wait());
     }
     while (!get(renderer.advance(d)))
       co_await next_tick();

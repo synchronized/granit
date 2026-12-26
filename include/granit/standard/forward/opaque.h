@@ -45,6 +45,10 @@ public:
 };
 /** 单设备线程串行推进。未完成时不发布部分管线。 */
 class opaque_request {
+  friend class forward_view_state;
+  friend struct detail::compound_async;
+  void watch(gpu::detail::notification&, bool) noexcept;
+  std::optional<material_result<forward_opaque>> advance_async();
   std::shared_ptr<forward_opaque::data> data_;
   caors::vector<draw_pipeline_request> requests_;
   struct lighting_job;

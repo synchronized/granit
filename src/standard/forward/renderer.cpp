@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Granit contributors
 
+#include "../../rendering/device_borrow.h"
 #include <cmath>
 #include <granit/standard/forward/forward.h>
 
@@ -25,7 +26,68 @@ struct forward_view_state::state {
   std::shared_ptr<const forward_renderer::config> owner;
   shadow_cache cache;
   std::optional<work> pending;
+  request::slot* waiter{};
+  ~state();
 };
+
+// 票据和视图状态均位于稳定地址。任何一端先退出都断开关联。
+struct forward_view_state::request::slot {
+  state* current{};
+  gpu::detail::notification* node{};
+  material_issue issue{material_issue::stale};
+  ~slot() {
+    if (current)
+      current->waiter = nullptr;
+  }
+};
+forward_view_state::state::~state() {
+  if (!waiter)
+    return;
+  auto* node = waiter->node;
+  if (node)
+    forward_view_state::watch(*this, *node, false);
+  waiter->current = nullptr;
+  waiter->node = nullptr;
+  if (node)
+    node->publish(node);
+}
+forward_view_state::request::request(state* s) : slot_(std::make_unique<slot>()) {
+  if (!s || !s->pending)
+    return;
+  if (s->waiter) {
+    slot_->issue = material_issue::not_ready;
+    return;
+  }
+  slot_->current = s;
+  s->waiter = slot_.get();
+}
+forward_view_state::request::~request() = default;
+forward_view_state::request::request(request&&) noexcept = default;
+forward_view_state::request& forward_view_state::request::operator=(request&&) noexcept = default;
+forward_view_state::request forward_view_state::wait() & { return request(data_.get()); }
+void forward_view_state::watch(state& s, gpu::detail::notification& node, bool attach) noexcept {
+  auto& w = *s.pending;
+  if (!w.scene)
+    s.cache.watch(node, attach);
+  else if (!w.background)
+    w.sky.watch(node, attach);
+  else
+    w.scene->watch(node, attach);
+}
+void forward_view_state::request::watch(gpu::detail::notification& node, bool attach) noexcept {
+  if (auto* s = slot_->current) {
+    slot_->node = attach ? &node : nullptr;
+    forward_view_state::watch(*s, node, attach);
+  }
+}
+std::optional<material_result<forward_recipe>> forward_view_state::request::advance_async() {
+  if (!slot_ || !slot_->current)
+    return material_result<forward_recipe>{
+        caors::unexpected{slot_ ? slot_->issue : material_issue::stale}};
+  auto& s = *slot_->current;
+  gpu::detail::device_borrow borrow(s.owner->queue);
+  return forward_view_state::advance(s, borrow.get());
+}
 
 forward_view_state::forward_view_state() = default;
 forward_view_state::~forward_view_state() = default;
@@ -100,7 +162,12 @@ material_result<void> forward_renderer::begin(const gpu::device& d, forward_view
 std::optional<material_result<forward_recipe>> forward_view_state::try_take(const gpu::device& d) {
   if (!data_ || !data_->pending)
     return material_result<forward_recipe>{caors::unexpected{material_issue::stale}};
-  auto& s = *data_;
+  if (data_->waiter)
+    return material_result<forward_recipe>{caors::unexpected{material_issue::not_ready}};
+  return advance(*data_, d);
+}
+std::optional<material_result<forward_recipe>> forward_view_state::advance(state& s,
+                                                                           const gpu::device& d) {
   auto& c = *s.owner;
   if (c.queue.check(d, gpu::queue_operation::graphics).failed())
     return material_result<forward_recipe>{caors::unexpected{material_issue::device_mismatch}};

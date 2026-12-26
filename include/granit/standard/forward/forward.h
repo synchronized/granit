@@ -34,8 +34,27 @@ class forward_view_state {
   friend class forward_renderer;
   struct state;
   std::unique_ptr<state> data_;
+  static std::optional<material_result<forward_recipe>> advance(state&, const gpu::device&);
+  static void watch(state&, gpu::detail::notification&, bool) noexcept;
 
 public:
+  /** 独占一次准备的等待权。销毁或取消后可重新等待或轮询。 */
+  class request {
+    friend class forward_view_state;
+    friend struct detail::compound_async;
+    struct slot;
+    std::unique_ptr<slot> slot_;
+    explicit request(state*);
+    void watch(gpu::detail::notification&, bool) noexcept;
+    std::optional<material_result<forward_recipe>> advance_async();
+
+  public:
+    request(request&&) noexcept;
+    request& operator=(request&&) noexcept;
+    ~request();
+  };
+  /** 在设备线程取得当前等待权。等待结果在空闲时为 stale，重复等待为 not_ready。 */
+  [[nodiscard]] request wait() &;
   forward_view_state();
   ~forward_view_state();
   forward_view_state(forward_view_state&&) noexcept;

@@ -76,4 +76,43 @@ inline auto caors_as_task(caors::scope& owner, submission op) {
 inline auto caors_as_task(caors::scope& owner, readback op) {
   return detail::await_gpu<readback_data, caors::error>(owner, std::move(op));
 }
+/** 移交命令并等待队列给出最终接纳回执。仅容量不足时重试，提交完成须另等 observer。
+ * 取消会放弃未接纳的命令。需要自行保留命令时使用 queue::submit。
+ */
+struct submit_request {
+  queue target;
+  command_buffer commands;
+};
+using submit_result =
+    caors::result<submit_receipt, std::variant<caors::submit_error, caors::operation_failure>>;
+
+/** 在设备执行器上等待接纳结果。拒绝及接纳不明也通过原始回执报告。 */
+inline caors::task<submit_result> caors_as_task(caors::scope& owner, submit_request request) {
+  using error = submit_result::error_type;
+  auto token = co_await caors::this_coro::cancellation_token{};
+  while (!token.stop_requested()) {
+    auto receipt = request.target.submit(request.commands);
+    if (!receipt.retry_after_poll())
+      co_return receipt;
+    auto pair = caors::make_unique_completion<void>(owner);
+    if (!pair)
+      co_return caors::unexpected{error{pair.error()}};
+    struct progress final : detail::notification {
+      queue& target;
+      caors::completion_source<void>& source;
+      progress(queue& q, caors::completion_source<void>& producer)
+          : notification{nullptr, notify}, target(q), source(producer) {
+        detail::async_access::watch_upload(target, {}, *this, true);
+      }
+      ~progress() { detail::async_access::watch_upload(target, {}, *this, false); }
+      static void notify(notification* n) noexcept {
+        static_cast<progress*>(n)->source.try_set_value();
+      }
+    } guard(request.target, pair->first);
+    auto result = co_await std::move(pair->second).observe();
+    if (!result)
+      co_return caors::unexpected{error{result.error()}};
+  }
+  co_return caors::unexpected{error{caors::operation_failure{caors::operation_errc::cancelled}}};
+}
 } // namespace granit::gpu

@@ -8,6 +8,9 @@
 
 ## Unreleased
 
+- 标准 Forward 支持 `co_await state.wait()`，天空与不透明绘制可直接等待。
+  新增 `gpu::submit_request`，队列容量不足时按设备推进通知重试，交付原始回执。
+
 - 几何上传、绘制管线、后处理、环境贴图和材质准备统一使用 `co_await std::move(request)`，
   移除逐类等待函数。原设备可以移动，宿主仍须推进原实例并显式发布就绪材质。
 - 从根工程构建 Web 查看器时自动构建宿主 Shader Compiler 并生成 WebGPU 着色器，

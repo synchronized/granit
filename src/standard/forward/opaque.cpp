@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Granit contributors
 
+#include "../../rendering/device_borrow.h"
 #include "../../rendering/draw_access.h"
 #include "../../rendering/draw_list_access.h"
 #include "../program.h"
@@ -136,6 +137,7 @@ struct opaque_request::lighting_job {
   gpu::bind_group_layout layout;
   gpu::buffer buffer;
   std::optional<gpu::submission> upload;
+  bool uploaded{};
   gpu::bind_group_request view_group;
   lighting_job(const gpu::device& d, const forward_lighting* l, gpu::shader_library lib,
                const gpu::shader_artifact* fs, const gpu::reflected_entry* info,
@@ -439,6 +441,35 @@ opaque_request::scene_impl(const gpu::device& d, const draw_list& list, gpu::tex
       {packets.size() * stride, gpu::buffer_usage::vertex | gpu::buffer_usage::copy_dst});
   return result;
 }
+std::optional<material_result<forward_opaque>> opaque_request::advance_async() {
+  gpu::detail::device_borrow borrow(data_ ? data_->queue : gpu::queue{});
+  return try_take(borrow.get());
+}
+
+void opaque_request::watch(gpu::detail::notification& node, bool attach) noexcept {
+  auto* waiter = attach ? &node : nullptr;
+  if (!lighting_) {
+    detail::draw_access::watch(requests_[data_->pipelines.size()], waiter);
+    return;
+  }
+  auto& job = *lighting_;
+  using gpu::detail::async_access;
+  if ((job.lights || data_->sky) && job.layout.empty())
+    async_access::attach(job.layout_request, waiter);
+  else if (job.lights && job.buffer.empty())
+    async_access::attach(job.buffer_request, waiter);
+  else if (job.maps && job.shadow_buffer.empty())
+    async_access::attach(job.shadow_request, waiter);
+  else if (data_->environment && job.env_buffer.empty())
+    async_access::attach(job.env_request, waiter);
+  else if (job.instance_request)
+    async_access::attach(*job.instance_request, waiter);
+  else if (!job.uploaded)
+    async_access::watch_upload(data_->queue, job.upload, node, attach);
+  else
+    async_access::attach(job.view_group, waiter);
+}
+
 material_result<bool> opaque_request::prepare_lighting(const gpu::device& d) {
   auto& job = *lighting_;
   if ((job.lights || data_->sky) && job.layout.empty()) {
@@ -571,6 +602,7 @@ material_result<bool> opaque_request::prepare_lighting(const gpu::device& d) {
     return false;
   if (done->failed())
     return caors::unexpected{material_issue::upload_failed};
+  job.uploaded = true;
   if ((job.lights || data_->sky) && data_->view_group.empty()) {
     auto group = job.view_group.try_take();
     if (!group)

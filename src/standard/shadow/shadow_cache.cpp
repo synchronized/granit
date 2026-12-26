@@ -180,6 +180,17 @@ material_result<bool> shadow_cache::begin(const gpu::device& d, const shadow_pla
   state_ = std::move(next);
   return false;
 }
+void shadow_cache::watch(gpu::detail::notification& node, bool attach) noexcept {
+  auto& j = state_->jobs[state_->current];
+  auto* waiter = attach ? &node : nullptr;
+  if (j.target.empty())
+    gpu::detail::async_access::attach(j.texture, waiter);
+  else if (!j.draw)
+    j.request.watch(node, attach);
+  else
+    gpu::detail::async_access::attach(j.view, waiter);
+}
+
 material_result<bool> shadow_cache::advance(const gpu::device& d) {
   auto& s = *state_;
   if (s.queue.check(d, gpu::queue_operation::graphics).failed())
