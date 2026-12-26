@@ -573,7 +573,7 @@ TEST_CASE("队列等待仅在推进后重试，交付原始回执", "[rendering_
       impl::latest_commands->safe = true;
     }
     root.poll();
-    CHECK(latest->submits == (path == accept ? 1 : 0));
+    CHECK(latest->submits == (path == accept ? 1u : 0u));
     CHECK(render.poll() == 0);
     CHECK(runtime.drained());
     render.close();
