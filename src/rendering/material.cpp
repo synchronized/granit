@@ -4,6 +4,7 @@
 #include "../gpu/sample_access.h"
 #include "../material_layout/layout.h"
 #include "../shared/reflected_entry.h"
+#include "device_borrow.h"
 #include "draw_access.h"
 #include <algorithm>
 #include <caors/containers/deque.h>
@@ -548,6 +549,16 @@ prepared_material::prepared_material(std::unique_ptr<state> s) : state_(std::mov
 prepared_material::prepared_material(prepared_material&&) noexcept = default;
 prepared_material& prepared_material::operator=(prepared_material&&) noexcept = default;
 prepared_material::~prepared_material() = default;
+std::optional<caors::result<prepared_material, material_issue>> prepared_material::advance_async() {
+  gpu::detail::device_borrow borrow(state_ ? state_->queue : gpu::queue{});
+  auto ready = poll(borrow.get());
+  if (!ready)
+    return material_result<prepared_material>{caors::unexpected{ready.error()}};
+  if (!ready.value())
+    return std::nullopt;
+  return std::move(*this);
+}
+
 void prepared_material::watch(gpu::detail::notification& node, bool attach) noexcept {
   // poll 按主用途、附加用途顺序推进，只等待首个未就绪用途当前停留的步骤。
   auto* part = state_.get();
@@ -713,6 +724,7 @@ material_result<void> material_instance::publish_impl(const gpu::device& d,
   return {};
 }
 struct draw_pipeline_request::state {
+  gpu::queue queue;
   std::optional<material> snapshot;
   caors::string vertex_entry, fragment_entry;
   caors::vector<gpu::pipeline_constant> vertex_constants, fragment_constants;
@@ -733,6 +745,11 @@ draw_pipeline_request::draw_pipeline_request(std::unique_ptr<state> s) : state_(
 draw_pipeline_request::draw_pipeline_request(draw_pipeline_request&&) noexcept = default;
 draw_pipeline_request& draw_pipeline_request::operator=(draw_pipeline_request&&) noexcept = default;
 draw_pipeline_request::~draw_pipeline_request() = default;
+std::optional<caors::result<gpu::graphics_pipeline, material_issue>>
+draw_pipeline_request::advance_async() {
+  gpu::detail::device_borrow borrow(state_ ? state_->queue : gpu::queue{});
+  return try_take(borrow.get());
+}
 
 // 只在 try_take 返回等待后订阅。再次取值前先解除所有分支，期间请求不移动。
 void draw_pipeline_request::watch(gpu::detail::notification* waiter) noexcept {
@@ -799,6 +816,7 @@ material_result<draw_pipeline_request> detail::draw_access::prepare(
   if (d.check_shader_bindings(stages).failed())
     return caors::unexpected{incompatible};
   auto s = std::make_unique<draw_pipeline_request::state>(m, entry, format);
+  s->queue = d.default_queue();
   s->streams.assign(vertices.streams.begin(), vertices.streams.end());
   s->attributes.assign(vertices.attributes.begin(), vertices.attributes.end());
   s->depth = depth;

@@ -64,7 +64,7 @@ struct probe {
           device, {3, streams, attrs,
                    rd::index_data{std::as_bytes(std::span(indices)), rd::index_format::uint16}});
       check(upload.ok());
-      auto geo = co_await rd::await_geometry(device, std::move(upload).value());
+      auto geo = co_await std::move(upload).value();
       check(geo.ok() && geo->valid_for(device) && geo->indices() && geo->indices()->count == 3);
       std::puts("geometry-upload-ok");
     }

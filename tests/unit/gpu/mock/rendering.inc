@@ -1,6 +1,12 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Granit contributors
 
+template <class Request>
+auto await_compound(Request request)
+    -> decltype(caors_as_task(std::declval<caors::scope&>(), std::move(request))) {
+  co_return co_await std::move(request);
+}
+
 TEST_CASE("几何上传校验输入、一次交付并按提交状态退休", "[rendering_device]") {
   namespace rd = granit::rendering;
   auto root = create_instance().value();
@@ -84,11 +90,41 @@ TEST_CASE("几何上传校验输入、一次交付并按提交状态退休", "[r
       CHECK(rd::mesh::create(d, geo).ok());
       CHECK(op.try_take(d)->failed());
     }
+    SECTION("挂起期间移动设备并复用旧变量，重试仍使用原队列") {
+      caors::async_runtime runtime;
+      caors::manual_executor render{2, 1};
+      auto task = runtime.root_scope()
+                      .spawn(await_compound(start().value()), caors::executor_ref{render})
+                      .value();
+      REQUIRE(render.poll() == 1);
+      auto original = std::move(d);
+      d = std::move(peer);
+      latest->busy = true;
+      root.poll();
+      REQUIRE(render.poll() == 1);
+      latest->busy = false;
+      CHECK(render.poll() == 0);
+      CHECK(latest->submits == 0);
+      root.poll();
+      REQUIRE(render.poll() == 1);
+      REQUIRE(latest->submits == 1);
+      impl::latest_commands->safe = true;
+      root.poll();
+      REQUIRE(render.poll() == 1);
+      REQUIRE(task.ready());
+      auto result = std::move(task).try_get().value();
+      REQUIRE(result.ok());
+      CHECK(rd::mesh::create(original, *result).ok());
+      CHECK(rd::mesh::create(d, *result).failed());
+      d = std::move(original);
+      CHECK(runtime.drained());
+      render.close();
+    }
     SECTION("等待缓冲时协程取消，无需提交") {
       caors::async_runtime runtime;
       caors::manual_executor render{4, 4};
       auto task = runtime.root_scope()
-                      .spawn(rd::await_geometry(d, start().value()), caors::executor_ref{render})
+                      .spawn(await_compound(start().value()), caors::executor_ref{render})
                       .value();
       REQUIRE(render.poll() == 1);
       REQUIRE(task.request_cancel());
@@ -422,11 +458,18 @@ TEST_CASE("后处理协程按完成通知恢复并在退出时解绑所有分支
                        .value();
     caors::async_runtime runtime;
     caors::manual_executor render{2, path == rejected ? 0u : 1u};
+    if (path == mismatch) {
+      auto wrong = rd::post_request::begin(d, portable::standard(), rd::post_effect::encode_srgb,
+                                           texture_format::rgba8_unorm)
+                       .value();
+      CHECK(wrong.try_take(peer)->error() == rd::material_issue::device_mismatch);
+      d.request_close();
+    }
     auto task = runtime.root_scope()
-                    .spawn(rd::await_post(path == mismatch ? peer : d, std::move(request)),
-                           caors::executor_ref{render})
+                    .spawn(await_compound(std::move(request)), caors::executor_ref{render})
                     .value();
-    CHECK(request.try_take(d)->error() == rd::material_issue::stale);
+    auto moved = std::move(d);
+    CHECK(request.try_take(moved)->error() == rd::material_issue::stale);
     if (path == closed)
       runtime.close();
     if (path == early)
@@ -434,7 +477,7 @@ TEST_CASE("后处理协程按完成通知恢复并在退出时解绑所有分支
     REQUIRE(render.poll() == 1);
     CHECK(render.poll() == 0);
     if (path == stop)
-      d.request_close();
+      moved.request_close();
     if (path == cancel || path == notified) {
       root.poll();
       REQUIRE(render.poll() == 1);
@@ -500,9 +543,13 @@ TEST_CASE("环境上传仅在设备推进后重试，接纳后只等完成", "[r
     rd::environment_request request(d, rd::environment_asset::bake(2, faces, 16).value());
     caors::async_runtime runtime;
     caors::manual_executor render{2, 1};
+    if (path == mismatch) {
+      rd::environment_request wrong(d, rd::environment_asset::bake(2, faces, 16).value());
+      CHECK(wrong.try_take(peer)->error() == rd::environment_issue::device);
+      d.request_close();
+    }
     auto task = runtime.root_scope()
-                    .spawn(rd::await_environment(path == mismatch ? peer : d, std::move(request)),
-                           caors::executor_ref{render})
+                    .spawn(await_compound(std::move(request)), caors::executor_ref{render})
                     .value();
     latest->busy = true;
     REQUIRE(render.poll() == 1);
@@ -633,8 +680,7 @@ TEST_CASE("材质重发布按实际程序、附件和深度状态复用管线", 
       caors::async_runtime runtime;
       caors::manual_executor render{2, 1};
       auto work = runtime.root_scope()
-                      .spawn(rd::await_material_ready(d, leaf.prepare(d).value()),
-                             caors::executor_ref{render})
+                      .spawn(await_compound(leaf.prepare(d).value()), caors::executor_ref{render})
                       .value();
       const auto initial = task->submits;
       task->busy = true;
@@ -686,10 +732,9 @@ TEST_CASE("材质重发布按实际程序、附件和深度状态复用管线", 
       if (use_async) {
         caors::async_runtime runtime;
         caors::manual_executor render{2, 1};
-        auto work =
-            runtime.root_scope()
-                .spawn(rd::await_draw_pipeline(d, std::move(request)), caors::executor_ref{render})
-                .value();
+        auto work = runtime.root_scope()
+                        .spawn(await_compound(std::move(request)), caors::executor_ref{render})
+                        .value();
         REQUIRE(render.poll() == 1);
         for (int i = 0; i < 8 && !work.ready(); ++i) {
           CHECK(render.poll() == 0);

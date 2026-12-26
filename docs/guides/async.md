@@ -6,24 +6,20 @@
 已能[启动和关闭设备](../tutorials/device.md)后，按下表选择每轮需要保留的对象。
 先用[无窗口程序](../../examples/headless/README.md)确认设备可用，再接入宿主事件循环。
 
-使用 Caors 时可在设备执行器上
-`co_await granit::rendering::await_geometry(device, std::move(request))`。
-包含 [geometry_async.h](../../include/granit/integrations/caors/geometry_async.h)，
-保持设备对象原位存活至协程结束。取消等待后仍须推进实例和执行器，直到生产者排空。
+在 Caors 任务中，链接 `caors::async` 和对应的 Granit 目标，在设备执行器上使用
+`auto result = co_await std::move(request);`。以下类型均位于 `granit::rendering`。
 
-复合请求可以在设备执行器上等待。链接 `caors::async` 和对应的 Granit 目标。
-
-| 目标与适配头 | 移交已创建的请求 | 成功值 |
+| 目标与适配头 | 请求 | 成功值 |
 |---|---|---|
-| `granit::rendering` · [rendering_async.h](../../include/granit/integrations/caors/rendering_async.h) | `co_await granit::rendering::await_draw_pipeline(device, std::move(request))` | `gpu::graphics_pipeline` |
-| `granit::standard` · [standard_async.h](../../include/granit/integrations/caors/standard_async.h) | `co_await granit::rendering::await_post(device, std::move(request))` | `rendering::post_filter` |
-| `granit::rendering` · `rendering_async.h` | `co_await granit::rendering::await_material_ready(device, std::move(candidate))` | `rendering::prepared_material` |
-| `granit::standard` · `standard_async.h` | `co_await granit::rendering::await_environment(device, std::move(request))` | `rendering::environment_map` |
+| `granit::rendering` · [geometry_async.h](../../include/granit/integrations/caors/geometry_async.h) | `geometry_upload_request` | `geometry` |
+| `granit::rendering` · [rendering_async.h](../../include/granit/integrations/caors/rendering_async.h) | `draw_pipeline_request` | `granit::gpu::graphics_pipeline` |
+| `granit::rendering` · `rendering_async.h` | `prepared_material` | `prepared_material` |
+| `granit::standard` · [standard_async.h](../../include/granit/integrations/caors/standard_async.h) | `post_request` | `post_filter` |
+| `granit::standard` · `standard_async.h` | `environment_request` | `environment_map` |
 
-复合请求还要用设备创建后续资源或提交上传，因此等待时显式传入原设备。先检查
-`begin` 或 `prepare` 的结果。移交后原对象不能再取值，设备须原位存活到任务结束。
-失败时区分领域错误（`material_issue` 或 `environment_issue`）、登记失败 `caors::submit_error` 和等待失败
-`caors::operation_failure`。通过 `spawn` 启动时先检查外层任务结果。首次执行前取消由
+先检查创建结果。等待时移交请求，原对象不能再取值。设备可移动，关闭后请求不会迁移到新设备。
+几何、环境和其余请求的领域错误分别为 `caors::error`、`environment_issue` 和 `material_issue`，
+另有登记失败 `caors::submit_error` 和等待失败 `caors::operation_failure`。通过 `spawn` 启动时先检查外层任务结果。首次执行前取消由
 Caors 直接报告，尚无 Granit 返回值。进入等待后取消则由内层结果报告等待失败。
 取消只停止等待与后续创建，宿主仍须推进已接纳的工作。
 

@@ -29,31 +29,9 @@ GPU 操作和几何上传已有协程入口。其余操作按下表区分推进�
 
 ## A2　调用契约
 
-沿用 `granit::rendering` 和可选头文件，分别放在
-`granit/integrations/caors/rendering_async.h` 与 `standard_async.h`。
-调用方按使用层链接现有目标和 `caors::async`。GPU Core 不增加调度器依赖。
-
-```cpp
-// rendering_async.h，第一批
-caors::task<gpu::await_result<gpu::graphics_pipeline, material_issue>>
-await_draw_pipeline(const gpu::device&, draw_pipeline_request);
-
-// standard_async.h，第一批
-caors::task<gpu::await_result<post_filter, material_issue>>
-await_post(const gpu::device&, post_request);
-
-// standard_async.h，第二批
-caors::task<gpu::await_result<environment_map, environment_issue>>
-await_environment(const gpu::device&, environment_request);
-
-// rendering_async.h，第二批
-caors::task<gpu::await_result<prepared_material, material_issue>>
-await_material_ready(const gpu::device&, prepared_material);
-```
-
-请求按值移交。四个函数均仿照 [await_geometry](../../../include/granit/integrations/caors/geometry_async.h)
-删除接受 `const gpu::device&&` 的重载，拒绝临时设备实参。
-宿主在设备执行器上启动任务，保持设备原位至任务结束。
+五种请求通过可选头中的 `caors_as_task` 接入当前作用域，见[调用表](../../guides/async.md)。
+请求按值移交，保留创建时的队列。每次恢复只在同步推进期间通过该队列借用原设备状态，
+不跨挂起点保存设备对象地址，不取得关闭权。宿主在设备执行器上启动任务，继续推进原实例。
 创建阶段的立即失败仍由 `begin` 或 `prepare` 报告。以材质为例，调用方可以选择在哪一帧发布。
 
 ```cpp
@@ -62,7 +40,7 @@ if (!candidate) {
   report(candidate.error());
   co_return;
 }
-auto ready = co_await rd::await_material_ready(device, std::move(*candidate));
+auto ready = co_await std::move(*candidate);
 if (!ready) {
   report(ready.error());
   co_return;
@@ -73,7 +51,7 @@ if (!published)
   report(published.error());
 ```
 
-这里 `rd` 指代 `granit::rendering`，`report` 由宿主提供。等待期间适配器不借用
+这里 `report` 由宿主提供。等待期间适配器不借用
 `material_instance`。宿主需要在准备期间尽早拒绝过期候选时，继续调用 `try_publish`。
 暂不提供接受可变视图、场景或图执行引用的通用等待函数。
 

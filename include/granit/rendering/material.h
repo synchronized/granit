@@ -94,6 +94,7 @@ public:
 };
 /** 宿主线程持有候选，释放即放弃发布，已提交上传仍需推进。 */
 class prepared_material {
+  std::optional<caors::result<prepared_material, material_issue>> advance_async();
   friend struct detail::compound_async;
   void watch(gpu::detail::notification&, bool) noexcept;
   struct state;
@@ -181,6 +182,7 @@ public:
 };
 /** 使用设备管线服务解析三角列表。宿主线程调用，释放请求即取消观察。 */
 class draw_pipeline_request {
+  std::optional<caors::result<gpu::graphics_pipeline, material_issue>> advance_async();
   friend struct detail::compound_async;
   void watch(gpu::detail::notification*) noexcept;
   friend struct detail::draw_access;

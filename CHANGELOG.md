@@ -8,12 +8,8 @@
 
 ## Unreleased
 
-- 增加 `await_environment` 和 `await_material_ready`。模型查看器按通知等待环境与材质上传，
-  材质就绪后由宿主显式发布。
-
-- 新增可选 Caors 协程入口 `await_draw_pipeline` 和 `await_post`，支持按完成通知等待
-  绘制管线与后处理。模型查看器已改用后者。
-
+- 几何上传、绘制管线、后处理、环境贴图和材质准备统一使用 `co_await std::move(request)`，
+  移除逐类等待函数。原设备可以移动，宿主仍须推进原实例并显式发布就绪材质。
 - 从根工程构建 Web 查看器时自动构建宿主 Shader Compiler 并生成 WebGPU 着色器，
   仍可用 `GRANIT_STANDARD_SHADER_HEADER` 提供预生成头。
 - 独立构建升级至 Caors 0.22.0。父工程需同步升级至 0.22.x 并重编宿主与插件。

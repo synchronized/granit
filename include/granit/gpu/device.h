@@ -668,6 +668,7 @@ GRANIT_GPU_API caors::errc end_recording(recording*) noexcept;
 struct timeline;
 struct observation;
 struct async_access;
+struct device_borrow;
 // 仅传递一次性通知。分配和释放均在消费方，GPU 库无需依赖协程运行时。
 struct notification {
   // 同一提交或设备可有多个等待者。恢复前通知可能已摘除节点，取消时也可单独解绑。
@@ -1323,6 +1324,7 @@ struct submit_receipt {
 };
 /** 借用通用队列。设备移动后仍有效，关闭后不能再接纳工作。 */
 class queue {
+  friend struct detail::device_borrow;
   friend struct detail::async_access;
 
 public:
@@ -1467,6 +1469,7 @@ private:
 
 /** 唯一设备所有者。由创建实例的宿主线程使用。销毁请求局部关闭，不等待。 */
 class device {
+  friend struct detail::device_borrow;
   friend struct detail::sample_access;
 
 public:

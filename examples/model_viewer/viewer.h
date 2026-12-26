@@ -292,7 +292,7 @@ caors::task<rd::object> upload(gpu::device& d, const viewer::part& part) {
   auto request =
       get(rd::geometry_upload_request::begin(d, {static_cast<std::uint32_t>(part.vertices.size()),
                                                  streams, std::span(attrs).first(count), indices}));
-  auto geo = completed(co_await rd::await_geometry(d, std::move(request)));
+  auto geo = completed(co_await std::move(request));
   rd::object obj;
   obj.levels = {{0, get(rd::mesh::create(d, geo))}};
   for (unsigned i = 0; i < 16; i++)
@@ -314,7 +314,7 @@ caors::task<void> publish(textures& cache, gpu::device& d, const viewer::part& p
   } else
     check(schema::apply(mat, values).ok());
   auto pending = get(part.textures ? schema::prepare(d, mat, cache.defaults) : mat.prepare(d));
-  auto ready = completed(co_await rd::await_material_ready(d, std::move(pending)));
+  auto ready = completed(co_await std::move(pending));
   check(mat.publish(d, std::move(ready)).ok());
   auto material = get(mat.current(d));
   if (obj.materials.empty())
@@ -484,7 +484,7 @@ caors::task<void> render_scene(host& h, window_owner& window, caors::vector<view
   auto filter = [&](rd::post_effect effect,
                     gpu::texture_format format = rgba) -> caors::task<rd::post_filter> {
     auto request = get(rd::post_request::begin(d, lib, effect, format));
-    co_return completed(co_await rd::await_post(d, std::move(request)));
+    co_return completed(co_await std::move(request));
   };
   auto tone = co_await filter(rd::post_effect::tone_map);
   std::optional<rd::post_filter> encode;
@@ -537,8 +537,7 @@ caors::task<void> render_scene(host& h, window_owner& window, caors::vector<view
     // 首帧仅画 Canvas。天空、几何、每张已就绪的贴图依次在帧边界发布。
     if (frame && !lighting) {
       rd::environment_request env(d, environment(h.environment));
-      lighting.emplace(
-          rd::environment_light{completed(co_await rd::await_environment(d, std::move(env))), .7f});
+      lighting.emplace(rd::environment_light{completed(co_await std::move(env)), .7f});
       forward.emplace(get(rd::forward_renderer::create(d, lib, tone, *lighting)));
       progress("Granit · 正在加载模型");
     } else if (lighting && !model.ready()) {

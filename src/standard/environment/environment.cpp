@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Granit contributors
 
+#include "../../rendering/device_borrow.h"
 #include "../../shared/vector_checks.h"
 #include <algorithm>
 #include <bit>
@@ -205,6 +206,12 @@ environment_request::environment_request(const gpu::device& d, environment_asset
 environment_request::environment_request(environment_request&&) noexcept = default;
 environment_request& environment_request::operator=(environment_request&&) noexcept = default;
 environment_request::~environment_request() = default;
+std::optional<caors::result<environment_map, environment_issue>>
+environment_request::advance_async() {
+  gpu::detail::device_borrow borrow(data_ ? data_->queue : gpu::queue{});
+  return try_take(borrow.get());
+}
+
 void environment_request::watch(gpu::detail::notification& node, bool attach) noexcept {
   auto& s = *data_;
   if (s.image.empty())

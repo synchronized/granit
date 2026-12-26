@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Granit contributors
 
+#include "../../rendering/device_borrow.h"
 #include "../../rendering/draw_access.h"
 #include "../program.h"
 #include <algorithm>
@@ -44,6 +45,10 @@ post_request::post_request(std::unique_ptr<state> s) : state_(std::move(s)) {}
 post_request::post_request(post_request&&) noexcept = default;
 post_request& post_request::operator=(post_request&&) noexcept = default;
 post_request::~post_request() = default;
+std::optional<caors::result<post_filter, material_issue>> post_request::advance_async() {
+  gpu::detail::device_borrow borrow(state_ ? state_->queue : gpu::queue{});
+  return try_take(borrow.get());
+}
 
 void post_request::watch(gpu::detail::notification* waiter) noexcept {
   if (state_->pipeline)

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Granit contributors
 
+#include "device_borrow.h"
 #include <caors/containers/vector.h>
 #include <cstring>
 #include <granit/rendering/geometry_upload.h>
@@ -51,6 +52,17 @@ geometry_upload_request::geometry_upload_request(geometry_upload_request&&) noex
 geometry_upload_request&
 geometry_upload_request::operator=(geometry_upload_request&&) noexcept = default;
 geometry_upload_request::~geometry_upload_request() = default;
+std::optional<caors::result<geometry, caors::error>> geometry_upload_request::advance_async() {
+  gpu::detail::device_borrow borrow(data_ ? data_->queue : gpu::queue{});
+  return try_take(borrow.get());
+}
+void geometry_upload_request::watch(gpu::detail::notification& node, bool attach) noexcept {
+  if (auto* op = pending())
+    gpu::detail::async_access::attach(*op, attach ? &node : nullptr);
+  else
+    gpu::detail::async_access::watch_upload(data_->queue, data_->observer, node, attach);
+}
+
 void geometry_upload_request::cancel() noexcept { data_.reset(); }
 
 caors::result<geometry_upload_request> geometry_upload_request::begin(const gpu::device& device,

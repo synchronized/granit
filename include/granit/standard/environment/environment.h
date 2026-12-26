@@ -55,6 +55,7 @@ struct environment_light {
 };
 /** 设备线程串行推进。请求保活制品至上传，销毁只撤回等待。 */
 class environment_request {
+  std::optional<caors::result<environment_map, environment_issue>> advance_async();
   friend struct detail::compound_async;
   void watch(gpu::detail::notification&, bool) noexcept;
   struct state;

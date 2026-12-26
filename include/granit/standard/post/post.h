@@ -63,6 +63,7 @@ public:
 };
 /** 设备线程发起并轮询。销毁请求放弃结果。 */
 class post_request {
+  std::optional<caors::result<post_filter, material_issue>> advance_async();
   friend struct detail::compound_async;
   void watch(gpu::detail::notification*) noexcept;
   struct state;

@@ -23,11 +23,13 @@ struct geometry_upload_desc {
 };
 
 namespace detail {
-struct geometry_async;
+struct compound_async;
 }
 /** 设备线程独占。移动转移请求，销毁放弃交付，不撤回已接纳的工作。 */
 class geometry_upload_request {
-  friend struct detail::geometry_async;
+  std::optional<caors::result<geometry, caors::error>> advance_async();
+  friend struct detail::compound_async;
+  void watch(gpu::detail::notification&, bool) noexcept;
   struct state;
   std::unique_ptr<state> data_;
   explicit geometry_upload_request(std::unique_ptr<state>);
