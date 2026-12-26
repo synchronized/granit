@@ -8,6 +8,8 @@
 
 ## Unreleased
 
+## 0.89.0 - 2026-12-26
+
 - 标准 Forward 支持 `co_await state.wait()`，天空与不透明绘制可直接等待。
   新增 `gpu::submit_request`，队列容量不足时按设备推进通知重试，交付原始回执。
 
