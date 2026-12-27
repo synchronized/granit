@@ -46,6 +46,8 @@ void check_mip_requests() {
 struct regression {
   Uint64 start = SDL_GetTicks();
   viewer::maps shared;
+  bool fallback = false, retained = false;
+  std::optional<rd::material> before_failure;
   bool helmet = false;
   bool cancel_decode = false;
   unsigned loading_frames = 0;
@@ -119,13 +121,29 @@ struct regression {
             }
           check(changed > 1000);
           preview = true;
-          if (cancel_decode) {
-            check(model.decoder.has_value());
+          if (cancel_decode && model.decoder && model.decoder->submitted()) {
             SDL_Event quit{};
             quit.type = SDL_EVENT_QUIT;
             check(SDL_PushEvent(&quit));
           }
           previous.assign(bytes.begin(), bytes.end());
+        }
+        if (fallback && !retained && model.loaded == 1) {
+          const auto& current = model.objects.front().materials.front();
+          if (!model.failed) {
+            before_failure = current;
+            previous.assign(bytes.begin(), bytes.end());
+          } else {
+            check(before_failure && before_failure->group() == current.group());
+            check(model.cache.entries.size() == 1 &&
+                  model.world.applied().sequence == model.total + 1);
+            for (unsigned y = 100; y < height - 80; ++y) {
+              auto offset = 4 * (width * y + 300);
+              check(std::memcmp(bytes.data() + offset, previous.data() + offset, 300 * 4) == 0);
+            }
+            retained = true;
+            before_failure.reset();
+          }
         }
       }
       return true;
@@ -133,6 +151,12 @@ struct regression {
     if (frame == 1) {
       std::printf("mip-us %llu\n", static_cast<unsigned long long>(model.mip_us));
       check(preview && model.loaded == last_loaded + 1 && model.ready());
+      if (fallback) {
+        check(retained && model.loaded == 2 && model.failed == 1 && !model.decoder);
+        check(model.cache.entries.size() == 2 && model.objects.size() == 2);
+        return false;
+      }
+      check(!model.failed);
       if (shared) {
         auto maps = model.cache.available(shared);
         check(model.cache.samplers.size() == 2 && model.loaded == 2);
@@ -285,7 +309,8 @@ int main(int argc, char** argv) {
     bool cancel = mode == "--cancel" || cancel_decode;
     bool helmet = mode == "--helmet";
     bool base = mode == "--base-only";
-    bool smoke = mode == "--smoke" || cancel || helmet || base;
+    bool fallback = mode == "--fallback";
+    bool smoke = mode == "--smoke" || cancel || helmet || base || fallback;
     check(smoke || dual || mode == "--check" || mode == "--check-samplers");
     auto path = argc > 2 ? caors::string(argv[2]) : sample_path(helmet);
     auto parts = viewer::load(path.c_str());
@@ -335,6 +360,18 @@ int main(int argc, char** argv) {
     check(!dual || direct);
     ImGui::CreateContext();
     regression output;
+    if (fallback) {
+      auto plain = parts.front();
+      plain.textures = {};
+      plain.world[12] += 1.5f;
+      parts.push_back(std::move(plain));
+      auto& maps = parts.front().textures;
+      maps.occlusion = maps.metal;
+      maps.metal.source = std::make_shared<viewer::image>();
+      maps.metal.source->encoded = {1, 2, 3};
+      maps.base.sampling.max_lod = 32;
+      output.fallback = true;
+    }
     if (mode == "--smoke" && argc == 2) {
       // 同图同颜色空间，只改变 LOD 上限。自发光系数为零，保持原颜色断言。
       auto& maps = parts.front().textures;

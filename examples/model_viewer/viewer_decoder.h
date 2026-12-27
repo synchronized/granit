@@ -7,6 +7,13 @@
 
 namespace viewer_decoder {
 namespace bg = caors::background;
+// 宿主仅对数据错误跳过当前图像，协议错误或内存不足须终止会话。
+enum failure : std::uint32_t {
+  invalid_request = 1,
+  decode_failed,
+  invalid_shape,
+  allocation_failed
+};
 enum class usage : unsigned { color = 1, data = 2, normal = 4 };
 inline constexpr usage channels[]{usage::color, usage::data, usage::normal};
 constexpr unsigned bit(usage kind) { return static_cast<unsigned>(kind); }

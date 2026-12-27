@@ -6,7 +6,9 @@
   const report = body => fetch('/result', {method: 'POST', body});
   const corrupt = location.search === '?corrupt';
   const duringDecode = location.search === '?decode';
-  const cancel = location.search === '?cancel' || duringDecode;
+  const duringUpload = location.search === '?upload';
+  const cancel = location.search === '?cancel' || duringDecode || duringUpload;
+  let copying = false, skipped = false;
   const exit = () => canvas.dispatchEvent(new KeyboardEvent('keydown', {
     key: 'Escape', code: 'Escape', keyCode: 27, bubbles: true
   }));
@@ -22,6 +24,7 @@
     const result = copy.call(this, source, target, size);
     const texture = target.texture;
     if (images && !ready && texture.mipLevelCount > 1) {
+      copying = true;
       const levels = uploaded.get(texture) ?? new Set();
       const count = 1 + Math.floor(Math.log2(Math.max(texture.width, texture.height)));
       const level = target.mipLevel ?? 0;
@@ -44,7 +47,7 @@
   Worker.prototype.postMessage = function(...args) {
     const bytes = args[0]?.buffer;
     if (!(bytes instanceof ArrayBuffer)) return send.apply(this, args);
-    if (corrupt) new Uint8Array(bytes).fill(0);
+    if (corrupt && images === 1) new Uint8Array(bytes).fill(0);
     const result = send.apply(this, args);
     ++images;
     if (duringDecode && !requested) {
@@ -55,15 +58,16 @@
   };
   const print = Module.print;
   Module.printErr = text => {
-    if (corrupt && images === 1 && text.includes('无法解码模型贴图'))
-      report('DONE corrupt texture rejected');
+    if (corrupt && images === 2 && !skipped && text.includes('无法解码模型贴图'))
+      skipped = true;
     else report('ERROR ' + text);
   };
   Module.print = text => {
     print(text);
     if (text.includes('正在加载模型')) sky = true;
     if (text.includes('拖动旋转')) {
-      ready = images === 15 && complete === images && sky && preview;
+      ready = images === 15 && complete === images - Number(corrupt) && skipped === corrupt &&
+              sky && preview;
       if (!ready) report('ERROR incomplete loading, images ' + images + ', chains ' + complete);
     }
     if (!text.includes('已关闭')) return;
@@ -72,7 +76,19 @@
     else if (!cancel && ready && changed > 1000) report('DONE drained ' + brown + ' warm, ' + changed + ' changed');
     else report('ERROR unexpected shutdown');
   };
-  if (duringDecode || corrupt) return;
+  if (duringDecode) return;
+  if (duringUpload) {
+    const submit = GPUQueue.prototype.submit;
+    GPUQueue.prototype.submit = function(...args) {
+      const result = submit.apply(this, args);
+      if (copying && !requested) {
+        requested = true;
+        exit();
+      }
+      return result;
+    };
+    return;
+  }
   if (cancel) {
     const open = GPU.prototype.requestAdapter;
     GPU.prototype.requestAdapter = function(...args) {

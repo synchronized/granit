@@ -15,6 +15,11 @@
 #endif
 
 namespace viewer {
+// 只允许跳过单张图片的数据错误。调度、内存和模块协议错误仍终止会话。
+struct image_error : std::runtime_error {
+  using std::runtime_error::runtime_error;
+};
+
 struct decoded_image {
   unsigned width, height;
   caors::background::output storage;
@@ -41,7 +46,7 @@ class decode_job {
     caors::background::limits cap{viewer_decoder::max_output, 256u << 20};
     if (pending->path.empty()) {
       if (pending->encoded.size() >= viewer_decoder::decode.max_input)
-        throw std::runtime_error("内嵌贴图过大");
+        throw image_error("内嵌贴图过大");
       input.reserve(pending->encoded.size() + 1);
       input.append(std::as_bytes(std::span(pending->encoded)));
     } else {
@@ -50,12 +55,12 @@ class decode_job {
       std::ifstream stream(pending->path.c_str(), std::ios::binary | std::ios::ate);
       const auto length = static_cast<std::streamoff>(stream.tellg());
       if (length <= 0 || length >= static_cast<std::streamoff>(viewer_decoder::decode.max_input))
-        throw std::runtime_error("无效的贴图文件大小");
+        throw image_error("无效的贴图文件大小");
       input.reserve(static_cast<std::size_t>(length) + 1);
       input.resize_uninitialized(static_cast<std::size_t>(length));
       stream.seekg(0);
       if (!stream.read(reinterpret_cast<char*>(input.data()), static_cast<std::streamsize>(length)))
-        throw std::runtime_error("无法读取模型贴图");
+        throw image_error("无法读取模型贴图");
 #else
       input.append(std::as_bytes(std::span(pending->path.c_str(), pending->path.size() + 1)));
       input.append(std::as_bytes(std::span(&mask_byte, 1)));
@@ -70,10 +75,10 @@ class decode_job {
     if (input.empty() ||
         !stbi_info_from_memory(reinterpret_cast<const unsigned char*>(input.data()),
                                static_cast<int>(input.size()), &w, &h, nullptr))
-      throw std::runtime_error("无法读取贴图尺寸");
+      throw image_error("无法读取贴图尺寸");
     const viewer_decoder::shape shape{static_cast<unsigned>(w), static_cast<unsigned>(h)};
     if (!shape.valid())
-      throw std::runtime_error("贴图尺寸超出限制");
+      throw image_error("贴图尺寸超出限制");
     cap.output = sizeof(viewer_decoder::header) + shape.payload(mip_mask);
 #endif
     input.append(std::as_bytes(std::span(&mask_byte, 1)));
@@ -97,11 +102,8 @@ public:
   void start(const std::shared_ptr<image>& source, unsigned mask = 0) {
     mip_mask = mask;
     pending = source;
-    if (worker.status() == caors::background::service_status::ready) {
-      submit();
-      pending.reset();
-    }
   }
+  bool submitted() const { return !pending; }
   std::optional<decoded_image> poll() {
     worker.poll();
     if (pending) {
@@ -109,12 +111,19 @@ public:
         return {};
       submit();
       pending.reset();
+      return {};
     }
     auto done = worker.try_receive();
     if (!done)
       return {};
-    if (!done->value)
-      throw std::runtime_error("无法解码模型贴图");
+    if (!done->value) {
+      const auto& error = done->value.error();
+      if (error.code == caors::background::compute_errc::operation_failed &&
+          (error.domain == viewer_decoder::decode_failed ||
+           error.domain == viewer_decoder::invalid_shape))
+        throw image_error("无法解码模型贴图");
+      throw std::runtime_error("贴图后台任务失败");
+    }
     auto bytes = done->value->view();
     viewer_decoder::header info{};
     if (bytes.size() < sizeof(info))

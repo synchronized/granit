@@ -67,33 +67,35 @@ template <bool File>
 caors::result<bg::owned_bytes, std::uint32_t> run(std::span<const std::byte> input,
                                                   std::size_t limit) noexcept {
   if (input.size() < 2 || std::to_integer<unsigned>(input.back()) > 7)
-    return caors::unexpected{1u};
+    return caors::unexpected<std::uint32_t>{invalid_request};
   unsigned mask = std::to_integer<unsigned>(input.back());
   input = input.first(input.size() - 1);
   int w{}, h{};
   unsigned char* raw{};
   if constexpr (File) {
     if (input.back() != std::byte{})
-      return caors::unexpected{1u};
+      return caors::unexpected<std::uint32_t>{invalid_request};
     raw = stbi_load(reinterpret_cast<const char*>(input.data()), &w, &h, nullptr, 4);
   } else {
     raw = stbi_load_from_memory(reinterpret_cast<const unsigned char*>(input.data()),
                                 static_cast<int>(input.size()), &w, &h, nullptr, 4);
   }
   if (!raw)
-    return caors::unexpected{2u};
+    return caors::unexpected<std::uint32_t>{decode_failed};
   caors::unique_ptr<std::byte> data{reinterpret_cast<std::byte*>(raw),
                                     {nullptr, [](void*, void* p) noexcept { stbi_image_free(p); }}};
   const shape dimensions{static_cast<unsigned>(w), static_cast<unsigned>(h)};
-  if (!dimensions.valid() || dimensions.payload(mask) + sizeof(header) > limit)
-    return caors::unexpected{3u};
+  if (!dimensions.valid())
+    return caors::unexpected<std::uint32_t>{invalid_shape};
+  if (dimensions.payload(mask) + sizeof(header) > limit)
+    return caors::unexpected<std::uint32_t>{invalid_request};
   auto size = dimensions.payload(mask);
   header info{dimensions, 0};
   if (size > dimensions.size()) {
     auto start = std::chrono::steady_clock::now();
     auto* bytes = static_cast<unsigned char*>(std::malloc(size));
     if (!bytes)
-      return caors::unexpected{4u};
+      return caors::unexpected<std::uint32_t>{allocation_failed};
     std::memcpy(bytes, raw, dimensions.size());
     data = caors::unique_ptr<std::byte>{reinterpret_cast<std::byte*>(bytes),
                                         {nullptr, [](void*, void* p) noexcept { std::free(p); }}};

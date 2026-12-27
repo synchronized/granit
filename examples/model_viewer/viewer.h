@@ -222,6 +222,7 @@ struct textures {
     auto pixels = decoded.pixels();
     auto tail = pixels.subspan(base.size());
     check(decoded.mip_mask == request.mip_mask);
+    caors::vector<entry> staged;
     for (auto kind : viewer_decoder::channels) {
       if (!(request.uses & bit(kind)))
         continue;
@@ -236,7 +237,7 @@ struct textures {
       while (level < levels) {
         auto batch = get(d.create_upload_batch());
         if (shape.size() > batch.remaining().bytes)
-          throw std::runtime_error("贴图单级超过上传批次容量");
+          throw viewer::image_error("贴图单级超过上传批次容量");
         do {
           auto data = level ? tail : pixels;
           check(data.size() >= shape.size());
@@ -256,9 +257,13 @@ struct textures {
         completed(co_await std::move(*sent.observer));
       }
       auto view = completed(co_await d.request_texture_view(texture.ref()));
-      entries.push_back({request.src.get(), kind, std::move(texture), std::move(view)});
+      staged.push_back({request.src.get(), kind, std::move(texture), std::move(view)});
     }
     check(tail.empty());
+    // 同图的各用途一起进入缓存，保留完整视图之前不允许发布。
+    entries.reserve(entries.size() + staged.size());
+    for (auto& item : staged)
+      entries.push_back(std::move(item));
   }
 
   std::optional<rd::surface_map> find(const viewer::texture_slot& slot, usage kind) const {
@@ -361,7 +366,8 @@ struct model_stream {
   textures cache;
   caors::vector<image_request> queue;
   std::optional<viewer::decode_job> decoder;
-  size_t triangles{}, total{}, loaded{};
+  size_t triangles{}, total{}, loaded{}, failed{};
+  size_t processed() const { return loaded + failed; }
   std::uint64_t mip_us{};
 
   model_stream() {
@@ -389,10 +395,12 @@ struct model_stream {
     total = parts.size();
     queue = image_queue(parts);
   }
-  bool ready() const { return total && total == objects.size() && loaded == queue.size(); }
+  bool ready() const { return total && total == objects.size() && processed() == queue.size(); }
 
   void draw_status(bool sky) const {
     ImGui::Text("%zu triangles", triangles);
+    if (failed)
+      ImGui::Text("Skipped textures: %zu", failed);
     if (ready()) {
       ImGui::TextUnformatted(queue.empty() ? "PBR factors" : "PBR / textured");
     } else if (!total) {
@@ -401,8 +409,9 @@ struct model_stream {
       if (objects.size() != total)
         ImGui::Text("Meshes %zu / %zu", objects.size(), total);
       else
-        ImGui::Text("Textures %zu / %zu", loaded, queue.size());
-      ImGui::ProgressBar(float(objects.size() + loaded) / float(total + queue.size()), {-1, 0});
+        ImGui::Text("Textures %zu / %zu", processed(), queue.size());
+      ImGui::ProgressBar(float(objects.size() + processed()) / float(total + queue.size()),
+                         {-1, 0});
     }
   }
   caors::task<void> advance(const caors::vector<viewer::part>& parts, gpu::device& d,
@@ -421,32 +430,39 @@ struct model_stream {
       rd::change add{rd::operation::create, {}, objects.back()};
       ids.push_back(get(world.apply(next, {&add, 1})).front());
       triangles += part.indices.size() / 3;
+      source = get(world.publish());
     } else {
-      auto pixels = decoder->poll();
-      if (!pixels)
-        co_return;
-      auto& request = queue[loaded];
-      mip_us += pixels->mip_us;
-      co_await cache.add(d, request, *pixels);
-      caors::vector<rd::change> updates;
-      for (size_t i = 0; i < parts.size(); ++i) {
-        if (!request.used_by(parts[i].textures))
-          continue;
-        co_await publish(cache, d, parts[i], materials[i], objects[i]);
-        updates.push_back({rd::operation::update, ids[i], objects[i]});
+      auto& request = queue[processed()];
+      try {
+        auto pixels = decoder->poll();
+        if (!pixels)
+          co_return;
+        mip_us += pixels->mip_us;
+        co_await cache.add(d, request, *pixels);
+        caors::vector<rd::change> updates;
+        for (size_t i = 0; i < parts.size(); ++i) {
+          if (!request.used_by(parts[i].textures))
+            continue;
+          co_await publish(cache, d, parts[i], materials[i], objects[i]);
+          updates.push_back({rd::operation::update, ids[i], objects[i]});
+        }
+        get(world.apply(next, updates));
+        source = get(world.publish());
+        ++loaded;
+      } catch (const viewer::image_error& error) {
+        // 当前帧仍用原快照，后续图片可以继续补齐其他槽。
+        ++failed;
+        std::fprintf(stderr, "跳过贴图 %zu/%zu: %s\n", processed(), queue.size(), error.what());
       }
-      get(world.apply(next, updates));
-      ++loaded;
 #if CAORS_PLATFORM_WEB
       if (ready())
         std::printf("mip-us %llu\n", static_cast<unsigned long long>(mip_us));
 #endif
     }
-    source = get(world.publish());
-    if (objects.size() == total && loaded < queue.size()) {
+    if (objects.size() == total && processed() < queue.size()) {
       if (!decoder)
         decoder.emplace();
-      decoder->start(queue[loaded].src, queue[loaded].mip_mask);
+      decoder->start(queue[processed()].src, queue[processed()].mip_mask);
     } else
       decoder.reset();
   }
