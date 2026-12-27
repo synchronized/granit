@@ -11,14 +11,32 @@ import tempfile
 import zlib
 
 
-def rectangle():
+def rectangle(width=3, height=2, pixels=bytes(24)):
     def block(kind, data):
         return (struct.pack(">I", len(data)) + kind + data
                 + struct.pack(">I", zlib.crc32(kind + data)))
 
-    header = struct.pack(">IIBBBBB", 3, 2, 8, 6, 0, 0, 0)
+    header = struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0)
+    stride = width * 4
+    rows = b"".join(b"\0" + pixels[i:i + stride] for i in range(0, len(pixels), stride))
     return (b"\x89PNG\r\n\x1a\n" + block(b"IHDR", header)
-            + block(b"IDAT", zlib.compress(bytes(2 * (1 + 3 * 4)))) + block(b"IEND", b""))
+            + block(b"IDAT", zlib.compress(rows)) + block(b"IEND", b""))
+
+
+def check_mips(executable, output):
+    black, white = bytes(4), bytes([255] * 4)
+    # 同图同时请求颜色、数据、法线。黑白平均在线性空间编码为 188，法线相消回退正 Z。
+    pair = bytes([188, 188, 188, 128, 128, 128, 128, 128, 128, 128, 255, 128])
+    # 5 → 2 的中间白色纹素两边各占 1/5，第二级仍保持相同灰度。
+    odd = bytes([124, 124, 124, 51]) * 3 + bytes([51] * 4) * 3 + bytes([54, 54, 54, 51]) * 3
+    strip = black * 2 + white + black * 2
+    for w, h, pixels, expected in [(1, 1, white, b""), (2, 1, black + white, pair),
+                                   (5, 1, strip, odd), (1, 5, strip, odd)]:
+        output.write_bytes(rectangle(w, h, pixels))
+        result = subprocess.run([executable, "--mips", output], capture_output=True,
+                                check=True, timeout=30)
+        if result.stdout.strip() != expected.hex().encode():
+            raise RuntimeError(f"缩小结果不符 {w}x{h} {result.stdout!r}")
 
 
 def chunk(kind, data, pad):
@@ -74,6 +92,7 @@ def run(executable, source, output, damage="", samplers=False):
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as tmp:
+        check_mips(sys.argv[1], Path(tmp) / "mips.png")
         run(sys.argv[1], Path(sys.argv[2]), Path(tmp) / "model.glb", samplers=True)
         for error in ("", "image", "uv", "minFilter", "magFilter", "wrapS", "wrapT"):
             run(sys.argv[1], Path(sys.argv[2]), Path(tmp) / "model.glb", error)

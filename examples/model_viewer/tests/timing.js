@@ -41,14 +41,22 @@
       return pending;
     };
   }
+  const current = GPUCanvasContext.prototype.getCurrentTexture;
+  GPUCanvasContext.prototype.getCurrentTexture = function(...args) {
+    const texture = current.apply(this, args);
+    marks.canvasAcquired ??= elapsed();
+    return texture;
+  };
   const submit = GPUQueue.prototype.submit;
   GPUQueue.prototype.submit = function(...args) {
     marks.firstSubmit ??= elapsed();
+    if (marks.canvasAcquired !== undefined) marks.firstCanvasSubmit ??= elapsed();
     return submit.apply(this, args);
   };
   const print = Module.print;
   Module.print = text => {
     print(text);
+    if (text.startsWith('mip-us ')) marks.mipWorkMs = Number(text.slice(7)) / 1000;
     if (text.includes('正在加载模型')) marks.model = elapsed();
     if (text.includes('正在加载贴图')) marks.textures = elapsed();
     if (text.includes('拖动旋转')) {

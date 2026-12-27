@@ -11,7 +11,8 @@ void check_samplers(const caors::vector<viewer::part>& parts) {
   using enum gpu::filter_mode;
   using enum gpu::address_mode;
   constexpr gpu::address_mode wrap[]{repeat, clamp_to_edge, mirror_repeat};
-  check(parts.size() == 8 && image_queue(parts).size() == 1);
+  auto queue = image_queue(parts);
+  check(parts.size() == 8 && queue.size() == 1 && queue.front().mip_mask == bit(usage::color));
   for (size_t i = 0; i < parts.size(); ++i) {
     const auto& slot = parts[i].textures.base;
     check(slot && slot.source == parts.front().textures.base.source);
@@ -25,7 +26,25 @@ void check_samplers(const caors::vector<viewer::part>& parts) {
   }
 }
 
+void check_mip_requests() {
+  auto source = std::make_shared<viewer::image>();
+  caors::vector<viewer::part> parts(2);
+  parts[0].textures.base = {source, {.max_lod = .25f}};
+  parts[0].textures.metal = {source, {.max_lod = .25f}};
+  check(image_queue(parts).front().mip_mask == 0);
+  parts[1].textures.emission = {source, {}};
+  parts[1].textures.normal = {source, {}};
+  for (int i = 0; i < 2; ++i) {
+    auto queue = image_queue(parts);
+    check(queue.size() == 1);
+    check(queue.front().uses == (bit(usage::normal) | bit(usage::color) | bit(usage::data)));
+    check(queue.front().mip_mask == (bit(usage::normal) | bit(usage::color)));
+    std::swap(parts[0].textures, parts[1].textures);
+  }
+}
+
 struct regression {
+  Uint64 start = SDL_GetTicks();
   viewer::maps shared;
   bool helmet = false;
   bool cancel_decode = false;
@@ -79,6 +98,8 @@ struct regression {
       ++loading_frames;
       const size_t center = 4 * (width * (height / 2) + width / 2);
       if (loading_frames == 1) {
+        std::printf("first-readback-ms %llu\n",
+                    static_cast<unsigned long long>(SDL_GetTicks() - start));
         check(bytes[center] == bytes[center + 240] && std::to_integer<int>(bytes[center]) < 40);
       } else if (loading_frames == 2) {
         check(model.objects.empty());
@@ -110,6 +131,7 @@ struct regression {
       return true;
     }
     if (frame == 1) {
+      std::printf("mip-us %llu\n", static_cast<unsigned long long>(model.mip_us));
       check(preview && model.loaded == last_loaded + 1 && model.ready());
       if (shared) {
         auto maps = model.cache.available(shared);
@@ -207,6 +229,22 @@ struct regression {
 int main(int argc, char** argv) {
   try {
     std::string_view mode = argc > 1 ? argv[1] : "";
+    if (mode == "--mips") {
+      check(argc == 3);
+      auto source = std::make_shared<viewer::image>();
+      source->path = argv[2];
+      viewer::decode_job job;
+      job.start(source, bit(usage::color) | bit(usage::data) | bit(usage::normal));
+      for (;;) {
+        if (auto result = job.poll()) {
+          viewer_decoder::shape base{result->width, result->height};
+          for (auto byte : result->pixels().subspan(base.size()))
+            std::printf("%02x", std::to_integer<unsigned>(byte));
+          return 0;
+        }
+        std::this_thread::yield();
+      }
+    }
     if (mode == "--hdr") {
       check(argc == 3);
       auto faces = viewer::load_environment(argv[2], 4);
@@ -253,6 +291,7 @@ int main(int argc, char** argv) {
     auto parts = viewer::load(path.c_str());
     if (mode == "--check-samplers") {
       check_samplers(parts);
+      check_mip_requests();
       return 0;
     }
     if (base) {

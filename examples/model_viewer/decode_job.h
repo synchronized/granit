@@ -18,6 +18,8 @@ namespace viewer {
 struct decoded_image {
   unsigned width, height;
   caors::background::output storage;
+  unsigned mip_mask, mip_us;
+  auto pixels() const { return storage.view().subspan(sizeof(viewer_decoder::header)); }
 };
 
 class decode_job {
@@ -31,27 +33,32 @@ class decode_job {
   service worker{caors::background::native_backend{caors::executor_ref{pool}}, budget};
 #endif
   std::shared_ptr<const image> pending;
+  unsigned mip_mask{};
 
   void submit() {
+    const auto mask_byte = static_cast<std::byte>(mip_mask);
     caors::byte_buffer input;
     caors::background::limits cap{viewer_decoder::max_output, 256u << 20};
     if (pending->path.empty()) {
-      if (pending->encoded.size() > viewer_decoder::decode.max_input)
+      if (pending->encoded.size() >= viewer_decoder::decode.max_input)
         throw std::runtime_error("内嵌贴图过大");
+      input.reserve(pending->encoded.size() + 1);
       input.append(std::as_bytes(std::span(pending->encoded)));
     } else {
 #if CAORS_PLATFORM_WEB
       // 文件只预载到主模块的虚拟文件系统。
       std::ifstream stream(pending->path.c_str(), std::ios::binary | std::ios::ate);
       const auto length = static_cast<std::streamoff>(stream.tellg());
-      if (length <= 0 || length > static_cast<std::streamoff>(viewer_decoder::decode.max_input))
+      if (length <= 0 || length >= static_cast<std::streamoff>(viewer_decoder::decode.max_input))
         throw std::runtime_error("无效的贴图文件大小");
+      input.reserve(static_cast<std::size_t>(length) + 1);
       input.resize_uninitialized(static_cast<std::size_t>(length));
       stream.seekg(0);
       if (!stream.read(reinterpret_cast<char*>(input.data()), static_cast<std::streamsize>(length)))
         throw std::runtime_error("无法读取模型贴图");
 #else
       input.append(std::as_bytes(std::span(pending->path.c_str(), pending->path.size() + 1)));
+      input.append(std::as_bytes(std::span(&mask_byte, 1)));
       if (!worker.try_submit<viewer_decoder::file>(input, cap))
         throw std::runtime_error("无法提交贴图文件");
       return;
@@ -67,8 +74,9 @@ class decode_job {
     const viewer_decoder::shape shape{static_cast<unsigned>(w), static_cast<unsigned>(h)};
     if (!shape.valid())
       throw std::runtime_error("贴图尺寸超出限制");
-    cap.output = sizeof(shape) + shape.size();
+    cap.output = sizeof(viewer_decoder::header) + shape.payload(mip_mask);
 #endif
+    input.append(std::as_bytes(std::span(&mask_byte, 1)));
     if (!worker.try_submit<viewer_decoder::decode>(input, cap))
       throw std::runtime_error("无法提交贴图数据");
   }
@@ -86,7 +94,8 @@ public:
     }
 #endif
   }
-  void start(const std::shared_ptr<image>& source) {
+  void start(const std::shared_ptr<image>& source, unsigned mask = 0) {
+    mip_mask = mask;
     pending = source;
     if (worker.status() == caors::background::service_status::ready) {
       submit();
@@ -107,13 +116,14 @@ public:
     if (!done->value)
       throw std::runtime_error("无法解码模型贴图");
     auto bytes = done->value->view();
-    viewer_decoder::shape shape{};
-    if (bytes.size() < sizeof(shape))
+    viewer_decoder::header info{};
+    if (bytes.size() < sizeof(info))
       throw std::runtime_error("贴图头部不完整");
-    std::memcpy(&shape, bytes.data(), sizeof(shape));
-    if (!shape.valid() || bytes.size() - sizeof(shape) != shape.size())
+    std::memcpy(&info, bytes.data(), sizeof(info));
+    auto shape = info.dimensions;
+    if (!shape.valid() || bytes.size() - sizeof(info) != shape.payload(mip_mask))
       throw std::runtime_error("贴图尺寸与数据不符");
-    return decoded_image{shape.width, shape.height, std::move(*done->value)};
+    return decoded_image{shape.width, shape.height, std::move(*done->value), mip_mask, info.mip_us};
   }
 };
 } // namespace viewer

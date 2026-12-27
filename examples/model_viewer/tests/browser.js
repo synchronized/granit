@@ -14,6 +14,25 @@
   window.addEventListener('error', e => report('ERROR ' + e.message));
   window.addEventListener('unhandledrejection', e => report('ERROR ' + e.reason));
   let ready = false, images = 0, sky = false, preview = false;
+  // 只记录级别编号，不持有 GPUTexture。头盔的每张图都请求完整 mip 链。
+  const uploaded = new WeakMap();
+  let complete = 0;
+  const copy = GPUCommandEncoder.prototype.copyBufferToTexture;
+  GPUCommandEncoder.prototype.copyBufferToTexture = function(source, target, size) {
+    const result = copy.call(this, source, target, size);
+    const texture = target.texture;
+    if (images && !ready && texture.mipLevelCount > 1) {
+      const levels = uploaded.get(texture) ?? new Set();
+      const count = 1 + Math.floor(Math.log2(Math.max(texture.width, texture.height)));
+      const level = target.mipLevel ?? 0;
+      if (levels.has(level) || count !== texture.mipLevelCount)
+        report('ERROR invalid mip chain');
+      levels.add(level);
+      uploaded.set(texture, levels);
+      if (levels.size === count) ++complete;
+    }
+    return result;
+  };
   // 不用加载秒数判定性能。在完整画面之后观察浏览器是否重新驱动交互帧。
   let resumed = false;
   const raf = window.requestAnimationFrame.bind(window);
@@ -44,8 +63,8 @@
     print(text);
     if (text.includes('正在加载模型')) sky = true;
     if (text.includes('拖动旋转')) {
-      ready = images === 15 && sky && preview;
-      if (!ready) report('ERROR missing progressive frames, images ' + images);
+      ready = images === 15 && complete === images && sky && preview;
+      if (!ready) report('ERROR incomplete loading, images ' + images + ', chains ' + complete);
     }
     if (!text.includes('已关闭')) return;
     if (cancel && requested) report('DONE cancelled and drained');

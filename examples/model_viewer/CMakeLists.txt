@@ -84,10 +84,11 @@ if(GRANIT_VIEWER_HELMET)
     copy_directory "${helmet}" "$<TARGET_FILE_DIR:granit_model_viewer>/assets/FlightHelmet")
 endif()
 
-# 大贴图的解码占用 Debug 首帧的大部分时间。只优化第三方解码器，保留示例的调试信息。
+# 加速 Debug 下后台大图解码与逐像素缩小，保留示例的调试信息。
 caors_detect_compiler(PREFIX viewer_cxx LANGUAGE CXX)
 if(viewer_cxx_FRONTEND_VARIANT STREQUAL "GNU")
-  set_property(SOURCE image_decoder.cpp APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Debug>:-O2>")
+  set_property(SOURCE image_decoder.cpp viewer_decoder.cpp APPEND PROPERTY
+    COMPILE_OPTIONS "$<$<CONFIG:Debug>:-O2>")
 endif()
 
 function(granit_add_viewer target entry)

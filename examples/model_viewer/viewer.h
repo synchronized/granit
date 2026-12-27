@@ -170,11 +170,20 @@ struct display {
     }
   }
 };
-// 同一张 ORM 图像可供多个槽或材质复用。颜色和数据视图必须分开。
+using viewer_decoder::usage;
+struct image_request {
+  std::shared_ptr<viewer::image> src;
+  unsigned uses{}, mip_mask{};
+  bool used_by(const viewer::maps& m) const {
+    return m.base.source == src || m.emission.source == src || m.metal.source == src ||
+           m.normal.source == src || m.occlusion.source == src;
+  }
+};
+
 struct textures {
   struct entry {
     const viewer::image* source;
-    bool color;
+    usage kind;
     gpu::texture texture;
     gpu::texture_view view;
   };
@@ -207,56 +216,82 @@ struct textures {
     }
   }
 
-  caors::task<void> add(gpu::device& d, const viewer::image* source, bool color,
+  caors::task<void> add(gpu::device& d, const image_request& request,
                         const viewer::decoded_image& decoded) {
-    auto w = decoded.width, h = decoded.height;
-    auto usage = gpu::texture_usage::sampled | gpu::texture_usage::copy_dst;
-    auto texture = completed(co_await d.request_texture(
-        {w, h, 1, 1, color ? gpu::texture_format::rgba8_unorm_srgb : rgba, usage}));
-    auto batch = get(d.create_upload_batch());
-    auto pixels = decoded.storage.view().subspan(sizeof(viewer_decoder::shape));
-    check(batch.upload_texture(texture.ref(), {0, 0, 0, 0, w, h}, {}, pixels).ok());
-    auto commands = get(std::move(batch).finish());
-    auto sent = completed(co_await gpu::submit_request{d.default_queue(), std::move(commands)});
-    granit_examples::check_submit(sent);
-    completed(co_await std::move(*sent.observer));
-    auto view = completed(co_await d.request_texture_view(texture.ref()));
-    entries.push_back({source, color, std::move(texture), std::move(view)});
+    const viewer_decoder::shape base{decoded.width, decoded.height};
+    auto pixels = decoded.pixels();
+    auto tail = pixels.subspan(base.size());
+    check(decoded.mip_mask == request.mip_mask);
+    for (auto kind : viewer_decoder::channels) {
+      if (!(request.uses & bit(kind)))
+        continue;
+      auto levels = (request.mip_mask & bit(kind)) ? base.levels() : 1u;
+      auto format = kind == usage::color ? gpu::texture_format::rgba8_unorm_srgb : rgba;
+      auto flags = gpu::texture_usage::sampled | gpu::texture_usage::copy_dst;
+      auto texture = completed(
+          co_await d.request_texture({base.width, base.height, 1, levels, format, flags}));
+      auto shape = base;
+      // 首次写入必须覆盖整级。大图的基础级可能恰好占满一个上传批次。
+      unsigned level = 0;
+      while (level < levels) {
+        auto batch = get(d.create_upload_batch());
+        if (shape.size() > batch.remaining().bytes)
+          throw std::runtime_error("贴图单级超过上传批次容量");
+        do {
+          auto data = level ? tail : pixels;
+          check(data.size() >= shape.size());
+          check(batch
+                    .upload_texture(texture.ref(), {level, 0, 0, 0, shape.width, shape.height}, {},
+                                    data.first(shape.size()))
+                    .ok());
+          if (level)
+            tail = tail.subspan(shape.size());
+          shape = shape.next();
+          ++level;
+        } while (level < levels && batch.remaining().operations &&
+                 shape.size() <= batch.remaining().bytes);
+        auto commands = get(std::move(batch).finish());
+        auto sent = completed(co_await gpu::submit_request{d.default_queue(), std::move(commands)});
+        granit_examples::check_submit(sent);
+        completed(co_await std::move(*sent.observer));
+      }
+      auto view = completed(co_await d.request_texture_view(texture.ref()));
+      entries.push_back({request.src.get(), kind, std::move(texture), std::move(view)});
+    }
+    check(tail.empty());
   }
 
-  std::optional<rd::surface_map> find(const viewer::texture_slot& slot, bool color) const {
+  std::optional<rd::surface_map> find(const viewer::texture_slot& slot, usage kind) const {
     if (slot)
       for (auto& e : entries)
-        if (e.source == slot.source.get() && e.color == color)
+        if (e.source == slot.source.get() && e.kind == kind)
           return rd::surface_map{e.view.ref(), lookup(slot.sampling)};
     return {};
   }
   rd::surface_maps available(const viewer::maps& m) const {
-    return {find(m.base, true), find(m.metal, false), find(m.normal, false),
-            find(m.occlusion, false), find(m.emission, true)};
+    return {find(m.base, usage::color), find(m.metal, usage::data), find(m.normal, usage::normal),
+            find(m.occlusion, usage::data), find(m.emission, usage::color)};
   }
 };
 
-struct image_request {
-  std::shared_ptr<viewer::image> src;
-  bool color;
-  bool used_by(const viewer::maps& m) const {
-    return color ? (m.base.source == src || m.emission.source == src)
-                 : (m.metal.source == src || m.normal.source == src || m.occlusion.source == src);
-  }
-};
-
-// 先补齐所有部件的基色。共享 ORM 只解码一次，同图不同颜色空间分别上传。
+// 先排基色，再合并所有部件对同图的需求。每张图只解码一次。
 auto image_queue(const caors::vector<viewer::part>& parts) {
   caors::vector<image_request> queue;
   using maps = viewer::maps;
   for (auto slot : {&maps::base, &maps::metal, &maps::normal, &maps::occlusion, &maps::emission}) {
-    bool color = slot == &maps::base || slot == &maps::emission;
+    auto kind = slot == &maps::normal                            ? usage::normal
+                : slot == &maps::base || slot == &maps::emission ? usage::color
+                                                                 : usage::data;
     for (auto& part : parts) {
-      auto& src = (part.textures.*slot).source;
-      if (src && std::none_of(queue.begin(), queue.end(),
-                              [&](auto& q) { return q.src == src && q.color == color; }))
-        queue.push_back({src, color});
+      auto& map = part.textures.*slot;
+      if (!map)
+        continue;
+      auto found =
+          std::find_if(queue.begin(), queue.end(), [&](auto& q) { return q.src == map.source; });
+      auto& request = found == queue.end() ? queue.emplace_back(image_request{map.source}) : *found;
+      request.uses |= bit(kind);
+      if (map.sampling.max_lod > .25f)
+        request.mip_mask |= bit(kind);
     }
   }
   return queue;
@@ -327,6 +362,7 @@ struct model_stream {
   caors::vector<image_request> queue;
   std::optional<viewer::decode_job> decoder;
   size_t triangles{}, total{}, loaded{};
+  std::uint64_t mip_us{};
 
   model_stream() {
     get(world.replace({1, 0}, {}));
@@ -390,7 +426,8 @@ struct model_stream {
       if (!pixels)
         co_return;
       auto& request = queue[loaded];
-      co_await cache.add(d, request.src.get(), request.color, *pixels);
+      mip_us += pixels->mip_us;
+      co_await cache.add(d, request, *pixels);
       caors::vector<rd::change> updates;
       for (size_t i = 0; i < parts.size(); ++i) {
         if (!request.used_by(parts[i].textures))
@@ -400,12 +437,16 @@ struct model_stream {
       }
       get(world.apply(next, updates));
       ++loaded;
+#if CAORS_PLATFORM_WEB
+      if (ready())
+        std::printf("mip-us %llu\n", static_cast<unsigned long long>(mip_us));
+#endif
     }
     source = get(world.publish());
     if (objects.size() == total && loaded < queue.size()) {
       if (!decoder)
         decoder.emplace();
-      decoder->start(queue[loaded].src);
+      decoder->start(queue[loaded].src, queue[loaded].mip_mask);
     } else
       decoder.reset();
   }
