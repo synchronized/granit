@@ -10,6 +10,8 @@
 
 ## 0.90.0 - 2026-12-27
 
+- `gpu::sampler_desc` 末尾增加独立的 `min_lod`、`max_lod`，默认范围为 0 到 32。
+  更新动态库时须同步重编调用方。仅采样基础级的配置见[采样级别](docs/reference/gpu.md#限制采样级别)。
 - 标准 Forward 新增 `mapped_no_normal`，仅使用基色、金属粗糙度、遮蔽或自发光时无需切线。
   穷举 `forward_inputs` 的调用方需处理新枚举值。已有材质模板和参数 GUID 保持不变。
 - `standard_surface::select_inputs` 可按最终贴图需求选择布局。新增异步
