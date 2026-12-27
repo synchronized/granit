@@ -5,7 +5,7 @@
 
 [路线图](../roadmap.md) · [任务与前置](task-catalog.md) · [阶段证据](../records/acceptance.md)
 
-[v0.90.0 分阶段计划](../versions/v0.90.0.md#实施计划)覆盖标准 PBR 可选贴图和共享默认资源。
+[v0.91.0 分阶段计划](../versions/v0.91.0.md#实施计划)从查看器的纹理采样语义开始。
 
 ## Gneiss 交付缺口核对
 
