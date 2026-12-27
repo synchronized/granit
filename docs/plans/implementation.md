@@ -5,7 +5,7 @@
 
 [路线图](../roadmap.md) · [任务与前置](task-catalog.md) · [阶段证据](../records/acceptance.md)
 
-已完成的版本工作见 [v0.89.0 分阶段计划](../versions/v0.89.0.md#实施计划)。
+[v0.90.0 分阶段计划](../versions/v0.90.0.md#实施计划)覆盖标准 PBR 可选贴图和共享默认资源。
 
 ## Gneiss 交付缺口核对
 

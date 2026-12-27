@@ -17,6 +17,7 @@
 [v0.87.0](versions/v0.87.0.md) 简化离屏渲染接入，已[预发布](https://github.com/synchronized/granit/releases/tag/v0.87.0)。
 [v0.89.0](versions/v0.89.0.md) 统一复合请求等待，支持标准前向异步准备和查看器渐进加载。
 [v0.88.0](versions/v0.88.0.md) 支持标准 PBR 贴图、标准着色器裁剪与双端模型查看器。
+[v0.90.0](versions/v0.90.0.md) 允许没有切线的网格使用多贴图材质，提供按设备共享的中性输入。
 待办见[实施计划](plans/implementation.md)，按编号查询[任务与前置](plans/task-catalog.md)。
 
 ## 后续方向

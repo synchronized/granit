@@ -8,6 +8,15 @@
 
 ## Unreleased
 
+## 0.90.0 - 2026-12-27
+
+- 标准 Forward 新增 `mapped_no_normal`，仅使用基色、金属粗糙度、遮蔽或自发光时无需切线。
+  穷举 `forward_inputs` 的调用方需处理新枚举值。已有材质模板和参数 GUID 保持不变。
+- `standard_surface::select_inputs` 可按最终贴图需求选择布局。新增异步
+  `create_surface_defaults`，返回按设备复用的白色纹理、平坦法线及采样器。
+- `pbr` 增加无切线程序。使用新布局前请重新生成标准归档和内嵌头，
+  详见[接入说明](docs/versions/v0.90.0.md#接入与升级)。
+
 ## 0.89.0 - 2026-12-26
 
 - 标准 Forward 支持 `co_await state.wait()`，天空与不透明绘制可直接等待。

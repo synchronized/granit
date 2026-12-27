@@ -413,6 +413,17 @@ granit_shader_compiler standard --features canvas --target webgpu include out/ui
 显式追加对应功能。每条光照路径保留透明与不透明程序。只选择 `pbr` 不包含
 仅基色贴图的无切线路径，混合场景还需选择 `base-color`。
 
+仅使用高层 Forward 且混用四种模板时，可直接按部署目标打包。下面的工具路径须使用
+本机可执行文件的绝对路径。需要 FXAA、sRGB 编码或 ImGui 时另选 `post` 或 `canvas`。
+
+```sh
+granit_shader_compiler standard --features forward-renderer,base-color,pbr \
+  --target vulkan include out/standard.grshlib /path/to/spirv-val
+granit_shader_compiler standard --features forward-renderer,base-color,pbr \
+  --target webgpu include web/standard.grshlib /path/to/spirv-val /path/to/tint
+granit_shader_compiler inspect --stats out/standard.grshlib
+```
+
 用 `inspect` 核对程序列表，`inspect --stats` 核对去重后的体积。
 裁剪发生在编译前，归档格式与程序名保持不变。运行时缺少请求的程序会失败。
 [标准材质](../reference/standard.md#标准贴图材质)说明如何按输入选择模板。
