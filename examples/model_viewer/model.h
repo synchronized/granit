@@ -7,6 +7,7 @@
 #include <caors/containers/vector.h>
 #include <caors/math/types.h>
 #include <cstdint>
+#include <granit/gpu/device.h>
 #include <memory>
 
 namespace viewer {
@@ -18,8 +19,13 @@ struct image {
   caors::vector<unsigned char> encoded;
 };
 caors::vector<caors::vec3> load_environment(const char* path, unsigned edge);
+struct texture_slot {
+  std::shared_ptr<image> source;
+  granit::gpu::sampler_desc sampling;
+  explicit operator bool() const { return bool(source); }
+};
 struct maps {
-  std::shared_ptr<image> base, metal, normal, occlusion, emission;
+  texture_slot base, metal, normal, occlusion, emission;
   bool base_only() const { return base && !metal && !normal && !occlusion && !emission; }
   explicit operator bool() const { return base || metal || normal || occlusion || emission; }
 };

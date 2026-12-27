@@ -180,6 +180,32 @@ struct textures {
   };
   caors::vector<entry> entries;
   rd::surface_default_resources defaults;
+  struct sampler_entry {
+    gpu::sampler_desc desc;
+    gpu::sampler sampler;
+  };
+  caors::vector<sampler_entry> samplers;
+
+  gpu::sampler_ref lookup(const gpu::sampler_desc& desc) const {
+    for (const auto& item : samplers) {
+      const auto& key = item.desc;
+      if (key.min_filter == desc.min_filter && key.mag_filter == desc.mag_filter &&
+          key.mip_filter == desc.mip_filter && key.address_u == desc.address_u &&
+          key.address_v == desc.address_v && key.address_w == desc.address_w &&
+          key.compare == desc.compare && key.min_lod == desc.min_lod && key.max_lod == desc.max_lod)
+        return item.sampler.ref();
+    }
+    return {};
+  }
+
+  caors::task<void> prepare_samplers(gpu::device& d, const viewer::maps& m) {
+    for (auto* slot : {&m.base, &m.metal, &m.normal, &m.occlusion, &m.emission}) {
+      if (!*slot || lookup(slot->sampling) != gpu::sampler_ref{})
+        continue;
+      auto sampler = completed(co_await d.request_sampler(slot->sampling));
+      samplers.push_back({slot->sampling, std::move(sampler)});
+    }
+  }
 
   caors::task<void> add(gpu::device& d, const viewer::image* source, bool color,
                         const viewer::decoded_image& decoded) {
@@ -198,11 +224,11 @@ struct textures {
     entries.push_back({source, color, std::move(texture), std::move(view)});
   }
 
-  std::optional<rd::surface_map> find(const std::shared_ptr<viewer::image>& src, bool color) const {
-    if (src)
+  std::optional<rd::surface_map> find(const viewer::texture_slot& slot, bool color) const {
+    if (slot)
       for (auto& e : entries)
-        if (e.source == src.get() && e.color == color)
-          return rd::surface_map{e.view.ref(), defaults.sampler.ref()};
+        if (e.source == slot.source.get() && e.color == color)
+          return rd::surface_map{e.view.ref(), lookup(slot.sampling)};
     return {};
   }
   rd::surface_maps available(const viewer::maps& m) const {
@@ -215,8 +241,8 @@ struct image_request {
   std::shared_ptr<viewer::image> src;
   bool color;
   bool used_by(const viewer::maps& m) const {
-    return color ? (m.base == src || m.emission == src)
-                 : (m.metal == src || m.normal == src || m.occlusion == src);
+    return color ? (m.base.source == src || m.emission.source == src)
+                 : (m.metal.source == src || m.normal.source == src || m.occlusion.source == src);
   }
 };
 
@@ -227,7 +253,7 @@ auto image_queue(const caors::vector<viewer::part>& parts) {
   for (auto slot : {&maps::base, &maps::metal, &maps::normal, &maps::occlusion, &maps::emission}) {
     bool color = slot == &maps::base || slot == &maps::emission;
     for (auto& part : parts) {
-      auto& src = part.textures.*slot;
+      auto& src = (part.textures.*slot).source;
       if (src && std::none_of(queue.begin(), queue.end(),
                               [&](auto& q) { return q.src == src && q.color == color; }))
         queue.push_back({src, color});
@@ -349,8 +375,11 @@ struct model_stream {
     if (objects.size() < total) {
       auto& part = parts[objects.size()];
       objects.push_back(co_await upload(d, part));
-      if (part.textures && cache.defaults.sampler.empty())
-        cache.defaults = completed(co_await rd::create_surface_defaults(d));
+      if (part.textures) {
+        if (cache.defaults.sampler.empty())
+          cache.defaults = completed(co_await rd::create_surface_defaults(d));
+        co_await cache.prepare_samplers(d, part.textures);
+      }
       materials.emplace_back(get(rd::standard_surface::create(lib, inputs_for(part))));
       co_await publish(cache, d, part, materials.back(), objects.back());
       rd::change add{rd::operation::create, {}, objects.back()};

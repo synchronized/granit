@@ -26,7 +26,22 @@ def chunk(kind, data, pad):
     return struct.pack("<I4s", len(data), kind) + data
 
 
-def run(executable, source, output, damage):
+def sampler_cases(scene):
+    # 所有部件共用一张图，末两项分别省略过滤字段和整个采样器。
+    wrap = [10497, 33071, 33648]
+    scene["samplers"] = [
+        dict(minFilter=value, magFilter=9729 - i % 2, wrapS=wrap[i % 3], wrapT=wrap[(i + 1) % 3])
+        for i, value in enumerate([9728, 9729, 9984, 9985, 9986, 9987])
+    ] + [{}]
+    scene["textures"] = [dict(source=0, sampler=i) for i in range(7)] + [dict(source=0)]
+    scene["materials"] = [
+        dict(pbrMetallicRoughness=dict(baseColorTexture=dict(index=i))) for i in range(8)
+    ]
+    mesh = scene["meshes"][0]
+    mesh["primitives"] = [dict(mesh["primitives"][0], material=i) for i in range(8)]
+
+
+def run(executable, source, output, damage="", samplers=False):
     scene = json.loads(source.read_text(encoding="utf-8"))
     buffer = scene["buffers"][0]
     data = bytearray((source.parent / buffer.pop("uri")).read_bytes())
@@ -40,20 +55,27 @@ def run(executable, source, output, damage):
         data.extend(bytes(len(png)) if damage == "image" else png)
     if damage == "uv":
         del scene["meshes"][0]["primitives"][0]["attributes"]["TEXCOORD_0"]
+    if samplers:
+        sampler_cases(scene)
+    if damage in ("minFilter", "magFilter", "wrapS", "wrapT"):
+        scene["samplers"][0][damage] = 9984 if damage == "magFilter" else 1234
     buffer["byteLength"] = len(data)
     body = chunk(b"JSON", json.dumps(scene).encode(), b" ") + chunk(b"BIN\0", data, b"\0")
     output.write_bytes(struct.pack("<4sII", b"glTF", 2, len(body) + 12) + body)
-    result = subprocess.run([executable, "--check", output], check=False,
-                            stdout=subprocess.PIPE, timeout=30)
-    if not damage and b"decoded 3 x 2" not in result.stdout:
+    mode = "--check-samplers" if samplers else "--check"
+    result = subprocess.run([executable, mode, output], check=False, capture_output=True, timeout=30)
+    if not damage and not samplers and b"decoded 3 x 2" not in result.stdout:
         raise RuntimeError("未保留非方形贴图的尺寸")
+    if damage in ("minFilter", "magFilter", "wrapS", "wrapT") and damage.encode() not in result.stderr:
+        raise RuntimeError(f"缺少采样器错误诊断 {damage}")
     if result.returncode != int(bool(damage)):
         raise RuntimeError(f"GLB {damage}: {result.returncode}")
 
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as tmp:
-        for error in ("", "image", "uv"):
+        run(sys.argv[1], Path(sys.argv[2]), Path(tmp) / "model.glb", samplers=True)
+        for error in ("", "image", "uv", "minFilter", "magFilter", "wrapS", "wrapT"):
             run(sys.argv[1], Path(sys.argv[2]), Path(tmp) / "model.glb", error)
         hdr = Path(tmp) / "test.hdr"
         hdr.write_bytes(b"#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 2 +X 4\n"

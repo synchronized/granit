@@ -19,6 +19,58 @@ void require(bool ok) {
   if (!ok)
     throw std::runtime_error("无效或不支持的静态 glTF 网格");
 }
+namespace gpu = granit::gpu;
+gpu::address_mode address(cgltf_wrap_mode mode) {
+  switch (mode) {
+  case cgltf_wrap_mode_repeat:
+    return gpu::address_mode::repeat;
+  case cgltf_wrap_mode_mirrored_repeat:
+    return gpu::address_mode::mirror_repeat;
+  case cgltf_wrap_mode_clamp_to_edge:
+    return gpu::address_mode::clamp_to_edge;
+  default:
+    throw std::runtime_error("无效的 glTF 采样器 wrapS 或 wrapT");
+  }
+}
+gpu::sampler_desc sampling(const cgltf_sampler* sampler) {
+  using enum gpu::filter_mode;
+  gpu::sampler_desc desc;
+  desc.address_u = sampler ? address(sampler->wrap_s) : gpu::address_mode::repeat;
+  desc.address_v = sampler ? address(sampler->wrap_t) : gpu::address_mode::repeat;
+  switch (sampler ? sampler->mag_filter : cgltf_filter_type_undefined) {
+  case cgltf_filter_type_undefined:
+  case cgltf_filter_type_linear:
+    desc.mag_filter = linear;
+    break;
+  case cgltf_filter_type_nearest:
+    desc.mag_filter = nearest;
+    break;
+  default:
+    throw std::runtime_error("无效的 glTF 采样器 magFilter");
+  }
+  auto minification = sampler ? sampler->min_filter : cgltf_filter_type_undefined;
+  switch (minification) {
+  case cgltf_filter_type_undefined:
+  case cgltf_filter_type_nearest:
+  case cgltf_filter_type_linear:
+    // 保留正 LOD 以免 Vulkan 在缩小时改用放大过滤器。
+    desc.max_lod = .25f;
+    desc.min_filter = minification == cgltf_filter_type_nearest ? nearest : linear;
+    break;
+  case cgltf_filter_type_nearest_mipmap_nearest:
+  case cgltf_filter_type_linear_mipmap_nearest:
+    desc.min_filter = minification == cgltf_filter_type_nearest_mipmap_nearest ? nearest : linear;
+    break;
+  case cgltf_filter_type_nearest_mipmap_linear:
+  case cgltf_filter_type_linear_mipmap_linear:
+    desc.min_filter = minification == cgltf_filter_type_nearest_mipmap_linear ? nearest : linear;
+    desc.mip_filter = linear;
+    break;
+  default:
+    throw std::runtime_error("无效的 glTF 采样器 minFilter");
+  }
+  return desc;
+}
 }
 // 按标准环境的 +X、-X、+Y、-Y、+Z、-Z 顺序采样线性辐亮度。
 caors::vector<caors::vec3> load_environment(const char* path, unsigned edge) {
@@ -56,14 +108,15 @@ caors::vector<part> load(const char* path) {
   require(cgltf_load_buffers(&options, raw, path) == cgltf_result_success);
   require(cgltf_validate(raw) == cgltf_result_success && !raw->extensions_required_count);
   caors::vector<std::shared_ptr<image>> images(raw->images_count);
-  auto texture = [&](const cgltf_texture_view& slot) -> std::shared_ptr<image> {
+  auto texture = [&](const cgltf_texture_view& slot) -> texture_slot {
     if (!slot.texture)
       return {};
     auto* source = slot.texture->image;
     require(source && slot.texcoord == 0 && !slot.has_transform);
+    auto desc = sampling(slot.texture->sampler);
     auto& result = images[cgltf_image_index(raw, source)];
     if (result)
-      return result;
+      return {result, desc};
     result = std::make_shared<image>();
     if (auto* view = source->buffer_view) {
       auto* start = cgltf_buffer_view_data(view);
@@ -77,7 +130,7 @@ caors::vector<part> load(const char* path) {
       auto file = std::filesystem::path(path).parent_path() / uri.c_str();
       result->path = file.string().c_str();
     }
-    return result;
+    return {result, desc};
   };
   caors::vector<part> parts;
   float low[3]{INFINITY, INFINITY, INFINITY}, high[3]{-INFINITY, -INFINITY, -INFINITY};

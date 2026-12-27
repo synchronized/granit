@@ -7,7 +7,26 @@
 #include <thread>
 
 namespace {
+void check_samplers(const caors::vector<viewer::part>& parts) {
+  using enum gpu::filter_mode;
+  using enum gpu::address_mode;
+  constexpr gpu::address_mode wrap[]{repeat, clamp_to_edge, mirror_repeat};
+  check(parts.size() == 8 && image_queue(parts).size() == 1);
+  for (size_t i = 0; i < parts.size(); ++i) {
+    const auto& slot = parts[i].textures.base;
+    check(slot && slot.source == parts.front().textures.base.source);
+    const auto& s = slot.sampling;
+    check(s.min_filter == (i >= 6 || i % 2 ? linear : nearest));
+    check(s.mag_filter == (i >= 6 || i % 2 == 0 ? linear : nearest));
+    check(s.mip_filter == (i == 4 || i == 5 ? linear : nearest));
+    check(s.min_lod == 0 && s.max_lod == (i < 2 || i >= 6 ? .25f : 32.f));
+    check(s.address_u == (i < 6 ? wrap[i % 3] : repeat));
+    check(s.address_v == (i < 6 ? wrap[(i + 1) % 3] : repeat));
+  }
+}
+
 struct regression {
+  viewer::maps shared;
   bool helmet = false;
   bool cancel_decode = false;
   unsigned loading_frames = 0;
@@ -92,6 +111,14 @@ struct regression {
     }
     if (frame == 1) {
       check(preview && model.loaded == last_loaded + 1 && model.ready());
+      if (shared) {
+        auto maps = model.cache.available(shared);
+        check(model.cache.samplers.size() == 2 && model.loaded == 2);
+        check(maps.base_color && maps.emission && maps.metallic_roughness);
+        check(maps.base_color->view == maps.emission->view);
+        check(maps.base_color->sampler != maps.emission->sampler);
+        check(maps.base_color->sampler == maps.metallic_roughness->sampler);
+      }
       if (helmet)
         check(last_count == 6 && model.loaded == 15);
     }
@@ -221,26 +248,30 @@ int main(int argc, char** argv) {
     bool helmet = mode == "--helmet";
     bool base = mode == "--base-only";
     bool smoke = mode == "--smoke" || cancel || helmet || base;
-    check(smoke || dual || mode == "--check");
+    check(smoke || dual || mode == "--check" || mode == "--check-samplers");
     auto path = argc > 2 ? caors::string(argv[2]) : sample_path(helmet);
     auto parts = viewer::load(path.c_str());
+    if (mode == "--check-samplers") {
+      check_samplers(parts);
+      return 0;
+    }
     if (base) {
       check(parts.size() == 1 && parts.front().textures.base);
-      parts.front().textures.metal.reset();
+      parts.front().textures.metal = {};
       check(parts.front().textures.base_only());
     }
     if (helmet) {
       check(parts.size() == 6);
       for (auto& part : parts)
         check(part.textures.base && part.textures.normal && part.textures.metal &&
-              part.textures.metal == part.textures.occlusion);
+              part.textures.metal.source == part.textures.occlusion.source);
     }
     if (mode == "--check") {
       check(parts.size() == 1 && parts.front().indices.size() == 11808 && parts.front().textures);
       const auto& maps = parts.front().textures;
       check(maps.base && maps.metal);
       viewer::decode_job job;
-      for (const auto& source : {maps.base, maps.metal}) {
+      for (const auto& source : {maps.base.source, maps.metal.source}) {
         job.start(source);
         auto result = job.poll();
         while (!result) {
@@ -265,6 +296,13 @@ int main(int argc, char** argv) {
     check(!dual || direct);
     ImGui::CreateContext();
     regression output;
+    if (mode == "--smoke" && argc == 2) {
+      // 同图同颜色空间，只改变 LOD 上限。自发光系数为零，保持原颜色断言。
+      auto& maps = parts.front().textures;
+      maps.emission = maps.base;
+      maps.emission.sampling.max_lod = 32;
+      output.shared = maps;
+    }
     try {
       gpu::instance_desc desc;
       if (direct)
