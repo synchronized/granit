@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Granit contributors
 
 #include "../../support/drive.h"
+#include <array>
 #include <caors/execution/manual_executor.h>
 #include <caors/platform/detection.h>
 #include <cstdio>
@@ -35,6 +36,68 @@ caors::task<gpu::await_result<void>> observe(gpu::submission item) {
   co_return co_await std::move(item);
 }
 
+#ifndef GRANIT_ASYNC_STANDALONE
+// 同一逻辑贴图在两个设备各自上传。两级颜色不同，视图覆盖整条链。
+caors::task<gpu::texture_view> upload_chain(gpu::device& device) {
+  auto texture =
+      co_await device.request_texture({2, 2, 1, 2, gpu::texture_format::rgba8_unorm_srgb,
+                                       gpu::texture_usage::sampled | gpu::texture_usage::copy_dst});
+  check(texture.ok());
+  std::array<std::byte, 16> base{};
+  std::array<std::byte, 4> mip{};
+  mip.fill(std::byte{255});
+  auto batch = device.create_upload_batch().value();
+  check(batch.upload_texture(texture->ref(), {0, 0, 0, 0, 2, 2}, {}, base).ok());
+  check(batch.upload_texture(texture->ref(), {1, 0, 0, 0, 1, 1}, {}, mip).ok());
+  auto commands = std::move(batch).finish().value();
+  auto sent = device.default_queue().submit(commands);
+  check(sent.accepted() && sent.observer);
+  auto done = co_await std::move(*sent.observer);
+  check(done.ok());
+  auto view = co_await device.request_texture_view(texture->ref());
+  check(view.ok());
+  co_return std::move(view).value();
+}
+
+caors::task<void> rebind_chain(gpu::device& previous, gpu::device& device,
+                               granit::rendering::surface_defaults inputs) {
+  namespace rd = granit::rendering;
+  using surface = rd::standard_surface;
+  rd::material_instance mat(
+      surface::create(portable::standard(), rd::forward_inputs::mapped).value());
+  auto old = co_await upload_chain(previous);
+  rd::surface_maps maps;
+  maps.base_color = rd::surface_map{old.ref(), inputs.sampler};
+  check(surface::apply(previous, mat, {}, maps).ok());
+  auto initial = co_await surface::prepare(previous, mat, inputs).value();
+  check(initial.ok() && mat.publish(previous, std::move(initial).value()).ok());
+  auto snapshot = mat.current(previous).value();
+  auto late = co_await surface::prepare(previous, mat, inputs).value();
+  check(late.ok());
+  mat.detach_device();
+  old.reset();
+  auto defaults = co_await rd::create_surface_defaults(device);
+  check(defaults.ok());
+  check(mat.pending_resources().size() == 2);
+  check(surface::apply(device, mat, {}, maps).failed());
+  check(surface::prepare(device, mat, defaults->refs()).failed());
+  auto fresh = co_await upload_chain(device);
+  maps.base_color->view = fresh.ref();
+  check(surface::apply(device, mat, {}, maps).failed());
+  check(mat.pending_resources().size() == 2);
+  maps.base_color->sampler = defaults->sampler.ref();
+  check(surface::apply(device, mat, {}, maps).ok() && mat.pending_resources().empty());
+  auto ready = co_await surface::prepare(device, mat, defaults->refs()).value();
+  check(ready.ok() && mat.publish(device, std::move(ready).value()).ok());
+  auto group = mat.current(device).value().group();
+  auto stale = mat.publish(device, std::move(late).value());
+  check(stale.failed() && stale.error() == rd::material_issue::stale);
+  check(mat.current(device).value().group() == group && device.contains(group));
+  check(previous.contains(snapshot.group()) && !device.contains(snapshot.group()));
+  std::puts("surface-mip-rebuild-ok");
+}
+#endif
+
 struct probe {
   caors::manual_executor render{8, 8};
   caors::async_runtime runtime;
@@ -66,6 +129,7 @@ struct probe {
       auto old = co_await rd::create_surface_defaults(*previous);
       check(old.ok());
       auto inputs = old->refs();
+      co_await rebind_chain(*previous, device, inputs);
       check(surface::apply(instance, {.metallic = 0.75f}).ok());
       const auto revision = instance.revision();
       auto prepare = [&](const gpu::device& target, rd::surface_defaults defaults) {

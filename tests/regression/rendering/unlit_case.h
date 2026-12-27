@@ -149,8 +149,8 @@ class canvas_case {
   std::optional<gpu::texture_view_request> pending_;
   std::optional<gpu::texture_view_request> base_pending_;
   gpu::texture_view view_, base_view_;
-  gpu::sampler_request sampling_[6];
-  gpu::sampler samplers_[6];
+  gpu::sampler_request sampling_[8];
+  gpu::sampler samplers_[8];
   std::optional<rd::canvas_request> request_;
   std::optional<rd::canvas_layer> empty_, layer_;
   std::optional<rg::execution> execution_;
@@ -173,6 +173,8 @@ public:
       sampling_[3] = d.request_sampler({.min_lod = 1});
       sampling_[4] = d.request_sampler({.mag_filter = gpu::filter_mode::linear});
       sampling_[5] = d.request_sampler({.min_filter = gpu::filter_mode::linear});
+      sampling_[6] = d.request_sampler({.address_u = gpu::address_mode::repeat});
+      sampling_[7] = d.request_sampler({.address_u = gpu::address_mode::mirror_repeat});
       return false;
     }
     if (!pending_) {
@@ -246,6 +248,19 @@ public:
       draw(5, 5, false);
       draw(6, 1, true);
       draw(7, 2, true);
+      // 两列像素中心的 U 为 17/16 和 31/16，分别区分钳制、重复与镜像重复。
+      auto wrap = [&](float y, unsigned sampler) {
+        rd::canvas_vertex vertices[] = {{{21, y}, {.625f, .5f}},
+                                        {{23, y}, {2.375f, .5f}},
+                                        {{23, y + 1}, {2.375f, .5f}},
+                                        {{21, y + 1}, {.625f, .5f}}};
+        constexpr std::uint32_t indices[]{0, 1, 2, 0, 2, 3};
+        UNLIT_CHECK(
+            list.append(vertices, indices, {base_view_.ref(), samplers_[sampler].ref()}).ok());
+      };
+      wrap(21, 0);
+      wrap(22, 6);
+      wrap(23, 7);
       UNLIT_CHECK(list.fill_rect({24, 20, 2, 16}, {0, 0, 1, 1}).ok());
       rd::debug_list debug{2};
       rd::debug_point a{{18, 30}, {1, 1, 0, 1}}, b{{24, 30}, {1, 1, 0, 1}},
@@ -321,6 +336,12 @@ public:
           // 放大时纹素坐标为 6+1/3，两个采样器的过滤选择与缩小时相反。
           check(10, 6, 85, 170, 0, 255);
           check(10, 7, 0, 255, 0, 255);
+          check(11, 1, 255, 0, 0, 255);
+          check(12, 1, 255, 0, 0, 255);
+          check(11, 2, 0, 255, 0, 255);
+          check(12, 2, 255, 0, 0, 255);
+          check(11, 3, 255, 0, 0, 255);
+          check(12, 3, 0, 255, 0, 255);
           check(9, 9, 255, 255, 0, 255);
           check(8, 12, 255, 255, 0, 255);
           check(12, 9, 0, 0, 0, 0);
