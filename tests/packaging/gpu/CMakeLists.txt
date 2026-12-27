@@ -176,7 +176,9 @@ if(NOT DEFINED GPU_SOURCE)
     message(FATAL_ERROR "标准效果和通用渲染组件未完整导入")
   endif()
   get_target_property(headers granit::standard HEADER_SET)
-  foreach(shader IN ITEMS surface.slangh lighting.slangh pbr.slangh mesh.slang forward.slang unlit.slang)
+  foreach(shader IN ITEMS surface.slangh lighting.slangh pbr.slangh mesh.slang forward.slang unlit.slang
+      maps.slangh mapped_direct.slangh textured_mesh.slang uv_forward.slang uv_ibl.slang
+      uv_shadowed.slang uv_shadow_ibl.slang)
     set(files "${headers}")
     list(FILTER files INCLUDE REGEX "granit/standard/slang/${shader}$")
     if(NOT files OR NOT EXISTS "${files}")

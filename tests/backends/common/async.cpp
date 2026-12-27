@@ -9,6 +9,7 @@
 #include <cstring>
 #include <granit/integrations/caors/gpu_async.h>
 #ifndef GRANIT_ASYNC_STANDALONE
+#include "../../support/shaders/library.h"
 #include <granit/integrations/caors/geometry_async.h>
 #include <granit/integrations/caors/standard_async.h>
 #endif
@@ -54,6 +55,52 @@ struct probe {
     auto opened = co_await root.request_device();
     auto device = std::move(opened).value();
 #ifndef GRANIT_ASYNC_STANDALONE
+    {
+      namespace rd = granit::rendering;
+      using surface = rd::standard_surface;
+      auto schema = surface::create(portable::standard(), rd::forward_inputs::mapped);
+      check(schema.ok());
+      rd::material_instance instance(std::move(schema).value());
+      auto previous = co_await root.request_device();
+      check(previous.ok());
+      auto old = co_await rd::create_surface_defaults(*previous);
+      check(old.ok());
+      auto inputs = old->refs();
+      check(surface::apply(instance, {.metallic = 0.75f}).ok());
+      const auto revision = instance.revision();
+      auto prepare = [&](const gpu::device& target, rd::surface_defaults defaults) {
+        auto pending = surface::prepare(target, instance, defaults);
+        check(pending.ok());
+        return std::move(pending).value();
+      };
+      auto initial = co_await prepare(*previous, inputs);
+      check(initial.ok() && instance.publish(*previous, std::move(initial).value()).ok());
+      auto snapshot = instance.current(*previous);
+      check(snapshot.ok());
+      auto late = co_await prepare(*previous, inputs);
+      check(late.ok());
+      // 默认输入只用于物理绑定。切换设备后无需恢复逻辑贴图，也不能沿用旧候选。
+      instance.detach_device();
+      check(instance.pending_resources().empty() && instance.current(*previous).failed());
+      check(surface::prepare(device, instance, inputs).failed());
+      auto stale = instance.publish(device, std::move(late).value());
+      check(stale.failed() && stale.error() == rd::material_issue::stale);
+      *old = {};
+      check(previous->contains(snapshot->group()));
+      previous->request_close();
+      {
+        auto defaults = co_await rd::create_surface_defaults(device);
+        check(defaults.ok());
+        auto mixed = defaults->refs();
+        mixed.flat_normal = inputs.flat_normal;
+        check(surface::prepare(device, instance, mixed).failed());
+        auto ready = co_await prepare(device, defaults->refs());
+        check(ready.ok() && instance.publish(device, std::move(ready).value()).ok());
+      }
+      check(instance.current(device).ok() && instance.revision() == revision);
+      check(!instance.has_override(surface::normal_map).value());
+      std::puts("surface-defaults-rebuild-ok");
+    }
     {
       namespace rd = granit::rendering;
       float positions[9]{};
