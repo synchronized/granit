@@ -148,8 +148,8 @@ class canvas_case {
   gpu::texture image_;
   std::optional<gpu::texture_view_request> pending_;
   gpu::texture_view view_;
-  std::optional<gpu::sampler_request> sampling_;
-  gpu::sampler sampler_;
+  gpu::sampler_request sampling_[4];
+  gpu::sampler samplers_[4];
   std::optional<rd::canvas_request> request_;
   std::optional<rd::canvas_layer> empty_, layer_;
   std::optional<rg::execution> execution_;
@@ -165,8 +165,11 @@ public:
     constexpr rd::canvas_viewport viewport{{10, 20}, {16, 16}};
     if (!texture_) {
       texture_ = d.request_texture(
-          {1, 1, 1, 1, format, gpu::texture_usage::sampled | gpu::texture_usage::copy_dst});
-      sampling_ = d.request_sampler();
+          {8, 1, 1, 2, format, gpu::texture_usage::sampled | gpu::texture_usage::copy_dst});
+      sampling_[0] = d.request_sampler();
+      sampling_[1] = d.request_sampler({.mag_filter = gpu::filter_mode::linear, .max_lod = .25f});
+      sampling_[2] = d.request_sampler({.min_filter = gpu::filter_mode::linear, .max_lod = .25f});
+      sampling_[3] = d.request_sampler({.min_lod = 1});
       return false;
     }
     if (!pending_) {
@@ -175,10 +178,20 @@ public:
         return false;
       UNLIT_CHECK(ready->ok());
       image_ = std::move(*ready).value();
-      pending_ = d.request_texture_view(image_.ref(), {0, 1, 0, 1});
+      pending_ = d.request_texture_view(image_.ref(), {0, 2, 0, 1});
       auto batch = d.create_upload_batch().value();
-      std::byte pixel[] = {std::byte{}, std::byte{255}, std::byte{}, std::byte{255}};
-      UNLIT_CHECK(batch.upload_texture(image_.ref(), {0, 0, 0, 0, 1, 1}, {0, 4}, pixel).ok());
+      using pixel = std::array<unsigned char, 4>;
+      std::array<pixel, 8> base;
+      base.fill({0, 255, 0, 255});
+      base.back() = {255, 0, 0, 255};
+      std::array<pixel, 4> mip;
+      mip.fill({0, 0, 255, 255});
+      UNLIT_CHECK(
+          batch.upload_texture(image_.ref(), {0, 0, 0, 0, 8, 1}, {}, std::as_bytes(std::span(base)))
+              .ok());
+      UNLIT_CHECK(
+          batch.upload_texture(image_.ref(), {1, 0, 0, 0, 4, 1}, {}, std::as_bytes(std::span(mip)))
+              .ok());
       auto cmd = std::move(batch).finish().value();
       UNLIT_CHECK(d.default_queue().submit(cmd).status == gpu::submit_status::accepted);
     }
@@ -188,13 +201,14 @@ public:
       UNLIT_CHECK(req.try_take(d)->error() == rd::material_issue::stale);
     }
     if (!request_) {
-      if (sampling_) {
-        auto sampler = sampling_->try_take();
+      for (unsigned i = 0; i < std::size(samplers_); ++i) {
+        if (!samplers_[i].empty())
+          continue;
+        auto sampler = sampling_[i].try_take();
         if (!sampler)
           return false;
         UNLIT_CHECK(sampler->ok());
-        sampler_ = std::move(*sampler).value();
-        sampling_.reset();
+        samplers_[i] = std::move(*sampler).value();
       }
       auto view = pending_->try_take();
       if (!view)
@@ -203,8 +217,14 @@ public:
       view_ = std::move(*view).value();
       rd::canvas_list list;
       UNLIT_CHECK(list.fill_rect({10, 20, 8, 16}, {1, 0, 0, 1}).ok());
-      rd::canvas_state state{view_.ref(), sampler_.ref(), rd::canvas_rect{12.2f, 22.2f, 3.2f, 4.f}};
+      rd::canvas_state state{view_.ref(), samplers_[0].ref(),
+                             rd::canvas_rect{12.2f, 22.2f, 3.2f, 4.f}};
       UNLIT_CHECK(list.fill_rect({10, 20, 16, 16}, {1, 1, 1, .5f}, state).ok());
+      // 前三行将 8 个纹素缩到 3 像素，最后一行放大，单独验证下限。
+      for (unsigned i = 0; i < std::size(samplers_); ++i) {
+        rd::canvas_rect rect{18, 20.f + 2.f * i, i == 3 ? 12.f : 3.f, 2};
+        UNLIT_CHECK(list.fill_rect(rect, {1, 1, 1, 1}, {view_.ref(), samplers_[i].ref()}).ok());
+      }
       UNLIT_CHECK(list.fill_rect({24, 20, 2, 16}, {0, 0, 1, 1}).ok());
       rd::debug_list debug{2};
       rd::debug_point a{{18, 30}, {1, 1, 0, 1}}, b{{24, 30}, {1, 1, 0, 1}},
@@ -226,7 +246,8 @@ public:
       UNLIT_CHECK(done->ok());
       layer_ = std::move(*done).value();
       view_.reset();
-      sampler_.reset();
+      for (auto& sampler : samplers_)
+        sampler.reset();
       image_.reset();
     }
     unsigned size = round_ == 1 ? 20 : round_ == 2 ? 32 : 16;
@@ -268,6 +289,11 @@ public:
         check(size - 1, 0, 0, 0, 255, 255);
         check(size * 3 / 4, 0, 0, 0, 0, 0);
         if (size == 16) {
+          check(10, 1, 0, 0, 255, 255);
+          check(10, 3, 0, 255, 0, 255);
+          // u=5/6 对应纹素坐标 6+1/6，线性缩小应混入 1/6 的红色。
+          check(10, 5, 43, 213, 0, 255);
+          check(10, 7, 0, 0, 255, 255);
           check(9, 9, 255, 255, 0, 255);
           check(8, 12, 255, 255, 0, 255);
           check(12, 9, 0, 0, 0, 0);

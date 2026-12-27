@@ -165,6 +165,41 @@ TEST_CASE("视图在请求时保活纹理，最后一份视图释放才回收", 
 }
 
 namespace {
+TEST_CASE("采样器 LOD 边界在公共入口校验", "[resource]") {
+  auto root = create_instance().value();
+  auto gpu = open_ready(root);
+  constexpr auto inf = std::numeric_limits<float>::infinity();
+  constexpr auto nan = std::numeric_limits<float>::quiet_NaN();
+  auto reject = [&](float lo, float hi) {
+    auto result = gpu.request_sampler({.min_lod = lo, .max_lod = hi}).try_take();
+    REQUIRE(result);
+    REQUIRE(result->failed());
+    CHECK(result->error().stage == request_stage::sampler);
+  };
+  reject(-1, 1);
+  reject(0, -1);
+  reject(2, 1);
+  reject(nan, 1);
+  reject(0, nan);
+  reject(inf, inf);
+  reject(0, inf);
+  reject(-inf, 0);
+  CHECK(sampler_desc{}.min_lod == 0);
+  CHECK(sampler_desc{}.max_lod == 32);
+  for (auto desc : {sampler_desc{.max_lod = 0}, sampler_desc{.max_lod = .25f},
+                    sampler_desc{.min_lod = 1}, sampler_desc{.min_lod = 2, .max_lod = 2}}) {
+    auto request = gpu.request_sampler(desc);
+    root.poll();
+    auto result = request.try_take();
+    REQUIRE(result);
+    CHECK(result->ok());
+  }
+  root.request_close();
+  root.poll();
+  root.poll();
+  CHECK(root.close_status().drained());
+}
+
 TEST_CASE("采样器过滤和寻址校验，取消后仍可重试", "[resource]") {
   auto root = create_instance().value();
   auto gpu = open_ready(root);

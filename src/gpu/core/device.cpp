@@ -15,6 +15,7 @@
 #include <caors/containers/vector.h>
 #include <granit/gpu/surface_source.h>
 
+#include <cmath>
 #include <cstdio>
 #include <new>
 
@@ -890,7 +891,10 @@ link link::allocate(request_stage kind, const resource_params& params,
         sampling.mip_filter > filter_mode::linear ||
         sampling.address_u > address_mode::mirror_repeat ||
         sampling.address_v > address_mode::mirror_repeat ||
-        sampling.address_w > address_mode::mirror_repeat || sampling.compare > compare_mode::always)
+        sampling.address_w > address_mode::mirror_repeat ||
+        sampling.compare > compare_mode::always || !std::isfinite(sampling.min_lod) ||
+        !std::isfinite(sampling.max_lod) || sampling.min_lod < 0 ||
+        sampling.max_lod < sampling.min_lod)
       code = caors::errc::invalid_argument;
   } else if (kind == request_stage::texture) {
     code = validate_texture(*ptr_->task, limits(), image);

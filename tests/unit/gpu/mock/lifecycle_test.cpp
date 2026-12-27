@@ -27,6 +27,7 @@
 #include <cstring>
 
 #include <algorithm>
+#include <limits>
 #include <new>
 #include <thread>
 #include <type_traits>

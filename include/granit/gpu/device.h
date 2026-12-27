@@ -197,6 +197,8 @@ struct sampler_desc {
   filter_mode min_filter{}, mag_filter{}, mip_filter{};
   address_mode address_u{}, address_v{}, address_w{};
   compare_mode compare{};
+  /** 相对纹理视图基础级的 LOD 钳制范围。两端须有限且 0 <= min_lod <= max_lod。 */
+  float min_lod{0.0f}, max_lod{32.0f};
 };
 enum class request_stage : std::uint8_t {
   instance,

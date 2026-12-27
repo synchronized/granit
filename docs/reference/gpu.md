@@ -69,6 +69,33 @@ return batch.upload_texture(image.ref(), region, source, bytes);
 从反射创建布局时复制 `shader_binding::sampling`，材质资源声明也须与各槽一致。
 默认值适用于普通二维颜色与普通采样器。
 
+### 限制采样级别
+
+`sampler_desc::min_lod` 和 `max_lod` 分别限制采样 LOD 的下界和上界，默认值为 0 和 32。
+两者须为有限浮点数且满足 `0 <= min_lod <= max_lod`，可以相等。非法范围会在
+`request_sampler` 的公共校验阶段失败。级别相对纹理视图，LOD 0 对应视图的 `base_mip`。
+钳制范围不会改变视图覆盖的子资源，也不能替代流送时对已驻留级别的限制。
+
+当缩小时只需要基础级，且要保留独立的放大与缩小过滤方式时，可采用以下设置。
+
+```cpp
+namespace gpu = granit::gpu;
+auto request = device.request_sampler({
+    .min_filter = gpu::filter_mode::linear,
+    .mag_filter = gpu::filter_mode::nearest,
+    .mip_filter = gpu::filter_mode::nearest,
+    .min_lod = 0.0f,
+    .max_lod = 0.25f,
+});
+```
+
+最近级过滤会将 0 到 0.25 的 LOD 全部选到基础级，同时允许缩小采样使用正 LOD。
+如需最近点缩小，只改 `min_filter`。上限为 0 时 Vulkan 会一直选择放大过滤器，
+详见 [Vulkan 采样器映射](https://docs.vulkan.org/refpages/latest/refpages/source/VkSamplerCreateInfo.html)。
+WebGPU 对应 [lodMinClamp 与 lodMaxClamp](https://www.w3.org/TR/webgpu/#dictdef-gpusamplerdescriptor)。
+
+### 视图与比较采样
+
 - 创建 Cube 时先设置 `texture_desc::cube_compatible`，再显式选取六个连续层和
   `view_dimension::cube`。单层数组也要显式指定 `d2_array`。
 - 深度图声明 `depth32_float` 和 `render_attachment | sampled`，先写入再在后续通道

@@ -309,7 +309,8 @@ native_resource* create_sampler(native_task& task, sampler_desc d) noexcept {
   info.magFilter = d.mag_filter == filter_mode::linear ? VK_FILTER_LINEAR : VK_FILTER_NEAREST;
   info.mipmapMode = d.mip_filter == filter_mode::linear ? VK_SAMPLER_MIPMAP_MODE_LINEAR
                                                         : VK_SAMPLER_MIPMAP_MODE_NEAREST;
-  info.maxLod = VK_LOD_CLAMP_NONE;
+  info.minLod = d.min_lod;
+  info.maxLod = d.max_lod;
   VkSampler tmp{};
   auto result = task.functions.vkCreateSampler(task.device, &info, nullptr, &tmp);
   if (result == VK_SUCCESS)

@@ -123,6 +123,8 @@ native_resource* create_sampler(native_task& task, sampler_desc d) noexcept {
       d.mag_filter == filter_mode::linear ? WGPUFilterMode_Linear : WGPUFilterMode_Nearest;
   info.mipmapFilter = d.mip_filter == filter_mode::linear ? WGPUMipmapFilterMode_Linear
                                                           : WGPUMipmapFilterMode_Nearest;
+  info.lodMinClamp = d.min_lod;
+  info.lodMaxClamp = d.max_lod;
   return checked_create(task, out, [&] { return wgpuDeviceCreateSampler(task.device, &info); });
 }
 
