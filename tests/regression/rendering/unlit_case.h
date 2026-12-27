@@ -147,9 +147,10 @@ class canvas_case {
   std::optional<gpu::texture_request> texture_;
   gpu::texture image_;
   std::optional<gpu::texture_view_request> pending_;
-  gpu::texture_view view_;
-  gpu::sampler_request sampling_[4];
-  gpu::sampler samplers_[4];
+  std::optional<gpu::texture_view_request> base_pending_;
+  gpu::texture_view view_, base_view_;
+  gpu::sampler_request sampling_[6];
+  gpu::sampler samplers_[6];
   std::optional<rd::canvas_request> request_;
   std::optional<rd::canvas_layer> empty_, layer_;
   std::optional<rg::execution> execution_;
@@ -170,6 +171,8 @@ public:
       sampling_[1] = d.request_sampler({.mag_filter = gpu::filter_mode::linear, .max_lod = .25f});
       sampling_[2] = d.request_sampler({.min_filter = gpu::filter_mode::linear, .max_lod = .25f});
       sampling_[3] = d.request_sampler({.min_lod = 1});
+      sampling_[4] = d.request_sampler({.mag_filter = gpu::filter_mode::linear});
+      sampling_[5] = d.request_sampler({.min_filter = gpu::filter_mode::linear});
       return false;
     }
     if (!pending_) {
@@ -179,6 +182,7 @@ public:
       UNLIT_CHECK(ready->ok());
       image_ = std::move(*ready).value();
       pending_ = d.request_texture_view(image_.ref(), {0, 2, 0, 1});
+      base_pending_ = d.request_texture_view(image_.ref(), {0, 1, 0, 1});
       auto batch = d.create_upload_batch().value();
       using pixel = std::array<unsigned char, 4>;
       std::array<pixel, 8> base;
@@ -210,21 +214,38 @@ public:
         UNLIT_CHECK(sampler->ok());
         samplers_[i] = std::move(*sampler).value();
       }
-      auto view = pending_->try_take();
-      if (!view)
+      if (view_.empty()) {
+        auto view = pending_->try_take();
+        if (!view)
+          return false;
+        UNLIT_CHECK(view->ok());
+        view_ = std::move(*view).value();
+      }
+      auto base = base_pending_->try_take();
+      if (!base)
         return false;
-      UNLIT_CHECK(view->ok());
-      view_ = std::move(*view).value();
+      UNLIT_CHECK(base->ok());
+      base_view_ = std::move(*base).value();
       rd::canvas_list list;
       UNLIT_CHECK(list.fill_rect({10, 20, 8, 16}, {1, 0, 0, 1}).ok());
       rd::canvas_state state{view_.ref(), samplers_[0].ref(),
                              rd::canvas_rect{12.2f, 22.2f, 3.2f, 4.f}};
       UNLIT_CHECK(list.fill_rect({10, 20, 16, 16}, {1, 1, 1, .5f}, state).ok());
-      // 前三行将 8 个纹素缩到 3 像素，最后一行放大，单独验证下限。
-      for (unsigned i = 0; i < std::size(samplers_); ++i) {
-        rd::canvas_rect rect{18, 20.f + 2.f * i, i == 3 ? 12.f : 3.f, 2};
-        UNLIT_CHECK(list.fill_rect(rect, {1, 1, 1, 1}, {view_.ref(), samplers_[i].ref()}).ok());
-      }
+      // 同一图像分别限制采样器和视图。裁剪放大行，保留左侧混合与右侧空白对照。
+      auto draw = [&](unsigned row, unsigned index, bool magnify) {
+        rd::canvas_rect rect{magnify ? 10.25f : 18.f, 20.f + row, magnify ? 12.f : 3.f, 1};
+        rd::canvas_state sample{index < 4 ? view_.ref() : base_view_.ref(), samplers_[index].ref(),
+                                rd::canvas_rect{18, 20, 3, 8}};
+        UNLIT_CHECK(list.fill_rect(rect, {1, 1, 1, 1}, sample).ok());
+      };
+      draw(0, 0, false);
+      draw(1, 3, true);
+      draw(2, 1, false);
+      draw(3, 2, false);
+      draw(4, 4, false);
+      draw(5, 5, false);
+      draw(6, 1, true);
+      draw(7, 2, true);
       UNLIT_CHECK(list.fill_rect({24, 20, 2, 16}, {0, 0, 1, 1}).ok());
       rd::debug_list debug{2};
       rd::debug_point a{{18, 30}, {1, 1, 0, 1}}, b{{24, 30}, {1, 1, 0, 1}},
@@ -246,6 +267,7 @@ public:
       UNLIT_CHECK(done->ok());
       layer_ = std::move(*done).value();
       view_.reset();
+      base_view_.reset();
       for (auto& sampler : samplers_)
         sampler.reset();
       image_.reset();
@@ -289,11 +311,16 @@ public:
         check(size - 1, 0, 0, 0, 255, 255);
         check(size * 3 / 4, 0, 0, 0, 0, 0);
         if (size == 16) {
+          check(10, 0, 0, 0, 255, 255);
           check(10, 1, 0, 0, 255, 255);
-          check(10, 3, 0, 255, 0, 255);
           // u=5/6 对应纹素坐标 6+1/6，线性缩小应混入 1/6 的红色。
-          check(10, 5, 43, 213, 0, 255);
-          check(10, 7, 0, 0, 255, 255);
+          for (unsigned row : {2u, 4u}) {
+            check(10, row, 0, 255, 0, 255);
+            check(10, row + 1, 43, 213, 0, 255);
+          }
+          // 放大时纹素坐标为 6+1/3，两个采样器的过滤选择与缩小时相反。
+          check(10, 6, 85, 170, 0, 255);
+          check(10, 7, 0, 255, 0, 255);
           check(9, 9, 255, 255, 0, 255);
           check(8, 12, 255, 255, 0, 255);
           check(12, 9, 0, 0, 0, 0);
