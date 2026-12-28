@@ -3,14 +3,16 @@
 
 # 标准材质的覆盖率、面向与纹理坐标
 
-v0.93.0 P1 候选设计。当前行为见[标准效果](../../reference/standard.md)，
-进度见[版本计划](../../versions/v0.93.0.md)。范围限标准 Forward、投影和拾取。
+当前行为见[标准效果](../../reference/standard.md)。覆盖率、面向和坐标已随
+[v0.93.0](../../versions/v0.93.0.md) 交付，统一更新见[v0.94.0 计划](../../versions/v0.94.0.md)。
 
 ## 调用方与兼容性
 
 沿用 `granit::rendering`、三组常量 GUID、五个可选贴图槽和已有 `alpha_mode`。
-以下为候选的合并选项接口。P5 实际交付[独立坐标重载](../../reference/standard.md#逐槽纹理坐标)，
-面向与 Alpha 仍使用独立设置接口。下列片段不能直接编译。
+现有[独立坐标重载](../../reference/standard.md#逐槽纹理坐标)的最后一个参数是
+`surface_uvs`。若只按最后一个参数类型重载，`apply(device, instance, values, maps, {})`
+将无法确定类型。候选方案用 `apply_full` 明确表达完整替换，保留现有局部更新语义。
+下列片段为设计草案，尚不能直接编译。
 
 ```cpp
 surface_options options{};
@@ -18,17 +20,22 @@ options.alpha = alpha_mode::mask;
 options.sidedness = surface_sidedness::double_sided;
 options.uv.base_color.set = surface_uv_set::uv1;
 values.alpha_cutoff = 0.5f;
-auto inputs = standard_surface::select_inputs(usage);
+auto inputs = standard_surface_layout::select_inputs(usage);
 auto issue = check_forward_layout(layout, inputs, usage, options);
 if (issue == forward_layout_issue::none) {
-  auto result = standard_surface::apply(device, instance, values, maps, options);
+  auto result = standard_surface::apply_full(device, instance, values, maps, options);
   // 检查 result 后再准备并发布新材质。
 }
 ```
 
+- 将两个枚举的唯一定义移至无设备的 `rendering/material_layout.h`，保留命名空间、枚举值
+  和原头文件可见性。`surface_options` 放在 `standard/material/surface_layout.h`，
+  默认使用 `opaque`、`unchanged` 和单位 UV 变换。纯色提供 `apply_full(instance, values, options)`。
 - 选项和贴图用途是无设备值。离线与运行时共享布局预检，按模板声明的用途选择输入，
   不因纹理暂未驻留而改变布局。预检应拒绝用途和输入不一致、未知枚举及非有限变换。
-- 显式重载完整替换选项，复用实例的 Alpha 状态。更新值、资源和选项作为一次编辑，
+- 复用实例的 Alpha 和面向状态。通用材质层只接收这两个状态及已有参数和资源编辑，
+  由标准层把 UV 转成字段。先校验状态、暂存数值并取得资源依赖，再统一提交。
+  只改状态也须经过提交点。更新值、资源和选项作为一次编辑，
   发生变化仅增加一次修订，失败保留旧值和候选。已有重载保留既有模式与选项，
   单独调用 `set_alpha_mode` 仍有效。默认新实例保持不透明、原光栅状态和 UV0。
 - 保留纯色无 UV 路径。贴图槽缺省沿用中性资源，基础色白纹理 Alpha 为 1。
