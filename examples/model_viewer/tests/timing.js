@@ -43,7 +43,24 @@
   }
   const interaction = location.search === '?interaction';
   const submissions = [];
+  const events = [];
+  const mark = (kind, id) => {
+    if (interaction && marks.ready !== undefined && marks.interactionMs === undefined)
+      events.push([performance.now() - start - marks.ready, kind, id]);
+  };
   if (interaction) {
+    // 只旁听应用原有的队列通知，不插入额外等待。通知延迟包含浏览器调度时间。
+    let sequence = 0;
+    const done = GPUQueue.prototype.onSubmittedWorkDone;
+    GPUQueue.prototype.onSubmittedWorkDone = function(...args) {
+      const pending = done.apply(this, args);
+      if (marks.ready === undefined) return pending;
+      const id = ++sequence;
+      mark('wait', id);
+      pending.then(() => mark('done', id), () => mark('failed', id));
+      return pending;
+    };
+    marks.events = events;
     // 仅统计完整加载后的交互，排除首批资源和贴图上传。
     const creations = marks.creations = {};
     for (const method of ['createBuffer', 'createTexture', 'createTextureView', 'createBindGroup',
@@ -71,6 +88,7 @@
     marks.firstSubmit ??= elapsed();
     if (marks.canvasAcquired !== undefined) marks.firstCanvasSubmit ??= elapsed();
     const result = submit.apply(this, args);
+    mark(acquired ? 'canvas' : 'offscreen');
     if (interaction && acquired && marks.ready !== undefined) {
       submissions.push(elapsed() - marks.ready);
       // 只比较完整的头盔缩放帧。阴影外还有新纹理时，前批可能仍在途，图内分配不能复用。
@@ -89,6 +107,7 @@
   }));
   // 每次浏览器刷新注入一次往返缩放，记录真正取得画布之后的提交。
   function zoom() {
+    mark('refresh');
     const t = elapsed() - marks.ready;
     if (t >= 5000) {
       marks.interactionMs = t;

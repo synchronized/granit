@@ -22,6 +22,7 @@ struct forward_view_state::state {
     opaque_request sky;
     std::optional<opaque_request> scene;
     std::optional<forward_opaque> background, foreground;
+    bool shadows_ready{};
   };
   std::shared_ptr<const forward_renderer::config> owner;
   shadow_cache cache;
@@ -67,12 +68,12 @@ forward_view_state::request& forward_view_state::request::operator=(request&&) n
 forward_view_state::request forward_view_state::wait() & { return request(data_.get()); }
 void forward_view_state::watch(state& s, gpu::detail::notification& node, bool attach) noexcept {
   auto& w = *s.pending;
-  if (!w.scene)
-    s.cache.watch(node, attach);
-  else if (!w.background)
-    w.sky.watch(node, attach);
-  else
+  if (w.scene && !w.foreground)
     w.scene->watch(node, attach);
+  else if (!w.shadows_ready)
+    s.cache.watch(node, attach);
+  else
+    w.sky.watch(node, attach);
 }
 void forward_view_state::request::watch(gpu::detail::notification& node, bool attach) noexcept {
   if (auto* s = slot_->current) {
@@ -185,15 +186,21 @@ std::optional<material_result<forward_recipe>> forward_view_state::advance(state
       w.background.emplace(std::move(*sky).value());
     }
   }
+  if (!w.shadows_ready) {
+    if (auto ready = s.cache.poll(d)) {
+      if (ready->failed())
+        return fail(ready->error());
+      w.shadows_ready = true;
+    }
+  }
   if (!w.scene) {
-    auto maps = s.cache.poll(d);
+    // 场景上传只需要阴影视图和常量，阴影绘制仍须在发布配方前全部准备好。
+    auto maps = s.cache.binding_maps();
     if (!maps)
       return {};
-    if (maps->failed())
-      return fail(maps->error());
-    auto scene = opaque_request::begin_environment_scene(
-        d, w.draws, gpu::texture_format::rgba16_float, w.lighting, w.vp, c.library, c.environment,
-        &maps->value());
+    auto scene =
+        opaque_request::begin_environment_scene(d, w.draws, gpu::texture_format::rgba16_float,
+                                                w.lighting, w.vp, c.library, c.environment, &*maps);
     if (scene.failed())
       return fail(scene.error());
     w.scene.emplace(std::move(scene).value());
@@ -205,7 +212,7 @@ std::optional<material_result<forward_recipe>> forward_view_state::advance(state
       w.foreground.emplace(std::move(*scene).value());
     }
   }
-  if (!w.background || !w.foreground)
+  if (!w.shadows_ready || !w.background || !w.foreground)
     return {};
   auto combined = w.foreground->with_sky(d, *w.background);
   if (combined.failed())

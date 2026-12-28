@@ -185,15 +185,21 @@ material_result<bool> shadow_cache::begin(const gpu::device& d, const shadow_pla
   state_ = std::move(next);
   return false;
 }
+std::optional<shadow_maps> shadow_cache::binding_maps() const {
+  if (!state_ || state_->images->views.size() != state_->lists.size())
+    return {};
+  return shadow_maps(state_->images);
+}
+
 void shadow_cache::watch(gpu::detail::notification& node, bool attach) noexcept {
   auto& j = state_->jobs[state_->current];
   auto* waiter = attach ? &node : nullptr;
   if (j.target.empty())
     gpu::detail::async_access::attach(j.texture, waiter);
-  else if (!j.draw)
-    j.request.watch(node, attach);
-  else
+  else if (state_->images->views.size() == state_->current)
     gpu::detail::async_access::attach(j.view, waiter);
+  else
+    j.request.watch(node, attach);
 }
 
 material_result<bool> shadow_cache::advance(const gpu::device& d) {
@@ -215,18 +221,22 @@ material_result<bool> shadow_cache::advance(const gpu::device& d) {
     }
     if (!j.draw) {
       auto ready = j.request.try_take(d);
-      if (!ready)
-        return false;
-      if (ready->failed())
-        return caors::unexpected{ready->error()};
-      j.draw = std::move(*ready).value();
+      if (ready) {
+        if (ready->failed())
+          return caors::unexpected{ready->error()};
+        j.draw = std::move(*ready).value();
+      }
     }
-    auto view = j.view.try_take();
-    if (!view)
+    if (s.images->views.size() == s.current) {
+      auto view = j.view.try_take();
+      if (!view)
+        return false;
+      if (view->failed())
+        return failed;
+      s.images->views.push_back(std::move(*view).value());
+    }
+    if (!j.draw)
       return false;
-    if (view->failed())
-      return failed;
-    s.images->views.push_back(std::move(*view).value());
     s.images->passes->layers.push_back({std::move(j.target), std::move(*j.draw), {}});
     ++s.current;
   }
