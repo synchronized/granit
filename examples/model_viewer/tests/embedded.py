@@ -2,7 +2,9 @@
 # Copyright (c) 2026 Granit contributors
 
 """用同一份离线样例验证 GLB 内嵌图像以及损坏输入。"""
+import base64
 import json
+import shutil
 from pathlib import Path
 import struct
 import subprocess
@@ -57,6 +59,40 @@ def sampler_cases(scene):
     ]
     mesh = scene["meshes"][0]
     mesh["primitives"] = [dict(mesh["primitives"][0], material=i) for i in range(8)]
+
+
+def external_buffers(executable, source, folder):
+    scene = json.loads(source.read_text(encoding="utf-8"))
+    data = (source.parent / scene["buffers"][0]["uri"]).read_bytes()
+    for image in scene["images"]:
+        shutil.copy(source.parent / image["uri"], folder)
+    # 将索引和顶点拆成独立请求，同时验证 URI 解码和短读拒绝。
+    views = scene["bufferViews"]
+    split = views[1]["byteOffset"]
+    for view in views[1:]:
+        view["buffer"] = 1
+        view["byteOffset"] -= split
+    scene["buffers"] = [dict(uri="indices.bin", byteLength=split),
+                        dict(uri="mesh%20data.bin", byteLength=len(data) - split)]
+    (folder / "indices.bin").write_bytes(data[:split])
+    model = folder / "split.gltf"
+    model.write_text(json.dumps(scene), encoding="utf-8")
+    vertices = folder / "mesh data.bin"
+
+    def check(expected):
+        result = subprocess.run([executable, "--check", model], capture_output=True, timeout=30)
+        if result.returncode != expected:
+            raise RuntimeError(f"外部缓冲读取异常 {result.returncode} {result.stderr!r}")
+
+    check(1)
+    vertices.write_bytes(data[split:-1])
+    check(1)
+    vertices.write_bytes(data[split:])
+    check(0)
+    scene["buffers"][1]["uri"] = "data:application/octet-stream;base64," + (
+        base64.b64encode(data[split:]).decode("ascii"))
+    model.write_text(json.dumps(scene), encoding="utf-8")
+    check(0)
 
 
 def run(executable, source, output, damage="", samplers=False, material=None, live=False):
@@ -137,6 +173,7 @@ if __name__ == "__main__":
             sys.exit(0)
         for error in ("", "TEXCOORD_0", "TEXCOORD_1", "alphaCutoff", "normalTexture", "glTF"):
             run(sys.argv[1], Path(sys.argv[2]), Path(tmp) / "model.glb", error, material="MASK")
+        external_buffers(sys.argv[1], Path(sys.argv[2]), Path(tmp))
         check_mips(sys.argv[1], Path(tmp) / "mips.png")
         run(sys.argv[1], Path(sys.argv[2]), Path(tmp) / "model.glb", samplers=True)
         for error in ("", "image", "uv", "minFilter", "magFilter", "wrapS", "wrapT"):

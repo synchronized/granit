@@ -73,6 +73,7 @@ struct host {
   gpu::pixel_extent extent{width, height};
   float aspect() const { return float(extent.width) / extent.height; }
   int drag = -1;
+  examples::io::reader files{};
   std::optional<viewer::decode_job> decoder{};
   bool process_event(const SDL_Event& e) {
     auto& io = ImGui::GetIO();
@@ -347,12 +348,13 @@ struct model_stream {
   caors::vector<rd::material_instance> materials;
   textures cache;
   caors::vector<image_request> queue;
+  examples::io::reader& files;
   std::optional<viewer::decode_job>& decoder;
   size_t triangles{}, total{}, loaded{}, failed{};
   size_t processed() const { return loaded + failed; }
   std::uint64_t mip_us{};
 
-  explicit model_stream(host& h) : decoder(h.decoder) {
+  explicit model_stream(host& h) : files(h.files), decoder(h.decoder) {
     get(world.replace({1, 0}, {}));
     source = get(world.publish());
   }
@@ -439,7 +441,7 @@ struct model_stream {
     }
     if (objects.size() == total && processed() < queue.size()) {
       if (!decoder)
-        decoder.emplace();
+        decoder.emplace(files);
       decoder->start(queue[processed()].src, queue[processed()].mip_mask);
     } else
       decoder.reset();
@@ -467,10 +469,10 @@ SDL_Surface* update_window(SDL_Window* window, std::span<const std::byte> bytes)
   return surface;
 }
 
-rd::environment_asset environment(const char* path) {
+rd::environment_asset environment(const caors::byte_buffer* bytes) {
   constexpr unsigned n = 32;
-  if (path)
-    return get(rd::environment_asset::bake(n, viewer::load_environment(path, n), 128));
+  if (bytes)
+    return get(rd::environment_asset::bake(n, viewer::load_environment(bytes->view(), n), 128));
   caors::vector<caors::vec3> pixels(6 * n * n);
   // 按世界方向的高度生成天空，让六个面的亮度连续过渡。
   for (unsigned face = 0; face < 6; ++face)
@@ -541,6 +543,7 @@ caors::task<void> render_scene(host& h, window_owner& window, caors::vector<view
   style.Colors[ImGuiCol_TitleBg] = {.071f, .086f, .125f, 1};
   style.Colors[ImGuiCol_PlotHistogram] = style.Colors[ImGuiCol_SliderGrab] = {.55f, .46f, .96f, 1};
   Uint64 last = SDL_GetTicks();
+  std::optional<viewer::model_request> loading;
   unsigned frame = 0, ready_frames = 0;
   for (;;) {
     co_await next_tick();
@@ -562,23 +565,40 @@ caors::task<void> render_scene(host& h, window_owner& window, caors::vector<view
     }
     // 首帧仅画 Canvas。天空、几何、每张已就绪的贴图依次在帧边界发布。
     if (frame && !lighting) {
-      rd::environment_request env(d, environment(h.environment));
-      lighting.emplace(rd::environment_light{completed(co_await std::move(env)), .7f});
-      forward.emplace(get(rd::forward_renderer::create(d, lib, tone, *lighting)));
-      progress("Granit · 正在加载模型");
-    } else if (lighting && !model.ready()) {
-      if (model.objects.empty()) {
+      if (frame == 1 && h.environment)
+        h.files.read_all_async(h.environment, viewer::file_limit);
+      auto hdr_bytes = h.files.try_take();
+      if (!h.environment || hdr_bytes) {
+        if (hdr_bytes && !*hdr_bytes)
+          throw std::runtime_error("无法读取 HDR 环境图");
+        rd::environment_request env(d, environment(hdr_bytes ? &**hdr_bytes : nullptr));
+        hdr_bytes.reset();
+        lighting.emplace(rd::environment_light{completed(co_await std::move(env)), .7f});
+        forward.emplace(get(rd::forward_renderer::create(d, lib, tone, *lighting)));
+        progress("Granit · 正在加载模型");
         if (path)
-          parts = viewer::load(path);
-        check(!parts.empty());
-        model.initialize(parts, orbit, h.aspect());
+          loading.emplace(h.files, path);
       }
-      const bool geometry = model.objects.size() < parts.size();
-      co_await model.advance(parts, d, lib);
-      if (!geometry && model.ready())
-        output.textures_ready(model.mip_us);
-      if (geometry && model.objects.size() == parts.size() && !model.loaded && !model.queue.empty())
-        progress("Granit · 正在加载贴图");
+    } else if (lighting && !model.ready()) {
+      if (loading) {
+        if (auto result = loading->poll()) {
+          parts = std::move(*result);
+          loading.reset();
+        }
+      }
+      if (!loading) {
+        if (model.objects.empty()) {
+          check(!parts.empty());
+          model.initialize(parts, orbit, h.aspect());
+        }
+        const bool geometry = model.objects.size() < parts.size();
+        co_await model.advance(parts, d, lib);
+        if (!geometry && model.ready())
+          output.textures_ready(model.mip_us);
+        if (geometry && model.objects.size() == parts.size() && !model.loaded &&
+            !model.queue.empty())
+          progress("Granit · 正在加载贴图");
+      }
     }
     const bool ready = model.ready();
     ++frame;
@@ -699,7 +719,7 @@ struct loop {
   }
   bool tick() {
     try {
-      return app.tick([&] { return !h.decoder || h.decoder->drain(); });
+      return app.tick([&] { return h.decoder ? h.decoder->drain() : h.files.drain(); });
     } catch (const stopped&) {
       if (!quitting)
         throw std::runtime_error("unexpected viewer cancellation");

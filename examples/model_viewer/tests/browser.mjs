@@ -17,11 +17,12 @@ const script = readFileSync(new URL(mode ? './timing.js' : './browser.js', impor
 const files = new Map([['/index.html', 'text/html; charset=utf-8'],
   ['/granit_model_viewer.js', 'text/javascript'],
   ['/granit_model_viewer.wasm', 'application/wasm'],
-  ['/granit_model_viewer.data', 'application/octet-stream']]);
+  ['/sky.hdr', 'application/octet-stream']]);
 
 const assets = 'assets/FlightHelmet/glTF';
 for (const name of readdirSync(join(folder, assets))) {
-  if (/^[a-zA-Z0-9_]+\.png$/.test(name)) files.set('/' + assets + '/' + name, 'image/png');
+  if (/^[a-zA-Z0-9_]+\.(png|gltf|bin)$/.test(name))
+    files.set('/' + assets + '/' + name, name.endsWith('.png') ? 'image/png' : 'application/octet-stream');
 }
 
 async function run(query) {
@@ -36,6 +37,10 @@ async function run(query) {
         response.end();
         server.emit('result', message);
       });
+    } else if (path === '/sky.hdr' && query === '?hdr') {
+      // 4×2 中性环境，不要求构建时提供本地 HDR。
+      const header = Buffer.from('#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 2 +X 4\n');
+      response.end(Buffer.concat([header, Buffer.alloc(32, Buffer.from([128, 128, 128, 128]))]));
     } else if (files.has(path)) {
       let body = readFileSync(join(folder, path.slice(1)));
       if (path === '/index.html') {
@@ -74,6 +79,10 @@ async function run(query) {
 if (!mode) {
   await run('?early');
   await run('?cancel');
+  await run('?cancel-hdr');
+  await run('?hdr');
+  await run('?scene');
+  await run('?buffer');
   await run('?read');
   await run('?missing');
   await run('?decode');

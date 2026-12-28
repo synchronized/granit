@@ -92,11 +92,11 @@ python -m http.server 8080 --bind 127.0.0.1 --directory build/web-viewer
 ### 运行与部署
 
 在支持 WebGPU 的浏览器打开 `http://127.0.0.1:8080/`。部署时一起提供 `index.html`
-和同目录的 `granit_model_viewer.js`、`.wasm`、`.data` 以及宿主引用的
-`viewer_decoder.<SHA256>.js`。保留同目录的 `assets/` 及其子目录，外部贴图相对页面按需加载。
+和同目录的 `granit_model_viewer.js`、`.wasm` 以及宿主引用的
+`viewer_decoder.<SHA256>.js`。保留同目录的 `assets/` 及其子目录，模型和贴图相对页面按需加载。
 Caors 为解码模块生成带摘要的独立 Worker。部署时保留构建生成的完整文件名并与页面同步更新。
 页面须允许从同源加载 Worker，无需共享内存。启动及单次解码超时分别为 30 秒。
-浏览器先预载 glTF、几何缓冲和可选 HDR，再启动 SDL。加载期间通过 SDL 请求 250 Hz 回调，
+浏览器启动 SDL 无需等待资源包。加载期间通过 SDL 请求 250 Hz 回调，
 实际间隔由浏览器调度。首张完整画面呈现后切回 `requestAnimationFrame`。
 按 Esc 在页面存活期间执行有序退出，
 直接关闭标签页无法保证后续回调。
@@ -116,7 +116,9 @@ Caors 为解码模块生成带摘要的独立 Worker。部署时保留构建生�
 [解码任务](decode_job.h)每次只处理一张图。前一张仍在等待提交或解码时拒绝覆盖。
 [解码后端](decode_backend.h)通过 [Caors 计算模块](viewer_decoder.h) 在桌面使用单线程池，
 在浏览器使用独立 Worker，两者均使用 stb。GPU 上传、材质发布与呈现留在设备线程。
-[示例读取器](../common/io/reader.h)按大小上限异步读取外部贴图，返回独占的压缩字节。
+[示例读取器](../common/io/reader.h)异步读取可选 HDR、模型、外部缓冲与贴图，每个文件最多 512 MiB。
+等待读取时继续绘制已有画面。必要文件读取失败或外部缓冲短于声明长度时终止加载。
+模型解析、HDR 解码和环境烘焙仍在宿主线程执行，大文件可能造成帧间停顿。
 桌面使用单独的 I/O 线程，退出时在分块读取之间检查取消。浏览器使用同源 Fetch，
 单次读取超时 30 秒，退出时中止请求。内嵌图片直接使用模型中的字节。
 解码模块只接收字节与 mip 标记。Web 主线程按图片尺寸和所需 mip 链预留接收区。
@@ -132,7 +134,7 @@ Caors 为解码模块生成带摘要的独立 Worker。部署时保留构建生�
 加载期间可以操作相机，模型首次出现时会重新取景。
 
 查看器通过 `SDL_GetBasePath()` 定位默认模型。桌面使用可执行文件所在目录，
-浏览器使用预载文件系统的根目录。加载进度由宿主写到桌面窗口标题或浏览器页面。
+浏览器将资源路径解析到页面所在目录。加载进度由宿主写到桌面窗口标题或浏览器页面。
 有贴图时，浏览器在队列处理完毕后输出一次 `mip-us`，统计成功解码的 mip 生成耗时。
 桌面保留 `granit_model_viewer [模型] [环境图]` 位置参数。使用可信本地 glTF 或 GLB，
 环境图为 2:1 等距柱状 Radiance HDR。也可用命名选项单独替换环境图并沿用默认模型。
@@ -145,7 +147,7 @@ granit_model_viewer --model scene.glb --environment studio.hdr --width 1280 --he
 窗口默认 768 × 512，宽高接受 1 到 16384 的整数，实际可用尺寸受设备与窗口系统限制。
 曝光补偿默认为 0.45 EV，范围为 −3 到 3。帮助在创建窗口前退出并返回 0，错误返回 1。
 分发桌面程序时请携带[解析器许可](../../docs/guides/third-party-dependencies.md)。
-Web 构建用 `-DGRANIT_VIEWER_HDR=/path/to/sky.hdr` 预载环境。
+Web 构建用 `-DGRANIT_VIEWER_HDR=/path/to/sky.hdr` 将环境图复制为页面同目录的 `sky.hdr`，部署时一并提供。
 缺省使用程序生成的天空。使用活动场景的静态三角网格，
 需要位置和法线。读取节点世界变换、基色、金属度和粗糙度因子，并统一取景。
 读取 `alphaMode`（OPAQUE、MASK、BLEND）、`doubleSided` 和遮罩的 `alphaCutoff`（0–1）。
@@ -204,7 +206,7 @@ Web 根工程启用测试并自动构建宿主工具时，用
 浏览器回归使用已构建的 FlightHelmet 页面，在仓库根目录执行
 `node examples/model_viewer/tests/browser.mjs build/emscripten-debug/examples/model_viewer /path/to/chrome`。
 从安装包构建时将页面目录换为 `build/web-viewer`。
-脚本使用独立的 Chrome 临时目录和本机 HTTP 服务，验证首次迭代前、设备初始化、读取、解码和上传时取消，
+脚本使用独立的 Chrome 临时目录和本机 HTTP 服务，验证首次迭代前、设备初始化、\nHDR、模型、缓冲、贴图读取、解码和上传时取消，
 第二张图缺失或损坏后其余图像仍完成加载，以及部分贴图就绪时的颜色、完整呈现后的滚轮缩放与退出排空。
 材质场景只修改浏览器内存中的头盔，验证透明镜片、遮罩软管、UV1 及混合管线。
 像素只在浏览器内存中比较。颜色阈值适用于默认光照和中性 HDR 测试环境。

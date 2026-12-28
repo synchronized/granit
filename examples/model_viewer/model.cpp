@@ -75,12 +75,15 @@ gpu::sampler_desc sampling(const cgltf_sampler* sampler) {
 }
 }
 // 按标准环境的 +X、-X、+Y、-Y、+Z、-Z 顺序采样线性辐亮度。
-caors::vector<caors::vec3> load_environment(const char* path, unsigned edge) {
+caors::vector<caors::vec3> load_environment(std::span<const std::byte> bytes, unsigned edge) {
   int w = 0, h = 0;
-  if (!stbi_is_hdr(path))
+  const auto* input = reinterpret_cast<const unsigned char*>(bytes.data());
+  if (bytes.empty() || bytes.size() > INT_MAX ||
+      !stbi_is_hdr_from_memory(input, static_cast<int>(bytes.size())))
     throw std::runtime_error("需要 Radiance HDR 环境图");
-  std::unique_ptr<float, decltype(&stbi_image_free)> data(stbi_loadf(path, &w, &h, nullptr, 3),
-                                                          stbi_image_free);
+  std::unique_ptr<float, decltype(&stbi_image_free)> data(
+      stbi_loadf_from_memory(input, static_cast<int>(bytes.size()), &w, &h, nullptr, 3),
+      stbi_image_free);
   if (!data || w != 2 * h || h <= 0 || !edge || edge > 1024)
     throw std::runtime_error("无效的 2:1 HDR 环境图");
   caors::vector<caors::vec3> result(6 * edge * edge);
@@ -102,12 +105,16 @@ caors::vector<caors::vec3> load_environment(const char* path, unsigned edge) {
   return result;
 }
 
-caors::vector<part> load(const char* path) {
-  cgltf_options options{};
-  cgltf_data* raw = nullptr;
-  require(cgltf_parse_file(&options, path, &raw) == cgltf_result_success);
-  std::unique_ptr<cgltf_data, decltype(&cgltf_free)> doc(raw, cgltf_free);
-  require(cgltf_load_buffers(&options, raw, path) == cgltf_result_success);
+namespace {
+caors::string relative_file(const char* path, const char* reference) {
+  caors::string uri(reference);
+  require(!uri.empty() && uri.find(':') == caors::string::npos);
+  cgltf_decode_uri(uri.data());
+  auto file = std::filesystem::path(path).parent_path() / uri.c_str();
+  return caors::string(file.string().c_str());
+}
+
+caors::vector<part> extract(cgltf_data* raw, const char* path) {
   require(cgltf_validate(raw) == cgltf_result_success);
   for (size_t i = 0; i < raw->extensions_required_count; ++i)
     if (std::string_view(raw->extensions_required[i]) != "KHR_texture_transform")
@@ -139,12 +146,8 @@ caors::vector<part> load(const char* path) {
       require(!source->uri && start && view->size && view->size <= INT_MAX);
       result->encoded.assign(start, start + view->size);
     } else {
-      require(source->uri && *source->uri);
-      caors::string uri(source->uri);
-      require(uri.find(':') == caors::string::npos);
-      cgltf_decode_uri(uri.data());
-      auto file = std::filesystem::path(path).parent_path() / uri.c_str();
-      result->path = file.string().c_str();
+      require(source->uri);
+      result->path = relative_file(path, source->uri);
     }
     return {result, desc};
   };
@@ -269,5 +272,60 @@ caors::vector<part> load(const char* path) {
     }
   }
   return parts;
+}
+} // namespace
+
+struct model_request::state {
+  examples::io::reader& files;
+  caors::string path;
+  // GLB 和外部缓冲均由文档借用，按声明逆序释放。
+  caors::byte_buffer scene;
+  caors::vector<caors::byte_buffer> buffers;
+  std::unique_ptr<cgltf_data, decltype(&cgltf_free)> doc{nullptr, cgltf_free};
+  std::size_t index{};
+
+  state(examples::io::reader& reader, const char* file) : files(reader), path(file) {
+    files.read_all_async(path.c_str(), file_limit);
+  }
+};
+model_request::model_request(examples::io::reader& files, const char* path)
+    : impl(std::make_unique<state>(files, path)) {}
+model_request::~model_request() = default;
+
+std::optional<caors::vector<part>> model_request::poll() {
+  auto& s = *impl;
+  auto result = s.files.try_take();
+  if (!result)
+    return {};
+  if (!*result)
+    throw std::runtime_error(s.doc ? "无法读取 glTF 外部缓冲" : "无法读取模型文件");
+  auto& bytes = **result;
+  cgltf_options options{};
+  if (!s.doc) {
+    s.scene = std::move(bytes);
+    cgltf_data* raw = nullptr;
+    require(!s.scene.empty() &&
+            cgltf_parse(&options, s.scene.data(), s.scene.size(), &raw) == cgltf_result_success);
+    s.doc.reset(raw);
+    s.buffers.reserve(raw->buffers_count);
+  } else {
+    auto& buffer = s.doc->buffers[s.index++];
+    require(!bytes.empty() && bytes.size() >= buffer.size);
+    s.buffers.push_back(std::move(bytes));
+    buffer.data = s.buffers.back().data();
+    buffer.data_free_method = cgltf_data_free_method_none;
+  }
+  for (; s.index < s.doc->buffers_count; ++s.index) {
+    auto& buffer = s.doc->buffers[s.index];
+    if (!buffer.uri || std::string_view(buffer.uri).starts_with("data:"))
+      continue;
+    require(buffer.size <= file_limit);
+    auto file = relative_file(s.path.c_str(), buffer.uri);
+    s.files.read_all_async(file.c_str(), file_limit);
+    return {};
+  }
+  // 外部数据已就绪，仅由 cgltf 解析 GLB 和 data URI，禁用文件路径回退。
+  require(cgltf_load_buffers(&options, s.doc.get(), nullptr) == cgltf_result_success);
+  return extract(s.doc.get(), s.path.c_str());
 }
 } // namespace viewer

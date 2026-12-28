@@ -7,28 +7,27 @@
   const corrupt = location.search === '?corrupt';
   const material = location.search === '?material';
   let blended = false;
-  if (material) {
-    // 只改浏览器内存中的 CC0 头盔，让透明镜片与遮罩软管共用原有图像。
-    Module.onRuntimeInitialized = () => {
-      const path = '/assets/FlightHelmet/glTF/FlightHelmet.gltf';
-      const scene = JSON.parse(FS.readFile(path, {encoding: 'utf8'}));
-      scene.extensionsUsed = [...new Set([...(scene.extensionsUsed || []), 'KHR_texture_transform'])];
-      for (const mesh of scene.meshes) {
-        for (const primitive of mesh.primitives) {
-          const mat = scene.materials[primitive.material];
-          if (mat.name !== 'LensesMat' && mat.name !== 'HoseMat') continue;
-          mat.alphaMode = mat.name === 'LensesMat' ? 'BLEND' : 'MASK';
-          mat.doubleSided = true;
-          const pbr = mat.pbrMetallicRoughness;
-          pbr.baseColorFactor = [1, 1, 1, .65];
-          primitive.attributes.TEXCOORD_1 = primitive.attributes.TEXCOORD_0;
-          pbr.baseColorTexture.extensions = {
-            KHR_texture_transform: {texCoord: 1, offset: [.25, 0], rotation: .5}
-          };
-        }
+  // 只替换当前页面收到的 JSON，几何和贴图仍经由实际服务器读取。
+  const blendScene = async response => {
+    const scene = await response.json();
+    scene.extensionsUsed = [...new Set([...(scene.extensionsUsed || []), 'KHR_texture_transform'])];
+    for (const mesh of scene.meshes) {
+      for (const primitive of mesh.primitives) {
+        const mat = scene.materials[primitive.material];
+        if (mat.name !== 'LensesMat' && mat.name !== 'HoseMat') continue;
+        mat.alphaMode = mat.name === 'LensesMat' ? 'BLEND' : 'MASK';
+        mat.doubleSided = true;
+        const pbr = mat.pbrMetallicRoughness;
+        pbr.baseColorFactor = [1, 1, 1, .65];
+        primitive.attributes.TEXCOORD_1 = primitive.attributes.TEXCOORD_0;
+        pbr.baseColorTexture.extensions = {
+          KHR_texture_transform: {texCoord: 1, offset: [.25, 0], rotation: .5}
+        };
       }
-      FS.writeFile(path, JSON.stringify(scene));
-    };
+    }
+    return new Response(JSON.stringify(scene));
+  };
+  if (material) {
     for (const method of ['createRenderPipeline', 'createRenderPipelineAsync']) {
       const create = GPUDevice.prototype[method];
       GPUDevice.prototype[method] = function(desc) {
@@ -41,7 +40,11 @@
   }
   const duringDecode = location.search === '?decode';
   const duringUpload = location.search === '?upload';
-  const duringRead = location.search === '?read';
+  const hdr = location.search === '?hdr' || location.search === '?cancel-hdr';
+  if (hdr) Module.arguments = ['/assets/FlightHelmet/glTF/FlightHelmet.gltf', '/sky.hdr'];
+  let hdrRead = false;
+  const stopAt = {'?cancel-hdr': '.hdr', '?scene': '.gltf', '?buffer': '.bin', '?read': '.png'}[location.search];
+  const duringRead = Boolean(stopAt);
   const missing = location.search === '?missing';
   const early = location.search === '?early';
   const cancel = duringRead || early || location.search === '?cancel' || duringDecode || duringUpload;
@@ -53,14 +56,30 @@
   window.addEventListener('error', e => report('ERROR ' + e.message));
   window.addEventListener('unhandledrejection', e => report('ERROR ' + e.reason));
   let ready = false, images = 0, sky = false, preview = false;
-  let reads = 0, aborted = false;
+  let reads = 0, aborted = false, sceneRead = false, bufferRead = false;
   const fetchResource = window.fetch.bind(window);
   window.fetch = (url, options) => {
-    if (!String(url).endsWith('.png')) return fetchResource(url, options);
-    if (!sky) report('ERROR texture requested before sky');
-    ++reads;
-    if (missing && reads === 2) return Promise.resolve(new Response(null, {status: 404}));
-    if (!duringRead) return fetchResource(url, options);
+    const name = String(url);
+    if (name.endsWith('.hdr')) {
+      hdrRead = true;
+      if (sceneRead) report('ERROR late environment read');
+    }
+    if (name.endsWith('.gltf')) {
+      if (hdr && !hdrRead) report('ERROR missing environment read');
+      if (!sky || sceneRead) report('ERROR unexpected scene read');
+      sceneRead = true;
+      if (material) return fetchResource(url, options).then(blendScene);
+    }
+    if (name.endsWith('.bin')) {
+      if (!sceneRead || bufferRead) report('ERROR unexpected buffer read');
+      bufferRead = true;
+    }
+    if (name.endsWith('.png')) {
+      if (!bufferRead) report('ERROR texture requested before geometry');
+      ++reads;
+      if (missing && reads === 2) return Promise.resolve(new Response(null, {status: 404}));
+    }
+    if (!duringRead || !name.endsWith(stopAt)) return fetchResource(url, options);
     return new Promise((resolve, reject) => {
       options.signal.addEventListener('abort', () => {
         aborted = true;

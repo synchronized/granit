@@ -134,28 +134,15 @@ if(viewer_web)
   set(web_target granit_model_viewer)
   target_compile_options(${web_target} PRIVATE -fexceptions)
   target_link_options(${web_target} PRIVATE -fexceptions -sALLOW_MEMORY_GROWTH=1
-    -sINITIAL_MEMORY=67108864 -sSTACK_SIZE=2097152
-    "SHELL:--preload-file '${sample}/Suzanne.gltf@/assets/Suzanne/Suzanne.gltf'"
-    "SHELL:--preload-file '${sample}/Suzanne.bin@/assets/Suzanne/Suzanne.bin'")
-  if(GRANIT_VIEWER_HELMET)
-    target_link_options(${web_target} PRIVATE
-      "SHELL:--preload-file '${helmet}/glTF/FlightHelmet.gltf@/assets/FlightHelmet/glTF/FlightHelmet.gltf'"
-      "SHELL:--preload-file '${helmet}/glTF/FlightHelmet.bin@/assets/FlightHelmet/glTF/FlightHelmet.bin'")
-  endif()
+    -sINITIAL_MEMORY=67108864 -sSTACK_SIZE=2097152)
   set(GRANIT_VIEWER_HDR "" CACHE FILEPATH "浏览器示例使用的等距柱状 Radiance HDR 环境图")
   if(GRANIT_VIEWER_HDR)
-    target_link_options(${web_target} PRIVATE "SHELL:--preload-file '${GRANIT_VIEWER_HDR}@/sky.hdr'")
+    add_custom_command(TARGET granit_viewer_assets POST_BUILD COMMAND "${CMAKE_COMMAND}" -E
+      copy_if_different "${GRANIT_VIEWER_HDR}" "$<TARGET_FILE_DIR:${web_target}>/sky.hdr")
     target_compile_definitions(${web_target} PRIVATE GRANIT_VIEWER_HDR=1)
-    set_property(TARGET ${web_target} APPEND PROPERTY LINK_DEPENDS "${GRANIT_VIEWER_HDR}")
   endif()
   file(GENERATE OUTPUT "$<TARGET_FILE_DIR:${web_target}>/index.html"
     INPUT "${CMAKE_CURRENT_SOURCE_DIR}/index.html")
-  file(GLOB_RECURSE inputs CONFIGURE_DEPENDS "${sample}/*")
-  if(GRANIT_VIEWER_HELMET)
-    file(GLOB_RECURSE helmet_files CONFIGURE_DEPENDS "${helmet}/*")
-    list(APPEND inputs ${helmet_files})
-  endif()
-  set_property(TARGET ${web_target} APPEND PROPERTY LINK_DEPENDS ${inputs})
   if(BUILD_TESTING AND TARGET granit_viewer_host)
     include(tests/web_host.cmake)
   endif()

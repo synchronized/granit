@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Granit contributors
 
 #pragma once
+#include "../common/io/reader.h"
 #include <array>
 #include <caors/containers/string.h>
 #include <caors/containers/vector.h>
@@ -18,7 +19,8 @@ struct image {
   caors::string path;
   caors::vector<unsigned char> encoded;
 };
-caors::vector<caors::vec3> load_environment(const char* path, unsigned edge);
+inline constexpr std::size_t file_limit = 512u << 20;
+caors::vector<caors::vec3> load_environment(std::span<const std::byte> bytes, unsigned edge);
 struct texture_slot {
   std::shared_ptr<image> source;
   granit::gpu::sampler_desc sampling;
@@ -49,5 +51,14 @@ struct part {
          bool(textures.emission)});
   }
 };
-caors::vector<part> load(const char* path);
+// 宿主在请求结束前保持读取器存活，退出时统一排空。成功取走部件后销毁请求。
+class model_request {
+  struct state;
+  std::unique_ptr<state> impl;
+
+public:
+  model_request(examples::io::reader& files, const char* path);
+  ~model_request();
+  std::optional<caors::vector<part>> poll();
+};
 } // namespace viewer

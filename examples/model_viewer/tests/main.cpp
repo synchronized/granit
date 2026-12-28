@@ -325,7 +325,8 @@ int main(int argc, char** argv) {
       check(argc == 3);
       auto source = std::make_shared<viewer::image>();
       source->path = argv[2];
-      viewer::decode_job job;
+      examples::io::reader images;
+      viewer::decode_job job(images);
       job.start(source, bit(usage::color) | bit(usage::data) | bit(usage::normal));
       for (;;) {
         if (auto result = job.poll()) {
@@ -339,7 +340,15 @@ int main(int argc, char** argv) {
     }
     if (mode == "--hdr") {
       check(argc == 3);
-      auto faces = viewer::load_environment(argv[2], 4);
+      examples::io::reader files;
+      files.read_all_async(argv[2], viewer::file_limit);
+      auto result = files.try_take();
+      while (!result) {
+        std::this_thread::yield();
+        result = files.try_take();
+      }
+      check(bool(*result));
+      auto faces = viewer::load_environment((**result).view(), 4);
       check(faces.size() == 96 && faces[0].x == 2.f && faces[0].y == 1.f && faces[0].z == .5f);
       check(faces[2 * 16].x > faces[3 * 16].x);
       return 0;
@@ -392,7 +401,15 @@ int main(int argc, char** argv) {
     check(smoke || dual || mode == "--check" || mode == "--check-samplers" ||
           mode == "--check-material");
     auto path = argc > 2 ? caors::string(argv[2]) : sample_path(helmet);
-    auto parts = viewer::load(path.c_str());
+    auto parts = [&] {
+      examples::io::reader files;
+      viewer::model_request request(files, path.c_str());
+      for (;;) {
+        if (auto result = request.poll())
+          return std::move(*result);
+        std::this_thread::yield();
+      }
+    }();
     if (mode == "--check-material") {
       check(parts.size() == 1);
       const auto& part = parts.front();
@@ -427,7 +444,8 @@ int main(int argc, char** argv) {
       check(parts.size() == 1 && parts.front().indices.size() == 11808 && parts.front().textures);
       const auto& maps = parts.front().textures;
       check(maps.base && maps.metal);
-      viewer::decode_job job;
+      examples::io::reader images;
+      viewer::decode_job job(images);
       check(!job.submitted());
       job.start(std::make_shared<viewer::image>());
       try {
