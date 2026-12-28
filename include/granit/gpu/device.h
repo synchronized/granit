@@ -87,6 +87,7 @@ struct buffer_desc {
   memory_intent memory{memory_intent::automatic};
   /** 仅供上传或读回请求。不能交付直接映射时创建失败。 */
   bool require_mapping{};
+  friend bool operator==(const buffer_desc&, const buffer_desc&) = default;
 };
 
 struct pixel_extent {
@@ -170,12 +171,14 @@ struct texture_desc {
   texture_usage usage{};
   /** 允许创建立方体视图，要求方形颜色纹理且至少六层。 */
   bool cube_compatible{};
+  friend bool operator==(const texture_desc&, const texture_desc&) = default;
 };
 /** 沿用纹理格式。计数为零表示从起点到末尾。 */
 struct texture_view_desc {
   std::uint32_t base_mip{}, mip_count{}, base_layer{}, layer_count{};
   /** 省略时按展开后的层数选择二维或二维数组。立方体须显式指定。 */
   std::optional<view_dimension> dimension{};
+  friend bool operator==(const texture_view_desc&, const texture_view_desc&) = default;
 };
 /** 单个颜色附件的起始操作。清除为透明黑，保留要求该子资源已初始化。 */
 enum class attachment_load : std::uint8_t { clear, load };

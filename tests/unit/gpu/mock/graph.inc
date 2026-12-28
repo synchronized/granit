@@ -120,6 +120,114 @@ TEST_CASE("后续图提交接纳不明不覆盖已接纳点，两批临时资源
   CHECK(d.close_status().first_fault() == close_fault::admission_unknown);
 }
 
+TEST_CASE("图切换计划仅为匹配的临时纹理复用视图", "[graph]") {
+  namespace rg = granit::render_graph;
+  auto root = create_instance().value();
+  auto d = open_ready(root);
+  auto plan = [](unsigned width, unsigned mip) {
+    rg::builder graph;
+    texture_desc desc{
+        width, 4, 1, 2, texture_format::rgba8_unorm, texture_usage::render_attachment};
+    auto color = graph.create_texture("color", desc).value();
+    auto value = graph.clear_texture("clear", color, mip).value();
+    REQUIRE(graph.output(value).ok());
+    return std::move(graph).finish().value().compile().value();
+  };
+  rg::execution run(plan(4, 0));
+  auto draw = [&](bool cached_image, bool cached_view) {
+    REQUIRE(run.begin(d).ok());
+    CHECK(run.reused() == (cached_image ? 1u : 0u));
+    if (!cached_image)
+      root.poll();
+    if (!cached_view) {
+      REQUIRE_FALSE(run.poll(d).value());
+      root.poll();
+    }
+    REQUIRE(run.poll(d).value());
+    auto sent = run.submit(d).value();
+    REQUIRE(sent.accepted());
+    impl::latest_commands->safe = true;
+    root.poll();
+    REQUIRE(sent.observer->status()->ok());
+  };
+  draw(false, false);
+  run.replace_plan(plan(4, 0));
+  draw(true, true);
+  run.replace_plan(plan(4, 1));
+  draw(true, false);
+  run.replace_plan(plan(8, 1));
+  draw(false, false);
+  run.reset();
+  root.request_close();
+  for (int i = 0; i < 8 && !root.close_status().drained(); ++i)
+    root.poll();
+  CHECK(root.close_status().drained());
+}
+
+TEST_CASE("切换计划按声明和退休状态复用临时分配", "[graph]") {
+  namespace rg = granit::render_graph;
+  auto root = create_instance().value();
+  auto d = open_ready(root);
+  auto plan = [](unsigned count, unsigned bytes, bool skip_first = false) {
+    rg::builder b;
+    for (unsigned i = 0; i < count; ++i) {
+      auto name = i ? "second" : "first";
+      auto temp = b.create_buffer(name, i ? 64 : bytes, buffer_usage::copy_dst).value();
+      auto pass = b.add_pass(name).value();
+      auto dst = b.write(pass, temp, rg::write_mode::discard, {}, rg::coverage::full).value();
+      if (i || !skip_first)
+        REQUIRE(b.side_effect(pass).ok());
+      REQUIRE(b.record(pass, dst, [size = i ? 64u : bytes](const auto& v, rg::recorder& r) {
+                 r.clear_buffer(v, {0, size});
+               }).ok());
+    }
+    return std::move(b).finish().value().compile().value();
+  };
+  rg::execution run(plan(1, 64), rg::allocation_tracking::enabled);
+  auto submit = [&](unsigned reused) {
+    REQUIRE(run.allocations().empty());
+    REQUIRE(run.begin(d).ok());
+    CHECK(run.reused() == reused);
+    root.poll();
+    REQUIRE(run.poll(d).value());
+    auto receipt = run.submit(d).value();
+    REQUIRE(receipt.accepted());
+    impl::latest_commands->safe = true;
+    root.poll();
+    REQUIRE(receipt.observer->status()->ok());
+  };
+  submit(0);
+  run.replace_plan(plan(2, 64));
+  submit(1);
+  run.replace_plan(plan(2, 32));
+  submit(1);
+  run.replace_plan(plan(2, 32, true));
+  submit(1);
+  run.replace_plan(plan(2, 32));
+  submit(1);
+  run.replace_plan(plan(1, 32));
+  submit(1);
+  run.replace_plan(plan(1, 32));
+  REQUIRE(run.begin(d).ok());
+  REQUIRE(run.poll(d).value());
+  auto sent = run.submit(d).value();
+  auto* slow = impl::latest_commands;
+  REQUIRE(sent.accepted());
+  run.replace_plan(plan(1, 32));
+  REQUIRE(run.begin(d).ok());
+  CHECK(run.reused() == 0);
+  CHECK(run.allocations()[0].reuse == rg::reuse_reason::in_flight);
+  slow->safe = true;
+  root.poll();
+  run.replace_plan(plan(1, 32));
+  submit(0);
+  run.reset();
+  root.request_close();
+  for (int i = 0; i < 8 && !root.close_status().drained(); ++i)
+    root.poll();
+  CHECK(root.close_status().drained());
+}
+
 TEST_CASE("图诊断区分前批失败、跨设备与预检拒绝", "[graph]") {
   namespace rg = granit::render_graph;
   auto root = create_instance().value();

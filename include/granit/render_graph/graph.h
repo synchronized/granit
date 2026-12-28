@@ -241,7 +241,7 @@ enum class allocation_status {
   failed,
   abandoned
 };
-/** 仅当尝试准备临时资源时记录整批复用判断。 */
+/** 仅当尝试准备临时资源时记录该资源的复用判断。 */
 enum class reuse_reason {
   not_checked,
   no_previous,
@@ -296,7 +296,7 @@ public:
   }
 };
 
-/** 单计划的设备线程执行对象。持有一次准备和至多一批可复用临时资源。 */
+/** 设备线程执行对象。持有一次准备和至多一批可复用临时资源。 */
 class execution {
   struct state;
   caors::result<gpu::submit_receipt, issue> submit_impl(const gpu::device&,
@@ -327,9 +327,12 @@ public:
    * 仅本地可重试拒绝允许用原图像重试。宿主负责按提交点呈现或取消。 */
   [[nodiscard]] caors::result<gpu::submit_receipt, issue> submit(const gpu::device&,
                                                                  const gpu::acquired_image&);
+  /** 替换计划并放弃未提交的准备。仅同位置、同名、描述一致的临时资源可在下次
+   * begin 时复用，仍须同设备且前批成功完成。清空诊断，不继承导入绑定或内容。 */
+  void replace_plan(compiled_plan) noexcept;
   /** 放弃准备和缓存，不撤销已接纳的提交。 */
   void reset() noexcept;
-  /** 当前批次从同计划上轮成功提交中复用的资源数。 */
+  /** 当前批次从上轮成功提交中复用的资源数。 */
   [[nodiscard]] std::size_t reused() const noexcept;
 };
 

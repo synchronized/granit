@@ -18,7 +18,16 @@ struct allocation {
   std::optional<gpu::buffer_request> buffer_request;
   std::optional<gpu::texture_request> image_request;
 };
+// 仅为图内临时纹理保存附件。键不借用旧计划，也不包含逐帧重写的常量值。
+struct attachment_key {
+  detail::action action;
+  gpu::texture_ref image, source;
+  gpu::texture_view_desc view;
+  gpu::bind_group_layout_ref layout;
+  bool operator==(const attachment_key&) const = default;
+};
 struct attachment {
+  std::optional<attachment_key> key;
   gpu::texture_view view, depth, source;
   gpu::buffer constants;
   gpu::bind_group group;
@@ -122,7 +131,7 @@ struct execution::state {
   std::size_t reused{};
   std::optional<gpu::pixel_extent> extent;
   gpu::texture_view_ref bound;
-  bool prepared{};
+  bool prepared{}, requested{};
 
   caors::result<bool, issue> prepare(const gpu::device& device,
                                      std::span<allocation_decision> decisions) {
@@ -144,10 +153,26 @@ struct execution::state {
         o.image = o.texture.ref();
       }
     }
-    if (views.empty()) {
+    if (!requested) {
       views.resize(operations.size());
       for (std::size_t i = 0; i < operations.size(); ++i) {
         auto& op = operations[i];
+        auto& slot = views[i];
+        auto image = op.surface ? gpu::texture_ref{} : objects[op.resource].texture.ref();
+        auto source = (op.op == detail::action::fullscreen || op.op == detail::action::draw_opaque)
+                          ? objects[op.target].texture.ref()
+                          : gpu::texture_ref{};
+        const bool reusable =
+            (op.surface || image != gpu::texture_ref{}) &&
+            ((op.op != detail::action::fullscreen && op.op != detail::action::draw_opaque) ||
+             source != gpu::texture_ref{});
+        const attachment_key key{op.op, image, source, op.view, op.layout};
+        if (reusable && slot.key == key &&
+            (op.op != detail::action::fullscreen || device.contains(op.layout)))
+          continue;
+        slot = {};
+        if (reusable)
+          slot.key = key;
         if (op.op == detail::action::fullscreen) {
           if (!op.surface)
             views[i].request = device.request_texture_view(objects[op.resource].image, op.view);
@@ -162,6 +187,7 @@ struct execution::state {
             op.op == detail::action::read_texture)
           views[i].request = device.request_texture_view(objects[op.resource].image, op.view);
       }
+      requested = true;
     }
     for (std::size_t i = 0; i < views.size(); ++i) {
       auto& v = views[i];
@@ -226,6 +252,28 @@ execution::~execution() = default;
 std::span<const allocation_decision> execution::allocations() const noexcept {
   return decisions_ ? std::span<const allocation_decision>(*decisions_)
                     : std::span<const allocation_decision>{};
+}
+void execution::replace_plan(compiled_plan next) noexcept {
+  if (decisions_)
+    decisions_->clear();
+  if (!state_ || !state_->submitted || !next.data_) {
+    state_.reset();
+  } else {
+    const auto& old = plan_.data_->source->resources;
+    const auto& resources = next.data_->source->resources;
+    for (std::size_t i = 0; i < state_->objects.size(); ++i) {
+      if (i >= resources.size() || !old[i].transient || !resources[i].transient ||
+          old[i].name != resources[i].name || old[i].desc != resources[i].desc) {
+        if (!state_->objects[i].texture.empty())
+          state_->views.clear();
+        state_->objects[i] = {};
+      }
+    }
+    if (state_->objects.size() > resources.size())
+      state_->objects.resize(resources.size());
+    state_->reused = 0;
+  }
+  plan_ = std::move(next);
 }
 void execution::reset() noexcept {
   state_.reset();
@@ -327,7 +375,7 @@ caors::result<void, issue> execution::begin(const gpu::device& device,
     bind(b);
   for (auto& b : batch->inputs)
     bind(b);
-  // 每个执行对象固定一份计划，只有同一设备且前一批已成功退休时才能整批复用。
+  // 计划更新可能改变裁剪结果，逐项检查前批是否真的分配过。
   auto reason = reuse_reason::no_previous;
   if (state_) {
     // 完成失败会关闭旧设备，切换设备重试时仍保留原始失败事实。
@@ -339,17 +387,28 @@ caors::result<void, issue> execution::begin(const gpu::device& device,
     else
       reason = status ? reuse_reason::previous_succeeded : reuse_reason::in_flight;
   }
-  const bool reuse = reason == reuse_reason::previous_succeeded;
-  if (!reuse)
+  if (reason != reuse_reason::previous_succeeded)
     state_.reset();
+  else {
+    // 裁剪变化时先释放不再使用的附件和分配，避免旧批占用新批预算。
+    for (std::size_t i = 0; i < state_->objects.size(); ++i)
+      if (!required[i]) {
+        if (!state_->objects[i].texture.empty())
+          state_->views.clear();
+        state_->objects[i] = {};
+      }
+    batch->views = std::move(state_->views);
+  }
   for (std::size_t i = 0; i < resources.size(); ++i) {
     if (!required[i])
       continue;
     auto& o = batch->objects[i];
     auto& desc = resources[i].desc;
+    const bool reuse = state_ && i < state_->objects.size() &&
+                       (!state_->objects[i].texture.empty() || !state_->objects[i].buffer.empty());
     if (decisions_) {
       auto& item = (*decisions_)[i];
-      item.reuse = reason;
+      item.reuse = state_ && !reuse ? reuse_reason::no_previous : reason;
       item.status = reuse ? allocation_status::reused : allocation_status::pending;
     }
     if (reuse) {
@@ -423,7 +482,9 @@ caors::result<gpu::submit_receipt, issue> execution::submit_impl(const gpu::devi
       if (auto& tracking = plan_.data_->source->passes[i].observer)
         *tracking->last_ = receipt.observer;
     state_->commands.reset();
-    state_->views.clear();
+    for (auto& view : state_->views)
+      if (!view.key)
+        view = {};
     state_->inputs.clear();
     state_->operations.clear();
   } else if (receipt.status != gpu::submit_status::rejected_reusable)

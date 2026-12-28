@@ -43,6 +43,21 @@
   }
   const interaction = location.search === '?interaction';
   const submissions = [];
+  if (interaction) {
+    // 仅统计完整加载后的交互，排除首批资源和贴图上传。
+    const creations = marks.creations = {};
+    for (const method of ['createBuffer', 'createTexture', 'createTextureView', 'createBindGroup',
+                          'createShaderModule', 'createRenderPipeline', 'createRenderPipelineAsync']) {
+      const prototype = method === 'createTextureView' ? GPUTexture.prototype : GPUDevice.prototype;
+      const name = method === 'createTextureView' ? 'createView' : method;
+      const create = prototype[name];
+      creations[method] = 0;
+      prototype[name] = function(...args) {
+        if (marks.ready !== undefined) ++creations[method];
+        return create.apply(this, args);
+      };
+    }
+  }
   let acquired = false;
   const current = GPUCanvasContext.prototype.getCurrentTexture;
   GPUCanvasContext.prototype.getCurrentTexture = function(...args) {
