@@ -175,7 +175,15 @@ struct probe {
       check(old.ok());
       auto inputs = old->refs();
       co_await rebind_chain(*previous, device, inputs);
-      check(surface::apply(instance, {.metallic = 0.75f}).ok());
+      // 纹理尚未驻留时也要保留最终坐标选择，不能随设备或默认纹理一起丢弃。
+      rd::surface_uvs uv{};
+      uv.base_color = {.set = rd::surface_uv_set::uv1, .offset = {.25f, .5f}, .rotation = .75f};
+      uv.emission.scale = {2, 3};
+      check(surface::apply(*previous, instance, {.metallic = 0.75f}, {}, uv).ok());
+      check(instance.set_alpha_mode(rd::alpha_mode::mask).ok());
+      check(instance.set_sidedness(rd::surface_sidedness::double_sided).ok());
+      const auto before = instance.pack().value();
+      check(before.view().size() == surface::mapped_byte_size);
       const auto revision = instance.revision();
       auto prepare = [&](const gpu::device& target, rd::surface_defaults defaults) {
         auto pending = surface::prepare(target, instance, defaults);
@@ -206,8 +214,15 @@ struct probe {
         auto ready = co_await prepare(device, defaults->refs());
         check(ready.ok() && instance.publish(device, std::move(ready).value()).ok());
       }
-      check(instance.current(device).ok() && instance.revision() == revision);
+      auto restored = instance.current(device);
+      check(restored.ok() && instance.revision() == revision);
+      check(restored->alpha() == rd::alpha_mode::mask && !restored->discarded());
+      check(restored->sidedness() == rd::surface_sidedness::double_sided);
+      const auto after = instance.pack().value();
+      check(after.view().size() == before.view().size());
+      check(std::memcmp(after.view().data(), before.view().data(), before.view().size()) == 0);
       check(!instance.has_override(surface::normal_map).value());
+      std::puts("surface-uv-rebuild-ok");
       std::puts("surface-defaults-rebuild-ok");
     }
     {
