@@ -43,12 +43,7 @@ struct header {
 // 8192 方图的三个缩小链合计不超过一个基础级。请求末字节标记所需的链。
 inline constexpr auto max_output = (512u << 20) + sizeof(header);
 inline constexpr bg::owned_operation_spec decode{"decode", (512u << 20) + 1, max_output};
-#if !CAORS_PLATFORM_WEB
-inline constexpr bg::owned_operation_spec file{"file", 32768, max_output};
-struct module final : bg::compute_module<"viewer_decoder", decode, file> {
-#else
 struct module final : bg::compute_module<"viewer_decoder", decode> {
-#endif
   static const bindings implementations;
 };
 } // namespace viewer_decoder

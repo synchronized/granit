@@ -3,7 +3,8 @@
 
 granit_add_viewer(granit_viewer_tests "${CMAKE_CURRENT_LIST_DIR}/main.cpp")
 add_test(NAME viewer.model COMMAND granit_viewer_tests --check)
-set_tests_properties(viewer.model PROPERTIES TIMEOUT 30)
+add_test(NAME viewer.io COMMAND granit_viewer_tests --check-io)
+set_tests_properties(viewer.model viewer.io PROPERTIES TIMEOUT 30)
 add_test(NAME viewer.camera COMMAND granit_viewer_tests --camera-check)
 find_package(Python3 QUIET COMPONENTS Interpreter)
 if(Python3_Interpreter_FOUND)
@@ -44,7 +45,7 @@ if(GRANIT_GPU_TEST_LIVE)
   set_tests_properties(viewer.live viewer.fallback viewer.base_color viewer.cancel viewer.cancel_decode
     viewer.progress PROPERTIES TIMEOUT 60)
 endif()
-set_tests_properties(viewer.model viewer.camera PROPERTIES LABELS "examples;model_viewer")
+set_tests_properties(viewer.model viewer.io viewer.camera PROPERTIES LABELS "examples;model_viewer")
 foreach(mode IN ITEMS live fallback base_color cancel cancel_decode progress present helmet)
   if(TEST viewer.${mode})
     set_tests_properties(viewer.${mode} PROPERTIES LABELS "examples;model_viewer;backend")

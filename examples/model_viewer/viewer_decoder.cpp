@@ -63,7 +63,6 @@ void reduce(const unsigned char* src, shape from, unsigned char* dst, usage kind
   }
 }
 
-template <bool File>
 caors::result<bg::owned_bytes, std::uint32_t> run(std::span<const std::byte> input,
                                                   std::size_t limit) noexcept {
   if (input.size() < 2 || std::to_integer<unsigned>(input.back()) > 7)
@@ -71,15 +70,8 @@ caors::result<bg::owned_bytes, std::uint32_t> run(std::span<const std::byte> inp
   unsigned mask = std::to_integer<unsigned>(input.back());
   input = input.first(input.size() - 1);
   int w{}, h{};
-  unsigned char* raw{};
-  if constexpr (File) {
-    if (input.back() != std::byte{})
-      return caors::unexpected<std::uint32_t>{invalid_request};
-    raw = stbi_load(reinterpret_cast<const char*>(input.data()), &w, &h, nullptr, 4);
-  } else {
-    raw = stbi_load_from_memory(reinterpret_cast<const unsigned char*>(input.data()),
-                                static_cast<int>(input.size()), &w, &h, nullptr, 4);
-  }
+  auto* raw = stbi_load_from_memory(reinterpret_cast<const unsigned char*>(input.data()),
+                                    static_cast<int>(input.size()), &w, &h, nullptr, 4);
   if (!raw)
     return caors::unexpected<std::uint32_t>{decode_failed};
   caors::unique_ptr<std::byte> data{reinterpret_cast<std::byte*>(raw),
@@ -119,9 +111,5 @@ caors::result<bg::owned_bytes, std::uint32_t> run(std::span<const std::byte> inp
 }
 }
 constinit const module::bindings module::implementations =
-#if CAORS_PLATFORM_WEB
-    module::implement(module::bind<decode>(run<false>));
-#else
-    module::implement(module::bind<decode>(run<false>), module::bind<file>(run<true>));
-#endif
+    module::implement(module::bind<decode>(run));
 } // namespace viewer_decoder

@@ -283,6 +283,44 @@ struct regression {
 int main(int argc, char** argv) {
   try {
     std::string_view mode = argc > 1 ? argv[1] : "";
+    if (mode == "--check-io") {
+      const auto path = sample_path(false);
+      examples::io::reader files;
+      auto take = [&] {
+        for (;;) {
+          if (auto result = files.try_take())
+            return std::move(*result);
+          std::this_thread::yield();
+        }
+      };
+      files.read_all_async(path.c_str(), 1);
+      try {
+        files.read_all_async(path.c_str(), 1);
+        throw std::runtime_error("overlapping read accepted");
+      } catch (const std::logic_error&) {
+      }
+      auto large = take();
+      check(!large && large.error() == examples::io::read_error::too_large);
+      files.read_all_async("", 1);
+      auto missing = take();
+      check(!missing && missing.error() == examples::io::read_error::unavailable);
+      files.read_all_async(path.c_str(), 16u << 20);
+      auto bytes = take();
+      check(bytes && !bytes->empty() && !files.try_take());
+      files.read_all_async(path.c_str(), bytes->size());
+      auto exact = take();
+      check(exact && std::ranges::equal(bytes->view(), exact->view()));
+      files.read_all_async(path.c_str(), bytes->size());
+      while (!files.drain())
+        std::this_thread::yield();
+      check(files.drain() && !files.try_take());
+      try {
+        files.read_all_async(path.c_str(), 1);
+        throw std::runtime_error("closed reader accepted work");
+      } catch (const std::logic_error&) {
+      }
+      return 0;
+    }
     if (mode == "--mips") {
       check(argc == 3);
       auto source = std::make_shared<viewer::image>();
@@ -401,7 +439,10 @@ int main(int argc, char** argv) {
       for (const auto& source : {maps.base.source, maps.metal.source}) {
         job.start(source);
         auto result = job.poll();
-        check(job.submitted());
+        while (!job.submitted()) {
+          std::this_thread::yield();
+          result = job.poll();
+        }
         try {
           job.start(source);
           throw std::runtime_error("overlapping decode accepted");
@@ -416,7 +457,7 @@ int main(int argc, char** argv) {
         std::printf("decoded %u x %u\n", result->width, result->height);
       }
       job.start(maps.base.source);
-      check(!job.poll() && job.submitted());
+      check(!job.submitted());
       while (!job.drain())
         std::this_thread::yield();
       check(job.drain() && !job.submitted());

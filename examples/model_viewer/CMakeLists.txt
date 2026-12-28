@@ -93,6 +93,11 @@ endif()
 
 function(granit_add_viewer target entry)
   add_executable(${target} "${entry}" model.cpp image_decoder.cpp)
+  if(viewer_web)
+    target_sources(${target} PRIVATE ../common/io/web.cpp)
+  else()
+    target_sources(${target} PRIVATE ../common/io/native.cpp)
+  endif()
   caors_add_compute_module(viewer_decoder HOST ${target} SOURCES viewer_decoder.cpp)
   target_include_directories(${target} SYSTEM PRIVATE "${cgltf_src}" "${stb_src}")
   if(GRANIT_VIEWER_HELMET)
@@ -130,10 +135,12 @@ if(viewer_web)
   target_compile_options(${web_target} PRIVATE -fexceptions)
   target_link_options(${web_target} PRIVATE -fexceptions -sALLOW_MEMORY_GROWTH=1
     -sINITIAL_MEMORY=67108864 -sSTACK_SIZE=2097152
-    "SHELL:--preload-file '${sample}@/assets/Suzanne'")
+    "SHELL:--preload-file '${sample}/Suzanne.gltf@/assets/Suzanne/Suzanne.gltf'"
+    "SHELL:--preload-file '${sample}/Suzanne.bin@/assets/Suzanne/Suzanne.bin'")
   if(GRANIT_VIEWER_HELMET)
     target_link_options(${web_target} PRIVATE
-      "SHELL:--preload-file '${helmet}@/assets/FlightHelmet'")
+      "SHELL:--preload-file '${helmet}/glTF/FlightHelmet.gltf@/assets/FlightHelmet/glTF/FlightHelmet.gltf'"
+      "SHELL:--preload-file '${helmet}/glTF/FlightHelmet.bin@/assets/FlightHelmet/glTF/FlightHelmet.bin'")
   endif()
   set(GRANIT_VIEWER_HDR "" CACHE FILEPATH "浏览器示例使用的等距柱状 Radiance HDR 环境图")
   if(GRANIT_VIEWER_HDR)

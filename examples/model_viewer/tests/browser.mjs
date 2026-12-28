@@ -3,7 +3,7 @@
 
 import {spawn} from 'node:child_process';
 import {once} from 'node:events';
-import {mkdtempSync, readFileSync} from 'node:fs';
+import {mkdtempSync, readFileSync, readdirSync} from 'node:fs';
 import {rm} from 'node:fs/promises';
 import {createServer} from 'node:http';
 import {tmpdir} from 'node:os';
@@ -18,6 +18,11 @@ const files = new Map([['/index.html', 'text/html; charset=utf-8'],
   ['/granit_model_viewer.js', 'text/javascript'],
   ['/granit_model_viewer.wasm', 'application/wasm'],
   ['/granit_model_viewer.data', 'application/octet-stream']]);
+
+const assets = 'assets/FlightHelmet/glTF';
+for (const name of readdirSync(join(folder, assets))) {
+  if (/^[a-zA-Z0-9_]+\.png$/.test(name)) files.set('/' + assets + '/' + name, 'image/png');
+}
 
 async function run(query) {
   const profile = mkdtempSync(join(tmpdir(), 'granit-viewer-'));
@@ -69,6 +74,8 @@ async function run(query) {
 if (!mode) {
   await run('?early');
   await run('?cancel');
+  await run('?read');
+  await run('?missing');
   await run('?decode');
   await run('?upload');
   await run('?corrupt');

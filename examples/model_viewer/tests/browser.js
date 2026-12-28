@@ -41,8 +41,10 @@
   }
   const duringDecode = location.search === '?decode';
   const duringUpload = location.search === '?upload';
+  const duringRead = location.search === '?read';
+  const missing = location.search === '?missing';
   const early = location.search === '?early';
-  const cancel = early || location.search === '?cancel' || duringDecode || duringUpload;
+  const cancel = duringRead || early || location.search === '?cancel' || duringDecode || duringUpload;
   let copying = false, skipped = false;
   const exit = () => canvas.dispatchEvent(new KeyboardEvent('keydown', {
     key: 'Escape', code: 'Escape', keyCode: 27, bubbles: true
@@ -51,6 +53,23 @@
   window.addEventListener('error', e => report('ERROR ' + e.message));
   window.addEventListener('unhandledrejection', e => report('ERROR ' + e.reason));
   let ready = false, images = 0, sky = false, preview = false;
+  let reads = 0, aborted = false;
+  const fetchResource = window.fetch.bind(window);
+  window.fetch = (url, options) => {
+    if (!String(url).endsWith('.png')) return fetchResource(url, options);
+    if (!sky) report('ERROR texture requested before sky');
+    ++reads;
+    if (missing && reads === 2) return Promise.resolve(new Response(null, {status: 404}));
+    if (!duringRead) return fetchResource(url, options);
+    return new Promise((resolve, reject) => {
+      options.signal.addEventListener('abort', () => {
+        aborted = true;
+        reject(options.signal.reason);
+      });
+      requested = true;
+      queueMicrotask(exit);
+    });
+  };
   // 只记录级别编号，不持有 GPUTexture。头盔的每张图都请求完整 mip 链。
   const uploaded = new WeakMap();
   let complete = 0;
@@ -94,7 +113,9 @@
   let mipReports = 0;
   const print = Module.print;
   Module.printErr = text => {
-    if (corrupt && images === 2 && !skipped && text.includes('无法解码模型贴图'))
+    if (missing && reads === 2 && !skipped && text.includes('无法读取模型贴图'))
+      skipped = true;
+    else if (corrupt && images === 2 && !skipped && text.includes('无法解码模型贴图'))
       skipped = true;
     else report('ERROR ' + text);
   };
@@ -104,13 +125,15 @@
     if (/^mip-us [0-9]+$/.test(text)) ++mipReports;
     if (text.includes('拖动旋转')) {
       if (mipReports !== 1) report('ERROR unexpected mip reports ' + mipReports);
-      ready = images === 15 && complete === images - Number(corrupt) && skipped === corrupt &&
+      ready = reads === 15 && images === reads - Number(missing) &&
+              complete === images - Number(corrupt) && skipped === (corrupt || missing) &&
               sky && preview;
       if (material && !blended) report('ERROR missing UV1 blend pipeline');
       if (!ready) report('ERROR incomplete loading, images ' + images + ', chains ' + complete);
     }
     if (!text.includes('已关闭')) return;
-    if (cancel && requested) report('DONE cancelled and drained');
+    if (duringRead && (!aborted || images)) report('ERROR read not aborted before shutdown');
+    else if (cancel && requested) report('DONE cancelled and drained');
     else if (!cancel && ready && !resumed) report('ERROR animation frames did not resume');
     else if (!cancel && ready && changed > 1000) report('DONE drained ' + brown + ' warm, ' + changed + ' changed');
     else report('ERROR unexpected shutdown');
@@ -128,7 +151,7 @@
     };
     return;
   }
-  if (duringDecode) return;
+  if (duringRead || duringDecode) return;
   if (duringUpload) {
     const submit = GPUQueue.prototype.submit;
     GPUQueue.prototype.submit = function(...args) {

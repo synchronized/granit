@@ -92,10 +92,11 @@ python -m http.server 8080 --bind 127.0.0.1 --directory build/web-viewer
 ### 运行与部署
 
 在支持 WebGPU 的浏览器打开 `http://127.0.0.1:8080/`。部署时一起提供 `index.html`
-和同目录的 `granit_model_viewer.js`、`.wasm`、`.data` 以及 宿主引用的 `viewer_decoder.<SHA256>.js`。
+和同目录的 `granit_model_viewer.js`、`.wasm`、`.data` 以及宿主引用的
+`viewer_decoder.<SHA256>.js`。保留同目录的 `assets/` 及其子目录，外部贴图相对页面按需加载。
 Caors 为解码模块生成带摘要的独立 Worker。部署时保留构建生成的完整文件名并与页面同步更新。
 页面须允许从同源加载 Worker，无需共享内存。启动及单次解码超时分别为 30 秒。
-浏览器先异步预载资源包，再启动 SDL。加载期间通过 SDL 请求 250 Hz 回调，
+浏览器先预载 glTF、几何缓冲和可选 HDR，再启动 SDL。加载期间通过 SDL 请求 250 Hz 回调，
 实际间隔由浏览器调度。首张完整画面呈现后切回 `requestAnimationFrame`。
 按 Esc 在页面存活期间执行有序退出，
 直接关闭标签页无法保证后续回调。
@@ -115,7 +116,10 @@ Caors 为解码模块生成带摘要的独立 Worker。部署时保留构建生�
 [解码任务](decode_job.h)每次只处理一张图。前一张仍在等待提交或解码时拒绝覆盖。
 [解码后端](decode_backend.h)通过 [Caors 计算模块](viewer_decoder.h) 在桌面使用单线程池，
 在浏览器使用独立 Worker，两者均使用 stb。GPU 上传、材质发布与呈现留在设备线程。
-Web 主线程从预加载文件或内嵌数据读取压缩图，按图片尺寸和所需 mip 链预留接收区。
+[示例读取器](../common/io/reader.h)按大小上限异步读取外部贴图，返回独占的压缩字节。
+桌面使用单独的 I/O 线程，退出时在分块读取之间检查取消。浏览器使用同源 Fetch，
+单次读取超时 30 秒，退出时中止请求。内嵌图片直接使用模型中的字节。
+解码模块只接收字节与 mip 标记。Web 主线程按图片尺寸和所需 mip 链预留接收区。
 解码每边最多 8192 像素，压缩输入最多 512 MiB。查看器借用解码结果，
 由[新纹理上传请求](../../docs/reference/gpu.md#新纹理上传)分批提交整条 mip 链。
 单级可超过 16 MiB，仍受设备尺寸、目标分配、宿主和浏览器内存限制。
@@ -193,14 +197,15 @@ Web 构建用 `-DGRANIT_VIEWER_HDR=/path/to/sky.hdr` 预载环境。
 
 桌面根工程同时启用 `BUILD_TESTING` 和 `GRANIT_BUILD_EXAMPLES` 时构建
 [granit_viewer_tests](tests/main.cpp)。下列选项只适用于测试程序。
+`--check-io` 检查读取上限、失败恢复、独占结果、重叠请求和关闭排空。
 `--base-only` 单独验证仅基色贴图的绘制路径。
 Web 根工程启用测试并自动构建宿主工具时，用
 `ctest --preset emscripten-debug -R viewer.web_shaders --no-tests=error` 检查归档目标。
 浏览器回归使用已构建的 FlightHelmet 页面，在仓库根目录执行
 `node examples/model_viewer/tests/browser.mjs build/emscripten-debug/examples/model_viewer /path/to/chrome`。
 从安装包构建时将页面目录换为 `build/web-viewer`。
-脚本使用独立的 Chrome 临时目录和本机 HTTP 服务，验证首次迭代前、设备初始化、解码和上传时取消，
-第二张图损坏后其余图像仍完成加载，以及部分贴图就绪时的颜色、完整呈现后的滚轮缩放与退出排空。
+脚本使用独立的 Chrome 临时目录和本机 HTTP 服务，验证首次迭代前、设备初始化、读取、解码和上传时取消，
+第二张图缺失或损坏后其余图像仍完成加载，以及部分贴图就绪时的颜色、完整呈现后的滚轮缩放与退出排空。
 材质场景只修改浏览器内存中的头盔，验证透明镜片、遮罩软管、UV1 及混合管线。
 像素只在浏览器内存中比较。颜色阈值适用于默认光照和中性 HDR 测试环境。
 

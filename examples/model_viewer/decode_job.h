@@ -2,7 +2,9 @@
 // Copyright (c) 2026 Granit contributors
 
 #pragma once
+#include "../common/io/reader.h"
 #include "decode_backend.h"
+#include "model.h"
 #include <cstring>
 #include <optional>
 
@@ -15,6 +17,7 @@ struct decoded_image {
 };
 
 class decode_job {
+  examples::io::reader files;
   decode_backend backend;
   std::shared_ptr<const image> pending;
   unsigned mip_mask{};
@@ -24,11 +27,14 @@ public:
   bool drain() noexcept {
     closing = true;
     pending.reset();
-    return backend.drain();
+    const bool idle = files.drain();
+    return backend.drain() && idle;
   }
   void start(const std::shared_ptr<image>& source, unsigned mask = 0) {
     if (!source || pending || running || closing || mask > 7)
       throw std::logic_error("无效或重叠的贴图解码请求");
+    if (!source->path.empty())
+      files.read_all_async(source->path.c_str(), viewer_decoder::decode.max_input - 1);
     mip_mask = mask;
     pending = source;
   }
@@ -39,8 +45,23 @@ public:
     if (pending) {
       if (backend.starting())
         return {};
-      auto source = std::move(pending);
-      backend.submit(*source, mip_mask);
+      caors::byte_buffer bytes;
+      if (!pending->path.empty()) {
+        auto result = files.try_take();
+        if (!result)
+          return {};
+        pending.reset();
+        if (!*result)
+          throw image_error("无法读取模型贴图");
+        bytes = std::move(**result);
+      } else {
+        auto source = std::move(pending);
+        if (source->encoded.size() >= viewer_decoder::decode.max_input)
+          throw image_error("无效的内嵌贴图大小");
+        bytes.reserve(source->encoded.size() + 1);
+        bytes.append(std::as_bytes(std::span(source->encoded)));
+      }
+      backend.submit(bytes, mip_mask);
       running = true;
       return {};
     }
