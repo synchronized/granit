@@ -55,8 +55,15 @@ TEST_CASE("几何上传校验输入、一次交付并按提交状态退休", "[r
       CHECK(latest->submits == 0);
     }
     SECTION("容量恢复后只提交一次，取消不提前释放缓冲") {
+      values[0] = 1.25f;
+      std::array<std::byte, 80> expected{};
+      std::memcpy(expected.data(), values, sizeof(values));
+      std::memcpy(expected.data() + sizeof(values), values, sizeof(values));
+      std::memcpy(expected.data() + 2 * sizeof(values), indices, sizeof(indices));
       auto first = start().value();
       auto second = start().value();
+      values[0] = 0;
+      indices[2] = 0;
       attrs[0].location = 1;
       CHECK_FALSE(first.try_take(d));
       root.poll();
@@ -65,6 +72,12 @@ TEST_CASE("几何上传校验输入、一次交付并按提交状态退休", "[r
       REQUIRE_FALSE(second.try_take(d));
       auto* b = impl::latest_commands;
       REQUIRE(a != b);
+      // 录制发生在调用方改写输入之后，快照仍需保留原数据和两字节零填充。
+      for (auto* commands : {a, b}) {
+        REQUIRE(commands->uses.size() == 1);
+        REQUIRE(commands->uses.front().size == expected.size());
+        CHECK(std::equal(expected.begin(), expected.end(), commands->upload_prefix.begin()));
+      }
       first.cancel();
       CHECK(d.memory_usage().value().resources.in_flight == 80);
       CHECK(latest->submits == 1);

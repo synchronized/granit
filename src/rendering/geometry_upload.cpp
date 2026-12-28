@@ -3,6 +3,7 @@
 
 #include "../gpu/device_borrow.h"
 #include <caors/containers/vector.h>
+#include <caors/core/byte_buffer.h>
 #include <cstring>
 #include <granit/rendering/geometry_upload.h>
 
@@ -37,7 +38,7 @@ bool valid_indices(index_data input, std::uint32_t vertices) {
 struct geometry_upload_request::state {
   gpu::queue queue;
   std::optional<gpu::buffer_request> opening;
-  caors::vector<std::byte> bytes;
+  caors::byte_buffer bytes;
   std::uint32_t vertices{};
   caors::vector<vertex_stream> streams;
   caors::vector<vertex_attribute> fields;
@@ -100,21 +101,23 @@ caors::result<geometry_upload_request> geometry_upload_request::begin(const gpu:
     auto s = std::make_unique<state>();
     s->queue = std::move(queue);
     s->vertices = desc.vertex_count;
-    if (size > s->bytes.max_size())
+    if (size > PTRDIFF_MAX)
       return fail();
-    s->bytes.resize(size);
+    if (!s->bytes.try_reserve(size))
+      return fail(caors::errc::out_of_memory);
     s->fields.assign(desc.attributes.begin(), desc.attributes.end());
-    std::size_t offset = 0;
     for (std::size_t i = 0; i < desc.streams.size(); ++i) {
       auto& stream = desc.streams[i];
       auto length = std::size_t(desc.vertex_count - 1) * stream.stride + ends[i];
-      s->streams.push_back({{}, offset, stream.stride});
-      std::memcpy(s->bytes.data() + offset, stream.bytes.data(), length);
-      offset += length;
+      s->streams.push_back({{}, s->bytes.size(), stream.stride});
+      s->bytes.append(stream.bytes.first(length));
     }
     if (desc.indices) {
       auto [bytes, format] = *desc.indices;
-      std::memcpy(s->bytes.data() + offset, bytes.data(), bytes.size());
+      const auto offset = s->bytes.size();
+      s->bytes.append(bytes);
+      // 只清零四字节对齐所需的尾部，不逐字节构造和销毁整份几何快照。
+      s->bytes.resize(size);
       s->indices =
           index_stream{{},
                        offset,
@@ -152,7 +155,7 @@ caors::result<void> geometry_upload_request::record(const gpu::device& d, gpu::b
     if (!encoder)
       return caors::unexpected{encoder.error()};
     auto bytes = std::move(s.bytes);
-    auto uploaded = encoder->upload_buffer(owner->ref(), 0, bytes);
+    auto uploaded = encoder->upload_buffer(owner->ref(), 0, bytes.view());
     if (!uploaded)
       return uploaded;
     auto cmd = std::move(*encoder).finish();

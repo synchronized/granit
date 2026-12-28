@@ -82,7 +82,11 @@ struct simulated_commands final : recorded_work {
   bool invalid{};
   native_task* owner{};
   bool initializing_at_stage{};
-  bool stage(command_use& use, const std::byte*) noexcept override {
+  std::array<std::byte, 128> upload_prefix{};
+  bool stage(command_use& use, const std::byte* input) noexcept override {
+    if (input && use.kind == access_kind::upload)
+      std::memcpy(upload_prefix.data(), input,
+                  std::min<std::uint64_t>(use.size, upload_prefix.size()));
     initializing_at_stage = use.initializing;
     if (!owner || use.kind != access_kind::upload_texture)
       return true;
