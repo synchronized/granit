@@ -3,7 +3,9 @@
 
 #pragma once
 #include "viewer_decoder.h"
+#include <caors/containers/string.h>
 #include <caors/platform/detection.h>
+#include <optional>
 #include <stdexcept>
 #if CAORS_PLATFORM_WEB
 #include <stb_image.h>
@@ -57,9 +59,32 @@ public:
       throw std::runtime_error("无法提交贴图数据");
   }
 
+  template <const auto& Op>
+  void compute(caors::byte_buffer& input, std::size_t limit = Op.max_output) {
+    if (!worker.try_submit<Op>(input, {limit, 256u << 20}))
+      throw std::runtime_error("无法提交资源计算");
+  }
   auto receive() {
     worker.poll();
     return worker.try_receive();
+  }
+  std::optional<caors::background::output> result() {
+    auto done = receive();
+    if (!done)
+      return {};
+    if (!done->value)
+      throw std::runtime_error("后台资源计算失败");
+    return std::move(*done->value);
+  }
+  static std::span<const std::byte> payload(const caors::background::output& result) {
+    auto bytes = result.view();
+    if (bytes.empty())
+      throw std::runtime_error("后台计算结果为空");
+    if (bytes.front() != std::byte{}) {
+      caors::string reason(reinterpret_cast<const char*>(bytes.data() + 1), bytes.size() - 1);
+      throw std::runtime_error(reason.c_str());
+    }
+    return bytes.subspan(1);
   }
   bool drain() noexcept {
     worker.close();

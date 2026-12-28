@@ -79,6 +79,9 @@ async function run(query) {
 if (!mode) {
   await run('?early');
   await run('?cancel');
+  await run('?bake');
+  await run('?inspect');
+  await run('?mesh');
   await run('?cancel-hdr');
   await run('?hdr');
   await run('?scene');

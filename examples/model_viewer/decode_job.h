@@ -18,13 +18,14 @@ struct decoded_image {
 
 class decode_job {
   examples::io::reader& files;
-  decode_backend backend;
+  decode_backend& backend;
   std::shared_ptr<const image> pending;
   unsigned mip_mask{};
   bool running{}, closing{};
 
 public:
-  explicit decode_job(examples::io::reader& reader) : files(reader) {}
+  decode_job(examples::io::reader& reader, decode_backend& worker)
+      : files(reader), backend(worker) {}
   bool drain() noexcept {
     closing = true;
     pending.reset();

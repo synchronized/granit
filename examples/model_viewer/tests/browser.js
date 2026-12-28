@@ -47,7 +47,10 @@
   const duringRead = Boolean(stopAt);
   const missing = location.search === '?missing';
   const early = location.search === '?early';
-  const cancel = duringRead || early || location.search === '?cancel' || duringDecode || duringUpload;
+  // 操作编号按 viewer_decoder::module 的声明顺序从 1 开始。
+  const cancelOp = {'?bake': 2, '?inspect': 3, '?mesh': 4}[location.search];
+  const jobs = [];
+  const cancel = cancelOp || duringRead || early || location.search === '?cancel' || duringDecode || duringUpload;
   let copying = false, skipped = false;
   const exit = () => canvas.dispatchEvent(new KeyboardEvent('keydown', {
     key: 'Escape', code: 'Escape', keyCode: 27, bubbles: true
@@ -116,10 +119,27 @@
     if (ready) resumed = true;
     callback(time);
   });
+  // HDR 场景刻意推迟任务投递，直到宿主再次提交画面。阻塞等待将无法继续。
+  let resumeJob;
   const send = Worker.prototype.postMessage;
   Worker.prototype.postMessage = function(...args) {
     const bytes = args[0]?.buffer;
     if (!(bytes instanceof ArrayBuffer)) return send.apply(this, args);
+    const op = args[0].op;
+    if (op !== 1) {
+      jobs.push(op);
+      if (location.search === '?hdr') {
+        if (resumeJob) report('ERROR overlapping jobs');
+        resumeJob = () => send.apply(this, args);
+        return;
+      }
+      const result = send.apply(this, args);
+      if (cancelOp === op && !requested) {
+        requested = true;
+        queueMicrotask(exit);
+      }
+      return result;
+    }
     if (corrupt && images === 1) new Uint8Array(bytes).fill(0);
     const result = send.apply(this, args);
     ++images;
@@ -144,6 +164,7 @@
     if (/^mip-us [0-9]+$/.test(text)) ++mipReports;
     if (text.includes('拖动旋转')) {
       if (mipReports !== 1) report('ERROR unexpected mip reports ' + mipReports);
+      if (jobs.join(',') !== '2,3,4') report('ERROR unexpected background jobs ' + jobs);
       ready = reads === 15 && images === reads - Number(missing) &&
               complete === images - Number(corrupt) && skipped === (corrupt || missing) &&
               sky && preview;
@@ -170,7 +191,7 @@
     };
     return;
   }
-  if (duringRead || duringDecode) return;
+  if (cancelOp || duringRead || duringDecode) return;
   if (duringUpload) {
     const submit = GPUQueue.prototype.submit;
     GPUQueue.prototype.submit = function(...args) {
@@ -201,6 +222,11 @@
   const submit = GPUQueue.prototype.submit;
   GPUQueue.prototype.submit = function(...args) {
     submit.apply(this, args);
+    if (resumeJob) {
+      const resume = resumeJob;
+      resumeJob = undefined;
+      resume();
+    }
     queueMicrotask(() => {
       if (changed > 1000) return;
       ctx.drawImage(canvas, 0, 0);

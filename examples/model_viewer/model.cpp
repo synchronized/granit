@@ -2,12 +2,14 @@
 // Copyright (c) 2026 Granit contributors
 
 #include "model.h"
+#include "transfer.h"
+#include "viewer_decoder.h"
 #include <caors/containers/vector.h>
+#include <granit/standard/environment/environment.h>
 #define CGLTF_IMPLEMENTATION
 #include <algorithm>
 #include <cgltf.h>
 #include <cmath>
-#include <filesystem>
 #include <memory>
 #include <numbers>
 #include <stb_image.h>
@@ -106,15 +108,15 @@ caors::vector<caors::vec3> load_environment(std::span<const std::byte> bytes, un
 }
 
 namespace {
-caors::string relative_file(const char* path, const char* reference) {
+caors::string relative_file(const char* reference) {
   caors::string uri(reference);
   require(!uri.empty() && uri.find(':') == caors::string::npos);
-  cgltf_decode_uri(uri.data());
-  auto file = std::filesystem::path(path).parent_path() / uri.c_str();
-  return caors::string(file.string().c_str());
+  uri.resize(cgltf_decode_uri(uri.data()));
+  require(!uri.empty() && uri.find(char{}) == caors::string::npos);
+  return uri;
 }
 
-caors::vector<part> extract(cgltf_data* raw, const char* path) {
+caors::vector<part> extract(cgltf_data* raw) {
   require(cgltf_validate(raw) == cgltf_result_success);
   for (size_t i = 0; i < raw->extensions_required_count; ++i)
     if (std::string_view(raw->extensions_required[i]) != "KHR_texture_transform")
@@ -147,7 +149,7 @@ caors::vector<part> extract(cgltf_data* raw, const char* path) {
       result->encoded.assign(start, start + view->size);
     } else {
       require(source->uri);
-      result->path = relative_file(path, source->uri);
+      result->path = relative_file(source->uri);
     }
     return {result, desc};
   };
@@ -273,59 +275,128 @@ caors::vector<part> extract(cgltf_data* raw, const char* path) {
   }
   return parts;
 }
-} // namespace
 
-struct model_request::state {
-  examples::io::reader& files;
-  caors::string path;
-  // GLB 和外部缓冲均由文档借用，按声明逆序释放。
-  caors::byte_buffer scene;
-  caors::vector<caors::byte_buffer> buffers;
-  std::unique_ptr<cgltf_data, decltype(&cgltf_free)> doc{nullptr, cgltf_free};
-  std::size_t index{};
-
-  state(examples::io::reader& reader, const char* file) : files(reader), path(file) {
-    files.read_all_async(path.c_str(), file_limit);
-  }
-};
-model_request::model_request(examples::io::reader& files, const char* path)
-    : impl(std::make_unique<state>(files, path)) {}
-model_request::~model_request() = default;
-
-std::optional<caors::vector<part>> model_request::poll() {
-  auto& s = *impl;
-  auto result = s.files.try_take();
-  if (!result)
-    return {};
-  if (!*result)
-    throw std::runtime_error(s.doc ? "无法读取 glTF 外部缓冲" : "无法读取模型文件");
-  auto& bytes = **result;
-  cgltf_options options{};
-  if (!s.doc) {
-    s.scene = std::move(bytes);
-    cgltf_data* raw = nullptr;
-    require(!s.scene.empty() &&
-            cgltf_parse(&options, s.scene.data(), s.scene.size(), &raw) == cgltf_result_success);
-    s.doc.reset(raw);
-    s.buffers.reserve(raw->buffers_count);
-  } else {
-    auto& buffer = s.doc->buffers[s.index++];
-    require(!bytes.empty() && bytes.size() >= buffer.size);
-    s.buffers.push_back(std::move(bytes));
-    buffer.data = s.buffers.back().data();
-    buffer.data_free_method = cgltf_data_free_method_none;
-  }
-  for (; s.index < s.doc->buffers_count; ++s.index) {
-    auto& buffer = s.doc->buffers[s.index];
-    if (!buffer.uri || std::string_view(buffer.uri).starts_with("data:"))
-      continue;
-    require(buffer.size <= file_limit);
-    auto file = relative_file(s.path.c_str(), buffer.uri);
-    s.files.read_all_async(file.c_str(), file_limit);
-    return {};
-  }
-  // 外部数据已就绪，仅由 cgltf 解析 GLB 和 data URI，禁用文件路径回退。
-  require(cgltf_load_buffers(&options, s.doc.get(), nullptr) == cgltf_result_success);
-  return extract(s.doc.get(), s.path.c_str());
+caors::vector<caors::vec3> sky(unsigned n) {
+  caors::vector<caors::vec3> pixels(6 * n * n);
+  // 按世界方向的高度生成天空，让六个面的亮度连续过渡。
+  for (unsigned face = 0; face < 6; ++face)
+    for (unsigned y = 0; y < n; ++y)
+      for (unsigned x = 0; x < n; ++x) {
+        float u = (2.f * x + 1) / n - 1, v = (2.f * y + 1) / n - 1;
+        float h = (face == 2 ? 1.f : face == 3 ? -1.f : -v) / std::sqrt(1 + u * u + v * v);
+        float w = std::pow(.5f + .5f * h, 5.f);
+        pixels[(face * n + y) * n + x] =
+            caors::vec3{.24f, .32f, .46f} + caors::vec3{.76f, .62f, .34f} * w;
+      }
+  return pixels;
 }
+} // namespace
 } // namespace viewer
+
+namespace viewer_decoder {
+namespace {
+using namespace viewer;
+using transfer::check;
+using input = std::span<const std::byte>;
+using output = std::span<std::byte>;
+auto parse(input bytes) {
+  cgltf_options options{};
+  cgltf_data* raw = nullptr;
+  require(!bytes.empty() &&
+          cgltf_parse(&options, bytes.data(), bytes.size(), &raw) == cgltf_result_success);
+  return std::unique_ptr<cgltf_data, decltype(&cgltf_free)>(raw, cgltf_free);
+}
+// 首字节区分正常结果和业务诊断，保留模型属性名等定位信息。
+template <class Fn> computed run(output bytes, Fn fn) noexcept {
+  if (bytes.empty())
+    return caors::unexpected<std::uint32_t>{invalid_request};
+  try {
+    transfer::writer out{bytes};
+    out.value(std::uint8_t{0});
+    fn(out);
+    return bytes.size() - out.rest.size();
+  } catch (const std::exception& error) {
+    auto size = std::min(bytes.size() - 1, std::strlen(error.what()));
+    bytes[0] = std::byte{1};
+    std::memcpy(bytes.data() + 1, error.what(), size);
+    return size + 1;
+  } catch (...) {
+    return caors::unexpected<std::uint32_t>{allocation_failed};
+  }
+}
+}
+computed environment(input data, output bytes) noexcept {
+  return run(bytes, [&](auto& out) {
+    constexpr unsigned edge = 32;
+    auto faces =
+        data.size() == 1 && data.front() == std::byte{} ? sky(edge) : load_environment(data, edge);
+    auto asset = rd::environment_asset::bake(edge, faces, 128);
+    if (!asset)
+      throw std::runtime_error("环境烘焙失败");
+    out.put(asset->bytes());
+  });
+}
+computed dependencies(input data, output bytes) noexcept {
+  return run(bytes, [&](auto& out) {
+    auto doc = parse(data);
+    // 按节点实例和访问器计数预估接收区，避免为小模型保留最大输出。
+    std::uint64_t capacity = 4096;
+    auto add = [&](std::size_t count, std::size_t stride) {
+      check(count <= (mesh.max_output - capacity) / stride);
+      capacity += count * stride;
+    };
+    for (size_t i = 0; i < doc->nodes_count; ++i) {
+      auto* geometry = doc->nodes[i].mesh;
+      if (!geometry)
+        continue;
+      for (size_t j = 0; j < geometry->primitives_count; ++j) {
+        auto& primitive = geometry->primitives[j];
+        auto* pos = cgltf_find_accessor(&primitive, cgltf_attribute_type_position, 0);
+        if (!pos)
+          continue;
+        add(1, 1024);
+        add(pos->count, sizeof(vertex) + sizeof(std::array<float, 2>));
+        add(primitive.indices ? primitive.indices->count : pos->count, sizeof(std::uint32_t));
+      }
+    }
+    for (size_t i = 0; i < doc->images_count; ++i) {
+      auto& img = doc->images[i];
+      if (img.buffer_view)
+        add(img.buffer_view->size, 1);
+      if (img.uri)
+        add(std::strlen(img.uri), 1);
+    }
+    out.value(static_cast<std::uint32_t>(capacity));
+    for (size_t i = 0; i < doc->buffers_count; ++i) {
+      auto& b = doc->buffers[i];
+      if (!b.uri || std::string_view(b.uri).starts_with("data:"))
+        continue;
+      require(b.size && b.size <= file_limit);
+      auto name = relative_file(b.uri);
+      out.sequence(name);
+      out.value(static_cast<std::uint32_t>(b.size));
+    }
+  });
+}
+computed geometry(input data, output bytes) noexcept {
+  return run(bytes, [&](auto& out) {
+    transfer::reader in{data};
+    auto doc = parse(in.take(in.count()));
+    for (size_t i = 0; i < doc->buffers_count; ++i) {
+      auto& b = doc->buffers[i];
+      if (!b.uri || std::string_view(b.uri).starts_with("data:"))
+        continue;
+      in.take((4 - (data.size() - in.rest.size()) % 4) % 4);
+      // cgltf 的字段是 void*，校验与提取只读，生命周期限定在本次计算内。
+      b.data = const_cast<std::byte*>(in.take(b.size).data());
+      b.data_free_method = cgltf_data_free_method_none;
+    }
+    cgltf_options options{};
+    require(cgltf_load_buffers(&options, doc.get(), nullptr) == cgltf_result_success);
+    auto parts = extract(doc.get());
+    out.value(static_cast<std::uint32_t>(parts.size()));
+    for (auto& p : parts)
+      transfer::fields(out, p);
+  });
+}
+} // namespace viewer_decoder

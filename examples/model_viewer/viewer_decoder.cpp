@@ -111,5 +111,6 @@ caors::result<bg::owned_bytes, std::uint32_t> run(std::span<const std::byte> inp
 }
 }
 constinit const module::bindings module::implementations =
-    module::implement(module::bind<decode>(run));
+    module::implement(module::bind<decode>(run), module::bind<bake>(environment),
+                      module::bind<inspect>(dependencies), module::bind<mesh>(geometry));
 } // namespace viewer_decoder

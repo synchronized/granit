@@ -74,6 +74,7 @@ struct host {
   float aspect() const { return float(extent.width) / extent.height; }
   int drag = -1;
   examples::io::reader files{};
+  viewer::decode_backend worker{};
   std::optional<viewer::decode_job> decoder{};
   bool process_event(const SDL_Event& e) {
     auto& io = ImGui::GetIO();
@@ -349,12 +350,13 @@ struct model_stream {
   textures cache;
   caors::vector<image_request> queue;
   examples::io::reader& files;
+  viewer::decode_backend& worker;
   std::optional<viewer::decode_job>& decoder;
   size_t triangles{}, total{}, loaded{}, failed{};
   size_t processed() const { return loaded + failed; }
   std::uint64_t mip_us{};
 
-  explicit model_stream(host& h) : files(h.files), decoder(h.decoder) {
+  explicit model_stream(host& h) : files(h.files), worker(h.worker), decoder(h.decoder) {
     get(world.replace({1, 0}, {}));
     source = get(world.publish());
   }
@@ -441,7 +443,7 @@ struct model_stream {
     }
     if (objects.size() == total && processed() < queue.size()) {
       if (!decoder)
-        decoder.emplace(files);
+        decoder.emplace(files, worker);
       decoder->start(queue[processed()].src, queue[processed()].mip_mask);
     } else
       decoder.reset();
@@ -467,24 +469,6 @@ SDL_Surface* update_window(SDL_Window* window, std::span<const std::byte> bytes)
                           surface->w * 4, surface->format, surface->pixels, surface->pitch));
   check(SDL_UpdateWindowSurface(window));
   return surface;
-}
-
-rd::environment_asset environment(const caors::byte_buffer* bytes) {
-  constexpr unsigned n = 32;
-  if (bytes)
-    return get(rd::environment_asset::bake(n, viewer::load_environment(bytes->view(), n), 128));
-  caors::vector<caors::vec3> pixels(6 * n * n);
-  // 按世界方向的高度生成天空，让六个面的亮度连续过渡。
-  for (unsigned face = 0; face < 6; ++face)
-    for (unsigned y = 0; y < n; ++y)
-      for (unsigned x = 0; x < n; ++x) {
-        float u = (2.f * x + 1) / n - 1, v = (2.f * y + 1) / n - 1;
-        float h = (face == 2 ? 1.f : face == 3 ? -1.f : -v) / std::sqrt(1 + u * u + v * v);
-        float w = std::pow(.5f + .5f * h, 5.f);
-        pixels[(face * n + y) * n + x] =
-            caors::vec3{.24f, .32f, .46f} + caors::vec3{.76f, .62f, .34f} * w;
-      }
-  return get(rd::environment_asset::bake(n, pixels, 128));
 }
 
 caors::task<void> render_scene(host& h, window_owner& window, caors::vector<viewer::part> parts,
@@ -544,6 +528,7 @@ caors::task<void> render_scene(host& h, window_owner& window, caors::vector<view
   style.Colors[ImGuiCol_PlotHistogram] = style.Colors[ImGuiCol_SliderGrab] = {.55f, .46f, .96f, 1};
   Uint64 last = SDL_GetTicks();
   std::optional<viewer::model_request> loading;
+  bool baking = false;
   unsigned frame = 0, ready_frames = 0;
   for (;;) {
     co_await next_tick();
@@ -567,17 +552,30 @@ caors::task<void> render_scene(host& h, window_owner& window, caors::vector<view
     if (frame && !lighting) {
       if (frame == 1 && h.environment)
         h.files.read_all_async(h.environment, viewer::file_limit);
-      auto hdr_bytes = h.files.try_take();
-      if (!h.environment || hdr_bytes) {
-        if (hdr_bytes && !*hdr_bytes)
-          throw std::runtime_error("无法读取 HDR 环境图");
-        rd::environment_request env(d, environment(hdr_bytes ? &**hdr_bytes : nullptr));
-        hdr_bytes.reset();
+      if (!baking && !h.worker.starting()) {
+        auto hdr_bytes = h.files.try_take();
+        if (!h.environment || hdr_bytes) {
+          caors::byte_buffer input;
+          if (hdr_bytes) {
+            if (!*hdr_bytes || (**hdr_bytes).size() < 2)
+              throw std::runtime_error("无法读取 HDR 环境图");
+            input = std::move(**hdr_bytes);
+          } else {
+            constexpr std::array<std::byte, 1> generated{};
+            input.append(generated);
+          }
+          h.worker.compute<viewer_decoder::bake>(input);
+          baking = true;
+        }
+      }
+      if (auto result = h.worker.result()) {
+        rd::environment_request env(
+            d, get(rd::environment_asset::load(viewer::decode_backend::payload(*result))));
         lighting.emplace(rd::environment_light{completed(co_await std::move(env)), .7f});
         forward.emplace(get(rd::forward_renderer::create(d, lib, tone, *lighting)));
         progress("Granit · 正在加载模型");
         if (path)
-          loading.emplace(h.files, path);
+          loading.emplace(h.files, h.worker, path);
       }
     } else if (lighting && !model.ready()) {
       if (loading) {
@@ -719,7 +717,12 @@ struct loop {
   }
   bool tick() {
     try {
-      return app.tick([&] { return h.decoder ? h.decoder->drain() : h.files.drain(); });
+      return app.tick([&] {
+        if (h.decoder)
+          return h.decoder->drain();
+        const bool idle = h.files.drain();
+        return h.worker.drain() && idle;
+      });
     } catch (const stopped&) {
       if (!quitting)
         throw std::runtime_error("unexpected viewer cancellation");

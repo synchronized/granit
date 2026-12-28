@@ -115,8 +115,8 @@ struct regression {
         std::printf("first-readback-ms %llu\n",
                     static_cast<unsigned long long>(SDL_GetTicks() - start));
         check(bytes[center] == bytes[center + 240] && std::to_integer<int>(bytes[center]) < 40);
-      } else if (loading_frames == 2) {
-        check(model.objects.empty());
+      } else if (model.objects.empty()) {
+        // 后台烘焙可能跨多帧，保留几何首次出现前最后一帧天空作为基线。
         sky_pixels.assign(bytes.begin(), bytes.end());
       } else {
         check(model.objects.size() >= last_count && model.objects.size() <= last_count + 1);
@@ -326,7 +326,8 @@ int main(int argc, char** argv) {
       auto source = std::make_shared<viewer::image>();
       source->path = argv[2];
       examples::io::reader images;
-      viewer::decode_job job(images);
+      viewer::decode_backend worker;
+      viewer::decode_job job(images, worker);
       job.start(source, bit(usage::color) | bit(usage::data) | bit(usage::normal));
       for (;;) {
         if (auto result = job.poll()) {
@@ -348,9 +349,21 @@ int main(int argc, char** argv) {
         result = files.try_take();
       }
       check(bool(*result));
-      auto faces = viewer::load_environment((**result).view(), 4);
+      viewer::decode_backend worker;
+      auto& bytes = **result;
+      auto faces = viewer::load_environment(bytes.view(), 4);
       check(faces.size() == 96 && faces[0].x == 2.f && faces[0].y == 1.f && faces[0].z == .5f);
       check(faces[2 * 16].x > faces[3 * 16].x);
+      auto reference =
+          get(rd::environment_asset::bake(32, viewer::load_environment(bytes.view(), 32), 128));
+      worker.compute<viewer_decoder::bake>(bytes);
+      while (true) {
+        if (auto baked = worker.result()) {
+          check(std::ranges::equal(reference.bytes(), viewer::decode_backend::payload(*baked)));
+          break;
+        }
+        std::this_thread::yield();
+      }
       return 0;
     }
     if (mode == "--progress") {
@@ -403,7 +416,8 @@ int main(int argc, char** argv) {
     auto path = argc > 2 ? caors::string(argv[2]) : sample_path(helmet);
     auto parts = [&] {
       examples::io::reader files;
-      viewer::model_request request(files, path.c_str());
+      viewer::decode_backend worker;
+      viewer::model_request request(files, worker, path.c_str());
       for (;;) {
         if (auto result = request.poll())
           return std::move(*result);
@@ -445,7 +459,8 @@ int main(int argc, char** argv) {
       const auto& maps = parts.front().textures;
       check(maps.base && maps.metal);
       examples::io::reader images;
-      viewer::decode_job job(images);
+      viewer::decode_backend worker;
+      viewer::decode_job job(images, worker);
       check(!job.submitted());
       job.start(std::make_shared<viewer::image>());
       try {

@@ -43,7 +43,14 @@ struct header {
 // 8192 方图的三个缩小链合计不超过一个基础级。请求末字节标记所需的链。
 inline constexpr auto max_output = (512u << 20) + sizeof(header);
 inline constexpr bg::owned_operation_spec decode{"decode", (512u << 20) + 1, max_output};
-struct module final : bg::compute_module<"viewer_decoder", decode> {
+inline constexpr bg::operation_spec bake{"bake", 512u << 20, 128u << 10};
+inline constexpr bg::operation_spec inspect{"inspect", 512u << 20, 1u << 20};
+inline constexpr bg::operation_spec mesh{"mesh", 768u << 20, 512u << 20};
+using computed = caors::result<std::size_t, std::uint32_t>;
+computed environment(std::span<const std::byte>, std::span<std::byte>) noexcept;
+computed dependencies(std::span<const std::byte>, std::span<std::byte>) noexcept;
+computed geometry(std::span<const std::byte>, std::span<std::byte>) noexcept;
+struct module final : bg::compute_module<"viewer_decoder", decode, bake, inspect, mesh> {
   static const bindings implementations;
 };
 } // namespace viewer_decoder

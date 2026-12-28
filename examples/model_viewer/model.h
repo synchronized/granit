@@ -52,12 +52,13 @@ struct part {
   }
 };
 // 宿主在请求结束前保持读取器存活，退出时统一排空。成功取走部件后销毁请求。
+class decode_backend;
 class model_request {
   struct state;
   std::unique_ptr<state> impl;
 
 public:
-  model_request(examples::io::reader& files, const char* path);
+  model_request(examples::io::reader& files, decode_backend& backend, const char* path);
   ~model_request();
   std::optional<caors::vector<part>> poll();
 };
