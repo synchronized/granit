@@ -73,6 +73,8 @@ struct material_resources {
 };
 /** 网格的覆盖方式。混合材质参与透明排序，不投射阴影。 */
 enum class alpha_mode { opaque, mask, blend };
+/** 标准场景以逆时针为正面。默认不剔除也不翻法线，显式双面在背面翻转着色法线。 */
+enum class surface_sidedness { unchanged, single_sided, double_sided };
 /** 已发布快照，持有原定义、布局和绑定，公开引用随快照或设备失效。 */
 class material {
   struct data;
@@ -84,6 +86,8 @@ public:
   /** 获取同一次发布的附加用途快照。未知用途返回 invalid_definition。 */
   [[nodiscard]] material_result<material> program(std::string_view usage) const;
   [[nodiscard]] alpha_mode alpha() const noexcept;
+  /** 当前快照的面向策略。自定义通道自行决定如何使用。 */
+  [[nodiscard]] surface_sidedness sidedness() const noexcept;
   /** 仅常量裁剪材质可能完全不可见。 */
   [[nodiscard]] bool discarded() const noexcept;
   [[nodiscard]] gpu::bind_group_ref group() const noexcept;
@@ -114,6 +118,7 @@ class material_instance {
   caors::vector<std::optional<parameter_value>> overrides_;
   std::uint64_t revision_{1};
   alpha_mode alpha_{};
+  surface_sidedness sidedness_{};
   std::shared_ptr<const int> pending_;
   std::optional<material> current_;
   struct selection;
@@ -133,6 +138,8 @@ public:
   [[nodiscard]] std::uint64_t revision() const noexcept { return revision_; }
   /** 仅适用于声明了透明度参数的模板。成功修改撤回未发布的准备请求。 */
   [[nodiscard]] material_result<void> set_alpha_mode(alpha_mode);
+  /** 改变面向策略时增加一次修订并撤回待发布候选。非法值不改变实例。 */
+  [[nodiscard]] material_result<void> set_sidedness(surface_sidedness);
   /** 未知、类型不符或非有限值不改变修订。 */
   [[nodiscard]] material_result<void> set(parameter_id, parameter_value);
   /** 查询数值覆盖或持续资源选择。显式写入默认值也算覆盖。未知参数返回 invalid_parameter。 */

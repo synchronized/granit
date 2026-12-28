@@ -945,6 +945,21 @@ TEST_CASE("材质重发布按实际程序、附件和深度状态复用管线", 
     CHECK(impl::pipeline_creations == count + 6);
     draw(first);
     CHECK(impl::pipeline_creations == count + 6);
+    using side = rd::surface_sidedness;
+    CHECK(first.sidedness() == side::unchanged);
+    auto pending_side = leaf.prepare(d).value();
+    auto initial_revision = leaf.revision();
+    CHECK(leaf.set_sidedness(static_cast<side>(99)).error() ==
+          rd::material_issue::invalid_parameter);
+    REQUIRE(leaf.set_sidedness(side::unchanged).ok());
+    CHECK(leaf.revision() == initial_revision);
+    REQUIRE(leaf.set_sidedness(side::double_sided).ok());
+    CHECK(leaf.revision() == initial_revision + 1);
+    CHECK(leaf.publish(d, std::move(pending_side)).error() == rd::material_issue::stale);
+    auto updated = publish();
+    CHECK(updated.sidedness() == side::double_sided);
+    CHECK(updated.program("shadow").value().sidedness() == side::double_sided);
+    CHECK(first.sidedness() == side::unchanged);
   }
   root.request_close();
   for (int i = 0; i < 16; ++i)

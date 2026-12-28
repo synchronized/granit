@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Granit contributors
 
+#include "draw_list_access.h"
 #include <algorithm>
 #include <caors/containers/vector.h>
 #include <cstring>
@@ -64,7 +65,9 @@ scene_result<caors::vector<draw_batch>> draw_list::batches(std::uint32_t max_ins
       auto& a = packets_[result.back().first];
       auto& b = packets_[i];
       if (a.binding.group() == b.binding.group() && a.part.source == b.part.source &&
-          a.part.first == b.part.first && a.part.count == b.part.count) {
+          a.part.first == b.part.first && a.part.count == b.part.count &&
+          detail::surface_raster(a.binding.sidedness(), a.world) ==
+              detail::surface_raster(b.binding.sidedness(), b.world)) {
         ++result.back().count;
         continue;
       }

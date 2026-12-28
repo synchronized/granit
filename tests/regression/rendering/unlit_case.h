@@ -602,7 +602,7 @@ struct mapped_case {
   std::optional<rd::material> surface;
   gpu::texture white;
   gpu::texture_view white_view;
-  bool advance(gpu::device& d, bool textured, bool partial, bool mask) {
+  bool advance(gpu::device& d, bool textured, bool partial, bool mask, bool back_lighting) {
     if (surface)
       return true;
     // 无切线的组合路径用白色补齐 MR 和自发光，保持原有回读基准。
@@ -691,6 +691,9 @@ struct mapped_case {
         rd::surface_values values{.emission = {0, 0, 64.f / 255.f}, .occlusion = 128.f / 255.f};
         if (mask) {
           UNLIT_CHECK(instance->set_alpha_mode(rd::alpha_mode::mask).ok());
+          auto side =
+              previous ? rd::surface_sidedness::single_sided : rd::surface_sidedness::double_sided;
+          UNLIT_CHECK(instance->set_sidedness(side).ok());
           // 左纹素透明。右纹素首次恰好等于阈值，替换后高于阈值。
           values.base_color.w = .5f;
           values.alpha_cutoff = previous ? .25f : .5f;
@@ -712,9 +715,13 @@ struct mapped_case {
         UNLIT_CHECK(schema::apply(d, *instance, values, maps).ok());
         UNLIT_CHECK(instance->revision() == rev + 1);
       } else {
-        UNLIT_CHECK(schema::apply(d, *instance, {.emission = {1, 1, 1}, .normal_scale = 0},
-                                  {map, map, map, map, map})
-                        .ok());
+        if (back_lighting)
+          UNLIT_CHECK(instance->set_sidedness(rd::surface_sidedness::double_sided).ok());
+        UNLIT_CHECK(
+            schema::apply(d, *instance,
+                          {.emission = {1, 1, 1}, .normal_scale = back_lighting ? 1.f : 0.f},
+                          {map, map, map, map, map})
+                .ok());
       }
       candidate = partial ? schema::prepare(d, *instance,
                                             {.white = white_view.ref(), .sampler = sampler.ref()})
@@ -836,6 +843,7 @@ class scenario {
   std::optional<rd::shadow_maps> feature_;
   bool reuse_{};
   bool mask_pass_{};
+  bool back_lighting_{};
   std::optional<rd::shadow_plan> plan_;
   std::optional<gpu::shader_library> shaders_;
   rd::draw_list receivers_;
@@ -949,7 +957,7 @@ class scenario {
     if (scene_case == 25 || textured) {
       if (!mapped_)
         mapped_.emplace();
-      if (!mapped_->advance(device, textured, scene_case == 22, mask_pass_))
+      if (!mapped_->advance(device, textured, scene_case == 22, mask_pass_, back_lighting_))
         return false;
     }
     if (!mesh_request_) {
@@ -1023,6 +1031,21 @@ class scenario {
         behind.bounds = caors::math::sphere{{-.5f, 0, .8f}, .5f};
         objects.front().materials[0] = *mapped_->previous;
         objects.back().materials[0] = *mapped_->surface;
+        // 左侧沿 Z 镜像成为背面，双面材质应恢复直接光。右侧单面材质还有两个实例，
+        // X 镜像仍面向相机，Z 镜像位于左侧最前方但必须被剔除。
+        objects.front().world[2][2] = -1;
+        auto mirrored = objects.back();
+        mirrored.world[0][0] = -1;
+        mirrored.world[3][0] = 0;
+        mirrored.world[3][1] = .65f;
+        mirrored.bounds = caors::math::sphere{{0, .65f, .5f}, .5f};
+        auto back = objects.back();
+        back.world[2][2] = -1;
+        back.world[3][0] = -.5f;
+        back.world[3][2] = .2f;
+        back.bounds = caors::math::sphere{{-.5f, 0, .2f}, .5f};
+        objects.push_back(mirrored);
+        objects.push_back(back);
         objects.push_back(behind);
       } else {
         if (scene_case == 18)
@@ -1049,6 +1072,13 @@ class scenario {
         blocker.world[3][0] = -0.60f;
       blocker.bounds = caors::math::sphere{{blocker.world[3][0], 0, 2}, 0.5f};
       objects.push_back(blocker);
+      if (mask_pass_) {
+        // 右侧接收面上方另有一个朝向光源反面的单面投影物，应保持受光。
+        blocker.world[2][2] = -1;
+        blocker.world[3][0] = .5f;
+        blocker.bounds = caors::math::sphere{{.5f, 0, 2}, .5f};
+        objects.push_back(blocker);
+      }
     }
     if (scene_case >= 26) {
       auto layer = [&](unsigned id, float x, float z) {
@@ -1080,11 +1110,14 @@ class scenario {
       auto missing = rd::pick_request::begin(device, library(), picking,
                                              caors::math::mat4_t<float>{1.f}, {32, 16}, {7, 8});
       UNLIT_CHECK(missing.failed() && missing.error() == rd::pick_issue::incompatible);
-      for (unsigned x : {7u, 8u}) {
-        auto request = rd::pick_request::begin(device, portable::standard(), picking,
-                                               caors::math::mat4_t<float>{1.f}, {32, 16}, {x, 8});
+      const rd::pick_point points[] = {{7, 8}, {8, 8}, {15, 2}, {24, 8}};
+      const unsigned expected[] = {4, 0, 2, 1};
+      for (unsigned i = 0; i < std::size(points); ++i) {
+        auto request =
+            rd::pick_request::begin(device, portable::standard(), picking,
+                                    caors::math::mat4_t<float>{1.f}, {32, 16}, points[i]);
         UNLIT_CHECK(request.ok());
-        mask_picks_.emplace_back(std::move(request).value(), ids[x == 7 ? 2 : 0]);
+        mask_picks_.emplace_back(std::move(request).value(), ids[expected[i]]);
       }
     }
     if (scene_case == 26) {
@@ -1101,7 +1134,7 @@ class scenario {
                     .value();
       return true;
     }
-    UNLIT_CHECK(list.batches(2).value().size() == (mask_pass_ && scene_case == 18 ? 3u
+    UNLIT_CHECK(list.batches(2).value().size() == (mask_pass_ && scene_case == 18 ? 4u
                                                    : scene_case == 25 || textured ? 2u
                                                                                   : 1u));
     if (scene_case >= 19 && scene_case < 25) {
@@ -1386,10 +1419,17 @@ public:
         }
         if (round_ == 25) {
           UNLIT_CHECK(std::abs(left - 238) <= 2);
-          // 镜像使法线背向相机，仅保留第二个纹素的自发光。
           auto center = data.subspan((32 * 8 + 16) * 4, 4);
-          UNLIT_CHECK(center[0] == std::byte{64} && center[1] == std::byte{128} &&
-                      center[2] == std::byte{255});
+          if (back_lighting_) {
+            // 翻转扰动后的法线才能同时获得红色直接光与绿色环境光。
+            UNLIT_CHECK(std::to_integer<int>(center[0]) > 90 &&
+                        std::to_integer<int>(center[1]) > 128 && center[2] == std::byte{255});
+            std::puts("mapped-back-lighting-ok");
+          } else {
+            // 默认模式保留原有背向法线，仅输出第二个纹素的自发光。
+            UNLIT_CHECK(center[0] == std::byte{64} && center[1] == std::byte{128} &&
+                        center[2] == std::byte{255});
+          }
         } else if (round_ != 24)
           UNLIT_CHECK(std::abs(left - (round_ == 23 ? 20 : 40)) <= 2);
         if (round_ == 24)
@@ -1406,6 +1446,8 @@ public:
             if (mask_pass_) {
               UNLIT_CHECK(std::abs(std::to_integer<int>(data[(32 * 8 + 7) * 4]) - 198) <= 2);
               UNLIT_CHECK(data[(32 * 8 + 23) * 4 + 3] == std::byte{0});
+              UNLIT_CHECK(std::abs(std::to_integer<int>(data[(32 * 2 + 15) * 4]) - 198) <= 2);
+              std::puts("surface-sidedness-ok");
             }
             // 128 sRGB 转线性后约 0.216，加上粗糙表面的镜面项。
             UNLIT_CHECK(std::abs(value - 44) <= 2);
@@ -1460,6 +1502,11 @@ public:
         return false;
       }
       mask_pass_ = false;
+      if (round_ == 25 && !back_lighting_) {
+        back_lighting_ = true;
+        return false;
+      }
+      back_lighting_ = false;
       ++round_;
       return false;
     }

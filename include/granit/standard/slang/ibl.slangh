@@ -6,7 +6,8 @@
 #ifdef GRANIT_MAPPED
 #include "maps.slangh"
 #endif
-float4 main([[vk::location(0)]] float3 world : TEXCOORD0,
+float4 main(bool front : SV_IsFrontFace,
+            [[vk::location(0)]] float3 world : TEXCOORD0,
             [[vk::location(1)]] float3 normal : TEXCOORD1
 #ifdef GRANIT_MAPPED
             , [[vk::location(2)]] float2 uv : TEXCOORD2
@@ -25,6 +26,7 @@ float4 main([[vk::location(0)]] float3 world : TEXCOORD0,
   granit_sample_surface(uv,tangent,normal,surface);
 #endif
 #endif
+  normal = granit_face_normal(normal, front);
   float3 direct=granit_direct_pbr(world,normal,surface);
   float3 eye=granit_lights.rows[0].xyz-world;
   if(dot(eye,normal)<=0) return granit_output(direct,surface);

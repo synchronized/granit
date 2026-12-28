@@ -18,6 +18,7 @@ bool same(const draw_list& a, const draw_list& b) {
       a.packets(), b.packets(), [](const draw_packet& x, const draw_packet& y) {
         return x.id == y.id && x.world == y.world && x.part.source == y.part.source &&
                x.part.first == y.part.first && x.part.count == y.part.count &&
+               x.binding.sidedness() == y.binding.sidedness() &&
                x.binding.alpha() == y.binding.alpha() && x.binding.group() == y.binding.group();
       });
 }

@@ -107,6 +107,7 @@ struct opaque_request::lighting_job {
     caors::string vertex, entry;
     caors::vector<gpu::vertex_stream_layout> streams{};
     caors::vector<gpu::vertex_attribute> fields{};
+    gpu::raster_state raster{};
   };
   caors::vector<vertex_source> vertices;
   caors::vector<caors::vec4> transforms;
@@ -438,6 +439,8 @@ opaque_request::scene_impl(const gpu::device& d, const draw_list& list, gpu::tex
     out.data_->meshes.push_back(mesh);
     auto& draw = out.data_->draws[i];
     auto& vs = job.vertices[i];
+    auto& first = packets[batch.first];
+    vs.raster = detail::surface_raster(first.binding.sidedness(), first.world);
     vs.fields.assign(mesh.attributes().begin(), mesh.attributes().end());
     for (auto& stream : mesh.streams()) {
       vs.streams.push_back({stream.stride, false});
@@ -612,16 +615,27 @@ material_result<bool> opaque_request::prepare_lighting(const gpu::device& d) {
                           : entry->specialize("granit_blend", blend ? 1 : 0);
       if (job.lights && masked && !alpha)
         return caors::unexpected{material_issue::incompatible};
-      gpu::graphics_specialization specialization{};
+      std::array<gpu::pipeline_constant, 2> constants{};
+      std::size_t count = 0;
       if (job.lights && alpha)
-        specialization.fragment = {&*alpha, 1};
+        constants[count++] = *alpha;
+      if (job.lights && m && m->sidedness() == surface_sidedness::double_sided) {
+        auto face = entry->specialize("granit_double_sided", 1);
+        if (!face)
+          return caors::unexpected{material_issue::incompatible};
+        constants[count++] = *face;
+      }
+      gpu::graphics_specialization specialization{};
+      specialization.fragment = std::span(constants).first(count);
+      if (m && vs.streams.empty() && m->sidedness() == surface_sidedness::single_sided)
+        vs.raster.cull = gpu::cull_mode::back;
       auto request = detail::draw_access::prepare(
           d, m, vertex, vs.entry, data_->format, {gpu::compare_mode::less, !data_->sky && !blend},
           layout, *fragment, *entry, {vs.streams, vs.fields},
           blend ? gpu::blend_mode::source_over : gpu::blend_mode::replace,
           job.lights ? std::span<const gpu::bind_group_layout_ref>(layouts)
                      : std::span<const gpu::bind_group_layout_ref>{},
-          specialization);
+          specialization, vs.raster);
       if (request.failed())
         return caors::unexpected{request.error()};
       requests_.push_back(std::move(request).value());

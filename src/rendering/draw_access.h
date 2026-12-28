@@ -16,6 +16,6 @@ struct draw_access {
           std::string_view entry, gpu::texture_format, gpu::depth_state, gpu::bind_group_layout_ref,
           const gpu::shader_artifact&, const gpu::reflected_entry&, gpu::vertex_layout = {},
           gpu::blend_mode = {}, std::span<const gpu::bind_group_layout_ref> = {},
-          gpu::graphics_specialization = {});
+          gpu::graphics_specialization = {}, gpu::raster_state = {});
 };
 } // namespace granit::rendering::detail

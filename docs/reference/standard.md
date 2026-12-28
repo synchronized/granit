@@ -155,6 +155,30 @@ Forward 为贴图遮罩设置 `granit_mask = 1`，保留 `granit_blend = 0`。
 不同视图的采样足迹可能不同。切换纹理应发布新快照，原地改写纹理内容须等待在途读取
 结束并使阴影缓存失效。使用旧标准归档时请重新编译，缺少必要的特化或辅助程序会失败。
 
+### 单面和双面材质
+
+标准场景使用逆时针正面。设置实例后按常规准备并发布快照，面向可与遮罩或混合组合。
+
+```cpp
+namespace rd = granit::rendering;
+auto changed = instance.set_sidedness(rd::surface_sidedness::double_sided);
+```
+
+| `surface_sidedness` | 剔除 | 背面光照 |
+| --- | --- | --- |
+| `unchanged`（默认） | 无 | 保留已有法线 |
+| `single_sided` | 背面 | 背面不参与绘制 |
+| `double_sided` | 无 | 在法线贴图计算后翻转世界空间着色法线，直接光和环境光共用 |
+
+改变模式增加一次修订并撤回待发布候选。重复设置同值或传入非法枚举不改变修订。
+已发布的 `material::sidedness()` 保留原值。标准场景、投影和拾取按世界变换
+左上 3×3 行列式的负号调整绕序，显式模式下不同绕序的相邻实例分批。
+镜像按世界矩阵判断，调用方应保持投影和顶点绕序约定一致。退化变换不保证有效法线。
+
+标准光照片元通过 `granit_double_sided` 特化启用背面光照。自定义光照片元在
+显式双面模式下必须支持该常量。程序化 `begin_lit` 没有世界矩阵，按输入绕序处理。
+基础 `begin` 和自定义绘制管线由调用方决定光栅和着色策略。
+
 ### Forward 几何
 
 包含 [layout.h](../../include/granit/standard/forward/layout.h)。

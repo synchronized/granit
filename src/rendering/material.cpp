@@ -141,6 +141,18 @@ material_instance& material_instance::operator=(material_instance&&) noexcept = 
 material_instance::~material_instance() = default;
 material_instance::material_instance(material_template d)
     : definition_(std::move(d)), overrides_(definition_.parameters().size()) {}
+material_result<void> material_instance::set_sidedness(surface_sidedness value) {
+  if (value < surface_sidedness::unchanged || value > surface_sidedness::double_sided)
+    return caors::unexpected{invalid_parameter};
+  if (value == sidedness_)
+    return {};
+  if (revision_ == UINT64_MAX)
+    return caors::unexpected{invalid_parameter};
+  sidedness_ = value;
+  ++revision_;
+  pending_.reset();
+  return {};
+}
 material_result<void> material_instance::set_alpha_mode(alpha_mode mode) {
   if (!definition_.data_->alpha || mode < alpha_mode::opaque || mode > alpha_mode::blend ||
       revision_ == UINT64_MAX)
@@ -438,6 +450,7 @@ struct material::data {
   gpu::bind_group group;
   gpu::buffer parameters;
   alpha_mode alpha;
+  surface_sidedness sidedness;
   bool discarded;
   caors::vector<material> projections;
 };
@@ -450,6 +463,7 @@ material_result<material> material::program(std::string_view usage) const {
   }
   return caors::unexpected{invalid_definition};
 }
+surface_sidedness material::sidedness() const noexcept { return data_->sidedness; }
 alpha_mode material::alpha() const noexcept { return data_->alpha; }
 bool material::discarded() const noexcept { return data_->discarded; }
 gpu::bind_group_ref material::group() const noexcept { return data_->group.ref(); }
@@ -711,6 +725,7 @@ material_result<void> material_instance::publish_impl(const gpu::device& d,
                                                            std::move(part.group),
                                                            std::move(part.buffer),
                                                            alpha_,
+                                                           sidedness_,
                                                            discarded,
                                                            {}});
   };
@@ -733,6 +748,7 @@ struct draw_pipeline_request::state {
   gpu::texture_format format;
   gpu::depth_state depth;
   gpu::blend_mode blend{};
+  gpu::raster_state raster{};
   gpu::pipeline_layout_request layout;
   gpu::shader_module_request vs, fs;
   gpu::pipeline_layout owner;
@@ -800,8 +816,8 @@ material_result<draw_pipeline_request> detail::draw_access::prepare(
     std::string_view entry, gpu::texture_format format, gpu::depth_state depth,
     gpu::bind_group_layout_ref layout, const gpu::shader_artifact& fragment,
     const gpu::reflected_entry& fs, gpu::vertex_layout vertices, gpu::blend_mode blend,
-    std::span<const gpu::bind_group_layout_ref> groups,
-    gpu::graphics_specialization specialization) {
+    std::span<const gpu::bind_group_layout_ref> groups, gpu::graphics_specialization specialization,
+    gpu::raster_state raster) {
   if (m && !d.contains(m->group()))
     return caors::unexpected{device_mismatch};
   if (!shader ||
@@ -821,6 +837,7 @@ material_result<draw_pipeline_request> detail::draw_access::prepare(
   s->attributes.assign(vertices.attributes.begin(), vertices.attributes.end());
   s->depth = depth;
   s->blend = blend;
+  s->raster = raster;
   s->fragment_entry = fs.name;
   s->vertex_constants.assign(specialization.vertex.begin(), specialization.vertex.end());
   s->fragment_constants.assign(specialization.fragment.begin(), specialization.fragment.end());
@@ -876,7 +893,8 @@ draw_pipeline_request::try_take(const gpu::device& d) {
                                               s.depth,
                                               {s.streams, s.attributes},
                                               s.blend,
-                                              {s.vertex_constants, s.fragment_constants}});
+                                              {s.vertex_constants, s.fragment_constants},
+                                              s.raster});
   }
   auto result = s.pipeline->try_take();
   if (!result)

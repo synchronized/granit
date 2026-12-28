@@ -3,7 +3,8 @@
 
 #include "pbr.slangh"
 #include "maps.slangh"
-float4 main([[vk::location(0)]] float3 world,
+float4 main(bool front : SV_IsFrontFace,
+            [[vk::location(0)]] float3 world,
             [[vk::location(1)]] float3 normal,
             [[vk::location(2)]] float2 uv
 #if !defined(GRANIT_BASE_ONLY) && !defined(GRANIT_NO_NORMAL)
@@ -18,5 +19,6 @@ float4 main([[vk::location(0)]] float3 world,
 #else
   granit_sample_surface(uv,tangent,normal,surface);
 #endif
+  normal = granit_face_normal(normal, front);
   return granit_output(granit_direct_pbr(world,normal,surface),surface);
 }

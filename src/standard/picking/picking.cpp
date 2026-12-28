@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Granit contributors
 
 #include "../../rendering/draw_access.h"
+#include "../../rendering/draw_list_access.h"
 #include "../mask.h"
 #include <algorithm>
 #include <array>
@@ -43,7 +44,7 @@ struct pick_request::state {
   gpu::queue queue;
   caors::vector<object_id> ids;
   caors::vector<instance> records;
-  caors::map<std::array<std::size_t, 5>, variant> layouts;
+  caors::map<std::array<std::size_t, 7>, variant> layouts;
   caors::vector<group> groups;
   std::optional<gpu::buffer_request> pending;
   gpu::buffer buffer;
@@ -134,7 +135,10 @@ pick_result<pick_request> pick_request::begin(const gpu::device& d, gpu::shader_
         (!mask && (!entry->bindings.empty() || !entry->members.empty())))
       return caors::unexpected{incompatible};
     const auto& source = mesh.streams()[pos->stream];
-    std::array<std::size_t, 5> key{source.stride, pos->offset};
+    std::array<std::size_t, 7> key{source.stride, pos->offset};
+    auto raster = detail::surface_raster(packet.binding.sidedness(), packet.world);
+    key[5] = static_cast<std::size_t>(raster.cull);
+    key[6] = static_cast<std::size_t>(raster.front);
     gpu::bind_group_layout_ref layout{};
     std::optional<material> surface;
     auto uv = std::ranges::find(fields, 2u, &vertex_attribute::location);
@@ -162,7 +166,8 @@ pick_result<pick_request> pick_request::begin(const gpu::device& d, gpu::shader_
         attrs[7] = {7, 2, uv->offset, vertex_format::float2};
       auto req = detail::draw_access::prepare(
           d, surface, stages.vertex, "main", format, {gpu::compare_mode::less, true}, layout, *fs,
-          *entry, {std::span(streams).first(mask ? 3 : 2), std::span(attrs).first(mask ? 8 : 7)});
+          *entry, {std::span(streams).first(mask ? 3 : 2), std::span(attrs).first(mask ? 8 : 7)},
+          {}, {}, {}, raster);
       if (req.failed())
         return caors::unexpected{incompatible};
       it->second.request = std::move(req).value();

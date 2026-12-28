@@ -11,6 +11,12 @@
 
 // 透明和不透明程序共用片元代码，输出覆盖率在创建管线时选择。
 [SpecializationConstant] const int granit_blend = 0;
+[SpecializationConstant] const int granit_double_sided = 0;
+
+// 在法线贴图转换到世界空间后处理一次，直接光和环境光共用结果。
+float3 granit_face_normal(float3 normal, bool front) {
+  return granit_double_sided != 0 && !front ? -normal : normal;
+}
 
 #ifdef GRANIT_MAPPED
 [SpecializationConstant] const int granit_mask = 0;

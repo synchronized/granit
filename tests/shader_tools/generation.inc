@@ -29,9 +29,10 @@ void extract_standard(const fs::path& root) {
               "两种 Alpha 模式必须复用同一片元载荷");
         auto& reflection = entry->reflection;
         bool mapped = !p.program.starts_with("mesh_");
-        check(reflection.constants.size() == (mapped ? 2u : 1u) &&
+        check(reflection.constants.size() == (mapped ? 3u : 2u) &&
                   std::ranges::all_of(reflection.constants,
                                       [](auto c) { return c.default_value == 0; }) &&
+                  reflection.specialize("granit_double_sided", 1).has_value() &&
                   reflection.specialize("granit_mask", 1).has_value() == mapped &&
                   reflection.specialize("granit_blend", 1).has_value(),
               "缺少标准 Alpha 特化常量或默认值错误");
