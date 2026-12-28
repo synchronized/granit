@@ -2,8 +2,9 @@
 // Copyright (c) 2026 Granit contributors
 
 #include "../../rendering/draw_access.h"
-#include "../program.h"
+#include "../mask.h"
 #include <algorithm>
+#include <array>
 #include <caors/containers/map.h>
 #include <caors/containers/vector.h>
 #include <cmath>
@@ -33,6 +34,7 @@ struct variant {
 };
 struct group {
   geometry source;
+  std::optional<material> surface;
   variant* layout;
   rg::opaque_draw draw;
 };
@@ -41,7 +43,7 @@ struct pick_request::state {
   gpu::queue queue;
   caors::vector<object_id> ids;
   caors::vector<instance> records;
-  caors::map<std::pair<std::uint32_t, std::uint32_t>, variant> layouts;
+  caors::map<std::array<std::size_t, 5>, variant> layouts;
   caors::vector<group> groups;
   std::optional<gpu::buffer_request> pending;
   gpu::buffer buffer;
@@ -69,7 +71,7 @@ struct pick_request::state {
     caors::vector<rg::opaque_draw> draws;
     for (auto& g : groups) {
       g.draw.pipeline = g.layout->pipeline.ref();
-      g.draw.streams.back().buffer = buffer.ref();
+      g.draw.streams[1].buffer = buffer.ref();
       draws.push_back(std::move(g.draw));
     }
     if (graph
@@ -107,8 +109,8 @@ pick_result<pick_request> pick_request::begin(const gpu::device& d, gpu::shader_
   if (batches.failed() || packets.size() > UINT32_MAX)
     return caors::unexpected{invalid_parameter};
   auto pair = detail::standard_stages(library, "pick_vertex", "canvas_solid");
-  auto* fs = pair.fragment;
-  auto* entry = fs ? fs->reflection.find("main", gpu::shader_stage::fragment) : nullptr;
+  auto masked_pair = detail::standard_stages(library, "masked_pick_vertex", "masked_pick");
+  caors::vector<gpu::bind_group_layout_ref> material_layouts;
   caors::vec4 pixel{float(extent.width), float(extent.height),
                     float(extent.width) - 2.f * point.x - 1.f,
                     2.f * point.y + 1.f - float(extent.height)};
@@ -122,19 +124,45 @@ pick_result<pick_request> pick_request::begin(const gpu::device& d, gpu::shader_
       return caors::unexpected{device_mismatch};
     auto fields = mesh.attributes();
     auto pos = std::ranges::find(fields, 0u, &vertex_attribute::location);
+    bool mask = detail::sampled_mask(packet.binding);
+    auto stages = mask ? masked_pair : pair;
+    auto* fs = stages.fragment;
+    auto* entry = mask ? detail::mask_entry(stages)
+                  : fs ? fs->reflection.find("main", gpu::shader_stage::fragment)
+                       : nullptr;
     if (pos == fields.end() || pos->format != vertex_format::float3 || !entry ||
-        !entry->bindings.empty() || !entry->members.empty())
+        (!mask && (!entry->bindings.empty() || !entry->members.empty())))
       return caors::unexpected{incompatible};
     const auto& source = mesh.streams()[pos->stream];
-    auto [it, fresh] = s->layouts.try_emplace(std::pair{source.stride, pos->offset});
+    std::array<std::size_t, 5> key{source.stride, pos->offset};
+    gpu::bind_group_layout_ref layout{};
+    std::optional<material> surface;
+    auto uv = std::ranges::find(fields, 2u, &vertex_attribute::location);
+    if (mask) {
+      if (uv == fields.end() || uv->format != vertex_format::float2)
+        return caors::unexpected{incompatible};
+      surface = packet.binding;
+      layout = surface->layout();
+      auto found = std::ranges::find(material_layouts, layout);
+      key[2] = std::size_t(found - material_layouts.begin()) + 1;
+      if (found == material_layouts.end())
+        material_layouts.push_back(layout);
+      key[3] = mesh.streams()[uv->stream].stride;
+      key[4] = uv->offset;
+    }
+    auto [it, fresh] = s->layouts.try_emplace(key);
     if (fresh) {
-      gpu::vertex_stream_layout streams[] = {{source.stride, false}, {sizeof(instance), true}};
-      gpu::vertex_attribute attrs[7] = {{0, 0, pos->offset, gpu::vertex_format::float3}};
+      gpu::vertex_stream_layout streams[] = {{source.stride, false},
+                                             {sizeof(instance), true},
+                                             {static_cast<std::uint32_t>(key[3]), false}};
+      gpu::vertex_attribute attrs[8] = {{0, 0, pos->offset, gpu::vertex_format::float3}};
       for (unsigned i = 0; i < 6; ++i)
         attrs[i + 1] = {i + 1, 1, i * 16, gpu::vertex_format::float4};
-      auto req = detail::draw_access::prepare(d, {}, pair.vertex, "main", format,
-                                              {gpu::compare_mode::less, true}, {}, *fs, *entry,
-                                              {streams, attrs});
+      if (mask)
+        attrs[7] = {7, 2, uv->offset, vertex_format::float2};
+      auto req = detail::draw_access::prepare(
+          d, surface, stages.vertex, "main", format, {gpu::compare_mode::less, true}, layout, *fs,
+          *entry, {std::span(streams).first(mask ? 3 : 2), std::span(attrs).first(mask ? 8 : 7)});
       if (req.failed())
         return caors::unexpected{incompatible};
       it->second.request = std::move(req).value();
@@ -148,7 +176,12 @@ pick_result<pick_request> pick_request::begin(const gpu::device& d, gpu::shader_
                     {{}, std::uint64_t(s->ids.size()) * sizeof(instance)}};
     if (auto* idx = mesh.indices())
       draw.indices = gpu::index_source{idx->buffer.ref(), idx->offset, idx->format};
-    s->groups.push_back({mesh, &it->second, std::move(draw)});
+    if (mask) {
+      const auto& texcoords = mesh.streams()[uv->stream];
+      draw.streams.push_back({texcoords.buffer.ref(), texcoords.offset});
+      draw.inputs = rg::draw_bindings{surface->group()};
+    }
+    s->groups.push_back({mesh, std::move(surface), &it->second, std::move(draw)});
     for (auto& item : packets.subspan(batch.first, batch.count)) {
       auto clip = vp * item.world;
       if (!finite_matrix(clip))

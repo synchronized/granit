@@ -60,6 +60,8 @@ inline constexpr combination programs[] = {
     {"mesh", "shadow_ibl", combined},
     {"mesh", "shadow_ibl_blend", combined},
     {"mesh", "cast", cast},
+    {"textured_mesh", "masked_cast", cast},
+    {"masked_pick_vertex", "masked_pick", picking},
     {"mesh", "unlit", unlit},
     {"sky_vertex", "sky", sky},
     {"fullscreen", "filmic", tone},
@@ -71,6 +73,6 @@ inline constexpr combination programs[] = {
     {"pick_vertex", "canvas_solid", picking},
 };
 inline constexpr std::string_view headers[] = {
-    "mapped_direct", "maps", "mesh",    "effects",  "environment",
-    "shadow_filter", "ibl",  "surface", "lighting", "pbr"};
+    "mask_pass",   "cast",          "pick_vertex", "mapped_direct", "maps",     "mesh", "effects",
+    "environment", "shadow_filter", "ibl",         "surface",       "lighting", "pbr"};
 } // namespace granit::detail::standard_program

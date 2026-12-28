@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Granit contributors
 
 #include "../../rendering/draw_list_access.h"
-#include "../program.h"
+#include "../mask.h"
 #include <algorithm>
 #include <caors/containers/vector.h>
 #include <granit/standard/forward/opaque.h>
@@ -18,7 +18,7 @@ bool same(const draw_list& a, const draw_list& b) {
       a.packets(), b.packets(), [](const draw_packet& x, const draw_packet& y) {
         return x.id == y.id && x.world == y.world && x.part.source == y.part.source &&
                x.part.first == y.part.first && x.part.count == y.part.count &&
-               x.binding.group() == y.binding.group();
+               x.binding.alpha() == y.binding.alpha() && x.binding.group() == y.binding.group();
       });
 }
 }
@@ -155,6 +155,10 @@ material_result<bool> shadow_cache::begin(const gpu::device& d, const shadow_pla
   }
   // 比较完整绘制条件和不可变制品身份，不以场景局部序号或哈希判等。
   auto matches = [&] {
+    auto previous = detail::standard_stages(state_->library, "textured_mesh", "masked_cast");
+    auto current = detail::standard_stages(next->library, "textured_mesh", "masked_cast");
+    if (previous.vertex != current.vertex || previous.fragment != current.fragment)
+      return false;
     auto before = detail::standard_stages(state_->library, "mesh", "cast");
     auto after = detail::standard_stages(next->library, "mesh", "cast");
     return before.vertex && before.fragment && before.vertex == after.vertex &&

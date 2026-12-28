@@ -10,6 +10,10 @@ struct GranitSurface {
   float4 emission_metallic;
   float4 surface_factors;
 };
+void granit_clip(GranitSurface surface) {
+  if (saturate(surface.base_color.a) < saturate(surface.surface_factors.w))
+    discard;
+}
 // 独立材质入口只有一组，Forward 的第零组由视图共享。
 #ifdef GRANIT_FORWARD_SURFACE
 [[vk::binding(0, 1)]]

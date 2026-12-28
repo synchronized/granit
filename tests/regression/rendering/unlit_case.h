@@ -602,7 +602,7 @@ struct mapped_case {
   std::optional<rd::material> surface;
   gpu::texture white;
   gpu::texture_view white_view;
-  bool advance(gpu::device& d, bool textured, bool partial) {
+  bool advance(gpu::device& d, bool textured, bool partial, bool mask) {
     if (surface)
       return true;
     // 无切线的组合路径用白色补齐 MR 和自发光，保持原有回读基准。
@@ -655,6 +655,8 @@ struct mapped_case {
       unsigned char pixels[] = {0, 0, 0, 255, 64, 128, 255, 255};
       if (textured) {
         // UV0 选择右侧纹素。首次发布为 sRGB 128，替换后为纯红。
+        if (mask)
+          pixels[3] = 0;
         pixels[4] = previous ? 255 : 128;
         pixels[5] = pixels[6] = 0;
       }
@@ -687,6 +689,12 @@ struct mapped_case {
       rd::surface_map map{view->value().ref(), sampler.ref()};
       if (textured) {
         rd::surface_values values{.emission = {0, 0, 64.f / 255.f}, .occlusion = 128.f / 255.f};
+        if (mask) {
+          UNLIT_CHECK(instance->set_alpha_mode(rd::alpha_mode::mask).ok());
+          // 左纹素透明。右纹素首次恰好等于阈值，替换后高于阈值。
+          values.base_color.w = .5f;
+          values.alpha_cutoff = previous ? .25f : .5f;
+        }
         auto rev = instance->revision();
         if (!previous) {
           UNLIT_CHECK(instance->prepare(d).failed());
@@ -733,6 +741,8 @@ class scenario {
   std::optional<mapped_case> mapped_;
   alpha_transition transition_;
   std::optional<pick_case> picking_;
+  rd::scene mask_world_{1};
+  std::vector<std::pair<rd::pick_request, rd::object_id>> mask_picks_;
   canvas_case canvas_;
   std::optional<rd::debug_request> pending_debug_;
   std::optional<rd::debug_layer> debug_;
@@ -825,6 +835,7 @@ class scenario {
 
   std::optional<rd::shadow_maps> feature_;
   bool reuse_{};
+  bool mask_pass_{};
   std::optional<rd::shadow_plan> plan_;
   std::optional<gpu::shader_library> shaders_;
   rd::draw_list receivers_;
@@ -938,15 +949,19 @@ class scenario {
     if (scene_case == 25 || textured) {
       if (!mapped_)
         mapped_.emplace();
-      if (!mapped_->advance(device, textured, scene_case == 22))
+      if (!mapped_->advance(device, textured, scene_case == 22, mask_pass_))
         return false;
     }
     if (!mesh_request_) {
       // 两条流及索引都在本轮退出时释放，下一轮才创建实际几何。
       const float positions[] = {-0.28f, -0.35f, 0, 0.28f, -0.35f, 0, 0, 0.35f, 0};
       const float normals[] = {0, 0, 1, 0, 0, 1, 0, 0, 1};
-      const float uv_tangent[] = {.75f, .5f, 1, 0,    0,   1, .75f, .5f, 1,
-                                  0,    0,   1, .75f, .5f, 1, 0,    0,   1};
+      float uv_tangent[] = {.75f, .5f, 1, 0, 0, 1, .75f, .5f, 1, 0, 0, 1, .75f, .5f, 1, 0, 0, 1};
+      if (mask_pass_) {
+        uv_tangent[0] = 0;
+        uv_tangent[6] = 1;
+        uv_tangent[12] = .5f;
+      }
       rd::vertex_data streams[] = {{std::as_bytes(std::span(positions)), 12},
                                    {std::as_bytes(std::span(normals)), 12},
                                    {std::as_bytes(std::span(uv_tangent)), 24}};
@@ -1002,9 +1017,18 @@ class scenario {
       UNLIT_CHECK(rd::check_forward_layout(geo, rd::forward_inputs::mapped) ==
                   rd::forward_layout_issue::missing_tangent);
       // 第 18 轮同时绘制替换前后的快照，阴影与 IBL 组合时左侧保留纯色材质。
-      if (scene_case == 18)
+      if (mask_pass_ && scene_case == 18) {
+        auto behind = objects.front();
+        behind.world[3][2] = .8f;
+        behind.bounds = caors::math::sphere{{-.5f, 0, .8f}, .5f};
         objects.front().materials[0] = *mapped_->previous;
-      objects.back().materials[0] = *mapped_->surface;
+        objects.back().materials[0] = *mapped_->surface;
+        objects.push_back(behind);
+      } else {
+        if (scene_case == 18)
+          objects.front().materials[0] = *mapped_->previous;
+        objects.back().materials[0] = *mapped_->surface;
+      }
       mapped_.reset();
     } else if (mapped_) {
       auto center = objects.front();
@@ -1018,6 +1042,8 @@ class scenario {
     }
     if (scene_case >= 19 && scene_case < 25) {
       auto blocker = objects.front();
+      if (mask_pass_)
+        blocker.materials[0] = objects.back().materials[0];
       blocker.world[3][2] = 2;
       if (scene_case == 21)
         blocker.world[3][0] = -0.60f;
@@ -1045,6 +1071,22 @@ class scenario {
     rd::visibility camera;
     caors::math::frustum clip = {{{1, 0, 0}, 1},  {{-1, 0, 0}, 1}, {{0, 1, 0}, 1},
                                  {{0, -1, 0}, 1}, {{0, 0, 1}, 1},  {{0, 0, -1}, 1}};
+    if (mask_pass_ && scene_case == 18) {
+      auto ids = mask_world_.replace({1, 0}, objects).value();
+      rd::visibility view;
+      UNLIT_CHECK(view.consume(mask_world_.publish().value(), clip, {0, 0, 100}).ok());
+      auto picking = rd::draw_list::collect(device, view).value();
+      // 独立阶段测试库只含实心拾取程序，禁止静默填平孔洞。
+      auto missing = rd::pick_request::begin(device, library(), picking,
+                                             caors::math::mat4_t<float>{1.f}, {32, 16}, {7, 8});
+      UNLIT_CHECK(missing.failed() && missing.error() == rd::pick_issue::incompatible);
+      for (unsigned x : {7u, 8u}) {
+        auto request = rd::pick_request::begin(device, portable::standard(), picking,
+                                               caors::math::mat4_t<float>{1.f}, {32, 16}, {x, 8});
+        UNLIT_CHECK(request.ok());
+        mask_picks_.emplace_back(std::move(request).value(), ids[x == 7 ? 2 : 0]);
+      }
+    }
     if (scene_case == 26) {
       transition_.objects = objects;
       picking_.emplace().start(device, objects, clip);
@@ -1059,7 +1101,9 @@ class scenario {
                     .value();
       return true;
     }
-    UNLIT_CHECK(list.batches(2).value().size() == (scene_case == 25 || textured ? 2u : 1u));
+    UNLIT_CHECK(list.batches(2).value().size() == (mask_pass_ && scene_case == 18 ? 3u
+                                                   : scene_case == 25 || textured ? 2u
+                                                                                  : 1u));
     if (scene_case >= 19 && scene_case < 25) {
       UNLIT_CHECK(list.packets().size() == 2);
       receivers_ = std::move(list);
@@ -1106,6 +1150,10 @@ class scenario {
       else
         plan_ = rd::shadow_plan::directional(source, cam, {}, settings).value();
       UNLIT_CHECK(!shadows_.begin(device, *plan_, *shaders_).value());
+      if (mask_pass_) {
+        auto missing = shadows_.begin(device, *plan_, library());
+        UNLIT_CHECK(missing.failed() && missing.error() == rd::material_issue::incompatible);
+      }
       UNLIT_CHECK(!shadows_.begin(device, *plan_, *shaders_).value());
       return false;
     }
@@ -1132,6 +1180,14 @@ class scenario {
 
 public:
   bool advance(gpu::device& device) {
+    while (!mask_picks_.empty()) {
+      auto& [request, id] = mask_picks_.back();
+      auto hit = request.try_take(device, mask_world_);
+      if (!hit)
+        return false;
+      UNLIT_CHECK(hit->ok() && hit->value() == id);
+      mask_picks_.pop_back();
+    }
     if (picking_) {
       if (!picking_->advance(device))
         return false;
@@ -1202,7 +1258,7 @@ public:
       }
       for (std::size_t i = 0; i < std::size(regression::baselines); ++i) {
         const auto& reference = regression::baselines[i];
-        if (round_ != reference.round)
+        if (mask_pass_ || round_ != reference.round)
           continue;
         // 阴影缓存复用会重复同一轮。重复帧仍须通过，但不能顶替遗漏的场景。
         UNLIT_CHECK(i <= verified_images_);
@@ -1322,6 +1378,12 @@ public:
         int left = std::to_integer<int>(data[(32 * 8 + 8) * 4]);
         int right = std::to_integer<int>(data[(32 * 8 + 24) * 4]);
         // 标准材质遮蔽为 128/255。1 lux 的均匀环境贡献约 40，无遮挡时另有 198 直接光。
+        if (mask_pass_) {
+          // 左侧接收面透过遮罩孔洞受光，右侧接收面本身的孔洞露出天空。
+          UNLIT_CHECK(std::to_integer<int>(data[(32 * 8 + 6) * 4]) > 180);
+          UNLIT_CHECK(data[(32 * 8 + 23) * 4] == data[0]);
+          std::puts("sampled-mask-ok");
+        }
         if (round_ == 25) {
           UNLIT_CHECK(std::abs(left - 238) <= 2);
           // 镜像使法线背向相机，仅保留第二个纹素的自发光。
@@ -1341,6 +1403,10 @@ public:
           auto hit = data.subspan((32 * 8 + x) * 4, 4);
           int value = std::to_integer<int>(hit[0]);
           if (round_ == 18 && x == 8) {
+            if (mask_pass_) {
+              UNLIT_CHECK(std::abs(std::to_integer<int>(data[(32 * 8 + 7) * 4]) - 198) <= 2);
+              UNLIT_CHECK(data[(32 * 8 + 23) * 4 + 3] == std::byte{0});
+            }
             // 128 sRGB 转线性后约 0.216，加上粗糙表面的镜面项。
             UNLIT_CHECK(std::abs(value - 44) <= 2);
           } else if (round_ >= 19 && x == 8) {
@@ -1388,6 +1454,12 @@ public:
         shaders_.reset();
         receivers_ = {};
       }
+      // 保留原有全图基线，另绘制一次遮罩场景，独立核对孔洞和覆盖区。
+      if (!mask_pass_ && (round_ == 18 || round_ == 22)) {
+        mask_pass_ = true;
+        return false;
+      }
+      mask_pass_ = false;
       ++round_;
       return false;
     }

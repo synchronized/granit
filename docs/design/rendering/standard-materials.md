@@ -46,13 +46,13 @@ if (issue == forward_layout_issue::none) {
 | mask | 低于阈值丢弃，相等保留，保留处写深度 | 同一规则，孔洞不写深度或对象 ID |
 | blend | 沿用 source_over，深度测试且不写深度 | 沿用排除策略 |
 
-当前 `src/rendering/material.cpp` 由常量算出 `discarded()`，绘制前可跳过整包。
+P1 基线中 `src/rendering/material.cpp` 由常量算出 `discarded()`，绘制前可跳过整包。
 保留纯色快速路径。标准贴图遮罩须允许片元决定覆盖，不能仅凭常量提前剔除。
 三条路径共用 Slang 函数，将基础色因子 Alpha 与采样 Alpha 相乘后限制到 [0, 1]，
 和同范围阈值比较。Alpha 不作 sRGB 解码。各视图使用各自的导数选择 mip，
 一致性指采样规则和阈值一致，不承诺跨投影相同像素。
 
-遮罩投影和拾取只绑定所需常量、基础色和采样器，复用材质快照，避免占用光照组。
+遮罩投影和拾取只读取所需常量、基础色和采样器，复用材质快照，避免占用光照组。
 缓存键覆盖实际布局、特化、绕序和剔除状态。资源或阈值变化须使旧投影内容失效，
 仅换纹理无需重建相同布局的管线。缺少必要程序时显式失败，禁止退回实心轮廓。
 
@@ -76,7 +76,7 @@ if (issue == forward_layout_issue::none) {
 
 ## 程序预算
 
-`src/standard/shader_programs.h` 的完整表有 42 个逻辑组合，其中 Forward 为
+P1 基线 `src/standard/shader_programs.h` 的完整表有 42 个逻辑组合，其中 Forward 为
 4 种输入 × 4 条光照路径 × 2 种混合入口，共 32 个。普通与混合入口共享片元代码。
 逻辑组合数、独立字节码数、管线数和归档大小应分别统计。
 

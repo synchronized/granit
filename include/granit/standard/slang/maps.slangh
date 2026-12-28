@@ -1,8 +1,13 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Granit contributors
 
+#ifdef GRANIT_MASK_PASS
+[[vk::binding(1, 0)]] Texture2D<float4> granit_base_color_map;
+[[vk::binding(2, 0)]] SamplerState granit_base_color_sampler;
+#else
 [[vk::binding(1, 1)]] Texture2D<float4> granit_base_color_map;
 [[vk::binding(2, 1)]] SamplerState granit_base_color_sampler;
+#endif
 void granit_sample_base(float2 uv, inout GranitSurface surface) {
   surface.base_color *= granit_base_color_map.Sample(granit_base_color_sampler, uv);
 }

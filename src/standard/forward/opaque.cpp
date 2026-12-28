@@ -4,7 +4,7 @@
 #include "../../gpu/device_borrow.h"
 #include "../../rendering/draw_access.h"
 #include "../../rendering/draw_list_access.h"
-#include "../program.h"
+#include "../mask.h"
 #include <algorithm>
 #include <bit>
 #include <caors/containers/string.h>
@@ -126,6 +126,7 @@ struct opaque_request::lighting_job {
     gpu::shader_program::stages stages{};
     const gpu::reflected_entry* entry{};
   };
+  mapped_program masked_cast{};
   mapped_program mapped[2]{}, textured[2]{}, uv[2]{};
   mapped_program& select(forward_inputs inputs, bool blend) {
     if (inputs == forward_inputs::mapped_no_normal)
@@ -306,6 +307,15 @@ opaque_request::start(const gpu::device& d, std::span<const opaque_item> items,
         return caors::unexpected{material_issue::incompatible};
     }
   }
+  if (!lights && !sky && std::ranges::any_of(items, [](const auto& item) {
+        return detail::sampled_mask(item.surface);
+      })) {
+    auto& masked = out.lighting_->masked_cast;
+    masked.stages = detail::standard_stages(out.lighting_->library, "textured_mesh", "masked_cast");
+    masked.entry = detail::mask_entry(masked.stages);
+    if (!masked.entry)
+      return caors::unexpected{material_issue::incompatible};
+  }
   out.lighting_->paired_vertex = pair.vertex;
   for (auto& item : items) {
     out.lighting_->vertices.push_back(
@@ -393,8 +403,9 @@ opaque_request::scene_impl(const gpu::device& d, const draw_list& list, gpu::tex
     auto& mesh = packet.part.source;
     if (!mesh.valid_for(d))
       return caors::unexpected{material_issue::device_mismatch};
-    const auto inputs =
-        lights ? required_inputs(packet.binding.definition()) : forward_inputs::basic;
+    const auto inputs = lights ? required_inputs(packet.binding.definition())
+                        : detail::sampled_mask(packet.binding) ? forward_inputs::textured
+                                                               : forward_inputs::basic;
     if (check_forward_layout(mesh, inputs) != forward_layout_issue::none)
       return caors::unexpected{material_issue::incompatible};
     items.push_back({packet.binding, library, vertex, "main", packet.part.count});
@@ -587,14 +598,26 @@ material_result<bool> opaque_request::prepare_lighting(const gpu::device& d) {
         fragment = selected.stages.fragment;
         entry = selected.entry;
       }
+      auto layout = job.layout.ref();
+      bool masked = m && detail::sampled_mask(*m);
+      if (!job.lights && masked) {
+        vertex = job.masked_cast.stages.vertex;
+        fragment = job.masked_cast.stages.fragment;
+        entry = job.masked_cast.entry;
+        layout = m->layout();
+        data_->draws[i].inputs = rg::draw_bindings{m->group()};
+      }
       // 按目标反射取编号。自定义片元没有此常量时保持其独立的 Alpha 实现。
-      auto alpha = entry->specialize("granit_blend", blend ? 1 : 0);
+      auto alpha = masked ? entry->specialize("granit_mask", 1)
+                          : entry->specialize("granit_blend", blend ? 1 : 0);
+      if (job.lights && masked && !alpha)
+        return caors::unexpected{material_issue::incompatible};
       gpu::graphics_specialization specialization{};
       if (job.lights && alpha)
         specialization.fragment = {&*alpha, 1};
       auto request = detail::draw_access::prepare(
           d, m, vertex, vs.entry, data_->format, {gpu::compare_mode::less, !data_->sky && !blend},
-          job.layout.ref(), *fragment, *entry, {vs.streams, vs.fields},
+          layout, *fragment, *entry, {vs.streams, vs.fields},
           blend ? gpu::blend_mode::source_over : gpu::blend_mode::replace,
           job.lights ? std::span<const gpu::bind_group_layout_ref>(layouts)
                      : std::span<const gpu::bind_group_layout_ref>{},

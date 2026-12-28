@@ -124,7 +124,7 @@ int main(int argc, char** argv) try {
         name == "granit/standard/slang/lighting.slangh" ||
         name == "granit/standard/slang/pbr.slangh")
       return read(headers / name);
-    if (name == "granit/standard/slang/cast.slang")
+    if (name == "granit/standard/slang/cast.slangh")
       return read(headers / name);
     if (name != "color.slangh" && name != "mask.slangh")
       return {};

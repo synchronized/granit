@@ -51,6 +51,8 @@ template <class T> using material_result = caors::result<T, material_issue>;
 /** 以两个 caors::vec4 参数的第四分量分别提供透明度和裁剪阈值。 */
 struct alpha_parameters {
   parameter_id opacity, cutoff;
+  /** 覆盖率依赖片元采样，不能按常量提前丢弃整个绘制包。 */
+  bool sampled{};
 };
 
 /** 批量编辑中的数值参数，空值恢复模板默认值。 */

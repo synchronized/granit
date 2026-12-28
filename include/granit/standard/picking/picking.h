@@ -32,8 +32,8 @@ public:
   pick_request(pick_request&&) noexcept;
   pick_request& operator=(pick_request&&) noexcept;
   ~pick_request();
-  /** 复制标准静态网格的投影和身份，保活几何，宿主保证网格内容稳定至完成。
-   * 跳过透明混合和已剔除的遮罩。投影、列表和尺寸须来自同一视图。 */
+  /** 复制投影和身份，保活几何和遮罩材质。宿主保持网格和纹理内容稳定至完成。
+   * 跳过透明混合，标准贴图遮罩按 UV0 裁剪。投影、列表和尺寸须来自同一视图。 */
   [[nodiscard]] static pick_result<pick_request>
   begin(const gpu::device&, gpu::shader_library, const draw_list&,
         const caors::math::mat4_t<float>& view_projection, gpu::pixel_extent, pick_point);

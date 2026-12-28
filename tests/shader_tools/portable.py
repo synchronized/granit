@@ -56,15 +56,17 @@ def check_features(compiler, headers, temp, validator, tint, full):
         (root / directory / name).write_bytes((Path(headers) / directory / name).read_bytes())
     canvas = {"canvas_vertex_canvas_solid", "canvas_vertex_canvas_image"}
     subset("canvas", canvas, root)
-    subset("picking,debug", canvas | {"canvas_world_canvas_solid", "pick_vertex_canvas_solid"})
+    subset("picking,debug", canvas | {"canvas_world_canvas_solid",
+                                      "pick_vertex_canvas_solid", "masked_pick_vertex_masked_pick"})
     subset("base-color", {"mesh_unlit"} | lit("mesh", "forward")
            | lit("textured_mesh", "textured_forward"))
-    paths = {"mesh_unlit", "mesh_cast"}
+    paths = {"mesh_unlit", "mesh_cast", "textured_mesh_masked_cast"}
     for fragment in ("forward", "shadowed", "ibl", "shadow_ibl"):
         paths |= lit("textured_mesh", "uv_" + fragment)
         paths |= lit("mesh", fragment) | lit("mapped_mesh", "mapped_" + fragment)
     subset("shadow,pbr,ibl", paths)
-    renderer = {"mesh_unlit", "mesh_cast", "sky_vertex_sky", "fullscreen_filmic"}
+    renderer = {"mesh_unlit", "mesh_cast", "textured_mesh_masked_cast",
+                "sky_vertex_sky", "fullscreen_filmic"}
     subset("forward-renderer,base-color,pbr", renderer | lit("mesh", "shadow_ibl")
            | lit("textured_mesh", "uv_shadow_ibl")
            | lit("mapped_mesh", "mapped_shadow_ibl") | lit("textured_mesh", "textured_shadow_ibl"))
@@ -121,7 +123,7 @@ def check_library(compiler, headers, temp, validator, tint):
         return [line for line in index.splitlines() if line.startswith(b'"standard" ')]
 
     stats = subprocess.check_output([compiler, "inspect", "--stats", archive], text=True).splitlines()
-    if len(stats) != 3 or any(not line.startswith(f"{target} programs=42 stages=32 code=")
+    if len(stats) != 3 or any(not line.startswith(f"{target} programs=44 stages=35 code=")
                                for line, target in zip(stats, ("vulkan", "webgpu"))):
         raise RuntimeError(f"标准库共享阶段计数错误 {stats}")
     code = sum(int(line.split("code=")[1]) for line in stats[:2])
@@ -130,7 +132,7 @@ def check_library(compiler, headers, temp, validator, tint):
         raise RuntimeError(f"归档字节统计错误 {stats}")
     check_features(compiler, headers, temp, validator, tint, archive)
     both = programs(archive)
-    if len(both) != 84:
+    if len(both) != 88:
         raise RuntimeError("双目标程序数量错误")
     for target in ("unknown", "webgpu"):
         out = Path(temp, "rejected", target)
@@ -147,7 +149,7 @@ def check_library(compiler, headers, temp, validator, tint):
         if set(out.iterdir()) != {out / "standard.grshlib"}:
             raise RuntimeError("单目标构建写出额外文件")
         entries = programs(out / "standard.grshlib")
-        if len(entries) != 42 or entries != [p for p in both if target.encode() in p]:
+        if len(entries) != 44 or entries != [p for p in both if target.encode() in p]:
             raise RuntimeError(f"{target} 裁剪结果错误")
 
 
@@ -339,7 +341,9 @@ def main():
             "mesh_ibl_blend": 9,
             "mesh_shadow_ibl": 10,
             "mesh_shadow_ibl_blend": 10,
-            "mesh_cast": 3,
+            "mesh_cast": 4,
+            "textured_mesh_masked_cast": 7,
+            "masked_pick_vertex_masked_pick": 6,
             "mesh_unlit": 4,
             "sky_vertex_sky": 3,
             "fullscreen_filmic": 3,
@@ -348,7 +352,7 @@ def main():
             "canvas_vertex_canvas_image": 2,
             "canvas_vertex_canvas_solid": 2,
             "canvas_world_canvas_solid": 2,
-            "pick_vertex_canvas_solid": 2,
+            "pick_vertex_canvas_solid": 3,
         }
         expected.update({name.replace("mapped_mesh_mapped_", "textured_mesh_uv_"): count
                          for name, count in expected.items() if name.startswith("mapped_")})
@@ -358,10 +362,11 @@ def main():
         if actual != expected:
             sys.exit(f"标准 Program 依赖变化 {actual}")
         for ext in ("spv", "wgsl"):
-            if len(list(Path(temp).glob(f"*.{ext}"))) != 48:
-                sys.exit(f"标准库应输出 48 个 {ext} 入口")
+            if len(list(Path(temp).glob(f"*.{ext}"))) != 51:
+                sys.exit(f"标准库应输出 51 个 {ext} 入口")
         run(host, source, headers, temp)
         for name in (
+            "masked_pick", "masked_pick_vertex", "masked_cast",
             "triangle", "pick_vertex", "canvas_world", "canvas_vertex", "canvas_image",
             "canvas_solid", "fullscreen", "fxaa", "encode_srgb", "filmic", "mapped_mesh", "mapped_ibl",
             "textured_forward",

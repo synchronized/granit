@@ -28,7 +28,11 @@ void extract_standard(const fs::path& root) {
         check(solid && solid->artifact.data() == entry->artifact.data(),
               "两种 Alpha 模式必须复用同一片元载荷");
         auto& reflection = entry->reflection;
-        check(reflection.constants.size() == 1 && reflection.constants.front().default_value == 0 &&
+        bool mapped = !p.program.starts_with("mesh_");
+        check(reflection.constants.size() == (mapped ? 2u : 1u) &&
+                  std::ranges::all_of(reflection.constants,
+                                      [](auto c) { return c.default_value == 0; }) &&
+                  reflection.specialize("granit_mask", 1).has_value() == mapped &&
                   reflection.specialize("granit_blend", 1).has_value(),
               "缺少标准 Alpha 特化常量或默认值错误");
       }
@@ -79,6 +83,9 @@ void compare(const fs::path& root) {
                     "triangle",
                     "mesh",
                     "forward",
+                    "masked_pick_vertex",
+                    "masked_pick",
+                    "masked_cast",
                     "pick_vertex",
                     "canvas_world",
                     "canvas_vertex",

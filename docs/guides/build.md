@@ -412,6 +412,8 @@ granit_shader_compiler standard --features canvas --target webgpu include out/ui
 它只打包协调器实际使用的组合光照路径。若还要独立调用直接光、阴影或 IBL Pass，
 显式追加对应功能。每条光照路径保留透明与不透明程序。只选择 `pbr` 不包含
 仅基色贴图的无切线路径，混合场景还需选择 `base-color`。
+含投影的配置自动包含 `textured_mesh_masked_cast`，`picking` 自动包含
+`masked_pick_vertex_masked_pick`。主路径的贴图遮罩沿用对应贴图程序。
 
 仅使用高层 Forward 且混用四种模板时，可直接按部署目标打包。下面的工具路径须使用
 本机可执行文件的绝对路径。需要 FXAA、sRGB 编码或 ImGui 时另选 `post` 或 `canvas`。

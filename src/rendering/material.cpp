@@ -699,7 +699,7 @@ material_result<void> material_instance::publish_impl(const gpu::device& d,
     return caors::unexpected{not_ready};
   // 绑定组已保活实际参数区间和纹理，发布后不再暴露可写缓冲区。
   bool discarded = false;
-  if (alpha_ == alpha_mode::mask) {
+  if (alpha_ == alpha_mode::mask && !definition_.data_->alpha->sampled) {
     auto color = std::get<caors::vec4>(get(definition_.data_->alpha->opacity).value());
     auto factors = std::get<caors::vec4>(get(definition_.data_->alpha->cutoff).value());
     discarded = std::clamp(color[3], 0.f, 1.f) < std::clamp(factors[3], 0.f, 1.f);

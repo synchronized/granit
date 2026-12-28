@@ -9,6 +9,19 @@
 #include <granit/standard/material/surface.h>
 
 namespace granit::rendering {
+TEST_CASE("标准布局仅对贴图模板推迟遮罩判定", "[standard_material]") {
+  using layout = standard_surface_layout;
+  REQUIRE(layout::description().alpha);
+  CHECK_FALSE(layout::description().alpha->sampled);
+  for (auto desc : {layout::textured_description(), layout::mapped_description(),
+                    layout::mapped_no_normal_description()}) {
+    REQUIRE(desc.alpha);
+    CHECK(desc.alpha->sampled);
+    CHECK(desc.alpha->opacity == layout::base_color);
+    CHECK(desc.alpha->cutoff == layout::surface_factors);
+  }
+}
+
 TEST_CASE("从归档按几何输入选择标准模板，不依赖固定光照名称", "[standard_material]") {
   const auto& library = portable::standard();
   for (auto inputs : {forward_inputs::basic, forward_inputs::textured,

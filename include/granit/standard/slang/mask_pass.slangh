@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Granit contributors
+
+#define GRANIT_MASK_PASS
+#define GRANIT_BASE_ONLY
+#include "surface.slangh"
+#include "maps.slangh"
+
+void granit_clip_uv(float2 uv) {
+  GranitSurface surface = granit_surface;
+  granit_sample_base(uv, surface);
+  granit_clip(surface);
+}

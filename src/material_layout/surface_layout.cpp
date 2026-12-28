@@ -41,6 +41,7 @@ material_layout_desc standard_surface_layout::mapped_description() {
   };
   auto result = description();
   result.group = 1;
+  result.alpha->sampled = true;
   result.resources = resources;
   return result;
 }
