@@ -21,7 +21,7 @@ struct forward_view_state::state {
     manual_exposure exposure;
     opaque_request sky;
     std::optional<opaque_request> scene;
-    std::optional<forward_opaque> background;
+    std::optional<forward_opaque> background, foreground;
   };
   std::shared_ptr<const forward_renderer::config> owner;
   shadow_cache cache;
@@ -155,6 +155,7 @@ material_result<void> forward_renderer::begin(const gpu::device& d, forward_view
                                                     input.exposure,
                                                     std::move(sky).value(),
                                                     {},
+                                                    {},
                                                     {}});
   return {};
 }
@@ -176,7 +177,14 @@ std::optional<material_result<forward_recipe>> forward_view_state::advance(state
     s.pending.reset();
     return caors::unexpected{issue};
   };
-  // 阴影与天空独立准备。每个请求的终态只读取一次，等待期间不保留调用方视图。
+  // 天空上传不依赖阴影。每轮分别推进，完成的一侧保留结果，不重复提交或取走。
+  if (!w.background) {
+    if (auto sky = w.sky.try_take(d)) {
+      if (sky->failed())
+        return fail(sky->error());
+      w.background.emplace(std::move(*sky).value());
+    }
+  }
   if (!w.scene) {
     auto maps = s.cache.poll(d);
     if (!maps)
@@ -190,20 +198,16 @@ std::optional<material_result<forward_recipe>> forward_view_state::advance(state
       return fail(scene.error());
     w.scene.emplace(std::move(scene).value());
   }
-  if (!w.background) {
-    auto sky = w.sky.try_take(d);
-    if (!sky)
-      return {};
-    if (sky->failed())
-      return fail(sky->error());
-    w.background.emplace(std::move(*sky).value());
+  if (!w.foreground) {
+    if (auto scene = w.scene->try_take(d)) {
+      if (scene->failed())
+        return fail(scene->error());
+      w.foreground.emplace(std::move(*scene).value());
+    }
   }
-  auto scene = w.scene->try_take(d);
-  if (!scene)
+  if (!w.background || !w.foreground)
     return {};
-  if (scene->failed())
-    return fail(scene->error());
-  auto combined = scene->value().with_sky(d, *w.background);
+  auto combined = w.foreground->with_sky(d, *w.background);
   if (combined.failed())
     return fail(combined.error());
   auto recipe = forward_recipe::compose(combined.value(), c.tone, w.exposure);
