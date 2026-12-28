@@ -165,6 +165,92 @@ void graph(gpu::instance& root, gpu::device& device) {
   ready.report("graph.submit_to_readback");
 }
 
+void mapped_material(gpu::instance& root, gpu::device& device) {
+  using surface = rd::standard_surface;
+  auto schema = surface::create(portable::standard(), rd::forward_inputs::mapped).value();
+  auto create = [&](unsigned char color) {
+    auto texture = take(
+        root, device.request_texture({1, 1, 1, 1, gpu::texture_format::rgba8_unorm,
+                                      gpu::texture_usage::sampled | gpu::texture_usage::copy_dst}));
+    auto upload = device.create_upload_batch().value();
+    const std::array<unsigned char, 4> pixel{color, color, 255, 255};
+    VERIFY(upload
+               .upload_texture(texture.ref(), {0, 0, 0, 0, 1, 1}, {0, 4},
+                               std::as_bytes(std::span(pixel)))
+               .ok());
+    auto commands = std::move(upload).finish().value();
+    complete(root, device.default_queue().submit(commands));
+    return texture;
+  };
+  auto white = create(255);
+  auto blue = create(128);
+  auto first = take(root, device.request_texture_view(white.ref()));
+  auto second = take(root, device.request_texture_view(blue.ref()));
+  auto sampler = take(root, device.request_sampler());
+  rd::surface_map a{first.ref(), sampler.ref()}, b{second.ref(), sampler.ref()};
+  rd::surface_maps maps{a, a, a, a, a};
+  std::vector<rd::material_instance> instances;
+  instances.reserve(16);
+  auto publish = [&](rd::material_instance& item, clock_type::time_point& requested) {
+    auto pending = item.prepare(device).value();
+    requested = clock_type::now();
+    advance(root, [&] { return pending.poll(device).value(); });
+    VERIFY(item.publish(device, std::move(pending)).ok());
+  };
+  // 先让全部实例持有已发布快照。冷启动单列，不混入稳态分位数。
+  for (unsigned i = 0; i < 16; ++i) {
+    auto& item = instances.emplace_back(schema);
+    VERIFY(surface::apply_full(device, item, {}, maps, {}).ok());
+    clock_type::time_point requested;
+    auto start = clock_type::now();
+    publish(item, requested);
+    auto end = clock_type::now();
+    if (!i)
+      std::printf("mapped.first_publish_ns=%lld\n",
+                  static_cast<long long>(
+                      std::chrono::duration_cast<std::chrono::nanoseconds>(end - start).count()));
+  }
+  samples current;
+  for (unsigned i = 0; i < warmup + count; ++i) {
+    auto start = clock_type::now();
+    auto snapshot = instances.front().current(device);
+    current.add(i, start, clock_type::now());
+    VERIFY(snapshot.ok() && snapshot->revision() == instances.front().revision());
+  }
+  current.report("mapped.current");
+  auto run = [&](const char* name, unsigned instance_count, bool replace) {
+    samples prepare, total;
+    unsigned groups = 0, layouts = 0;
+    for (unsigned i = 0; i < warmup + count; ++i) {
+      auto& item = instances[i % instance_count];
+      auto previous = item.current(device).value();
+      if (replace) {
+        maps.base_color = i % 2 ? a : b;
+        VERIFY(surface::apply_full(device, item, {}, maps, {}).ok());
+      }
+      VERIFY(item.revision() == previous.revision() + (replace ? 1u : 0u));
+      clock_type::time_point requested;
+      auto start = clock_type::now();
+      publish(item, requested);
+      auto end = clock_type::now();
+      prepare.add(i, start, requested);
+      total.add(i, start, end);
+      auto next = item.current(device).value();
+      VERIFY(next.revision() == item.revision() && device.contains(previous.group()));
+      if (i >= warmup) {
+        groups += next.group() != previous.group();
+        layouts += next.layout() != previous.layout();
+      }
+    }
+    prepare.report((std::string(name) + ".prepare").c_str());
+    total.report((std::string(name) + ".to_publish").c_str());
+    std::printf("%s changed_groups=%u changed_layouts=%u n=%u\n", name, groups, layouts, count);
+  };
+  run("mapped.repeat", 1, false);
+  run("mapped.shared", 16, false);
+  run("mapped.replace", 1, true);
+}
+
 void material(gpu::instance& root, gpu::device& device) {
   using surface = rd::standard_surface;
   rd::material_instance instance(surface::create(granit_tests::library(), "unlit").value());
@@ -206,6 +292,7 @@ void material(gpu::instance& root, gpu::device& device) {
     });
   }
   pipeline.report("material.pipeline_request_to_ready");
+  mapped_material(root, device);
 }
 
 void scene() {

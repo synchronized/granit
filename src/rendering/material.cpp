@@ -563,6 +563,7 @@ struct prepared_material::state {
       return b;
     if (!group_request) {
       caors::vector<gpu::binding> entries;
+      entries.reserve(1 + resources.size());
       entries.emplace_back(binding, buffer.ref(), 0, bytes.view().size());
       for (auto& r : resources)
         std::visit([&](auto ref) { entries.emplace_back(r.binding, ref); }, r.resource);
@@ -651,6 +652,7 @@ material_instance::prepare(const gpu::device& d, std::span<const material_resour
   if (inputs.size() != schema.resources.size() - count)
     return caors::unexpected{invalid_resource};
   caors::vector<const material_resources*> sources;
+  sources.reserve(schema.resources.size());
   for (const auto& field : schema.resources) {
     const material_resources* source = nullptr;
     if (selected_) {
@@ -689,6 +691,11 @@ material_instance::prepare(const gpu::device& d, std::span<const material_resour
     part->queue = d.default_queue();
     part->binding = program.binding;
     part->bytes = std::move(bytes).value();
+    // 一个逻辑资源可能对应多个绑定槽，各用途按自己的物理布局预留。
+    std::size_t slots = 0;
+    for (const auto& field : program.resources)
+      slots += field.bindings.size();
+    part->resources.reserve(slots);
     for (const auto& field : program.resources) {
       auto src = schema.resource(field.id);
       auto& resource = sources[static_cast<std::size_t>(src - schema.resources.data())]->resource;
@@ -696,6 +703,7 @@ material_instance::prepare(const gpu::device& d, std::span<const material_resour
         part->resources.push_back({slot, resource});
     }
     caors::vector<gpu::binding_layout> layout;
+    layout.reserve(1 + slots);
     for (const auto& b : program.entry->bindings)
       if (b.group == program.group)
         layout.push_back({b.binding, b.kind, b.visibility, b.min_size, false, b.sampling});

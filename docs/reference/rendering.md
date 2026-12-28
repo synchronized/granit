@@ -171,6 +171,11 @@ auto opaque = opaque_request::begin(device, items, format);
 单控制线程编辑 `material_instance`，涉及 GPU 的操作在设备线程串行执行。
 数值批量编辑失败或无变化时保留修订和候选。持续选择的资源在编辑成功后可释放原所有者，
 直接传给 `prepare` 的临时资源由宿主保活到发布或放弃。
+再次绘制已发布材质时可直接保留快照，或通过 `current(device)` 取回。该方法只返回最近
+一次成功发布的版本，编辑后可能落后于实例修订。若要求最新值，比较两者的 `revision()`，
+并确认本次临时资源和默认输入与发布时一致。仅更换这些输入不会改变逻辑修订，仍需重新
+准备和发布。重复调用 `prepare` 会申请新绑定，成功接纳新候选后旧候选失效。
+
 资源清除列表可作为 `edit` 第四个参数。设备重建时使用 `detach_device()` 和
 `pending_resources()`，详见[材质事务及重新关联](../design/rendering/material.md)。
 

@@ -26,6 +26,19 @@ def verify(line):
     return phase, data.get("payload")
 
 
+def verify_bindings(lines):
+    # 只校验观察结果完整、计数合法。未来复用绑定时，变化次数可以低于样本数。
+    for scenario in ("mapped.repeat", "mapped.shared", "mapped.replace"):
+        records = [line for line in lines if line.startswith(scenario + " ")]
+        if len(records) != 1:
+            raise ValueError(f"{scenario} 缺少或重复绑定统计")
+        fields = dict(item.split("=", 1) for item in records[0].split()[1:])
+        if int(fields.get("n", -1)) != 101 or any(
+                not 0 <= int(fields.get(key, -1)) <= 101
+                for key in ("changed_groups", "changed_layouts")):
+            raise ValueError(f"{scenario} 绑定统计超出样本范围")
+
+
 def collect(binary, output, rounds, sdk, driver):
     if rounds < 2:
         raise ValueError("至少需要两个独立轮次")
@@ -37,12 +50,14 @@ def collect(binary, output, rounds, sdk, driver):
     output.mkdir(parents=True)
     (output / "environment.json").write_text(json.dumps(metadata, indent=2), encoding="utf-8")
     for index in range(1, rounds + 1):
-        for module, expected in (("graph", 4), ("material", 4), ("scene", 4), ("transfer", 11)):
+        for module, expected in (("graph", 4), ("material", 11), ("scene", 4), ("transfer", 11)):
             log = output / f"{index}-{module}.log"
             with log.open("wb") as stream:
                 subprocess.run([binary, module], cwd=binary.parent, stdout=stream,
                                stderr=subprocess.STDOUT, timeout=120, check=True)
             lines = log.read_text(encoding="utf-8", errors="replace").splitlines()
+            if module == "material":
+                verify_bindings(lines)
             keys = [verify(line) for line in lines if " samples_ns=" in line]
             if len(keys) != expected or len(set(keys)) != expected:
                 raise ValueError(f"{log} 缺少或重复计时区间")
