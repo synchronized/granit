@@ -64,14 +64,17 @@ struct reader {
     value(n);
     return n;
   }
-  template <class C> void sequence(C& v) {
-    using T = typename C::value_type;
+  template <class T> auto block() {
     static_assert(std::is_trivially_copyable_v<T>);
     auto size = count();
     check(size <= rest.size() / sizeof(T));
-    auto bytes = take(size * sizeof(T));
-    v.resize(size);
-    if (size)
+    return take(size * sizeof(T));
+  }
+  template <class C> void sequence(C& v) {
+    using T = typename C::value_type;
+    auto bytes = block<T>();
+    v.resize(bytes.size() / sizeof(T));
+    if (!bytes.empty())
       std::memcpy(v.data(), bytes.data(), bytes.size());
   }
   caors::vector<std::shared_ptr<image>> images{};
@@ -89,10 +92,7 @@ struct reader {
     s.source = images[index];
   }
 };
-template <class Stream> void fields(Stream& stream, part& p) {
-  stream.sequence(p.vertices);
-  stream.sequence(p.indices);
-  stream.sequence(p.uv1);
+template <class Stream> void fields(Stream& stream, part_data& p) {
   stream.value(p.world);
   stream.value(p.color);
   stream.value(p.metallic);

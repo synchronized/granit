@@ -13,7 +13,9 @@
 #include <caors/containers/vector.h>
 #include <caors/profiling/profiling.h>
 #include <cmath>
+#include <cstddef>
 #include <cstdio>
+#include <cstring>
 #include <granit/integrations/caors/standard_async.h>
 #include <granit/integrations/caors/texture_async.h>
 #include <granit/integrations/imgui/renderer.h>
@@ -289,25 +291,25 @@ auto image_queue(const caors::vector<viewer::part>& parts) {
   return queue;
 }
 caors::task<rd::object> upload(gpu::device& d, const viewer::part& part) {
-  rd::vertex_data streams[] = {{std::as_bytes(std::span(part.vertices)), sizeof(viewer::vertex)},
-                               {std::as_bytes(std::span(part.uv1)), sizeof(std::array<float, 2>)}};
+  rd::vertex_data streams[] = {{part.mesh.vertices, sizeof(viewer::vertex)},
+                               {part.mesh.uv1, sizeof(std::array<float, 2>)}};
   rd::vertex_attribute attrs[] = {{0, 0, 0, rd::vertex_format::float3},
                                   {1, 0, 12, rd::vertex_format::float3},
                                   {2, 0, 24, rd::vertex_format::float2},
                                   {3, 0, 32, rd::vertex_format::float4},
                                   {}};
-  check(part.vertices.size() <= UINT32_MAX);
-  rd::index_data indices{std::as_bytes(std::span(part.indices)), rd::index_format::uint32};
+  check(part.mesh.vertex_count() <= UINT32_MAX);
+  rd::index_data indices{part.mesh.indices, rd::index_format::uint32};
   auto inputs = part.inputs();
   auto count = inputs == rd::forward_inputs::basic    ? 2u
                : inputs == rd::forward_inputs::mapped ? 4u
                                                       : 3u;
-  if (!part.uv1.empty())
+  if (!part.mesh.uv1.empty())
     attrs[count++] = {4, 1, 0, rd::vertex_format::float2};
-  auto request = get(
-      rd::geometry_upload_request::begin(d, {static_cast<std::uint32_t>(part.vertices.size()),
-                                             std::span(streams).first(part.uv1.empty() ? 1u : 2u),
-                                             std::span(attrs).first(count), indices}));
+  auto request = get(rd::geometry_upload_request::begin(
+      d, {static_cast<std::uint32_t>(part.mesh.vertex_count()),
+          std::span(streams).first(part.mesh.uv1.empty() ? 1u : 2u), std::span(attrs).first(count),
+          indices}));
   auto geo = completed(co_await std::move(request));
   rd::object obj;
   obj.levels = {{0, get(rd::mesh::create(d, geo))}};
@@ -367,8 +369,12 @@ struct model_stream {
     // 加载器已将整个场景居中。按变换后的顶点计算实际包围球。
     for (auto& part : parts) {
       const auto& a = part.world;
-      for (auto& v : part.vertices) {
-        auto p = v.position;
+      const auto count = part.mesh.vertex_count();
+      const auto* bytes = part.mesh.vertices.data();
+      for (std::size_t j = 0; j < count; ++j) {
+        float p[3];
+        std::memcpy(p, bytes + j * sizeof(viewer::vertex) + offsetof(viewer::vertex, position),
+                    sizeof(p));
         auto axis = [&](int i) {
           return a[i] * p[0] + a[i + 4] * p[1] + a[i + 8] * p[2] + a[i + 12];
         };
@@ -400,7 +406,7 @@ struct model_stream {
                          {-1, 0});
     }
   }
-  caors::task<void> advance(const caors::vector<viewer::part>& parts, gpu::device& d,
+  caors::task<void> advance(caors::vector<viewer::part>& parts, gpu::device& d,
                             const gpu::shader_library& lib) {
     const rd::sync_point next{1, world.applied().sequence + 1};
     if (objects.size() < total) {
@@ -415,7 +421,8 @@ struct model_stream {
       co_await publish(cache, d, part, materials.back(), objects.back());
       rd::change add{rd::operation::create, {}, objects.back()};
       ids.push_back(get(world.apply(next, {&add, 1})).front());
-      triangles += part.indices.size() / 3;
+      triangles += part.mesh.index_count() / 3;
+      part.mesh = {};
       source = get(world.publish());
     } else {
       auto& request = queue[processed()];

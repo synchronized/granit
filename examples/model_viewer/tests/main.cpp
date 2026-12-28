@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Granit contributors
 
 #include "progress.h"
+#include "transfer.h"
 #include "viewer.h"
 #include <caors/containers/vector.h>
 #include <thread>
@@ -44,6 +45,7 @@ void check_mip_requests() {
 }
 
 struct regression {
+  std::weak_ptr<const caors::background::output> geometry;
   void progress(SDL_Window* window, const char* message) { SDL_SetWindowTitle(window, message); }
   void textures_ready(std::uint64_t mip_us) {
     check(!finished_mips);
@@ -102,6 +104,8 @@ struct regression {
   }
   bool readback(unsigned frame, SDL_Window* window, auto bytes, const auto& orbit,
                 const model_stream& model) {
+    if (model.total)
+      check(geometry.expired() == (model.objects.size() == model.total));
     update_window(window, bytes);
     if (expected_alpha && !model.objects.empty()) {
       const auto& snapshot = model.objects.front().materials.front();
@@ -424,7 +428,23 @@ int main(int argc, char** argv) {
         std::this_thread::yield();
       }
     }();
+    check(!parts.empty() && bool(parts.front().mesh.storage));
+    for (const auto& part : parts) {
+      check(part.mesh.storage == parts.front().mesh.storage);
+      auto bytes = viewer::decode_backend::payload(*part.mesh.storage);
+      for (auto block : {part.mesh.vertices, part.mesh.indices, part.mesh.uv1})
+        check(block.empty() || (block.data() >= bytes.data() &&
+                                block.data() + block.size() <= bytes.data() + bytes.size()));
+    }
     if (mode == "--check-material") {
+      std::array<std::byte, 4> truncated;
+      truncated.fill(std::byte{0xff});
+      viewer::transfer::reader in{truncated};
+      try {
+        (void)in.block<viewer::vertex>();
+        throw std::logic_error("应拒绝截断的顶点数据");
+      } catch (const std::runtime_error&) {
+      }
       check(parts.size() == 1);
       const auto& part = parts.front();
       check(part.sides == rd::surface_sidedness::double_sided &&
@@ -433,9 +453,13 @@ int main(int argc, char** argv) {
       check(uv.set == rd::surface_uv_set::uv1 && uv.offset.x == .25f && uv.offset.y == .5f &&
             uv.rotation == .75f && uv.scale.x == 2 && uv.scale.y == 3);
       check(part.uv.metallic_roughness.set == rd::surface_uv_set::uv0);
-      check(part.uv1.size() == part.vertices.size() && !part.uv1.empty());
-      for (const auto& value : part.uv1)
+      std::array<float, 2> value;
+      check(part.mesh.uv1.size() == part.mesh.vertex_count() * sizeof(value) &&
+            !part.mesh.uv1.empty());
+      for (size_t i = 0; i < part.mesh.vertex_count(); ++i) {
+        std::memcpy(value.data(), part.mesh.uv1.data() + i * sizeof(value), sizeof(value));
         check(value[0] == .125f && value[1] == .875f);
+      }
       return 0;
     }
     if (mode == "--check-samplers") {
@@ -455,7 +479,8 @@ int main(int argc, char** argv) {
               part.textures.metal.source == part.textures.occlusion.source);
     }
     if (mode == "--check") {
-      check(parts.size() == 1 && parts.front().indices.size() == 11808 && parts.front().textures);
+      check(parts.size() == 1 && parts.front().mesh.index_count() == 11808 &&
+            parts.front().textures);
       const auto& maps = parts.front().textures;
       check(maps.base && maps.metal);
       examples::io::reader images;
@@ -515,6 +540,7 @@ int main(int argc, char** argv) {
     check(!dual || direct);
     ImGui::CreateContext();
     regression output;
+    output.geometry = parts.front().mesh.storage;
     if (material)
       output.expected_alpha = mode == "--MASK" ? rd::alpha_mode::mask : rd::alpha_mode::blend;
     if (fallback) {

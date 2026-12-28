@@ -116,7 +116,12 @@ caors::string relative_file(const char* reference) {
   return uri;
 }
 
-caors::vector<part> extract(cgltf_data* raw) {
+struct decoded_part : part_data {
+  caors::vector<vertex> vertices;
+  caors::vector<std::uint32_t> indices;
+  caors::vector<std::array<float, 2>> uv1;
+};
+caors::vector<decoded_part> extract(cgltf_data* raw) {
   require(cgltf_validate(raw) == cgltf_result_success);
   for (size_t i = 0; i < raw->extensions_required_count; ++i)
     if (std::string_view(raw->extensions_required[i]) != "KHR_texture_transform")
@@ -153,7 +158,7 @@ caors::vector<part> extract(cgltf_data* raw) {
     }
     return {result, desc};
   };
-  caors::vector<part> parts;
+  caors::vector<decoded_part> parts;
   float low[3]{INFINITY, INFINITY, INFINITY}, high[3]{-INFINITY, -INFINITY, -INFINITY};
   auto* scene = raw->scene ? raw->scene : raw->scenes;
   require(raw->scenes_count > 0 && scene->nodes_count > 0);
@@ -254,6 +259,7 @@ caors::vector<part> extract(cgltf_data* raw) {
       auto count = prim.indices ? prim.indices->count : pos->count;
       require(count && count % 3 == 0 && count <= UINT32_MAX &&
               (!prim.indices || !prim.indices->is_sparse));
+      out.indices.reserve(count);
       for (size_t i = 0; i < count; ++i) {
         auto index = prim.indices ? cgltf_accessor_read_index(prim.indices, i) : i;
         require(index < pos->count);
@@ -395,8 +401,12 @@ computed geometry(input data, output bytes) noexcept {
     require(cgltf_load_buffers(&options, doc.get(), nullptr) == cgltf_result_success);
     auto parts = extract(doc.get());
     out.value(static_cast<std::uint32_t>(parts.size()));
-    for (auto& p : parts)
+    for (auto& p : parts) {
+      out.sequence(p.vertices);
+      out.sequence(p.indices);
+      out.sequence(p.uv1);
       transfer::fields(out, p);
+    }
   });
 }
 } // namespace viewer_decoder

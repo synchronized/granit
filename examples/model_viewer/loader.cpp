@@ -75,8 +75,8 @@ std::optional<caors::vector<part>> model_request::poll() {
   auto result = s.worker.result();
   if (!result)
     return {};
-  transfer::reader in{decode_backend::payload(*result)};
   if (s.step == phase::inspect) {
+    transfer::reader in{decode_backend::payload(*result)};
     s.limit = in.count();
     transfer::check(s.limit && s.limit <= viewer_decoder::mesh.max_output);
     auto total = s.packet.size();
@@ -92,11 +92,22 @@ std::optional<caors::vector<part>> model_request::poll() {
     s.advance();
     return {};
   }
+  // 先把结果移到稳定位置再借用，最后一个部件提交几何快照后归还计算预算。
+  auto storage = std::make_shared<const caors::background::output>(std::move(*result));
+  transfer::reader in{decode_backend::payload(*storage)};
   caors::vector<part> parts;
   auto count = in.count();
   transfer::check(count && count <= in.rest.size() / sizeof(part::world));
-  for (std::uint32_t i = 0; i < count; ++i)
-    transfer::fields(in, parts.emplace_back());
+  for (std::uint32_t i = 0; i < count; ++i) {
+    auto& p = parts.emplace_back();
+    p.mesh = {storage, in.block<vertex>(), in.block<std::uint32_t>(),
+              in.block<std::array<float, 2>>()};
+    transfer::check(!p.mesh.vertices.empty() && !p.mesh.indices.empty() &&
+                    p.mesh.index_count() % 3 == 0 &&
+                    (p.mesh.uv1.empty() ||
+                     p.mesh.uv1.size() == p.mesh.vertex_count() * sizeof(std::array<float, 2>)));
+    transfer::fields(in, p);
+  }
   transfer::check(in.rest.empty());
   for (auto& image : in.images)
     if (!image->path.empty())
