@@ -12,6 +12,7 @@
 #include <caors/platform/detection.h>
 #include <granit/gpu/shader_library.h>
 #include <granit/gpu/surface_source.h>
+#include <granit/gpu/texture_upload.h>
 #include <granit/integrations/caors/geometry_async.h>
 #include <granit/integrations/caors/standard_async.h>
 #include <granit/render_graph/graph.h>
@@ -41,6 +42,8 @@ profile_capabilities timestamp_caps(native_task&) noexcept {
 }
 struct native_task {
   unsigned reject_shader{};
+  std::uint64_t max_slice{UINT64_MAX};
+  bool staging_busy{};
   bool ready{};
   bool busy{};
   unsigned delay{}, retire_calls{}, submits{}, presents{};
@@ -74,7 +77,18 @@ struct simulated_commands final : recorded_work {
   bool mapping{};
   bool lost{};
   bool invalid{};
-  bool stage(command_use&, const std::byte*) noexcept override { return true; }
+  native_task* owner{};
+  bool initializing_at_stage{};
+  bool stage(command_use& use, const std::byte*) noexcept override {
+    initializing_at_stage = use.initializing;
+    if (!owner || use.kind != access_kind::upload_texture)
+      return true;
+    if (!owner->staging_busy && use.size <= owner->max_slice)
+      return true;
+    rejection = owner->staging_busy ? transfer_issue::busy : transfer_issue::budget_limit;
+    stage_error = caors::errc::out_of_memory;
+    return false;
+  }
   bool pass(pass_action, const command_use*, std::uint32_t, std::uint32_t,
             std::uint32_t) noexcept override {
     return !fail_pass;
@@ -97,9 +111,10 @@ struct simulated_commands final : recorded_work {
   void retire() noexcept override { uses.clear(); }
 };
 simulated_commands* latest_commands{};
-std::unique_ptr<recorded_work> begin_commands(native_task&) noexcept {
+std::unique_ptr<recorded_work> begin_commands(native_task& task) noexcept {
   latest_commands = new (std::nothrow) simulated_commands;
   if (latest_commands) {
+    latest_commands->owner = &task;
     latest_commands->rendering = true;
     latest_commands->max_bind_groups = binding_limits{}.groups;
   }

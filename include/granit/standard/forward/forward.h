@@ -41,7 +41,7 @@ public:
   /** 独占一次准备的等待权。销毁或取消后可重新等待或轮询。 */
   class request {
     friend class forward_view_state;
-    friend struct detail::compound_async;
+    friend struct gpu::detail::compound_async;
     struct slot;
     std::unique_ptr<slot> slot_;
     explicit request(state*);

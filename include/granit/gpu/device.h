@@ -669,6 +669,7 @@ GRANIT_GPU_API caors::errc record_pass(recording*, pass_action, resource_id = {}
 GRANIT_GPU_API caors::errc end_recording(recording*) noexcept;
 struct timeline;
 struct observation;
+struct compound_async;
 struct async_access;
 struct device_borrow;
 // 仅传递一次性通知。分配和释放均在消费方，GPU 库无需依赖协程运行时。
@@ -1007,6 +1008,7 @@ public:
 private:
   friend class command_encoder;
   friend class upload_batch;
+  friend class texture_upload_request;
   friend class queue;
   explicit command_buffer(detail::recording* ptr) noexcept : ptr_(ptr) {}
   detail::recording* ptr_{};
@@ -1052,6 +1054,7 @@ public:
 
 private:
   friend class device;
+  friend class texture_upload_request;
   explicit upload_batch(detail::recording* op) noexcept : work_(op) {}
   static transfer_error failure(caors::errc code) noexcept {
     return {code == caors::errc::cancelled          ? transfer_issue::closed

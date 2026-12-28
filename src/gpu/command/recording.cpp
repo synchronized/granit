@@ -71,6 +71,7 @@ caors::errc stage(recording* op, resource_id id, std::uint64_t offset, std::uint
         return false;
       use.kind = access_kind::upload_texture;
       use.region = rect;
+      use.initializing = op->initializing_texture;
       use.stride = stride;
       use.pitch = pitch;
       use.complete = rect.width == width && rect.height == height;
@@ -657,7 +658,11 @@ public:
       case access_kind::upload_texture: {
         auto index =
             std::uint64_t(use.region.layer) * use.target->image.mip_levels + use.region.mip;
-        if (!use.complete && !readable(use.target, index, 1))
+        if (use.initializing) {
+          const auto height = std::max(1u, use.target->image.height >> use.region.mip);
+          if (use.region.y + use.region.height < height)
+            break;
+        } else if (!use.complete && !readable(use.target, index, 1))
           return false;
         write(use.target, index, 1);
         break;

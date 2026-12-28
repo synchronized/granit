@@ -6,9 +6,6 @@
 #include <granit/standard/lighting/lighting.h>
 
 namespace granit::rendering {
-namespace detail {
-struct compound_async;
-}
 enum class environment_issue {
   invalid_shape,
   invalid_radiance,
@@ -56,7 +53,7 @@ struct environment_light {
 /** 设备线程串行推进。请求保活制品至上传，销毁只撤回等待。 */
 class environment_request {
   std::optional<caors::result<environment_map, environment_issue>> advance_async();
-  friend struct detail::compound_async;
+  friend struct gpu::detail::compound_async;
   void watch(gpu::detail::notification&, bool) noexcept;
   struct state;
   std::unique_ptr<state> data_;

@@ -4,7 +4,7 @@
 #pragma once
 #include <granit/integrations/caors/gpu_async.h>
 
-namespace granit::rendering {
+namespace granit::gpu {
 namespace detail {
 struct compound_async {
   // 独占请求各有一个等待槽。多个分支可在同一轮完成，只需唤醒一次。
@@ -54,4 +54,4 @@ struct compound_async {
   }
 };
 } // namespace detail
-} // namespace granit::rendering
+} // namespace granit::gpu

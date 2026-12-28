@@ -63,6 +63,39 @@ return batch.upload_texture(image.ref(), region, source, bytes);
 首次写入须完整覆盖该层该级，局部写起点按块对齐，末端可到逻辑边缘。
 回读单层单级视图返回紧密块数据，尺寸保持为逻辑纹素。传输不做解码或颜色转换。
 
+## 新纹理上传
+
+使用 `<granit/gpu/texture_upload.h>` 创建带 `copy_dst` 用途的新颜色纹理。
+每层每级提供一个完整区间，顺序不限。缺少、重复、越界或源行距不足时同步拒绝。
+创建视图还需 `sampled` 或 `render_attachment` 用途。直接等待另包含
+`<granit/integrations/caors/texture_async.h>`。以下片段在设备执行器的 Caors 任务内使用，
+`pixels` 为 `caors::shared_byte_buffer`，`check` 失败时结束当前任务。
+
+```cpp
+gpu::texture_desc desc{4096, 4096, 1, 1, gpu::texture_format::rgba8_unorm_srgb,
+                       gpu::texture_usage::copy_dst | gpu::texture_usage::sampled};
+std::array levels{gpu::texture_upload_source{.bytes = pixels}};
+auto request = gpu::texture_upload_request::begin(device, desc, levels);
+check(request.ok());
+auto image = co_await std::move(*request);
+check(image.ok());
+auto view = co_await device.request_texture_view(image->ref());
+check(view.ok());
+```
+
+- `begin` 复制描述并共享不可变字节。多个条目可用不同的 `layout.offset` 共享同一分配。
+  [查看器](../../examples/model_viewer/viewer.h)用 `begin_borrowed` 和
+  `borrowed_texture_upload_source` 借用解码结果，避免再复制整条链。
+  字节必须保持有效且不变，直到终态、同步取消返回或析构。向协程发出停止信号后，
+  须等协程释放请求再释放源。
+- 在同一设备线程串行操作。无调度器时调用 `request->try_take(device)`，
+  空值表示待推进，传错设备不消费有效请求。两种方式都需要宿主推进实例。
+  终态只可领取一次，只有全部上传完成才交付纹理。幂等 `cancel()`、析构和移动覆盖
+  都会放弃交付，已接纳工作继续安全退休。
+- 请求按满宽块行分批，自动处理暂忙。一块行仍超预算则失败。分批降低暂存需求，
+  源和完整目标仍须各自放得下。更新已有资源沿用 `upload_batch`。
+  见[初始化和提交规则](../design/gpu/texture-upload.md)。
+
 ## 纹理采样
 
 将原来的 `binding_kind::texture_2d` 改成 `binding_kind::texture`，重新编译调用方。

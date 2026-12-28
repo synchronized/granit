@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Granit contributors
 
-#include "../../rendering/device_borrow.h"
+#include "../../gpu/device_borrow.h"
 #include "../../rendering/draw_access.h"
 #include "../../rendering/draw_list_access.h"
 #include "../program.h"

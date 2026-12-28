@@ -89,6 +89,8 @@ struct command_use {
   texture_region region{};
   std::size_t stride{}, pitch{};
   bool complete{};
+  // 仅独占新纹理的请求可按连续满宽条带初始化，外部批次仍须整级首写。
+  bool initializing{};
   // 源末行可以没有尾部填充。Web 复制时同时清零暂存行尾。
   void copy_input(std::byte* dst, const std::byte* input) const noexcept {
     if (kind != access_kind::upload_texture) {
@@ -155,6 +157,7 @@ std::unique_ptr<recorded_work> begin_commands(native_task&) noexcept;
 // 宿主持有节点，工作线程只发布归还信号，避免在工作线程释放原生依赖。
 bool valid_label(std::string_view) noexcept;
 struct recording {
+  bool initializing_texture{};
   debug_region* top{};
   bool inside_scope() const noexcept { return top && top->inside_; }
   unsigned outer_sample() noexcept {

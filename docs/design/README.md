@@ -46,7 +46,7 @@ GAF、GRO 等编号表达目标约束，不能据此推断所有路径都已实�
 | [提交、完成与安全回收](gpu/submission-retirement.md) | GSR |
 | [命令录制与资源状态](gpu/command-recording.md) | GCR |
 | [内存、上传与回读](gpu/memory-transfer.md) · [传输公共 API](gpu/transfer-api.md) | GMT |
-| [新纹理分批初始化](gpu/texture-upload.md) | v0.92.0 候选 |
+| [新纹理分批初始化](gpu/texture-upload.md) | v0.92.0 |
 | [设备能力查询与光栅状态](gpu/capabilities-raster.md) | v0.85.0 阶段 1 |
 | [纹理视图、采样与反射](gpu/texture-sampling.md) | v0.85.0 阶段 2 |
 | [纹理格式与压缩块传输](gpu/texture-blocks.md) | v0.85.0 阶段 7 |

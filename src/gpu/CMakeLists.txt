@@ -43,6 +43,7 @@ set(gpu_common_sources
   "${CMAKE_CURRENT_SOURCE_DIR}/shader/module_source.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/shader/formats/spirv.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/shader/formats/wgsl.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/texture_upload.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/command/recording.cpp"
 )
 add_library(granit_gpu ${linkage} core/runtime.cpp ${gpu_common_sources})
@@ -79,6 +80,9 @@ generate_export_header(granit_gpu
 target_sources(granit_gpu PUBLIC FILE_SET HEADERS
   BASE_DIRS "${root}/include" "${generated}"
   FILES "${generated}/granit/gpu/options.h"
+    "${root}/include/granit/gpu/texture_upload.h"
+    "${root}/include/granit/integrations/caors/texture_async.h"
+    "${root}/include/granit/integrations/caors/compound_async.h"
     "${root}/include/granit/integrations/caors/gpu_async.h"
     "${root}/include/granit/integrations/sdl3/gpu_surface.h"
     "${root}/include/granit/gpu/surface_source.h"

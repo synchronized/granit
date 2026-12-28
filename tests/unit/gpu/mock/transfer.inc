@@ -362,3 +362,174 @@ TEST_CASE("映射交付前释放所有者、交付后丢失设备均可排空", 
     root.poll();
   CHECK(root.close_status().drained());
 }
+
+TEST_CASE("新纹理上传拒绝缺级、重复与越界，跨设备不消费", "[transfer]") {
+  auto root = create_instance().value();
+  auto other = open_ready(root);
+  auto d = open_ready(root);
+  texture_desc desc{4, 4, 1, 2, texture_format::rgba8_unorm, texture_usage::copy_dst};
+  std::array<std::byte, 80> bytes{};
+  borrowed_texture_upload_source levels[] = {{1, 0, {64}, bytes}, {0, 0, {}, bytes}};
+  CHECK_FALSE(texture_upload_request::begin_borrowed(d, desc, std::span(levels).first(1)));
+  levels[0].layout.offset++;
+  CHECK_FALSE(texture_upload_request::begin_borrowed(d, desc, levels));
+  levels[0] = levels[1];
+  CHECK_FALSE(texture_upload_request::begin_borrowed(d, desc, levels));
+  levels[0] = {1, 0, {64}, bytes};
+  auto op = texture_upload_request::begin_borrowed(d, desc, levels).value();
+  auto wrong = op.try_take(other);
+  REQUIRE(wrong);
+  CHECK(wrong->failed());
+  root.poll();
+  CHECK_FALSE(op.try_take(d));
+  REQUIRE(impl::latest_commands->uses.size() == 2);
+  impl::latest_commands->safe = true;
+  root.poll();
+  auto result = op.try_take(d);
+  REQUIRE(result);
+  CHECK(result->ok());
+  auto repeated = op.try_take(d);
+  REQUIRE(repeated);
+  CHECK(repeated->failed());
+}
+
+TEST_CASE("分批初始化只在最后一行完成后交付，取消与丢失均不续传", "[transfer]") {
+  auto root = create_instance().value();
+  auto d = open_ready(root);
+  // 5 行按 256 字节对齐，模拟一次最多容纳 3 行，避免为状态机测试分配大图。
+  latest->max_slice = 3 * 256;
+  texture_desc desc{4, 5, 1, 1, texture_format::rgba8_unorm, texture_usage::copy_dst};
+  caors::vector<std::byte> bytes(4 * 5 * 4);
+  borrowed_texture_upload_source level{0, 0, {}, bytes};
+  auto op = texture_upload_request::begin_borrowed(d, desc, {&level, 1}).value();
+  root.poll();
+  REQUIRE_FALSE(op.try_take(d));
+  auto* first = impl::latest_commands;
+  REQUIRE(first->uses.size() == 1);
+  CHECK(first->initializing_at_stage);
+  CHECK(first->uses.front().region.y == 0);
+  CHECK(first->uses.front().region.height == 2);
+  REQUIRE_FALSE(op.try_take(d));
+  CHECK(latest->submits == 1);
+  SECTION("取消后释放源，已接纳工作仍可退休") {
+    op.cancel();
+    op.cancel();
+    bytes.clear();
+    first->safe = true;
+    root.poll();
+    auto failed = op.try_take(d);
+    REQUIRE(failed);
+    CHECK(failed->failed());
+    CHECK(latest->submits == 1);
+  }
+  SECTION("设备丢失") {
+    first->lost = first->mapping = true;
+    root.poll();
+    auto failed = op.try_take(d);
+    REQUIRE(failed);
+    CHECK(failed->failed());
+    first->mapping = false;
+    first->safe = true;
+    root.poll();
+  }
+  SECTION("尾行") {
+    first->safe = true;
+    root.poll();
+    REQUIRE_FALSE(op.try_take(d));
+    REQUIRE(latest->submits == 2);
+    auto* last = impl::latest_commands;
+    REQUIRE(last->uses.size() == 1);
+    CHECK(last->uses.front().region.y == 2);
+    CHECK(last->uses.front().region.height == 3);
+    last->safe = true;
+    root.poll();
+    auto result = op.try_take(d);
+    REQUIRE(result);
+    CHECK(result->ok());
+  }
+}
+
+TEST_CASE("压缩条带按块行推进，暂忙可重试，硬上限不足时终止", "[transfer]") {
+  auto root = create_instance().value();
+  auto d = open_ready(root);
+  texture_desc desc{12, 12, 2, 2, texture_format::bc7_rgba_unorm, texture_usage::copy_dst};
+  std::array<std::byte, 144> bytes{};
+  borrowed_texture_upload_source sources[] = {
+      {1, 1, {}, bytes}, {0, 1, {}, bytes}, {1, 0, {}, bytes}, {0, 0, {}, bytes}};
+  auto op = texture_upload_request::begin_borrowed(d, desc, sources).value();
+  root.poll();
+  latest->max_slice = 255;
+  SECTION("连一块行都无法暂存") {
+    auto done = op.try_take(d);
+    REQUIRE(done);
+    CHECK(done->failed());
+    CHECK(latest->submits == 0);
+  }
+  SECTION("恢复后完整遍历每层每级") {
+    latest->staging_busy = true;
+    CHECK_FALSE(op.try_take(d));
+    CHECK(latest->submits == 0);
+    latest->staging_busy = false;
+    latest->max_slice = 256;
+    for (unsigned layer = 0; layer < 2; ++layer) {
+      for (unsigned mip = 0; mip < 2; ++mip) {
+        auto height = 12u >> mip;
+        for (unsigned y = 0; y < height; y += 4) {
+          REQUIRE_FALSE(op.try_take(d));
+          auto* work = impl::latest_commands;
+          REQUIRE(work->uses.size() == 1);
+          const auto& r = work->uses.front().region;
+          CHECK(r.layer == layer);
+          CHECK(r.mip == mip);
+          CHECK(r.y == y);
+          CHECK(r.height == std::min(4u, height - y));
+          work->safe = true;
+          root.poll();
+        }
+      }
+    }
+    auto done = op.try_take(d);
+    REQUIRE(done);
+    CHECK(done->ok());
+  }
+}
+
+TEST_CASE("数组上传耗尽操作额度后续传，放弃交付不再发布", "[transfer]") {
+  auto root = create_instance().value();
+  auto d = open_ready(root);
+  const auto baseline = impl::textures;
+  texture_desc desc{1, 1, 257, 1, texture_format::rgba8_unorm, texture_usage::copy_dst};
+  std::array<std::byte, 4> pixel{};
+  caors::vector<borrowed_texture_upload_source> inputs;
+  for (unsigned layer = 0; layer < desc.layers; ++layer)
+    inputs.push_back({0, layer, {}, pixel});
+  auto request = texture_upload_request::begin_borrowed(d, desc, inputs).value();
+  inputs.clear();
+  SECTION("创建前取消") {
+    request.cancel();
+    root.poll();
+    CHECK(latest->submits == 0);
+  }
+  SECTION("末批完成后取消") {
+    root.poll();
+    REQUIRE_FALSE(request.try_take(d));
+    auto* first = impl::latest_commands;
+    REQUIRE(first->uses.size() == 256);
+    CHECK(first->uses.back().region.layer == 255);
+    first->safe = true;
+    root.poll();
+    REQUIRE_FALSE(request.try_take(d));
+    auto* last = impl::latest_commands;
+    REQUIRE(last->uses.size() == 1);
+    CHECK(last->uses.front().region.layer == 256);
+    last->safe = true;
+    root.poll();
+    request.cancel();
+    CHECK(latest->submits == 2);
+  }
+  root.poll();
+  CHECK(impl::textures == baseline);
+  auto result = request.try_take(d);
+  REQUIRE(result);
+  CHECK(result->failed());
+}

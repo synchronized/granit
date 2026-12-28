@@ -8,6 +8,6 @@
 namespace granit::rendering {
 /** 在设备执行器上移交请求，宿主仍须推进原实例。取消不会撤回已接纳的工作。 */
 inline auto caors_as_task(caors::scope& owner, geometry_upload_request request) {
-  return detail::compound_async::run<geometry, caors::error>(owner, std::move(request));
+  return gpu::detail::compound_async::run<geometry, caors::error>(owner, std::move(request));
 }
 } // namespace granit::rendering

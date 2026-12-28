@@ -8,11 +8,12 @@
 namespace granit::rendering {
 /** 在设备执行器上移交请求，宿主仍须推进原实例。取消不会撤回已接纳的工作。 */
 inline auto caors_as_task(caors::scope& owner, draw_pipeline_request request) {
-  return detail::compound_async::run<gpu::graphics_pipeline, material_issue>(owner,
-                                                                             std::move(request));
+  return gpu::detail::compound_async::run<gpu::graphics_pipeline, material_issue>(
+      owner, std::move(request));
 }
 /** 在设备执行器上移交请求，宿主仍须推进原实例。取消不会撤回已接纳的工作。 */
 inline auto caors_as_task(caors::scope& owner, prepared_material request) {
-  return detail::compound_async::run<prepared_material, material_issue>(owner, std::move(request));
+  return gpu::detail::compound_async::run<prepared_material, material_issue>(owner,
+                                                                             std::move(request));
 }
 } // namespace granit::rendering

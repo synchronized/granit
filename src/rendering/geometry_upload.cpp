@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Granit contributors
 
-#include "device_borrow.h"
+#include "../gpu/device_borrow.h"
 #include <caors/containers/vector.h>
 #include <cstring>
 #include <granit/rendering/geometry_upload.h>

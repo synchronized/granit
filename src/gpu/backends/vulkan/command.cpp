@@ -296,7 +296,9 @@ bool command_execution::stage(command_use& use, const std::byte* input) noexcept
     image.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
     image.srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT;
     image.dstAccessMask = input ? VK_ACCESS_TRANSFER_WRITE_BIT : VK_ACCESS_TRANSFER_READ_BIT;
-    image.oldLayout = input && use.complete ? VK_IMAGE_LAYOUT_UNDEFINED : resting;
+    // 只有首条带允许丢弃旧内容。末条带建立有效性时仍需保留此前各行。
+    const bool discard = use.complete || (use.initializing && !use.region.y);
+    image.oldLayout = input && discard ? VK_IMAGE_LAYOUT_UNDEFINED : resting;
     image.newLayout =
         input ? VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL : VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
     image.srcQueueFamilyIndex = image.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;

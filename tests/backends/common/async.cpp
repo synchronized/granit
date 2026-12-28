@@ -9,6 +9,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <granit/integrations/caors/gpu_async.h>
+#include <granit/integrations/caors/texture_async.h>
 #ifndef GRANIT_ASYNC_STANDALONE
 #include "../../support/shaders/library.h"
 #include <granit/integrations/caors/geometry_async.h>
@@ -115,6 +116,50 @@ struct probe {
     char report[256];
     check(failure && failure->issue == gpu::request_issue::empty &&
           failure->format_fault(report).find("issue=empty ") != std::string_view::npos);
+    {
+      // 限制暂存，强制双端跨批，验证非紧密源、每行数据和尾级。
+      gpu::device_desc limits{};
+      limits.budget.staging = 4096;
+      auto small = co_await root.request_device(limits);
+      check(small.ok());
+      gpu::texture_desc desc{65,
+                             19,
+                             1,
+                             2,
+                             gpu::texture_format::rgba8_unorm,
+                             gpu::texture_usage::sampled | gpu::texture_usage::copy_dst |
+                                 gpu::texture_usage::copy_src};
+      auto upload = [&] {
+        std::array<std::byte, 3 + 18 * 264 + 260> pixels{};
+        for (unsigned y = 0; y < 19; ++y)
+          std::memset(pixels.data() + 3 + y * 264, int(y + 1), 260);
+        std::array<std::byte, 32 * 9 * 4> tail{};
+        tail.fill(std::byte{77});
+        gpu::texture_upload_source inputs[] = {
+            {1, 0, {}, caors::shared_byte_buffer::copy(tail)},
+            {0, 0, {3, 264}, caors::shared_byte_buffer::copy(pixels)}};
+        return gpu::texture_upload_request::begin(*small, desc, inputs).value();
+      }();
+      auto image = co_await std::move(upload);
+      check(image.ok());
+      for (unsigned mip = 0; mip < 2; ++mip) {
+        auto view = co_await small->request_texture_view(image->ref(), {mip, 1, 0, 1});
+        check(view.ok());
+        auto encoder = small->create_command_encoder().value();
+        check(encoder.read_texture(view->ref()).ok());
+        auto commands = std::move(encoder).finish().value();
+        auto receipt = small->default_queue().submit(commands);
+        check(receipt.accepted() && receipt.download);
+        auto result = co_await std::move(*receipt.download);
+        check(result.ok());
+        auto bytes = result->bytes.view();
+        auto row = (desc.width >> mip) * 4;
+        check(bytes.size() == row * (desc.height >> mip));
+        for (std::size_t i = 0; i < bytes.size(); ++i)
+          check(bytes[i] == static_cast<std::byte>(mip ? 77 : i / row + 1));
+      }
+      std::puts("texture-upload-strips-ok");
+    }
     auto opened = co_await root.request_device();
     auto device = std::move(opened).value();
 #ifndef GRANIT_ASYNC_STANDALONE
