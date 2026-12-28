@@ -10,8 +10,8 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 
 const [, , folder, chrome, mode] = process.argv;
-if (!folder || !chrome || (mode && mode !== '--timing'))
-  throw Error('需要查看器输出目录和 Chrome 可执行路径，可选 --timing');
+if (!folder || !chrome || (mode && !['--timing', '--interaction'].includes(mode)))
+  throw Error('需要查看器输出目录和 Chrome 可执行路径，可选 --timing 或 --interaction');
 
 const script = readFileSync(new URL(mode ? './timing.js' : './browser.js', import.meta.url), 'utf8');
 const files = new Map([['/index.html', 'text/html; charset=utf-8'],
@@ -93,4 +93,4 @@ if (!mode) {
   await run('?corrupt');
   await run('?material');
 }
-await run('');
+await run(mode === '--interaction' ? '?interaction' : '');

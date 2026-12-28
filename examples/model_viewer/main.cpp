@@ -9,13 +9,30 @@
 #include <caors/containers/vector.h>
 #include <caors/platform/detection.h>
 
-#if !CAORS_PLATFORM_WEB
+#if CAORS_PLATFORM_WEB
+#include <emscripten.h>
+#else
 #include <CLI/CLI.hpp>
 #endif
 
 namespace {
 struct window_output {
   bool shown = false;
+#if CAORS_PLATFORM_WEB
+  unsigned steps = 0;
+  bool immediate = false;
+  void schedule() {
+    if (!shown)
+      return;
+    // 一帧需要多轮设备通知。每轮仍返回浏览器，呈现后或连续等待过久时让出到下一次刷新。
+    const bool next = steps != 0 && steps < 64;
+    if (next != immediate) {
+      check(emscripten_set_main_loop_timing(next ? EM_TIMING_SETIMMEDIATE : EM_TIMING_RAF, 1) == 0);
+      immediate = next;
+    }
+    steps = next ? steps + 1 : 1;
+  }
+#endif
   void progress(SDL_Window* window, const char* message) {
     if constexpr (CAORS_PLATFORM_WEB)
       std::puts(message);
@@ -27,10 +44,12 @@ struct window_output {
       std::printf("mip-us %llu\n", static_cast<unsigned long long>(mip_us));
   }
   void ready(SDL_Window* window) {
+#if CAORS_PLATFORM_WEB
+    steps = 0;
+#endif
     if (shown)
       return;
 #if CAORS_PLATFORM_WEB
-    // 第一张完整画面呈现后恢复浏览器帧节奏，避免常驻高频轮询。
     check(SDL_SetHint(SDL_HINT_MAIN_CALLBACK_RATE, "0"));
 #endif
     shown = true;
@@ -161,7 +180,12 @@ SDL_AppResult SDL_AppIterate(void* state) {
   try {
     if (current.stop_requested)
       current.driver.cancel();
-    return current.driver.tick() ? SDL_APP_SUCCESS : SDL_APP_CONTINUE;
+    if (current.driver.tick())
+      return SDL_APP_SUCCESS;
+#if CAORS_PLATFORM_WEB
+    current.output.schedule();
+#endif
+    return SDL_APP_CONTINUE;
   } catch (const stopped&) {
     return SDL_APP_SUCCESS;
   } catch (const std::exception& error) {

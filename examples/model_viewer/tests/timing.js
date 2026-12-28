@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Granit contributors
 
-// 只观察加载，不读回像素。动画回调间隔与浏览器长任务分别记录。
+// 不读回像素。加载阶段的动画回调间隔与浏览器长任务分别记录。
 (() => {
   const start = performance.now();
   const elapsed = () => Math.round(performance.now() - start);
@@ -41,9 +41,13 @@
       return pending;
     };
   }
+  const interaction = location.search === '?interaction';
+  const submissions = [];
+  let acquired = false;
   const current = GPUCanvasContext.prototype.getCurrentTexture;
   GPUCanvasContext.prototype.getCurrentTexture = function(...args) {
     const texture = current.apply(this, args);
+    acquired = true;
     marks.canvasAcquired ??= elapsed();
     return texture;
   };
@@ -51,8 +55,29 @@
   GPUQueue.prototype.submit = function(...args) {
     marks.firstSubmit ??= elapsed();
     if (marks.canvasAcquired !== undefined) marks.firstCanvasSubmit ??= elapsed();
-    return submit.apply(this, args);
+    const result = submit.apply(this, args);
+    if (interaction && acquired && marks.ready !== undefined)
+      submissions.push(elapsed() - marks.ready);
+    acquired = false;
+    return result;
   };
+  const exit = () => canvas.dispatchEvent(new KeyboardEvent('keydown', {
+    key: 'Escape', code: 'Escape', keyCode: 27, bubbles: true
+  }));
+  // 每次浏览器刷新注入一次往返缩放，记录真正取得画布之后的提交。
+  function zoom() {
+    const t = elapsed() - marks.ready;
+    if (t >= 5000) {
+      marks.interactionMs = t;
+      marks.canvasSubmits = submissions;
+      if (!submissions.length) return Module.printErr('交互期间无画布提交');
+      return exit();
+    }
+    canvas.dispatchEvent(new WheelEvent('wheel', {
+      deltaY: Math.sin(t / 300) * 10, clientX: 500, clientY: 250, bubbles: true
+    }));
+    requestAnimationFrame(zoom);
+  }
   const print = Module.print;
   Module.print = text => {
     print(text);
@@ -61,9 +86,8 @@
     if (text.includes('正在加载贴图')) marks.textures = elapsed();
     if (text.includes('拖动旋转')) {
       marks.ready = elapsed();
-      canvas.dispatchEvent(new KeyboardEvent('keydown', {
-        key: 'Escape', code: 'Escape', keyCode: 27, bubbles: true
-      }));
+      if (interaction) requestAnimationFrame(zoom);
+      else exit();
     }
     if (text.includes('已关闭')) {
       record(observer.takeRecords());
