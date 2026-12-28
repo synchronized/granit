@@ -39,11 +39,26 @@ def verify_bindings(lines):
             raise ValueError(f"{scenario} 绑定统计超出样本范围")
 
 
+def verify_batch(lines):
+    if lines.count("material-batch-ok") != 1:
+        raise ValueError("批量场景未正常排空")
+    for scene, limit in (("shared", 1), ("distinct", 64), ("rebuild", 64), ("partial", 4)):
+        name = f"batch.{scene}"
+        rows = [line for line in lines if line.startswith(name + " changed_groups=")]
+        if len(rows) != 1 or not 0 <= int(rows[0].split("=")[1]) <= 101 * limit:
+            raise ValueError(f"{scene} 绑定统计异常")
+        for phase in ("prepare", "to_publish"):
+            if sum(line.startswith(f"{name}.{phase} ") for line in lines) != 1:
+                raise ValueError(f"{scene} 缺少或重复计时区间")
+
+
 def collect(binary, output, rounds, sdk, driver):
     if rounds < 2:
         raise ValueError("至少需要两个独立轮次")
     binary = binary.resolve(strict=True)
-    metadata = dict(os=platform.platform(), machine=platform.machine(), sdk=sdk,
+    batch = binary.with_name("material_batch" + binary.suffix)
+    metadata = dict(batch_sha256=hashlib.sha256(batch.read_bytes()).hexdigest(),
+                    os=platform.platform(), machine=platform.machine(), sdk=sdk,
                     driver=driver, binary_sha256=hashlib.sha256(binary.read_bytes()).hexdigest(),
                     rounds=rounds)
     # 不覆盖历史基线。先落盘再核对，即使失败也保留现场。
@@ -51,14 +66,17 @@ def collect(binary, output, rounds, sdk, driver):
     (output / "environment.json").write_text(json.dumps(metadata, indent=2), encoding="utf-8")
     for index in range(1, rounds + 1):
         for module, expected in (("graph", 4), ("material", 11), ("scene", 4), ("transfer", 11),
-                                 ("forward", 6)):
+                                 ("forward", 6), ("batch", 8)):
             log = output / f"{index}-{module}.log"
             with log.open("wb") as stream:
-                subprocess.run([binary, module], cwd=binary.parent, stdout=stream,
+                command = [batch] if module == "batch" else [binary, module]
+                subprocess.run(command, cwd=binary.parent, stdout=stream,
                                stderr=subprocess.STDOUT, timeout=120, check=True)
             lines = log.read_text(encoding="utf-8", errors="replace").splitlines()
             if module == "material":
                 verify_bindings(lines)
+            if module == "batch":
+                verify_batch(lines)
             keys = [verify(line) for line in lines if " samples_ns=" in line]
             if len(keys) != expected or len(set(keys)) != expected:
                 raise ValueError(f"{log} 缺少或重复计时区间")

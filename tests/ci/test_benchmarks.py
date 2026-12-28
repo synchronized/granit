@@ -6,7 +6,7 @@ import sys
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "benchmarks"))
-from collect import verify, verify_bindings
+from collect import verify, verify_batch, verify_bindings
 
 
 class Samples(unittest.TestCase):
@@ -19,6 +19,17 @@ class Samples(unittest.TestCase):
                     [rows[0].replace("layouts=0", "layouts=-1"), *rows[1:]]):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 verify_bindings(bad)
+
+    def test_batch(self):
+        rows = ["material-batch-ok"]
+        for name in ("shared", "distinct", "rebuild", "partial"):
+            rows.extend([f"batch.{name}.prepare n=101", f"batch.{name}.to_publish n=101",
+                         f"batch.{name} changed_groups=101"])
+        verify_batch(rows)
+        for bad in (rows[1:], rows[:-1], rows + rows[-2:],
+                    rows[:-1] + ["batch.partial changed_groups=405"]):
+            with self.assertRaises(ValueError):
+                verify_batch(bad)
 
     def test_nearest_rank(self):
         line = ("transfer.upload n=101 p50_us=0.051 p95_us=0.096 p99_us=0.100 "
