@@ -23,6 +23,7 @@ struct baseline {
 constexpr std::array<rgba, 4> solid(rgba color) { return {color, color, color, color}; }
 
 // 固定 RGBA8 参考值，独立于运行时着色器、曝光函数与本次回读。
+inline constexpr baseline blend{26, "blend", 1, {}, {0, 0, 64, 255}, solid({128, 64, 0, 191})};
 inline constexpr baseline baselines[] = {
     // 左侧保留替换前的 sRGB 128，右侧采样 255。R = 255 × 0.8 × (0.96 × 线性基色 + 0.01)。
     {18, "direct", 1, {}, {198, 0, 64, 255}, solid({44, 0, 64, 255})},
@@ -38,7 +39,7 @@ inline constexpr baseline baselines[] = {
      {81, 81, 81, 255},
      {238, 1, 65, 255},
      {{{40, 1, 65, 255}, {62, 1, 65, 255}, {84, 1, 65, 255}, {106, 1, 65, 255}}}},
-    {26, "blend", 1, {}, {0, 0, 64, 255}, solid({128, 64, 0, 191})},
+    blend,
     {35,
      "filmic",
      2,

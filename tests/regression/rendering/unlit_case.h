@@ -599,12 +599,23 @@ struct mapped_case {
   gpu::sampler sampler;
   std::optional<rd::material_instance> instance;
   std::optional<rd::prepared_material> candidate;
-  std::optional<rd::material> surface;
+  std::optional<rd::material> surface, blended;
   gpu::texture white;
   gpu::texture_view white_view;
   bool advance(gpu::device& d, bool textured, bool partial, bool mask, bool back_lighting) {
-    if (surface)
+    if (surface) {
+      if (!mask || partial || blended)
+        return true;
+      // 继续使用同一张基色贴图。模式变化不能污染已交付的遮罩快照。
+      auto ready = instance->try_publish(d, *candidate);
+      if (!ready)
+        return false;
+      UNLIT_CHECK(ready->ok());
+      blended = std::move(*ready).value();
+      UNLIT_CHECK(surface->alpha() == rd::alpha_mode::mask &&
+                  blended->alpha() == rd::alpha_mode::blend);
       return true;
+    }
     // 无切线的组合路径用白色补齐 MR 和自发光，保持原有回读基准。
     if (partial && white_view.empty()) {
       if (!request) {
@@ -657,6 +668,8 @@ struct mapped_case {
         // UV0 选择右侧纹素。首次发布为 sRGB 128，替换后为纯红。
         if (mask)
           pixels[3] = 0;
+        if (mask && previous && !partial)
+          pixels[7] = 128;
         pixels[4] = previous ? 255 : 128;
         pixels[5] = pixels[6] = 0;
       }
@@ -740,6 +753,12 @@ struct mapped_case {
       return false;
     }
     surface = std::move(*ready).value();
+    if (mask && !partial) {
+      UNLIT_CHECK(instance->set_alpha_mode(rd::alpha_mode::blend).ok());
+      UNLIT_CHECK(instance->set_sidedness(rd::surface_sidedness::double_sided).ok());
+      candidate = instance->prepare(d).value();
+      return false;
+    }
     return true;
   }
 };
@@ -1047,6 +1066,18 @@ class scenario {
         objects.push_back(mirrored);
         objects.push_back(back);
         objects.push_back(behind);
+        // 下排两份透明实例共用一次绘制。左侧覆盖遮罩，右侧覆盖透明背景。
+        for (float x : {-.5f, .5f}) {
+          auto glass = objects.front();
+          glass.materials[0] = *mapped_->blended;
+          glass.world[3] = {x, -.65f, .25f, 1};
+          glass.bounds = caors::math::sphere{{x, -.65f, .25f}, .5f};
+          objects.push_back(glass);
+        }
+        auto leaf = objects.front();
+        leaf.world[3][1] = -.65f;
+        leaf.bounds = caors::math::sphere{{-.5f, -.65f, .5f}, .5f};
+        objects.push_back(leaf);
       } else {
         if (scene_case == 18)
           objects.front().materials[0] = *mapped_->previous;
@@ -1092,8 +1123,17 @@ class scenario {
       std::vector<rd::object> stack{layer(3, -.5f, .25f),
                                     layer(4, -.5f, scene_case == 28 ? .25f : .75f),
                                     layer(5, -.5f, .1f), layer(3, .5f, .7f), layer(0, .5f, .5f)};
-      if (scene_case == 27)
+      if (scene_case == 27) {
         std::swap(stack[0], stack[1]);
+        // 保持屏幕轮廓，反转世界 Z。裁剪 Z 随世界 Z 递增，但除以 W 后顺序相反。
+        for (auto& item : stack) {
+          float z = 1.f - item.world[3][2], w = .5f + z;
+          item.world[0][0] = item.world[1][1] = w;
+          item.world[3][0] *= w;
+          item.world[3][2] = z;
+          item.bounds = caors::math::sphere{{item.world[3][0], 0, z}, .5f * w};
+        }
+      }
       objects = std::move(stack);
     }
     auto source = rd::snapshot::create(objects);
@@ -1110,8 +1150,8 @@ class scenario {
       auto missing = rd::pick_request::begin(device, library(), picking,
                                              caors::math::mat4_t<float>{1.f}, {32, 16}, {7, 8});
       UNLIT_CHECK(missing.failed() && missing.error() == rd::pick_issue::incompatible);
-      const rd::pick_point points[] = {{7, 8}, {8, 8}, {15, 2}, {24, 8}};
-      const unsigned expected[] = {4, 0, 2, 1};
+      const rd::pick_point points[] = {{7, 8}, {8, 8}, {15, 2}, {24, 8}, {8, 13}};
+      const unsigned expected[] = {4, 0, 2, 1, 7};
       for (unsigned i = 0; i < std::size(points); ++i) {
         auto request =
             rd::pick_request::begin(device, portable::standard(), picking,
@@ -1129,12 +1169,19 @@ class scenario {
     if (scene_case >= 26) {
       UNLIT_CHECK(list.packets().size() == 4);
       auto dark = rd::forward_lighting::pack({0, 0, 3}, {}).value();
-      opaque_ = rd::opaque_request::begin_scene(device, list, scene_format, dark,
-                                                caors::math::mat4_t<float>{1.f}, library())
-                    .value();
+      caors::math::mat4_t<float> projection{1.f};
+      if (scene_case == 27) {
+        projection[2][2] = .2f;
+        projection[3][2] = .25f;
+        projection[2][3] = 1;
+        projection[3][3] = .5f;
+      }
+      opaque_ =
+          rd::opaque_request::begin_scene(device, list, scene_format, dark, projection, library())
+              .value();
       return true;
     }
-    UNLIT_CHECK(list.batches(2).value().size() == (mask_pass_ && scene_case == 18 ? 4u
+    UNLIT_CHECK(list.batches(2).value().size() == (mask_pass_ && scene_case == 18 ? 6u
                                                    : scene_case == 25 || textured ? 2u
                                                                                   : 1u));
     if (scene_case >= 19 && scene_case < 25) {
@@ -1204,6 +1251,17 @@ class scenario {
       if (textured)
         UNLIT_CHECK(
             rd::opaque_request::begin_scene(device, list, format, lights, vp, library()).failed());
+      if (mask_pass_) {
+        // 仅贴图材质需要混合。缺少贴图混合入口必须失败，缺少纯色混合入口应可绘制。
+        gpu::shader_artifact subset[] = {portable::artifact("mesh"), portable::artifact("forward"),
+                                         portable::artifact("textured_mesh"),
+                                         portable::artifact("textured_forward"),
+                                         portable::artifact("textured_forward_blend")};
+        auto missing = gpu::shader_library::load(std::span(subset).first(4)).value();
+        auto rejected = rd::opaque_request::begin_scene(device, list, format, lights, vp, missing);
+        UNLIT_CHECK(rejected.failed() && rejected.error() == rd::material_issue::incompatible);
+        programs = gpu::shader_library::load(subset).value();
+      }
       auto request = rd::opaque_request::begin_scene(device, list, format, lights, vp, programs);
       UNLIT_CHECK(request.ok());
       opaque_ = std::move(request).value();
@@ -1390,6 +1448,8 @@ public:
           ++round_;
           return false;
         }
+        if (round_ == 27)
+          UNLIT_CHECK(!regression::compare(regression::blend, data.first<regression::bytes>()));
         // 红在近端时应覆盖绿色；同深度按原序让绿色最后叠加。
         UNLIT_CHECK(std::abs(channel(8, 0) - (round_ == 28 ? 64 : 128)) <= 1);
         UNLIT_CHECK(std::abs(channel(8, 1) - (round_ == 28 ? 128 : 64)) <= 1);
@@ -1448,6 +1508,14 @@ public:
               UNLIT_CHECK(data[(32 * 8 + 23) * 4 + 3] == std::byte{0});
               UNLIT_CHECK(std::abs(std::to_integer<int>(data[(32 * 2 + 15) * 4]) - 198) <= 2);
               std::puts("surface-sidedness-ok");
+              // 纹素 Alpha 128/255 × 因子 0.5。左侧红色约 44×0.75 + 198×0.25。
+              auto lower = [&](unsigned col, unsigned c) {
+                return std::to_integer<int>(data[(32 * 13 + col) * 4 + c]);
+              };
+              UNLIT_CHECK(std::abs(lower(8, 0) - 83) <= 2 && lower(8, 3) == 255);
+              UNLIT_CHECK(std::abs(lower(24, 0) - 50) <= 2 && lower(24, 2) == 16 &&
+                          lower(24, 3) == 64 && lower(23, 3) == 0);
+              std::puts("textured-blend-ok");
             }
             // 128 sRGB 转线性后约 0.216，加上粗糙表面的镜面项。
             UNLIT_CHECK(std::abs(value - 44) <= 2);

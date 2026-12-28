@@ -268,8 +268,11 @@ opaque_request::start(const gpu::device& d, std::span<const opaque_item> items,
       data.draws.push_back({{}, {}, 3});
     }
   }
-  if (lights && std::ranges::any_of(
-                    items, [](auto& item) { return item.surface.alpha() == alpha_mode::blend; })) {
+  // 贴图材质在下方按实际输入选择混合入口，不能要求库同时提供纯色混合程序。
+  if (lights && std::ranges::any_of(items, [](const auto& item) {
+        return item.surface.alpha() == alpha_mode::blend &&
+               required_inputs(item.surface.definition()) == forward_inputs::basic;
+      })) {
     auto& job = *out.lighting_;
     auto blended = detail::standard_stages(job.library, vertex, caors::string(fragment) + "_blend");
     job.blend_vertex = blended.vertex;
