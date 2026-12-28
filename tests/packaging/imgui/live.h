@@ -7,6 +7,7 @@ class imgui_case {
   static constexpr auto format = gpu::texture_format::rgba8_unorm;
   std::optional<ui::renderer> renderer_;
   ImTextureData tex_;
+  ImTextureFormat input_;
   ImVector<ImTextureData*> textures_;
   std::optional<rd::canvas_layer> layers_[2];
   std::optional<rg::execution> execution_;
@@ -77,12 +78,13 @@ class imgui_case {
     data.FramebufferScale = {2, 2};
     data.Textures = &textures_;
     if (step_ == 1) {
-      tex_.Create(ImTextureFormat_Alpha8, 2, 1);
-      tex_.Pixels[0] = 128;
-      tex_.Pixels[1] = 0;
+      tex_.Create(input_, 2, 1);
+      std::fill_n(tex_.Pixels, 2 * tex_.BytesPerPixel, 255);
+      tex_.Pixels[tex_.BytesPerPixel - 1] = 128;
+      tex_.Pixels[2 * tex_.BytesPerPixel - 1] = 0;
       textures_.push_back(&tex_);
     } else if (step_ == 2) {
-      tex_.Pixels[1] = 255;
+      tex_.Pixels[2 * tex_.BytesPerPixel - 1] = 255;
       tex_.Updates.push_back({1, 0, 1, 1});
       tex_.SetStatus(ImTextureStatus_WantUpdates);
     } else {
@@ -125,9 +127,12 @@ class imgui_case {
                              })
                    .ok());
     CHECK_STEP(resolved);
+    // 在设备读取快照前改写原图，两个版本仍应分别显示捕获时的透明度。
+    tex_.Pixels[2 * tex_.BytesPerPixel - 1] ^= 255;
   }
 
 public:
+  explicit imgui_case(ImTextureFormat input) : input_(input) {}
   bool advance(gpu::device& d, gpu::device& other) {
     if (step_ == 6)
       return true;

@@ -8,7 +8,9 @@
 #include <caors/containers/map.h>
 #include <caors/containers/set.h>
 #include <caors/containers/vector.h>
+#include <caors/core/byte_buffer.h>
 #include <cmath>
+#include <cstring>
 #include <functional>
 #include <granit/standard/canvas/canvas.h>
 #include <imgui.h>
@@ -63,7 +65,7 @@ class renderer {
     int serial;
     ImTextureStatus status;
     ImTextureID previous;
-    caors::vector<std::byte> rgba;
+    caors::byte_buffer rgba;
   };
   struct draw {
     rendering::canvas_state state;
@@ -136,7 +138,7 @@ class renderer {
     }
     if (t.BackendUserData || t.QueueUserData)
       return caors::unexpected{issue::texture_conflict};
-    change c{id, t.UniqueID, t.Status, t.TexID, {}};
+    change c{id, t.UniqueID, t.Status, t.TexID, caors::byte_buffer{}};
     if (t.Status == ImTextureStatus_WantDestroy) {
       if (old == images_.end() && t.TexID != ImTextureID_Invalid)
         return caors::unexpected{issue::texture_conflict};
@@ -158,12 +160,17 @@ class renderer {
       f.next[id] = std::make_shared<image>(t, next);
       const auto count = std::size_t(t.Width) * t.Height;
       auto bytes = reinterpret_cast<const std::byte*>(t.Pixels);
+      if (!c.rgba.try_reserve(count * 4))
+        return caors::unexpected{issue::allocation_failed};
       if (t.Format == ImTextureFormat_RGBA32)
-        c.rgba.assign(bytes, bytes + count * 4);
+        c.rgba.append({bytes, count * 4});
       else {
-        c.rgba.resize(count * 4, std::byte{255});
+        // Alpha8 扩展为白色遮罩，整个快照写完才交给设备线程。
+        c.rgba.resize_uninitialized(count * 4);
+        auto* rgba = c.rgba.data();
+        std::memset(rgba, 255, count * 4);
         for (std::size_t i = 0; i < count; ++i)
-          c.rgba[i * 4 + 3] = bytes[i];
+          rgba[i * 4 + 3] = bytes[i];
       }
     }
     f.changes.push_back(std::move(c));
@@ -295,7 +302,7 @@ class renderer {
       auto batch = d.create_upload_batch();
       if (batch.failed() ||
           batch.value()
-              .upload_texture(target.texture.ref(), {0, 0, 0, 0, w, h}, {}, c.rgba)
+              .upload_texture(target.texture.ref(), {0, 0, 0, 0, w, h}, {}, c.rgba.view())
               .failed())
         return caors::unexpected{issue::upload_failed};
       auto cmd = std::move(batch).value().finish();

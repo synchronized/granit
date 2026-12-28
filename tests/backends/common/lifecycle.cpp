@@ -101,7 +101,7 @@ template <class T> bool collect(gpu::request<T>& pending, T& owner) {
 #include "../../stress/submission.inc"
 struct session {
 #ifdef GPU_TEST_IMGUI
-  imgui_case ui;
+  imgui_case ui{ImTextureFormat_Alpha8}, rgba_ui{ImTextureFormat_RGBA32};
 #endif
 #ifdef GRANIT_TEST_RELOAD_STAGES
   std::optional<reload_case> reload;
@@ -826,7 +826,7 @@ struct session {
         return false;
       milestone = "residency";
 #ifdef GPU_TEST_IMGUI
-      if (!ui.advance(*first, *second))
+      if (!ui.advance(*first, *second) || !rgba_ui.advance(*first, *second))
         return false;
       milestone = "imgui";
 #endif
