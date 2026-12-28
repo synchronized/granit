@@ -74,51 +74,48 @@ struct host {
   gpu::pixel_extent extent{width, height};
   float aspect() const { return float(extent.width) / extent.height; }
   int drag = -1;
-  bool process_events() {
-    SDL_Event e;
+  bool process_event(const SDL_Event& e) {
     auto& io = ImGui::GetIO();
-    for (unsigned remaining = 128; remaining && SDL_PollEvent(&e); --remaining) {
-      if (e.type == SDL_EVENT_QUIT || (e.type == SDL_EVENT_KEY_DOWN && e.key.key == SDLK_ESCAPE))
-        return false;
-      if (e.type == SDL_EVENT_WINDOW_FOCUS_LOST || e.type == SDL_EVENT_WINDOW_MOUSE_LEAVE) {
+    if (e.type == SDL_EVENT_QUIT || (e.type == SDL_EVENT_KEY_DOWN && e.key.key == SDLK_ESCAPE))
+      return false;
+    if (e.type == SDL_EVENT_WINDOW_FOCUS_LOST || e.type == SDL_EVENT_WINDOW_MOUSE_LEAVE) {
+      drag = -1;
+      for (int i = 0; i < 3; ++i)
+        io.AddMouseButtonEvent(i, false);
+    }
+    if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat && !io.WantCaptureKeyboard) {
+      if (e.key.key == SDLK_HOME)
+        orbit.reset();
+      if (e.key.key == SDLK_F)
+        orbit.focus(aspect());
+    }
+    if (e.type == SDL_EVENT_MOUSE_MOTION) {
+      io.AddMousePosEvent(e.motion.x, e.motion.y);
+      if (drag == 2)
+        orbit.pan(e.motion.xrel, e.motion.yrel, extent.height);
+      else if (drag >= 0)
+        orbit.orbit(e.motion.xrel, e.motion.yrel, extent.height);
+    }
+    if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN || e.type == SDL_EVENT_MOUSE_BUTTON_UP) {
+      int button = e.button.button == SDL_BUTTON_LEFT     ? 0
+                   : e.button.button == SDL_BUTTON_RIGHT  ? 1
+                   : e.button.button == SDL_BUTTON_MIDDLE ? 2
+                                                          : -1;
+      if (button < 0)
+        return true;
+      io.AddMousePosEvent(e.button.x, e.button.y);
+      io.AddMouseButtonEvent(button, e.button.down);
+      if (e.button.down && !io.WantCaptureMouse)
+        drag = button;
+      if (!e.button.down && drag == button)
         drag = -1;
-        for (int i = 0; i < 3; ++i)
-          io.AddMouseButtonEvent(i, false);
-      }
-      if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat && !io.WantCaptureKeyboard) {
-        if (e.key.key == SDLK_HOME)
-          orbit.reset();
-        if (e.key.key == SDLK_F)
-          orbit.focus(aspect());
-      }
-      if (e.type == SDL_EVENT_MOUSE_MOTION) {
-        io.AddMousePosEvent(e.motion.x, e.motion.y);
-        if (drag == 2)
-          orbit.pan(e.motion.xrel, e.motion.yrel, extent.height);
-        else if (drag >= 0)
-          orbit.orbit(e.motion.xrel, e.motion.yrel, extent.height);
-      }
-      if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN || e.type == SDL_EVENT_MOUSE_BUTTON_UP) {
-        int button = e.button.button == SDL_BUTTON_LEFT     ? 0
-                     : e.button.button == SDL_BUTTON_RIGHT  ? 1
-                     : e.button.button == SDL_BUTTON_MIDDLE ? 2
-                                                            : -1;
-        if (button < 0)
-          continue;
-        io.AddMousePosEvent(e.button.x, e.button.y);
-        io.AddMouseButtonEvent(button, e.button.down);
-        if (e.button.down && !io.WantCaptureMouse)
-          drag = button;
-        if (!e.button.down && drag == button)
-          drag = -1;
-      }
-      if (e.type == SDL_EVENT_MOUSE_WHEEL) {
-        float delta = e.wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -e.wheel.y : e.wheel.y;
-        if (io.WantCaptureMouse)
-          io.AddMouseWheelEvent(e.wheel.x, delta);
-        else
-          orbit.zoom(delta);
-      }
+    }
+    if (e.type == SDL_EVENT_MOUSE_WHEEL) {
+      float delta = e.wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -e.wheel.y : e.wheel.y;
+      if (io.WantCaptureMouse)
+        io.AddMouseWheelEvent(e.wheel.x, delta);
+      else
+        orbit.zoom(delta);
     }
     return true;
   }
@@ -698,32 +695,24 @@ caors::task<void> render_scene(host& h, window_owner& window, caors::vector<view
 }
 
 struct loop {
-  host& h;
   viewer::application app;
   bool quitting = false;
-  loop(host& owner, caors::task<void> work) : h(owner), app(owner.root, std::move(work)) {}
+  loop(host& owner, caors::task<void> work) : app(owner.root, std::move(work)) {}
+  void cancel() {
+    if (!quitting) {
+      quitting = true;
+      app.cancel();
+    }
+  }
   bool tick() {
     try {
-      if (app.tick())
-        return true;
+      return app.tick();
     } catch (const stopped&) {
       if (!quitting)
         throw std::runtime_error("unexpected viewer cancellation");
       throw;
     }
-    if (!quitting && !h.process_events()) {
-      quitting = true;
-      app.cancel();
-    }
-    return false;
   }
-#if !CAORS_PLATFORM_WEB
-  void drive() {
-    while (!tick())
-      if (!quitting)
-        SDL_Delay(1);
-  }
-#endif
 };
 
 caors::string sample_path(bool helmet = false) {

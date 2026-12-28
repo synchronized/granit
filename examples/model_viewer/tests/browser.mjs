@@ -67,6 +67,7 @@ async function run(query) {
 }
 
 if (!mode) {
+  await run('?early');
   await run('?cancel');
   await run('?decode');
   await run('?upload');

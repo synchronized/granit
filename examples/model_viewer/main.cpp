@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Granit contributors
 
+#define SDL_MAIN_USE_CALLBACKS 1
 #include "viewer.h"
+#include <SDL3/SDL_main.h>
+#include <atomic>
 #include <caors/containers/string.h>
 #include <caors/containers/vector.h>
 
-#if CAORS_PLATFORM_WEB
-#include <emscripten.h>
-#else
+#if !CAORS_PLATFORM_WEB
 #include <CLI/CLI.hpp>
 #endif
 
@@ -19,7 +20,7 @@ struct window_output {
       return;
 #if CAORS_PLATFORM_WEB
     // 第一张完整画面呈现后恢复浏览器帧节奏，避免常驻高频轮询。
-    check(emscripten_set_main_loop_timing(EM_TIMING_RAF, 1) == 0);
+    check(SDL_SetHint(SDL_HINT_MAIN_CALLBACK_RATE, "0"));
 #endif
     shown = true;
     SDL_SetWindowTitle(window, "Granit");
@@ -51,7 +52,9 @@ struct window_output {
 // 会话持有模型路径，窗口与实例保留到所有任务退出。
 struct session {
   window_owner window;
+  caors::string environment;
   host h;
+  std::atomic_bool stop_requested{};
   window_output output;
   caors::string path;
   loop driver;
@@ -60,39 +63,14 @@ struct session {
     co_await render_scene(h, window, {}, direct, output, nullptr, path.c_str());
   }
   session(window_owner w, gpu::instance root, caors::string model, const char* env, bool direct)
-      : window(std::move(w)), h{std::move(root), env}, path(std::move(model)),
+      : window(std::move(w)), environment(env ? env : ""),
+        h{std::move(root), env ? environment.c_str() : nullptr}, path(std::move(model)),
         driver(h, start(direct)) {}
 };
 
-void close_viewer() {
-  if (ImGui::GetCurrentContext())
-    ImGui::DestroyContext();
-  SDL_Quit();
-}
-
-#if CAORS_PLATFORM_WEB
-void frame(void* data) {
-  auto* current = static_cast<session*>(data);
-  bool failed = false;
-  try {
-    if (!current->driver.tick())
-      return;
-  } catch (const stopped&) {
-  } catch (const std::exception& error) {
-    std::fprintf(stderr, "%s\n", error.what());
-    failed = true;
-  }
-  emscripten_cancel_main_loop();
-  std::unique_ptr<session> owner(current);
-  owner.reset();
-  close_viewer();
-  if (!failed)
-    std::puts("查看器已关闭");
-}
-#endif
 } // namespace
 
-int main(int argc, char** argv) {
+SDL_AppResult SDL_AppInit(void** state, int argc, char** argv) {
   try {
     gpu::pixel_extent extent{width, height};
     float exposure = .45f;
@@ -120,13 +98,15 @@ int main(int argc, char** argv) {
     try {
       app.parse(argc, argv);
     } catch (const CLI::ParseError& error) {
-      return app.exit(error) == 0 ? 0 : 1;
+      return app.exit(error) == 0 ? SDL_APP_SUCCESS : SDL_APP_FAILURE;
     }
     if (!std::isfinite(exposure))
       throw std::runtime_error("曝光补偿必须是有限数值");
     const char* model = model_path.empty() ? nullptr : model_path.c_str();
     const char* env = environment.empty() ? nullptr : environment.c_str();
 #endif
+    // 浏览器加载时用短定时器，桌面限制空闲轮询频率。
+    check(SDL_SetHint(SDL_HINT_MAIN_CALLBACK_RATE, CAORS_PLATFORM_WEB ? "250" : "1000"));
     check(SDL_Init(SDL_INIT_VIDEO));
     window_owner window(
         SDL_CreateWindow("Granit · 正在加载模型", int(extent.width), int(extent.height), 0),
@@ -147,21 +127,45 @@ int main(int argc, char** argv) {
                                              std::move(path), env, kind.ok());
     current->h.extent = extent;
     current->h.exposure = exposure;
-#if CAORS_PLATFORM_WEB
-    // 加载期每轮只推进一步。用短定时器让异步完成有机会在两次刷新间发布。
-    // 浏览器持有回调状态，关闭排空后由末次回调释放。
-    constexpr int loading_tick_ms = 4;
-    emscripten_set_main_loop_arg(frame, current.release(), 1000 / loading_tick_ms, 0);
-    return 0;
-#else
-    current->driver.drive();
-#endif
-  } catch (const stopped&) {
+    *state = current.release();
+    return SDL_APP_CONTINUE;
   } catch (const std::exception& error) {
     std::fprintf(stderr, "%s\n", error.what());
-    close_viewer();
-    return 1;
+    return SDL_APP_FAILURE;
   }
-  close_viewer();
-  return 0;
+}
+
+SDL_AppResult SDL_AppEvent(void* state, SDL_Event* event) {
+  auto& current = *static_cast<session*>(state);
+  // 其他线程推送的退出请求只置位。相机、ImGui 和取消操作均归主线程。
+  if (event->type == SDL_EVENT_QUIT || event->type == SDL_EVENT_WINDOW_CLOSE_REQUESTED)
+    current.stop_requested = true;
+  else if (SDL_IsMainThread() && !current.stop_requested && !current.h.process_event(*event))
+    current.stop_requested = true;
+  return SDL_APP_CONTINUE;
+}
+
+SDL_AppResult SDL_AppIterate(void* state) {
+  auto& current = *static_cast<session*>(state);
+  try {
+    if (current.stop_requested)
+      current.driver.cancel();
+    return current.driver.tick() ? SDL_APP_SUCCESS : SDL_APP_CONTINUE;
+  } catch (const stopped&) {
+    return SDL_APP_SUCCESS;
+  } catch (const std::exception& error) {
+    std::fprintf(stderr, "%s\n", error.what());
+    return SDL_APP_FAILURE;
+  }
+}
+
+void SDL_AppQuit(void* state, SDL_AppResult result) {
+  // 初始化失败和命令行提前返回时可能没有会话。SDL 随后自行调用 SDL_Quit。
+  std::unique_ptr<session> owner(static_cast<session*>(state));
+  bool closed = owner && result == SDL_APP_SUCCESS;
+  owner.reset();
+  if (ImGui::GetCurrentContext())
+    ImGui::DestroyContext();
+  if (closed)
+    std::puts("查看器已关闭");
 }

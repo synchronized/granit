@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Granit contributors
 
-"""在 SDL 初始化前解析桌面查看器参数，无需窗口或设备。"""
+"""检查回调宿主的命令行提前返回和初始化失败，无需窗口或设备。"""
 
 import os
 import subprocess
@@ -19,6 +19,11 @@ if help_result.returncode or not all(
     (b"--model", b"--environment", b"--width", b"--height", b"--exposure")
 ):
     raise RuntimeError("缺少查看器命令行帮助")
+
+# 通过参数解析后让 SDL 初始化失败，退出回调必须能处理空会话。
+failed = invoke("--width", "640")
+if failed.returncode != 1 or b"--help" in failed.stderr or "已关闭".encode() in failed.stdout:
+    raise RuntimeError(f"初始化失败被误报为正常关闭，返回码 {failed.returncode}")
 
 for case in (["--unknown"], ["--width", "0"], ["--height", "-1"], ["--width", "1.5"],
              ["--exposure", "4"], ["--environment"], ["--model", "missing-viewer-file.glb"],

@@ -95,7 +95,7 @@ python -m http.server 8080 --bind 127.0.0.1 --directory build/web-viewer
 和同目录的 `granit_model_viewer.js`、`.wasm`、`.data` 以及 宿主引用的 `viewer_decoder.<SHA256>.js`。
 Caors 为解码模块生成带摘要的独立 Worker。部署时保留构建生成的完整文件名并与页面同步更新。
 页面须允许从同源加载 Worker，无需共享内存。启动及单次解码超时分别为 30 秒。
-浏览器先异步预载资源包，再启动 SDL。加载期间用 4 ms 定时器推进异步任务，
+浏览器先异步预载资源包，再启动 SDL。加载期间通过 SDL 请求 250 Hz 回调，
 实际间隔由浏览器调度。首张完整画面呈现后切回 `requestAnimationFrame`。
 按 Esc 在页面存活期间执行有序退出，
 直接关闭标签页无法保证后续回调。
@@ -168,6 +168,11 @@ Web 构建用 `-DGRANIT_VIEWER_HDR=/path/to/sky.hdr` 预载环境。
 面板可调整方向光照度、曝光补偿、水平角、俯仰角和距离。
 按 Esc 或关闭窗口退出。宿主在等待设备时继续处理事件，退出时放弃待处理帧并排空设备。
 
+[交互入口](main.cpp)在桌面和浏览器共用 SDL3 回调。`SDL_AppInit` 创建会话并保存模型和
+环境图路径，`SDL_AppEvent` 接收输入，`SDL_AppIterate` 每次推进一轮。退出事件只请求
+取消，继续迭代到排空后才由 `SDL_AppQuit` 释放会话和 ImGui。桌面请求 1000 Hz 的推进上限，
+一次推进可能只完成部分异步工作。原生测试宿主保留独立的事件泵以便注入输入。
+
 [宿主推进器](application.h)私有使用 `caors::async`。一次 `tick()` 调用一次
 `instance.poll()`，再从执行器取至多一项工作。设备、交换链、几何上传和回读等待完成通知，
 材质、Forward 和图执行等分步操作在后续轮次重试。单次恢复的 CPU 工作量仍由调用方控制，
@@ -189,7 +194,7 @@ Web 根工程启用测试并自动构建宿主工具时，用
 浏览器回归使用已构建的 FlightHelmet 页面，在仓库根目录执行
 `node examples/model_viewer/tests/browser.mjs build/emscripten-debug/examples/model_viewer /path/to/chrome`。
 从安装包构建时将页面目录换为 `build/web-viewer`。
-脚本使用独立的 Chrome 临时目录和本机 HTTP 服务，验证设备初始化、解码和上传时取消，
+脚本使用独立的 Chrome 临时目录和本机 HTTP 服务，验证首次迭代前、设备初始化、解码和上传时取消，
 第二张图损坏后其余图像仍完成加载，以及部分贴图就绪时的颜色、完整呈现后的滚轮缩放与退出排空。
 材质场景只修改浏览器内存中的头盔，验证透明镜片、遮罩软管、UV1 及混合管线。
 像素只在浏览器内存中比较。颜色阈值适用于默认光照和中性 HDR 测试环境。

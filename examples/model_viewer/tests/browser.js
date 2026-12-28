@@ -41,7 +41,8 @@
   }
   const duringDecode = location.search === '?decode';
   const duringUpload = location.search === '?upload';
-  const cancel = location.search === '?cancel' || duringDecode || duringUpload;
+  const early = location.search === '?early';
+  const cancel = early || location.search === '?cancel' || duringDecode || duringUpload;
   let copying = false, skipped = false;
   const exit = () => canvas.dispatchEvent(new KeyboardEvent('keydown', {
     key: 'Escape', code: 'Escape', keyCode: 27, bubbles: true
@@ -111,6 +112,19 @@
     else if (!cancel && ready && changed > 1000) report('DONE drained ' + brown + ' warm, ' + changed + ' changed');
     else report('ERROR unexpected shutdown');
   };
+  if (early) {
+    // SDL 已注册输入回调，主函数返回后、首轮定时迭代前请求退出。
+    Module.postRun = () => {
+      requested = true;
+      exit();
+    };
+    const open = GPU.prototype.requestAdapter;
+    GPU.prototype.requestAdapter = function(...args) {
+      report('ERROR device requested after early cancellation');
+      return open.apply(this, args);
+    };
+    return;
+  }
   if (duringDecode) return;
   if (duringUpload) {
     const submit = GPUQueue.prototype.submit;

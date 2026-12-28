@@ -49,8 +49,14 @@ public:
     root.poll();
     render.poll_n(1);
     if (!closing && task.ready() && runtime.drained()) {
-      if (!std::move(task).try_get().ok() && !failure)
-        failure = std::make_exception_ptr(std::runtime_error("viewer task failed"));
+      auto result = std::move(task).try_get();
+      if (!result.ok() && !failure) {
+        // 首次迭代前关闭时，执行器可能直接取消任务，不会进入 observe。
+        if (result.error().code == caors::operation_errc::cancelled)
+          failure = std::make_exception_ptr(stopped{});
+        else
+          failure = std::make_exception_ptr(std::runtime_error("viewer task failed"));
+      }
       runtime.close();
       root.request_close();
       closing = true;

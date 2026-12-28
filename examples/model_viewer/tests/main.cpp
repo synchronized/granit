@@ -300,6 +300,15 @@ int main(int argc, char** argv) {
       return 0;
     }
     if (mode == "--progress") {
+      viewer::tests::progress early;
+      early.app.cancel();
+      try {
+        while (!early.app.tick())
+          std::this_thread::yield();
+        throw std::runtime_error("missing early cancellation");
+      } catch (const stopped&) {
+        check(early.step == 0 && early.root.close_status().drained());
+      }
       viewer::tests::progress probe;
       while (!probe.tick())
         std::this_thread::yield();
@@ -435,7 +444,16 @@ int main(int argc, char** argv) {
         quit.type = SDL_EVENT_QUIT;
         check(SDL_PushEvent(&quit));
       }
-      loop(h, render_scene(h, window, std::move(parts), direct, output, second.get())).drive();
+      loop driver(h, render_scene(h, window, std::move(parts), direct, output, second.get()));
+      // 测试宿主自行注入和泵送事件，交互版由 SDL 回调驱动。
+      while (!driver.tick()) {
+        SDL_Event event;
+        while (!driver.quitting && SDL_PollEvent(&event))
+          if (!h.process_event(event))
+            driver.cancel();
+        if (!driver.quitting)
+          SDL_Delay(1);
+      }
       check(!cancel);
     } catch (const stopped&) {
       if ((smoke && !cancel) || dual || (cancel_decode && !output.preview)) {
