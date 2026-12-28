@@ -97,6 +97,7 @@ struct canvas_request::state {
   gpu::bind_group_layout bindings;
   std::optional<draw_pipeline_request> solid, image;
   caors::vector<gpu::bind_group_request> groups;
+  caors::vector<std::size_t> group_indices;
   std::optional<gpu::submission> upload;
 };
 canvas_request::canvas_request(std::unique_ptr<state> s) : state_(std::move(s)) {}
@@ -184,11 +185,18 @@ std::optional<material_result<canvas_layer>> canvas_request::try_take(const gpu:
       return fail(allocation_failed);
     s.bindings = std::move(*ready).value();
     s.layout.reset();
-    for (auto& b : s.list.batches_)
-      if (textured(b.state)) {
+    // 裁剪框改变不影响纹理绑定，保留批次顺序并复用最近的图集。
+    const canvas_state* last = nullptr;
+    for (auto& b : s.list.batches_) {
+      if (!textured(b.state))
+        continue;
+      if (!last || last->image != b.state.image || last->sampler != b.state.sampler) {
         gpu::binding entries[] = {{0, b.state.image}, {1, b.state.sampler}};
         s.groups.push_back(d.request_bind_group(s.bindings.ref(), entries));
+        last = &b.state;
       }
+      s.group_indices.push_back(s.groups.size() - 1);
+    }
   }
   while (out.groups.size() < s.groups.size()) {
     auto ready = s.groups[out.groups.size()].try_take();
@@ -271,7 +279,7 @@ std::optional<material_result<canvas_layer>> canvas_request::try_take(const gpu:
     bool image = textured(b.state);
     out.draws.push_back(
         {image ? out.image.ref() : out.solid.ref(),
-         image ? out.groups[group++].ref() : gpu::bind_group_ref{},
+         image ? out.groups[s.group_indices[group++]].ref() : gpu::bind_group_ref{},
          static_cast<std::uint32_t>(s.list.vertices_.size()),
          {{out.geometry.ref(), 0}},
          gpu::index_source{out.geometry.ref(), vertices.size(), gpu::index_format::uint32},

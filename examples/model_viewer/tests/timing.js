@@ -58,7 +58,7 @@
       };
     }
   }
-  let acquired = false;
+  let acquired = false, last;
   const current = GPUCanvasContext.prototype.getCurrentTexture;
   GPUCanvasContext.prototype.getCurrentTexture = function(...args) {
     const texture = current.apply(this, args);
@@ -71,8 +71,16 @@
     marks.firstSubmit ??= elapsed();
     if (marks.canvasAcquired !== undefined) marks.firstCanvasSubmit ??= elapsed();
     const result = submit.apply(this, args);
-    if (interaction && acquired && marks.ready !== undefined)
+    if (interaction && acquired && marks.ready !== undefined) {
       submissions.push(elapsed() - marks.ready);
+      // 只比较完整的头盔缩放帧。阴影外还有新纹理时，前批可能仍在途，图内分配不能复用。
+      const now = marks.creations;
+      if (last && now.createTexture - last.createTexture <= 1 &&
+          (now.createBuffer - last.createBuffer > 5 ||
+           now.createBindGroup - last.createBindGroup > 3))
+        Module.printErr('缩放期间重复创建缓冲或绑定组 ' + JSON.stringify({last, now}));
+      last = {...now};
+    }
     acquired = false;
     return result;
   };

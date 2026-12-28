@@ -115,11 +115,8 @@ struct opaque_request::lighting_job {
   std::optional<forward_lighting> lights;
   std::optional<shadow_maps> maps;
   std::array<caors::vec4, 20> constants{};
-  gpu::buffer_request shadow_request;
-  gpu::buffer shadow_buffer;
+  std::uint64_t shadow_offset{}, env_offset{};
   std::array<caors::vec4, 6> environment_rows{};
-  gpu::buffer_request env_request;
-  gpu::buffer env_buffer;
   gpu::shader_library library;
   const gpu::shader_artifact* shader;
   const gpu::reflected_entry* entry;
@@ -148,21 +145,34 @@ struct opaque_request::lighting_job {
   lighting_job(const gpu::device& d, const forward_lighting* l, gpu::shader_library lib,
                const gpu::shader_artifact* fs, const gpu::reflected_entry* info,
                std::span<const gpu::binding_layout> bindings, const shadow_maps* images,
-               std::uint32_t index)
+               std::uint32_t index, bool environment)
       : library(std::move(lib)), shader(fs), entry(info) {
     if (!bindings.empty())
       layout_request = d.request_bind_group_layout(bindings);
-    if (!l)
+    if (bindings.empty())
       return;
-    lights = *l;
-    auto usage = gpu::buffer_usage::uniform | gpu::buffer_usage::copy_dst;
-    buffer_request = d.request_buffer({light_bytes, usage});
+    // 同一次上传的只读常量共用一个缓冲。保持反射大小不变，仅对齐绑定起点。
+    const auto alignment = std::max<std::uint64_t>(4, d.binding_limits().uniform_offset_alignment);
+    std::uint64_t size = 0;
+    auto append = [&](std::uint64_t bytes) {
+      auto offset = (size + alignment - 1) / alignment * alignment;
+      size = offset + bytes;
+      return offset;
+    };
+    if (l) {
+      lights = *l;
+      size = light_bytes;
+    }
     if (images) {
       maps = *images;
       constants = images->data_->rows;
       constants[19][0] = float(index);
-      shadow_request = d.request_buffer({sizeof(constants), usage});
+      shadow_offset = append(sizeof(constants));
     }
+    if (environment)
+      env_offset = append(sizeof(environment_rows));
+    buffer_request =
+        d.request_buffer({size, gpu::buffer_usage::uniform | gpu::buffer_usage::copy_dst});
   }
 };
 material_result<opaque_request>
@@ -252,7 +262,7 @@ opaque_request::start(const gpu::device& d, std::span<const opaque_item> items,
       return caors::unexpected{material_issue::incompatible};
   }
   out.lighting_ = std::make_shared<lighting_job>(d, lights, std::move(library), shader, info,
-                                                 bindings, images, index);
+                                                 bindings, images, index, env != nullptr);
   if (env) {
     data.environment = *env;
     data.sky = sky;
@@ -261,8 +271,6 @@ opaque_request::start(const gpu::device& d, std::span<const opaque_item> items,
     job.environment_rows[0] = {float(n), env->lux * env->multiplier,
                                std::cos(env->rotation_radians), std::sin(env->rotation_radians)};
     job.environment_rows[1][0] = float(std::bit_width(n) - 1);
-    job.env_request = d.request_buffer(
-        {sizeof(job.environment_rows), gpu::buffer_usage::uniform | gpu::buffer_usage::copy_dst});
     if (sky) {
       job.vertices.push_back({job.library, "sky_vertex", "main"});
       data.draws.push_back({{}, {}, 3});
@@ -501,12 +509,8 @@ void opaque_request::watch(gpu::detail::notification& node, bool attach) noexcep
   using gpu::detail::async_access;
   if ((job.lights || data_->sky) && job.layout.empty())
     async_access::attach(job.layout_request, waiter);
-  else if (job.lights && job.buffer.empty())
+  else if ((job.lights || data_->sky) && job.buffer.empty())
     async_access::attach(job.buffer_request, waiter);
-  else if (job.maps && job.shadow_buffer.empty())
-    async_access::attach(job.shadow_request, waiter);
-  else if (data_->environment && job.env_buffer.empty())
-    async_access::attach(job.env_request, waiter);
   else if (job.instance_request)
     async_access::attach(*job.instance_request, waiter);
   else if (!job.uploaded)
@@ -525,29 +529,13 @@ material_result<bool> opaque_request::prepare_lighting(const gpu::device& d) {
       return caors::unexpected{material_issue::allocation_failed};
     job.layout = std::move(*result).value();
   }
-  if (job.lights && job.buffer.empty()) {
+  if ((job.lights || data_->sky) && job.buffer.empty()) {
     auto result = job.buffer_request.try_take();
     if (!result)
       return false;
     if (result->failed())
       return caors::unexpected{material_issue::allocation_failed};
     job.buffer = std::move(*result).value();
-  }
-  if (job.maps && job.shadow_buffer.empty()) {
-    auto ready = job.shadow_request.try_take();
-    if (!ready)
-      return false;
-    if (ready->failed())
-      return caors::unexpected{material_issue::allocation_failed};
-    job.shadow_buffer = std::move(*ready).value();
-  }
-  if (data_->environment && job.env_buffer.empty()) {
-    auto result = job.env_request.try_take();
-    if (!result)
-      return false;
-    if (result->failed())
-      return caors::unexpected{material_issue::allocation_failed};
-    job.env_buffer = std::move(*result).value();
   }
   if (job.instance_request) {
     auto result = job.instance_request->try_take();
@@ -566,15 +554,15 @@ material_result<bool> opaque_request::prepare_lighting(const gpu::device& d) {
         (job.lights && encoder.value()
                            .upload_buffer(job.buffer.ref(), 0, std::as_bytes(job.lights->values()))
                            .failed()) ||
-        (job.maps &&
-         encoder.value()
-             .upload_buffer(job.shadow_buffer.ref(), 0, std::as_bytes(std::span(job.constants)))
-             .failed()))
+        (job.maps && encoder.value()
+                         .upload_buffer(job.buffer.ref(), job.shadow_offset,
+                                        std::as_bytes(std::span(job.constants)))
+                         .failed()))
       return caors::unexpected{material_issue::upload_failed};
-    if (data_->environment &&
-        encoder.value()
-            .upload_buffer(job.env_buffer.ref(), 0, std::as_bytes(std::span(job.environment_rows)))
-            .failed())
+    if (data_->environment && encoder.value()
+                                  .upload_buffer(job.buffer.ref(), job.env_offset,
+                                                 std::as_bytes(std::span(job.environment_rows)))
+                                  .failed())
       return caors::unexpected{material_issue::upload_failed};
     if (!job.transforms.empty() &&
         encoder.value()
@@ -596,13 +584,13 @@ material_result<bool> opaque_request::prepare_lighting(const gpu::device& d) {
       if (job.lights)
         entries.emplace_back(1, job.buffer.ref(), 0, light_bytes);
       if (job.maps) {
-        entries.emplace_back(2, job.shadow_buffer.ref(), 0, sizeof(job.constants));
+        entries.emplace_back(2, job.buffer.ref(), job.shadow_offset, sizeof(job.constants));
         auto& views = job.maps->data_->views;
         for (unsigned j = 0; j < 4; ++j)
           entries.emplace_back(3 + j, views[j < views.size() ? j : 0].ref());
       }
       if (data_->environment) {
-        entries.emplace_back(7, job.env_buffer.ref(), 0, sizeof(job.environment_rows));
+        entries.emplace_back(7, job.buffer.ref(), job.env_offset, sizeof(job.environment_rows));
         entries.emplace_back(8, data_->environment->map.view_->ref());
       }
       job.view_group = d.request_bind_group(job.layout.ref(), entries);
