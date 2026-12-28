@@ -44,6 +44,12 @@ void check_mip_requests() {
 }
 
 struct regression {
+  void progress(SDL_Window* window, const char* message) { SDL_SetWindowTitle(window, message); }
+  void textures_ready(std::uint64_t mip_us) {
+    check(!finished_mips);
+    finished_mips = mip_us;
+  }
+  std::optional<std::uint64_t> finished_mips;
   Uint64 start = SDL_GetTicks();
   viewer::maps shared;
   bool fallback = false, retained = false;
@@ -155,6 +161,7 @@ struct regression {
       return true;
     }
     if (frame == 1) {
+      check(finished_mips == model.mip_us);
       std::printf("mip-us %llu\n", static_cast<unsigned long long>(model.mip_us));
       check(preview && model.loaded == last_loaded + 1 && model.ready());
       if (fallback) {

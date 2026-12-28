@@ -91,6 +91,7 @@
     }
     return result;
   };
+  let mipReports = 0;
   const print = Module.print;
   Module.printErr = text => {
     if (corrupt && images === 2 && !skipped && text.includes('无法解码模型贴图'))
@@ -100,7 +101,9 @@
   Module.print = text => {
     print(text);
     if (text.includes('正在加载模型')) sky = true;
+    if (/^mip-us [0-9]+$/.test(text)) ++mipReports;
     if (text.includes('拖动旋转')) {
+      if (mipReports !== 1) report('ERROR unexpected mip reports ' + mipReports);
       ready = images === 15 && complete === images - Number(corrupt) && skipped === corrupt &&
               sky && preview;
       if (material && !blended) report('ERROR missing UV1 blend pipeline');

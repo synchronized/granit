@@ -11,7 +11,6 @@
 #include <algorithm>
 #include <caors/containers/string.h>
 #include <caors/containers/vector.h>
-#include <caors/platform/detection.h>
 #include <caors/profiling/profiling.h>
 #include <cmath>
 #include <cstdio>
@@ -437,10 +436,6 @@ struct model_stream {
         ++failed;
         std::fprintf(stderr, "跳过贴图 %zu/%zu: %s\n", processed(), queue.size(), error.what());
       }
-#if CAORS_PLATFORM_WEB
-      if (ready())
-        std::printf("mip-us %llu\n", static_cast<unsigned long long>(mip_us));
-#endif
     }
     if (objects.size() == total && processed() < queue.size()) {
       if (!decoder)
@@ -506,13 +501,7 @@ caors::task<void> render_scene(host& h, window_owner& window, caors::vector<view
       targets.push_back(surfaces.back().ref());
     }
   }
-  auto progress = [&](const char* message) {
-#if CAORS_PLATFORM_WEB
-    std::puts(message);
-#else
-    SDL_SetWindowTitle(window.get(), message);
-#endif
-  };
+  auto progress = [&](const char* message) { output.progress(window.get(), message); };
   progress("Granit · 正在初始化设备");
   auto opening = h.root.request_device({.required_surfaces = targets});
   auto d = completed(co_await std::move(opening));
@@ -586,6 +575,8 @@ caors::task<void> render_scene(host& h, window_owner& window, caors::vector<view
       }
       const bool geometry = model.objects.size() < parts.size();
       co_await model.advance(parts, d, lib);
+      if (!geometry && model.ready())
+        output.textures_ready(model.mip_us);
       if (geometry && model.objects.size() == parts.size() && !model.loaded && !model.queue.empty())
         progress("Granit · 正在加载贴图");
     }
@@ -718,11 +709,7 @@ struct loop {
 };
 
 caors::string sample_path(bool helmet = false) {
-#if CAORS_PLATFORM_WEB
-  const char* base = "/";
-#else
   const char* base = SDL_GetBasePath();
-#endif
   check(base != nullptr);
   return caors::string(base) +
          (helmet ? "assets/FlightHelmet/glTF/FlightHelmet.gltf" : "assets/Suzanne/Suzanne.gltf");

@@ -7,6 +7,7 @@
 #include <atomic>
 #include <caors/containers/string.h>
 #include <caors/containers/vector.h>
+#include <caors/platform/detection.h>
 
 #if !CAORS_PLATFORM_WEB
 #include <CLI/CLI.hpp>
@@ -15,6 +16,16 @@
 namespace {
 struct window_output {
   bool shown = false;
+  void progress(SDL_Window* window, const char* message) {
+    if constexpr (CAORS_PLATFORM_WEB)
+      std::puts(message);
+    else
+      SDL_SetWindowTitle(window, message);
+  }
+  void textures_ready(std::uint64_t mip_us) {
+    if constexpr (CAORS_PLATFORM_WEB)
+      std::printf("mip-us %llu\n", static_cast<unsigned long long>(mip_us));
+  }
   void ready(SDL_Window* window) {
     if (shown)
       return;
