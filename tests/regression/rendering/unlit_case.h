@@ -599,25 +599,37 @@ struct mapped_case {
   gpu::sampler sampler;
   std::optional<rd::material_instance> instance;
   std::optional<rd::prepared_material> candidate;
-  std::optional<rd::material> surface, blended;
+  std::optional<rd::material> surface, blended, neutral;
   gpu::texture white;
   gpu::texture_view white_view;
   bool advance(gpu::device& d, bool textured, bool partial, bool mask, bool back_lighting) {
     if (surface) {
-      if (!mask || partial || blended)
+      if (!mask || partial || neutral)
         return true;
       // 继续使用同一张基色贴图。模式变化不能污染已交付的遮罩快照。
       auto ready = instance->try_publish(d, *candidate);
       if (!ready)
         return false;
       UNLIT_CHECK(ready->ok());
+      if (blended) {
+        neutral = std::move(*ready).value();
+        return true;
+      }
       blended = std::move(*ready).value();
       UNLIT_CHECK(surface->alpha() == rd::alpha_mode::mask &&
                   blended->alpha() == rd::alpha_mode::blend);
-      return true;
+      // 清除基色贴图后补白色，之前的混合和遮罩快照仍须读到原图。
+      using schema = rd::standard_surface;
+      UNLIT_CHECK(instance->set_alpha_mode(rd::alpha_mode::opaque).ok());
+      UNLIT_CHECK(schema::apply(d, *instance, {.emission = {0, 1, 0}}, {}).ok());
+      UNLIT_CHECK(!instance->has_override(schema::base_color_map).value());
+      candidate =
+          schema::prepare(d, *instance, {.white = white_view.ref(), .sampler = sampler.ref()})
+              .value();
+      return false;
     }
     // 无切线的组合路径用白色补齐 MR 和自发光，保持原有回读基准。
-    if (partial && white_view.empty()) {
+    if ((partial || (mask && textured)) && white_view.empty()) {
       if (!request) {
         request = d.request_texture({1, 1, 1, 1, gpu::texture_format::rgba8_unorm,
                                      gpu::texture_usage::sampled | gpu::texture_usage::copy_dst});
@@ -1064,6 +1076,11 @@ class scenario {
       // 第 18 轮同时绘制替换前后的快照，阴影与 IBL 组合时左侧保留纯色材质。
       if (mask_pass_ && scene_case == 18) {
         auto behind = objects.front();
+        // 复用位置和法线流，确保孔洞后方的纯色物体实际没有 UV 属性。
+        auto plain = rd::geometry::create(device, geo.vertex_count(), geo.streams().first(2),
+                                          geo.attributes().first(2))
+                         .value();
+        behind.levels = {{0, rd::mesh::create(device, plain).value()}};
         behind.world[3][2] = .8f;
         behind.bounds = caors::math::sphere{{-.5f, 0, .8f}, .5f};
         objects.front().materials[0] = *mapped_->previous;
@@ -1096,6 +1113,11 @@ class scenario {
         leaf.world[3][1] = -.65f;
         leaf.bounds = caors::math::sphere{{-.5f, -.65f, .5f}, .5f};
         objects.push_back(leaf);
+        auto neutral = objects[1];
+        neutral.materials[0] = *mapped_->neutral;
+        neutral.world[3][1] = .65f;
+        neutral.bounds = caors::math::sphere{{.5f, .65f, .5f}, .5f};
+        objects.push_back(neutral);
       } else {
         if (scene_case == 18)
           objects.front().materials[0] = *mapped_->previous;
@@ -1199,7 +1221,7 @@ class scenario {
               .value();
       return true;
     }
-    UNLIT_CHECK(list.batches(2).value().size() == (mask_pass_ && scene_case == 18 ? 6u
+    UNLIT_CHECK(list.batches(2).value().size() == (mask_pass_ && scene_case == 18 ? 7u
                                                    : scene_case == 25 || textured ? 2u
                                                                                   : 1u));
     if (scene_case >= 19 && scene_case < 25) {
@@ -1534,6 +1556,11 @@ public:
               UNLIT_CHECK(std::abs(lower(24, 0) - 50) <= 2 && lower(24, 2) == 16 &&
                           lower(24, 3) == 64 && lower(23, 3) == 0);
               std::puts("textured-blend-ok");
+              auto green = data.subspan((32 * 2 + 24) * 4, 4);
+              // 红色直射光检查白色默认纹理，绿色自发光标识本次发布。
+              UNLIT_CHECK(std::abs(std::to_integer<int>(green[0]) - 198) <= 2 &&
+                          green[1] == std::byte{255} && green[3] == std::byte{255});
+              std::puts("mixed-surface-default-ok");
               std::puts("transformed-uv1-ok");
             }
             // 128 sRGB 转线性后约 0.216，加上粗糙表面的镜面项。
