@@ -16,6 +16,7 @@
 #include <cmath>
 #include <cstdio>
 #include <granit/integrations/caors/standard_async.h>
+#include <granit/integrations/caors/texture_async.h>
 #include <granit/integrations/imgui/renderer.h>
 #include <granit/integrations/sdl3/gpu_surface.h>
 #include <granit/rendering/geometry_upload.h>
@@ -229,33 +230,20 @@ struct textures {
       auto levels = (request.mip_mask & bit(kind)) ? base.levels() : 1u;
       auto format = kind == usage::color ? gpu::texture_format::rgba8_unorm_srgb : rgba;
       auto flags = gpu::texture_usage::sampled | gpu::texture_usage::copy_dst;
-      auto texture = completed(
-          co_await d.request_texture({base.width, base.height, 1, levels, format, flags}));
+      caors::vector<gpu::borrowed_texture_upload_source> sources;
       auto shape = base;
-      // 首次写入必须覆盖整级。大图的基础级可能恰好占满一个上传批次。
-      unsigned level = 0;
-      while (level < levels) {
-        auto batch = get(d.create_upload_batch());
-        if (shape.size() > batch.remaining().bytes)
-          throw viewer::image_error("贴图单级超过上传批次容量");
-        do {
-          auto data = level ? tail : pixels;
-          check(data.size() >= shape.size());
-          check(batch
-                    .upload_texture(texture.ref(), {level, 0, 0, 0, shape.width, shape.height}, {},
-                                    data.first(shape.size()))
-                    .ok());
-          if (level)
-            tail = tail.subspan(shape.size());
-          shape = shape.next();
-          ++level;
-        } while (level < levels && batch.remaining().operations &&
-                 shape.size() <= batch.remaining().bytes);
-        auto commands = get(std::move(batch).finish());
-        auto sent = completed(co_await gpu::submit_request{d.default_queue(), std::move(commands)});
-        granit_examples::check_submit(sent);
-        completed(co_await std::move(*sent.observer));
+      for (unsigned level = 0; level < levels; ++level) {
+        auto data = level ? tail : pixels;
+        check(shape.size() <= data.size());
+        sources.push_back({level, 0, {}, data.first(shape.size())});
+        if (level)
+          tail = tail.subspan(shape.size());
+        shape = shape.next();
       }
+      // 外层协程持有解码结果至本请求结束，避免复制整条 mip 链。
+      auto upload = get(gpu::texture_upload_request::begin_borrowed(
+          d, {base.width, base.height, 1, levels, format, flags}, sources));
+      auto texture = completed(co_await std::move(upload));
       auto view = completed(co_await d.request_texture_view(texture.ref()));
       staged.push_back({request.src.get(), kind, std::move(texture), std::move(view)});
     }
