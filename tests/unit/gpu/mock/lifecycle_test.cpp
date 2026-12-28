@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Granit contributors
 
+#include "../../../support/forward_scene.h"
 #include "../../../support/shaders/library.h"
 #include "command/recording.h"
 #include "command/timeline.h"
@@ -42,6 +43,8 @@ profile_capabilities timestamp_caps(native_task&) noexcept {
 }
 struct native_task {
   unsigned reject_shader{};
+  std::uint64_t max_buffer_size{512};
+  unsigned back_ccw{}, back_cw{};
   std::uint64_t max_slice{UINT64_MAX};
   bool staging_busy{};
   bool ready{};
@@ -182,8 +185,16 @@ native_resource* last_binding{};
 binding_limits query_binding_limits(native_task&) noexcept { return {}; }
 unsigned pipeline_creations{};
 native_resource* last_pipeline{};
-native_resource* create_pipeline(native_task&, const resource_record&, const resource_params&) {
+native_resource* create_pipeline(native_task& task, const resource_record& record,
+                                 const resource_params&) {
   ++pipeline_creations;
+  const auto& raster = record.bindings->pipeline->raster;
+  if (raster.cull == cull_mode::back) {
+    if (raster.front == front_face::clockwise)
+      ++task.back_cw;
+    else
+      ++task.back_ccw;
+  }
   last_pipeline = new native_resource;
   return last_pipeline;
 }
@@ -242,7 +253,7 @@ progress advance(native_task& task, bool closing, bool&) noexcept {
   return {task.ready ? close_blocker::none : close_blocker::callback,
           {},
           request_stage::device,
-          {512, 16384, 2048}};
+          {task.max_buffer_size, 16384, 2048}};
 }
 void dispose(native_task* task) noexcept {
   --live;
@@ -521,13 +532,16 @@ struct controlled final : impl::execution {
 impl::batch record(signal& s, std::shared_ptr<staging_page> data = {}) {
   return std::make_unique<controlled>(s, std::move(data));
 }
-device open_ready(instance& root) {
+device open_ready(instance& root, std::uint64_t max_buffer_size = 0) {
   auto opening = root.request_device();
+  if (max_buffer_size)
+    latest->max_buffer_size = max_buffer_size;
   latest->ready = latest->quiet = true;
   root.poll();
   return std::move(*opening.try_take()).value();
 }
 #include "completion.inc"
+#include "forward.inc"
 #include "graph.inc"
 #include "picking_text.inc"
 #include "presentation.inc"

@@ -5,7 +5,7 @@
 
 [路线图](../roadmap.md) · [任务与前置](task-catalog.md) · [阶段证据](../records/acceptance.md)
 
-[v0.94.0 标准材质更新与运行时效率](../versions/v0.94.0.md)已完成材质准备对照，下一步测量 Forward 管线与绘制批次。
+[v0.94.0 标准材质更新与运行时效率](../versions/v0.94.0.md)已完成材质和 Forward 对照，下一步验证多实例场景。
 
 [v0.93.0 分阶段计划](../versions/v0.93.0.md#实施计划)已完成 P1–P7 本地开发验收，发布证据见版本页。
 

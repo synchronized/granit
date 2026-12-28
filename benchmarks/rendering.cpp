@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Granit contributors
 
+#include "../tests/support/forward_scene.h"
 #include "../tests/support/shaders/shaders.h"
 #include <algorithm>
 #include <array>
@@ -295,6 +296,49 @@ void material(gpu::instance& root, gpu::device& device) {
   mapped_material(root, device);
 }
 
+void forward(gpu::instance& root, gpu::device& device) {
+  using enum granit_tests::arrangement;
+  const auto lights = rd::forward_lighting::pack({0, 0, 3}, {}).value();
+  auto run = [&](const char* name, granit_tests::arrangement order) {
+    auto list =
+        granit_tests::forward_scene(device, order, [&](auto ready) { advance(root, ready); });
+    auto batches = list.batches(UINT32_MAX).value();
+    VERIFY(list.packets().size() == 32 && batches.size() == (order == grouped ? 2u : 32u));
+    samples begin, total;
+    // 保留上一帧，保证弱缓存中的管线在下一帧请求期间仍然存活。
+    std::optional<rd::forward_opaque> previous;
+    for (unsigned i = 0; i < warmup + count; ++i) {
+      auto start = clock_type::now();
+      auto request =
+          rd::opaque_request::begin_scene(device, list, gpu::texture_format::rgba8_unorm, lights,
+                                          caors::math::mat4_t<float>{1.f}, portable::standard())
+              .value();
+      auto requested = clock_type::now();
+      std::optional<rd::forward_opaque> next;
+      advance(root, [&] {
+        auto ready = request.try_take(device);
+        if (!ready)
+          return false;
+        next.emplace(std::move(*ready).value());
+        return true;
+      });
+      auto end = clock_type::now();
+      begin.add(i, start, requested);
+      total.add(i, start, end);
+      if (!i)
+        std::printf("%s batches=%zu first_ready_ns=%lld\n", name, batches.size(),
+                    static_cast<long long>(
+                        std::chrono::duration_cast<std::chrono::nanoseconds>(end - start).count()));
+      previous = std::move(next);
+    }
+    begin.report((std::string(name) + ".begin").c_str());
+    total.report((std::string(name) + ".to_ready").c_str());
+  };
+  run("forward.grouped", grouped);
+  run("forward.alternating", alternating);
+  run("forward.mirrored", mirrored);
+}
+
 void scene() {
   rd::scene world(1);
   std::vector<rd::object> objects(1024);
@@ -441,8 +485,8 @@ int main(int argc, char** argv) {
     scene();
     return 0;
   }
-  if (module != "graph" && module != "material" && module != "transfer") {
-    std::fprintf(stderr, "usage: granit_benchmarks graph|material|scene|transfer\n");
+  if (module != "graph" && module != "material" && module != "transfer" && module != "forward") {
+    std::fprintf(stderr, "usage: granit_benchmarks graph|material|scene|transfer|forward\n");
     return 2;
   }
   auto root = gpu::create_instance().value();
@@ -456,6 +500,8 @@ int main(int argc, char** argv) {
     graph(root, device);
   else if (module == "material")
     material(root, device);
+  else if (module == "forward")
+    forward(root, device);
   else {
     resources(root, device);
     transfer(root, device, 4096);
