@@ -19,28 +19,28 @@ struct borrowed_texture_upload_source {
 };
 
 /** 设备线程串行推进。独占新纹理，全部提交完成后才交付。移动转移请求。 */
-class GRANIT_GPU_API texture_upload_request {
+class texture_upload_request {
   struct state;
   std::unique_ptr<state> data_;
   explicit texture_upload_request(std::unique_ptr<state>) noexcept;
   friend struct detail::compound_async;
-  void watch(detail::notification&, bool) noexcept;
-  std::optional<caors::result<texture>> advance_async();
+  GRANIT_GPU_API void watch(detail::notification&, bool) noexcept;
+  GRANIT_GPU_API std::optional<caors::result<texture>> advance_async();
   caors::result<bool> record(const device&);
 
 public:
-  texture_upload_request(texture_upload_request&&) noexcept;
-  texture_upload_request& operator=(texture_upload_request&&) noexcept;
-  ~texture_upload_request();
+  GRANIT_GPU_API texture_upload_request(texture_upload_request&&) noexcept;
+  GRANIT_GPU_API texture_upload_request& operator=(texture_upload_request&&) noexcept;
+  GRANIT_GPU_API ~texture_upload_request();
   /** 每层每级恰好一次，须有 copy_dst。复制描述并共享源，返回后可释放输入。 */
-  [[nodiscard]] static caors::result<texture_upload_request>
+  [[nodiscard]] static GRANIT_GPU_API caors::result<texture_upload_request>
   begin(const device&, texture_desc, std::span<const texture_upload_source>);
   /** 复制描述，借用字节至终态、取消返回或析构。移交协程后须等待协程释放请求。 */
-  [[nodiscard]] static caors::result<texture_upload_request>
+  [[nodiscard]] static GRANIT_GPU_API caors::result<texture_upload_request>
   begin_borrowed(const device&, texture_desc, std::span<const borrowed_texture_upload_source>);
   /** 空表示等待宿主推进。传错设备不消费请求。终态只可领取一次。 */
-  [[nodiscard]] std::optional<caors::result<texture>> try_take(const device&);
+  [[nodiscard]] GRANIT_GPU_API std::optional<caors::result<texture>> try_take(const device&);
   /** 幂等。立即停止使用源，不撤回已接纳的工作。 */
-  void cancel() noexcept;
+  GRANIT_GPU_API void cancel() noexcept;
 };
 } // namespace granit::gpu
