@@ -26,7 +26,9 @@ enum class forward_layout_issue {
   invalid_transform,
   unsupported_normal_uv,
   missing_uv1,
-  invalid_uv1
+  invalid_uv1,
+  invalid_options,
+  incompatible_usage
 };
 enum class surface_uv_set { uv0, uv1 };
 /** 先缩放，再绕原点旋转（弧度），最后平移。 */

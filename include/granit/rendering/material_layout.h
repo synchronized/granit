@@ -13,6 +13,10 @@
 #include <variant>
 
 namespace granit::rendering {
+/** 网格的覆盖方式。混合材质参与透明排序，不投射阴影。 */
+enum class alpha_mode { opaque, mask, blend };
+/** 标准场景以逆时针为正面。默认不剔除也不翻法线，显式双面在背面翻转着色法线。 */
+enum class surface_sidedness { unchanged, single_sided, double_sided };
 /** 矩阵按 Caors 的列索引访问，打包时按反射主序转换。向量容器表示定长矩阵数组。 */
 using parameter_value =
     std::variant<float, caors::vec2, caors::vec3, caors::vec4, std::int32_t, std::uint32_t,

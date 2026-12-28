@@ -164,6 +164,36 @@ material_result<void> material_instance::set_alpha_mode(alpha_mode mode) {
   }
   return {};
 }
+material_result<void> detail::draw_access::edit(material_instance& instance, alpha_mode alpha,
+                                                surface_sidedness sides,
+                                                std::span<const parameter_edit> parameters,
+                                                const gpu::device* device,
+                                                std::span<const material_resources> resources,
+                                                std::span<const parameter_id> clears) {
+  if (!instance.definition_.data_->alpha || alpha < alpha_mode::opaque ||
+      alpha > alpha_mode::blend || sides < surface_sidedness::unchanged ||
+      sides > surface_sidedness::double_sided ||
+      (!device && (!resources.empty() || !clears.empty())))
+    return caors::unexpected{invalid_parameter};
+  const auto before = instance.revision_;
+  const bool changed = alpha != instance.alpha_ || sides != instance.sidedness_;
+  if (changed && before == UINT64_MAX)
+    return caors::unexpected{invalid_parameter};
+
+  // 单控制线程内，所有可能失败的操作都在原有编辑中完成。其后仅写枚举，
+  // 仅状态改变时才需要自行推进修订并撤回候选。
+  auto result =
+      device ? instance.edit(*device, resources, parameters, clears) : instance.edit(parameters);
+  if (result.failed() || !changed)
+    return result;
+  instance.alpha_ = alpha;
+  instance.sidedness_ = sides;
+  if (instance.revision_ == before) {
+    ++instance.revision_;
+    instance.pending_.reset();
+  }
+  return {};
+}
 material_result<void> material_instance::set(parameter_id id, parameter_value value) {
   const parameter_edit item{id, std::move(value)};
   return edit({&item, 1});

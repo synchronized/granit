@@ -179,21 +179,49 @@ struct probe {
       rd::surface_uvs uv{};
       uv.base_color = {.set = rd::surface_uv_set::uv1, .offset = {.25f, .5f}, .rotation = .75f};
       uv.emission.scale = {2, 3};
-      check(surface::apply(*previous, instance, {.metallic = 0.75f}, {}, uv).ok());
-      check(instance.set_alpha_mode(rd::alpha_mode::mask).ok());
-      check(instance.set_sidedness(rd::surface_sidedness::double_sided).ok());
+      const auto start = instance.revision();
+      const rd::surface_options options{rd::alpha_mode::mask, rd::surface_sidedness::double_sided,
+                                        uv};
+      const rd::surface_values values{.metallic = 0.75f};
+      check(surface::apply_full(*previous, instance, values, {}, options).ok());
+      check(instance.revision() == start + 1);
       const auto before = instance.pack().value();
       check(before.view().size() == surface::mapped_byte_size);
-      const auto revision = instance.revision();
+      auto revision = instance.revision();
       auto prepare = [&](const gpu::device& target, rd::surface_defaults defaults) {
         auto pending = surface::prepare(target, instance, defaults);
         check(pending.ok());
         return std::move(pending).value();
       };
       auto initial = co_await prepare(*previous, inputs);
-      check(initial.ok() && instance.publish(*previous, std::move(initial).value()).ok());
+      check(initial.ok());
+      // 已就绪候选在重复编辑、跨设备引用或非法坐标被拒后仍能发布。
+      check(surface::apply_full(*previous, instance, values, {}, options).ok());
+      auto invalid = options;
+      invalid.alpha = rd::alpha_mode::blend;
+      invalid.uv.normal.rotation = 1;
+      check(surface::apply_full(*previous, instance, {}, {}, invalid).failed());
+      {
+        auto foreign = co_await rd::create_surface_defaults(device);
+        check(foreign.ok());
+        rd::surface_maps maps{.base_color = rd::surface_map{inputs.white, foreign->refs().sampler}};
+        check(surface::apply_full(*previous, instance, {}, maps, {}).failed());
+      }
+      check(instance.revision() == revision &&
+            !instance.has_override(surface::base_color_map).value());
+      check(instance.publish(*previous, std::move(initial).value()).ok());
       auto snapshot = instance.current(*previous);
       check(snapshot.ok());
+      auto superseded = co_await prepare(*previous, inputs);
+      check(superseded.ok());
+      auto changed = options;
+      changed.alpha = rd::alpha_mode::blend;
+      check(surface::apply_full(*previous, instance, values, {}, changed).ok());
+      check(instance.revision() == revision + 1 && snapshot->alpha() == rd::alpha_mode::mask);
+      auto rejected = instance.publish(*previous, std::move(superseded).value());
+      check(rejected.failed() && rejected.error() == rd::material_issue::stale);
+      check(surface::apply_full(*previous, instance, values, {}, options).ok());
+      revision = instance.revision();
       auto late = co_await prepare(*previous, inputs);
       check(late.ok());
       // 默认输入只用于物理绑定。切换设备后无需恢复逻辑贴图，也不能沿用旧候选。

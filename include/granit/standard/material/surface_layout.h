@@ -20,6 +20,20 @@ struct surface_values {
 struct surface_map_usage {
   bool base_color{}, metallic_roughness{}, normal{}, occlusion{}, emission{};
 };
+/** 完整表面选项。默认不透明，沿用原光栅状态，各槽使用 UV0 和单位变换。 */
+struct surface_options {
+  alpha_mode alpha{};
+  surface_sidedness sidedness{};
+  surface_uvs uv{};
+
+  /** 坐标由模板输入另行校验。 */
+  [[nodiscard]] constexpr bool valid_state() const noexcept {
+    return alpha >= alpha_mode::opaque && alpha <= alpha_mode::blend &&
+           sidedness >= surface_sidedness::unchanged &&
+           sidedness <= surface_sidedness::double_sided;
+  }
+};
+
 /** 标准表面常量契约。只依赖 CPU 布局包，不持有设备或着色器库。 */
 struct standard_surface_layout {
   /** 按最终资产的贴图需求选择最小布局，渐进加载时保持选择不变。 */
@@ -80,4 +94,15 @@ protected:
   [[nodiscard]] static caors::result<material_layout_desc, layout_error>
   map_description(gpu::shader_format, const gpu::reflected_entry&);
 };
+
+/** 按最终贴图用途检查最小模板、选项和网格。无需设备或驻留纹理。 */
+[[nodiscard]] inline forward_layout_issue
+check_forward_layout(gpu::vertex_layout layout, forward_inputs inputs, surface_map_usage usage,
+                     const surface_options& options) noexcept {
+  if (!options.valid_state())
+    return forward_layout_issue::invalid_options;
+  if (inputs != standard_surface_layout::select_inputs(usage))
+    return forward_layout_issue::incompatible_usage;
+  return check_forward_layout(layout, inputs, options.uv);
+}
 } // namespace granit::rendering

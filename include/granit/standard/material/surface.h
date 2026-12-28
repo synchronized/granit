@@ -51,6 +51,14 @@ struct standard_surface : standard_surface_layout {
   [[nodiscard]] static material_result<void> apply(const gpu::device&, material_instance&,
                                                    const surface_values&, const surface_maps&,
                                                    const surface_uvs&);
+  /** 完整替换纯色标准材质。拒绝贴图模板和非默认坐标。失败保留修订和候选。 */
+  [[nodiscard]] static material_result<void> apply_full(material_instance&, const surface_values&,
+                                                        const surface_options&);
+  /** 设备线程一次替换标准贴图材质的常量、资源、坐标和状态。缺省槽清除覆盖。
+   * 实例保活已选资源。实际变化只增一次修订，失败或无变化保留原候选。 */
+  [[nodiscard]] static material_result<void> apply_full(const gpu::device&, material_instance&,
+                                                        const surface_values&, const surface_maps&,
+                                                        const surface_options&);
   /** 仅为未覆盖项补齐中性资源。调用方保活缺省输入至发布，不改变逻辑修订。 */
   [[nodiscard]] static material_result<prepared_material>
   prepare(const gpu::device&, material_instance&, surface_defaults);

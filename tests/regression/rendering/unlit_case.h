@@ -715,10 +715,8 @@ struct mapped_case {
       if (textured) {
         rd::surface_values values{.emission = {0, 0, 64.f / 255.f}, .occlusion = 128.f / 255.f};
         if (mask) {
-          UNLIT_CHECK(instance->set_alpha_mode(rd::alpha_mode::mask).ok());
-          auto side =
-              previous ? rd::surface_sidedness::single_sided : rd::surface_sidedness::double_sided;
-          UNLIT_CHECK(instance->set_sidedness(side).ok());
+          if (previous)
+            UNLIT_CHECK(instance->set_sidedness(rd::surface_sidedness::single_sided).ok());
           // 左纹素透明。右纹素首次恰好等于阈值，替换后高于阈值。
           values.base_color.w = .5f;
           values.alpha_cutoff = previous ? .25f : .5f;
@@ -749,7 +747,13 @@ struct mapped_case {
         if (previous) {
           UNLIT_CHECK(schema::apply(d, *instance, values, maps).ok());
         } else {
-          UNLIT_CHECK(schema::apply(d, *instance, values, maps, uv).ok());
+          rd::surface_options options{.uv = uv};
+          if (mask) {
+            options.alpha = rd::alpha_mode::mask;
+            options.sidedness = rd::surface_sidedness::double_sided;
+          }
+          UNLIT_CHECK(schema::apply_full(d, *instance, values, maps, options).ok());
+          UNLIT_CHECK(schema::apply_full(d, *instance, values, maps, options).ok());
         }
         UNLIT_CHECK(instance->revision() == rev + 1);
       } else {

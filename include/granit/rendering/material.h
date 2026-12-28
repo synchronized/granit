@@ -71,10 +71,6 @@ struct material_resources {
   parameter_id id;
   std::variant<gpu::texture_view_ref, gpu::sampler_ref> resource;
 };
-/** 网格的覆盖方式。混合材质参与透明排序，不投射阴影。 */
-enum class alpha_mode { opaque, mask, blend };
-/** 标准场景以逆时针为正面。默认不剔除也不翻法线，显式双面在背面翻转着色法线。 */
-enum class surface_sidedness { unchanged, single_sided, double_sided };
 /** 已发布快照，持有原定义、布局和绑定，公开引用随快照或设备失效。 */
 class material {
   friend struct detail::draw_access;
@@ -115,6 +111,7 @@ public:
 };
 /** 单控制线程编辑的参数实例。GPU 操作须在设备线程串行调用。 */
 class material_instance {
+  friend struct detail::draw_access;
   material_template definition_;
   caors::vector<std::optional<parameter_value>> overrides_;
   std::uint64_t revision_{1};

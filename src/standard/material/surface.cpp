@@ -20,7 +20,8 @@ material_result<void> standard_surface::apply(material_instance& instance,
 }
 namespace {
 material_result<void> apply_maps(const gpu::device& d, material_instance& instance,
-                                 const surface_maps& maps, std::span<const parameter_edit> edits) {
+                                 const surface_maps& maps, std::span<const parameter_edit> edits,
+                                 const surface_options* options = nullptr) {
   auto definition = instance.definition();
   if (definition.group_index() != 1 || !standard_surface::matches(definition))
     return caors::unexpected{material_issue::incompatible};
@@ -45,7 +46,12 @@ material_result<void> apply_maps(const gpu::device& d, material_instance& instan
       clear[c++] = sampler;
     }
   }
-  return instance.edit(d, std::span(set).first(n), edits, std::span(clear).first(c));
+  const auto resources = std::span(set).first(n);
+  const auto clears = std::span(clear).first(c);
+  if (options)
+    return detail::draw_access::edit(instance, options->alpha, options->sidedness, edits, &d,
+                                     resources, clears);
+  return instance.edit(d, resources, edits, clears);
 }
 }
 material_result<void> standard_surface::apply(const gpu::device& d, material_instance& instance,
@@ -53,20 +59,47 @@ material_result<void> standard_surface::apply(const gpu::device& d, material_ins
                                               const surface_maps& maps) {
   return apply_maps(d, instance, maps, values.edits());
 }
-material_result<void> standard_surface::apply(const gpu::device& d, material_instance& instance,
-                                              const surface_values& values,
-                                              const surface_maps& maps, const surface_uvs& uv) {
+namespace {
+material_result<void> apply_coordinates(const gpu::device& d, material_instance& instance,
+                                        const surface_values& values, const surface_maps& maps,
+                                        const surface_uvs& uv, const surface_options* options) {
   auto definition = instance.definition();
   if (definition.group_index() != 1)
     return caors::unexpected{material_issue::incompatible};
-  const auto inputs = definition.layout().resource(normal_map) ? forward_inputs::mapped
-                      : definition.layout().resource(emission_map)
+  const auto inputs = definition.layout().resource(standard_surface::normal_map)
+                          ? forward_inputs::mapped
+                      : definition.layout().resource(standard_surface::emission_map)
                           ? forward_inputs::mapped_no_normal
                           : forward_inputs::textured;
-  auto edits = mapped_edits(inputs, values, uv);
+  auto edits = standard_surface::mapped_edits(inputs, values, uv);
   if (edits.failed())
     return caors::unexpected{edits.error()};
-  return apply_maps(d, instance, maps, edits.value());
+  return apply_maps(d, instance, maps, edits.value(), options);
+}
+}
+material_result<void> standard_surface::apply(const gpu::device& d, material_instance& instance,
+                                              const surface_values& values,
+                                              const surface_maps& maps, const surface_uvs& uv) {
+  return apply_coordinates(d, instance, values, maps, uv, nullptr);
+}
+material_result<void> standard_surface::apply_full(material_instance& instance,
+                                                   const surface_values& values,
+                                                   const surface_options& options) {
+  if (instance.definition().group_index() != 0 || !matches(instance.definition()))
+    return caors::unexpected{material_issue::incompatible};
+  if (!options.valid_state() ||
+      options.uv.check(forward_inputs::basic) != forward_layout_issue::none)
+    return caors::unexpected{material_issue::invalid_parameter};
+  return detail::draw_access::edit(instance, options.alpha, options.sidedness, values.edits());
+}
+material_result<void> standard_surface::apply_full(const gpu::device& d,
+                                                   material_instance& instance,
+                                                   const surface_values& values,
+                                                   const surface_maps& maps,
+                                                   const surface_options& options) {
+  if (!options.valid_state())
+    return caors::unexpected{material_issue::invalid_parameter};
+  return apply_coordinates(d, instance, values, maps, options.uv, &options);
 }
 
 material_result<prepared_material> standard_surface::prepare(const gpu::device& d,

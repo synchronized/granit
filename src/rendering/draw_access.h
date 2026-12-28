@@ -7,6 +7,11 @@
 namespace granit::rendering::detail {
 // 库内技术实现可读取绑定，并复用异步管线准备。
 struct draw_access {
+  // 状态与参数共享一个提交点。无设备时仅允许数值编辑。
+  static material_result<void> edit(material_instance&, alpha_mode, surface_sidedness,
+                                    std::span<const parameter_edit>, const gpu::device* = nullptr,
+                                    std::span<const material_resources> = {},
+                                    std::span<const parameter_id> = {});
   static void watch(draw_pipeline_request& request, gpu::detail::notification* waiter) noexcept {
     request.watch(waiter);
   }

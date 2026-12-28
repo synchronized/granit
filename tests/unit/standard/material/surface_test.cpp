@@ -10,6 +10,66 @@
 #include <limits>
 
 namespace granit::rendering {
+// 空花括号仍应唯一匹配原有的逐槽坐标重载。
+static_assert(requires(const gpu::device& device, material_instance& instance,
+                       const surface_values& values, const surface_maps& maps) {
+  standard_surface::apply(device, instance, values, maps, {});
+});
+
+TEST_CASE("最终用途与完整选项在离线预检时一致", "[standard_material]") {
+  using enum forward_layout_issue;
+  constexpr gpu::vertex_stream_layout streams[] = {{32}};
+  constexpr gpu::vertex_attribute attrs[] = {{0, 0, 0, gpu::vertex_format::float3},
+                                             {1, 0, 12, gpu::vertex_format::float3},
+                                             {2, 0, 24, gpu::vertex_format::float2}};
+  surface_options options{};
+  auto validate = [&] {
+    return check_forward_layout({streams, attrs}, forward_inputs::textured, {.base_color = true},
+                                options);
+  };
+  CHECK(validate() == none);
+  options.uv.base_color.set = surface_uv_set::uv1;
+  CHECK(validate() == missing_uv1);
+  options.uv.base_color.rotation = NAN;
+  CHECK(validate() == invalid_transform);
+  options.uv = {};
+  options.alpha = static_cast<alpha_mode>(12);
+  CHECK(validate() == invalid_options);
+  options.alpha = alpha_mode::opaque;
+  CHECK(check_forward_layout({streams, attrs}, forward_inputs::basic, {.normal = true}, options) ==
+        incompatible_usage);
+}
+
+TEST_CASE("完整纯色更新只提交一次，失败与重复覆盖不改变修订", "[standard_material]") {
+  auto schema = standard_surface::create(portable::standard(), forward_inputs::basic).value();
+  material_instance instance(schema);
+  const auto initial = instance.revision();
+  surface_options options{alpha_mode::mask, surface_sidedness::double_sided};
+  auto apply = [&](surface_values values = {}) {
+    return standard_surface::apply_full(instance, values, options);
+  };
+  REQUIRE(apply().ok());
+  CHECK(instance.revision() == initial + 1);
+  REQUIRE(apply().ok());
+  CHECK(instance.revision() == initial + 1);
+  options.alpha = alpha_mode::blend;
+  REQUIRE(apply().ok());
+  CHECK(instance.revision() == initial + 2);
+  options.sidedness = surface_sidedness::single_sided;
+  CHECK(apply({.metallic = NAN}).failed());
+  options.uv.base_color.set = surface_uv_set::uv1;
+  CHECK(apply().failed());
+  options.uv = {};
+  options.sidedness = static_cast<surface_sidedness>(99);
+  CHECK(apply().failed());
+  options.sidedness = surface_sidedness::double_sided;
+  REQUIRE(apply().ok());
+  CHECK(instance.revision() == initial + 2);
+  material_instance mapped(
+      standard_surface::create(portable::standard(), forward_inputs::mapped).value());
+  CHECK(standard_surface::apply_full(mapped, {}, options).failed());
+}
+
 TEST_CASE("逐槽坐标在离线与运行时保持相同的变换顺序", "[standard_material]") {
   using enum forward_layout_issue;
   constexpr auto inputs = forward_inputs::mapped;

@@ -11,22 +11,8 @@
 沿用 `granit::rendering`、三组常量 GUID、五个可选贴图槽和已有 `alpha_mode`。
 现有[独立坐标重载](../../reference/standard.md#逐槽纹理坐标)的最后一个参数是
 `surface_uvs`。若只按最后一个参数类型重载，`apply(device, instance, values, maps, {})`
-将无法确定类型。候选方案用 `apply_full` 明确表达完整替换，保留现有局部更新语义。
-下列片段为设计草案，尚不能直接编译。
-
-```cpp
-surface_options options{};
-options.alpha = alpha_mode::mask;
-options.sidedness = surface_sidedness::double_sided;
-options.uv.base_color.set = surface_uv_set::uv1;
-values.alpha_cutoff = 0.5f;
-auto inputs = standard_surface_layout::select_inputs(usage);
-auto issue = check_forward_layout(layout, inputs, usage, options);
-if (issue == forward_layout_issue::none) {
-  auto result = standard_surface::apply_full(device, instance, values, maps, options);
-  // 检查 result 后再准备并发布新材质。
-}
-```
+将无法确定类型。因此用 [`apply_full`](../../reference/standard.md#完整更新) 明确表达完整替换，
+保留现有局部更新语义。
 
 - 将两个枚举的唯一定义移至无设备的 `rendering/material_layout.h`，保留命名空间、枚举值
   和原头文件可见性。`surface_options` 放在 `standard/material/surface_layout.h`，

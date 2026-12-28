@@ -8,6 +8,10 @@
 
 ## Unreleased
 
+- 新增 `surface_options` 和无设备的四参数 `check_forward_layout`，按最终贴图用途预检网格。
+- `standard_surface::apply_full` 可一次更新常量、贴图、坐标、Alpha 和面向。失败保留候选，
+  实际变化只增一次修订。原有 `apply` 保持局部更新语义。Model Viewer 已采用完整更新。
+
 ## 0.93.0 - 2026-12-28
 
 - 独立构建升级至 Caors Core 0.24.0。父工程需统一到 0.24.x，重编宿主和插件并共享运行库。

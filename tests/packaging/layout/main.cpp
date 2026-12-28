@@ -29,6 +29,15 @@ int main() {
   if (check(4) != none || check(3) != missing_uv1 || check(2) != missing_uv ||
       !schema::mapped_edits(inputs, {}, uv))
     return 3;
+  rd::surface_options options{rd::alpha_mode::mask, rd::surface_sidedness::double_sided, uv};
+  const gpu::vertex_layout mesh{dual, fields};
+  if (rd::check_forward_layout(mesh, inputs, {.base_color = true}, options) != none ||
+      rd::check_forward_layout(mesh, inputs, {.normal = true}, options) != incompatible_usage ||
+      rd::check_forward_layout({streams, attrs}, rd::forward_inputs::basic, {}, {}) != none)
+    return 5;
+  options.alpha = static_cast<rd::alpha_mode>(-1);
+  if (rd::check_forward_layout(mesh, inputs, {.base_color = true}, options) != invalid_options)
+    return 6;
   fields[3].format = gpu::vertex_format::float3;
   fields[3].offset = 24;
   if (check(4) != invalid_uv1)

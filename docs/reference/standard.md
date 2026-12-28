@@ -155,6 +155,34 @@ Forward 为贴图遮罩设置 `granit_mask = 1`，保留 `granit_blend = 0`。
 不同视图的采样足迹可能不同。切换纹理应发布新快照，原地改写纹理内容须等待在途读取
 结束并使阴影缓存失效。使用旧标准归档时请重新编译，缺少必要的特化或辅助程序会失败。
 
+### 完整更新
+
+离线只需 `granit::material_layout` 和 `<granit/standard/material/surface_layout.h>`。
+按最终用途选模板，贴图暂未驻留时也保持该选择。运行时用 `surface.h` 提交同一份选项。
+
+```cpp
+rd::surface_options options{};
+options.alpha = rd::alpha_mode::mask;
+options.sidedness = rd::surface_sidedness::double_sided;
+options.uv.base_color.set = rd::surface_uv_set::uv1;
+rd::surface_map_usage usage{.base_color = true};
+auto inputs = rd::standard_surface_layout::select_inputs(usage);
+auto issue = rd::check_forward_layout(vertex_layout, inputs, usage, options);
+if (issue == rd::forward_layout_issue::none) {
+  auto updated = rd::standard_surface::apply_full(device, instance, values, maps, options);
+  // 成功后仍需准备和发布快照。
+}
+```
+
+- 四参数预检要求输入与最终用途选出的最小模板一致。运行时根据实例模板验证坐标，
+  不根据当前驻留数量推断用途。未提供的槽清除覆盖，准备时由中性资源补齐。
+- 纯色使用 `standard_surface::apply_full(instance, values, options)`，要求默认坐标，无需设备。
+  完整更新会替换 Alpha 和面向，传入默认选项会恢复不透明和原光栅状态。
+- 修改在实例控制线程执行，涉及设备时须在设备线程执行。实际变化只增加一次修订并撤回候选，
+  失败或重复相同覆盖保留候选。首次显式覆盖默认值也算修改。已发布快照仍独立保活。
+- 只补图时可继续用 `apply(device, instance, values, maps)` 保留坐标、Alpha 与面向。
+  传入完整的驻留集合，遗漏的槽会清除。
+
 ### 逐槽纹理坐标
 
 离线使用最终贴图用途选择模板。运行时传入同一份坐标配置，贴图可以稍后驻留。

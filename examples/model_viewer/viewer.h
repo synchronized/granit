@@ -323,13 +323,14 @@ caors::task<void> publish(textures& cache, gpu::device& d, const viewer::part& p
   using schema = rd::standard_surface;
   rd::surface_values values{part.color,     part.emission,     part.metallic, part.roughness,
                             part.occlusion, part.normal_scale, part.cutoff};
+  const rd::surface_options options{part.alpha, part.sides, part.uv};
   if (part.textures) {
     auto maps = cache.available(part.textures);
     if (part.textures.emission && !maps.emission)
       values.emission = {};
-    check(schema::apply(d, mat, values, maps, part.uv).ok());
+    check(schema::apply_full(d, mat, values, maps, options).ok());
   } else
-    check(schema::apply(mat, values).ok());
+    check(schema::apply_full(mat, values, options).ok());
   auto pending =
       get(part.textures ? schema::prepare(d, mat, cache.defaults.refs()) : mat.prepare(d));
   auto ready = completed(co_await std::move(pending));
@@ -410,8 +411,6 @@ struct model_stream {
         co_await cache.prepare_samplers(d, part.textures);
       }
       materials.emplace_back(get(rd::standard_surface::create(lib, part.inputs())));
-      check(materials.back().set_alpha_mode(part.alpha).ok());
-      check(materials.back().set_sidedness(part.sides).ok());
       co_await publish(cache, d, part, materials.back(), objects.back());
       rd::change add{rd::operation::create, {}, objects.back()};
       ids.push_back(get(world.apply(next, {&add, 1})).front());
