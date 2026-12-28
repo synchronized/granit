@@ -12,8 +12,10 @@
 #include <numbers>
 #include <stb_image.h>
 #include <stdexcept>
+#include <string_view>
 
 namespace viewer {
+namespace rd = granit::rendering;
 namespace {
 void require(bool ok) {
   if (!ok)
@@ -106,13 +108,27 @@ caors::vector<part> load(const char* path) {
   require(cgltf_parse_file(&options, path, &raw) == cgltf_result_success);
   std::unique_ptr<cgltf_data, decltype(&cgltf_free)> doc(raw, cgltf_free);
   require(cgltf_load_buffers(&options, raw, path) == cgltf_result_success);
-  require(cgltf_validate(raw) == cgltf_result_success && !raw->extensions_required_count);
+  require(cgltf_validate(raw) == cgltf_result_success);
+  for (size_t i = 0; i < raw->extensions_required_count; ++i)
+    if (std::string_view(raw->extensions_required[i]) != "KHR_texture_transform")
+      throw std::runtime_error("不支持的 glTF 必需扩展");
   caors::vector<std::shared_ptr<image>> images(raw->images_count);
-  auto texture = [&](const cgltf_texture_view& slot) -> texture_slot {
+  auto texture = [&](const cgltf_texture_view& slot, rd::surface_uv& uv) -> texture_slot {
     if (!slot.texture)
       return {};
     auto* source = slot.texture->image;
-    require(source && slot.texcoord == 0 && !slot.has_transform);
+    require(source);
+    // 坐标属于贴图引用。同一图像的不同用途可选择不同坐标集。
+    const auto& transform = slot.transform;
+    auto index = slot.has_transform && transform.has_texcoord ? transform.texcoord : slot.texcoord;
+    if (index != 0 && index != 1)
+      throw std::runtime_error("仅支持 TEXCOORD_0 和 TEXCOORD_1");
+    uv.set = index ? rd::surface_uv_set::uv1 : rd::surface_uv_set::uv0;
+    if (slot.has_transform) {
+      uv.offset = {transform.offset[0], transform.offset[1]};
+      uv.scale = {transform.scale[0], transform.scale[1]};
+      uv.rotation = transform.rotation;
+    }
     auto desc = sampling(slot.texture->sampler);
     auto& result = images[cgltf_image_index(raw, source)];
     if (result)
@@ -158,15 +174,25 @@ caors::vector<part> load(const char* path) {
       auto& m = out.world;
       cgltf_node_transform_world(node, m.data());
       if (auto* mat = prim.material) {
-        require(mat->alpha_mode == cgltf_alpha_mode_opaque);
+        if (mat->alpha_mode == cgltf_alpha_mode_mask) {
+          if (!std::isfinite(mat->alpha_cutoff) || mat->alpha_cutoff < 0 || mat->alpha_cutoff > 1)
+            throw std::runtime_error("标准遮罩要求 alphaCutoff 位于 [0, 1]");
+          out.alpha = rd::alpha_mode::mask;
+          out.cutoff = mat->alpha_cutoff;
+        } else if (mat->alpha_mode == cgltf_alpha_mode_blend)
+          out.alpha = rd::alpha_mode::blend;
+        if (mat->double_sided)
+          out.sides = rd::surface_sidedness::double_sided;
         auto& p = mat->pbr_metallic_roughness;
         auto& rgba = p.base_color_factor;
         out.color = {rgba[0], rgba[1], rgba[2], rgba[3]};
         out.metallic = p.metallic_factor;
         out.roughness = p.roughness_factor;
-        out.textures = {texture(p.base_color_texture), texture(p.metallic_roughness_texture),
-                        texture(mat->normal_texture), texture(mat->occlusion_texture),
-                        texture(mat->emissive_texture)};
+        out.textures = {texture(p.base_color_texture, out.uv.base_color),
+                        texture(p.metallic_roughness_texture, out.uv.metallic_roughness),
+                        texture(mat->normal_texture, out.uv.normal),
+                        texture(mat->occlusion_texture, out.uv.occlusion),
+                        texture(mat->emissive_texture, out.uv.emission)};
         out.emission = {mat->emissive_factor[0], mat->emissive_factor[1], mat->emissive_factor[2]};
         if (out.textures.normal)
           out.normal_scale = mat->normal_texture.scale;
@@ -175,16 +201,35 @@ caors::vector<part> load(const char* path) {
       }
       auto* uv = cgltf_find_accessor(&prim, cgltf_attribute_type_texcoord, 0);
       auto* tangent = cgltf_find_accessor(&prim, cgltf_attribute_type_tangent, 0);
-      if (out.textures)
-        require(uv && uv->type == cgltf_type_vec2 && uv->count == pos->count);
-      if (out.textures.normal)
-        require(tangent && tangent->type == cgltf_type_vec4 && tangent->count == pos->count);
+      auto issue = out.uv.check(out.inputs());
+      if (issue == rd::forward_layout_issue::unsupported_normal_uv)
+        throw std::runtime_error("normalTexture 只支持 UV0 正缩放和平移");
+      if (issue != rd::forward_layout_issue::none)
+        throw std::runtime_error("无效的 KHR_texture_transform");
+      auto* second = cgltf_find_accessor(&prim, cgltf_attribute_type_texcoord, 1);
+      if (out.textures && (!uv || uv->type != cgltf_type_vec2 || uv->count != pos->count))
+        throw std::runtime_error("缺少或无效的 TEXCOORD_0");
+      for (const auto& slot : out.uv.slots())
+        if (slot.set == rd::surface_uv_set::uv1) {
+          if (!second || second->type != cgltf_type_vec2 || second->count != pos->count)
+            throw std::runtime_error("缺少或无效的 TEXCOORD_1");
+          out.uv1.resize(pos->count);
+          break;
+        }
+      if (out.textures.normal &&
+          (!tangent || tangent->type != cgltf_type_vec4 || tangent->count != pos->count))
+        throw std::runtime_error("normalTexture 需要有效的 TANGENT");
       out.vertices.resize(pos->count);
       for (size_t i = 0; i < pos->count; i++) {
         auto& v = out.vertices[i];
         if (out.textures)
           require(cgltf_accessor_read_float(uv, i, v.uv, 2) && std::isfinite(v.uv[0]) &&
                   std::isfinite(v.uv[1]));
+        if (!out.uv1.empty()) {
+          auto& value = out.uv1[i];
+          require(cgltf_accessor_read_float(second, i, value.data(), 2) &&
+                  std::isfinite(value[0]) && std::isfinite(value[1]));
+        }
         if (out.textures.normal) {
           require(cgltf_accessor_read_float(tangent, i, v.tangent, 4) &&
                   std::abs(v.tangent[3]) == 1);

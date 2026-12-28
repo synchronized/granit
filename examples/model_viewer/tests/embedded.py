@@ -59,14 +59,47 @@ def sampler_cases(scene):
     mesh["primitives"] = [dict(mesh["primitives"][0], material=i) for i in range(8)]
 
 
-def run(executable, source, output, damage="", samplers=False):
+def run(executable, source, output, damage="", samplers=False, material=None, live=False):
     scene = json.loads(source.read_text(encoding="utf-8"))
+    if material:
+        attrs = scene["meshes"][0]["primitives"][0]["attributes"]
+        if damage != "TEXCOORD_1":
+            attrs["TEXCOORD_1"] = attrs["TEXCOORD_0"]
+        mat = scene["materials"][0]
+        mat.update(alphaMode=material, alphaCutoff=.25, doubleSided=True)
+        transform = dict(offset=[.25, .5], rotation=.75, scale=[2, 3], texCoord=1)
+        if live and material == "MASK":
+            # 双面网格背面也可能遮住前面的孔洞。固定在透明纹素中心，整件模型应露出天空。
+            transform.update(scale=[0, 0], rotation=0)
+        scene["extensionsUsed"] = scene["extensionsRequired"] = ["KHR_texture_transform"]
+        pbr = mat["pbrMetallicRoughness"]
+        pbr["baseColorTexture"].update(texCoord=0, extensions={"KHR_texture_transform": transform})
+        pbr["baseColorFactor"] = [1, 1, 1, .75]
+        if damage == "TEXCOORD_0":
+            transform["texCoord"] = 2
+        if damage == "normalTexture":
+            mat["normalTexture"] = dict(index=1, texCoord=1)
+        if damage == "alphaCutoff":
+            mat["alphaCutoff"] = 2
+        if damage == "glTF":
+            scene["extensionsRequired"] = ["EXAMPLE_unknown"]
     buffer = scene["buffers"][0]
     data = bytearray((source.parent / buffer.pop("uri")).read_bytes())
+    if material and not live and not damage:
+        # 独立存储 UV1，防止把 UV0 读两次也能通过导入检查。
+        count = scene["accessors"][attrs["TEXCOORD_0"]]["count"]
+        data.extend(bytes(-len(data) % 4))
+        scene["bufferViews"].append(dict(buffer=0, byteOffset=len(data), byteLength=count * 8))
+        attrs["TEXCOORD_1"] = len(scene["accessors"])
+        scene["accessors"].append(dict(bufferView=len(scene["bufferViews"]) - 1,
+                                       componentType=5126, count=count, type="VEC2"))
+        data.extend(struct.pack("<ff", .125, .875) * count)
     for index, image in enumerate(scene["images"]):
         data.extend(bytes(-len(data) % 4))
         png = (source.parent / image.pop("uri")).read_bytes()
-        if index == 0:
+        if index == 0 and live and material == "MASK":
+            png = rectangle(2, 1, bytes([255, 255, 255, 0, 255, 64, 32, 255]))
+        if index == 0 and not live:
             png = rectangle()
         image.update(bufferView=len(scene["bufferViews"]), mimeType="image/png")
         scene["bufferViews"].append(dict(buffer=0, byteOffset=len(data), byteLength=len(png)))
@@ -81,17 +114,29 @@ def run(executable, source, output, damage="", samplers=False):
     body = chunk(b"JSON", json.dumps(scene).encode(), b" ") + chunk(b"BIN\0", data, b"\0")
     output.write_bytes(struct.pack("<4sII", b"glTF", 2, len(body) + 12) + body)
     mode = "--check-samplers" if samplers else "--check"
+    if material:
+        mode = "--" + material if live else "--check-material"
     result = subprocess.run([executable, mode, output], check=False, capture_output=True, timeout=30)
-    if not damage and not samplers and b"decoded 3 x 2" not in result.stdout:
+    if live and b"viewer-material-ok" not in result.stdout:
+        raise RuntimeError(f"{material} 渲染未完成 {result.stderr!r}")
+    if material and damage and damage.encode() not in result.stderr:
+        raise RuntimeError(f"缺少材质诊断 {damage}: {result.stderr!r}")
+    if not material and not damage and not samplers and b"decoded 3 x 2" not in result.stdout:
         raise RuntimeError("未保留非方形贴图的尺寸")
     if damage in ("minFilter", "magFilter", "wrapS", "wrapT") and damage.encode() not in result.stderr:
         raise RuntimeError(f"缺少采样器错误诊断 {damage}")
     if result.returncode != int(bool(damage)):
-        raise RuntimeError(f"GLB {damage}: {result.returncode}")
+        raise RuntimeError(f"GLB {material} {damage}: {result.returncode} {result.stderr!r}")
 
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as tmp:
+        if "--live" in sys.argv:
+            for alpha in ("MASK", "BLEND"):
+                run(sys.argv[1], Path(sys.argv[2]), Path(tmp) / "model.glb", material=alpha, live=True)
+            sys.exit(0)
+        for error in ("", "TEXCOORD_0", "TEXCOORD_1", "alphaCutoff", "normalTexture", "glTF"):
+            run(sys.argv[1], Path(sys.argv[2]), Path(tmp) / "model.glb", error, material="MASK")
         check_mips(sys.argv[1], Path(tmp) / "mips.png")
         run(sys.argv[1], Path(sys.argv[2]), Path(tmp) / "model.glb", samplers=True)
         for error in ("", "image", "uv", "minFilter", "magFilter", "wrapS", "wrapT"):

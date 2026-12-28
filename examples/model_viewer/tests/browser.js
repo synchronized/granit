@@ -5,6 +5,40 @@
 (() => {
   const report = body => fetch('/result', {method: 'POST', body});
   const corrupt = location.search === '?corrupt';
+  const material = location.search === '?material';
+  let blended = false;
+  if (material) {
+    // 只改浏览器内存中的 CC0 头盔，让透明镜片与遮罩软管共用原有图像。
+    Module.onRuntimeInitialized = () => {
+      const path = '/assets/FlightHelmet/glTF/FlightHelmet.gltf';
+      const scene = JSON.parse(FS.readFile(path, {encoding: 'utf8'}));
+      scene.extensionsUsed = [...new Set([...(scene.extensionsUsed || []), 'KHR_texture_transform'])];
+      for (const mesh of scene.meshes) {
+        for (const primitive of mesh.primitives) {
+          const mat = scene.materials[primitive.material];
+          if (mat.name !== 'LensesMat' && mat.name !== 'HoseMat') continue;
+          mat.alphaMode = mat.name === 'LensesMat' ? 'BLEND' : 'MASK';
+          mat.doubleSided = true;
+          const pbr = mat.pbrMetallicRoughness;
+          pbr.baseColorFactor = [1, 1, 1, .65];
+          primitive.attributes.TEXCOORD_1 = primitive.attributes.TEXCOORD_0;
+          pbr.baseColorTexture.extensions = {
+            KHR_texture_transform: {texCoord: 1, offset: [.25, 0], rotation: .5}
+          };
+        }
+      }
+      FS.writeFile(path, JSON.stringify(scene));
+    };
+    for (const method of ['createRenderPipeline', 'createRenderPipelineAsync']) {
+      const create = GPUDevice.prototype[method];
+      GPUDevice.prototype[method] = function(desc) {
+        const buffers = desc.vertex.buffers || [];
+        if (buffers[1]?.attributes.some(a => a.shaderLocation === 4) &&
+            desc.fragment?.targets[0]?.blend?.color.srcFactor === 'src-alpha') blended = true;
+        return create.call(this, desc);
+      };
+    }
+  }
   const duringDecode = location.search === '?decode';
   const duringUpload = location.search === '?upload';
   const cancel = location.search === '?cancel' || duringDecode || duringUpload;
@@ -68,6 +102,7 @@
     if (text.includes('拖动旋转')) {
       ready = images === 15 && complete === images - Number(corrupt) && skipped === corrupt &&
               sky && preview;
+      if (material && !blended) report('ERROR missing UV1 blend pipeline');
       if (!ready) report('ERROR incomplete loading, images ' + images + ', chains ' + complete);
     }
     if (!text.includes('已关闭')) return;

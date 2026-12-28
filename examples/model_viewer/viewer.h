@@ -289,30 +289,26 @@ auto image_queue(const caors::vector<viewer::part>& parts) {
   }
   return queue;
 }
-auto inputs_for(const viewer::part& part) {
-  const auto& m = part.textures;
-  return rd::standard_surface::select_inputs(
-      rd::surface_map_usage{.base_color = bool(m.base),
-                            .metallic_roughness = bool(m.metal),
-                            .normal = bool(m.normal),
-                            .occlusion = bool(m.occlusion),
-                            .emission = bool(m.emission)});
-}
 caors::task<rd::object> upload(gpu::device& d, const viewer::part& part) {
-  rd::vertex_data streams[] = {{std::as_bytes(std::span(part.vertices)), sizeof(viewer::vertex)}};
+  rd::vertex_data streams[] = {{std::as_bytes(std::span(part.vertices)), sizeof(viewer::vertex)},
+                               {std::as_bytes(std::span(part.uv1)), sizeof(std::array<float, 2>)}};
   rd::vertex_attribute attrs[] = {{0, 0, 0, rd::vertex_format::float3},
                                   {1, 0, 12, rd::vertex_format::float3},
                                   {2, 0, 24, rd::vertex_format::float2},
-                                  {3, 0, 32, rd::vertex_format::float4}};
+                                  {3, 0, 32, rd::vertex_format::float4},
+                                  {}};
   check(part.vertices.size() <= UINT32_MAX);
   rd::index_data indices{std::as_bytes(std::span(part.indices)), rd::index_format::uint32};
-  auto inputs = inputs_for(part);
+  auto inputs = part.inputs();
   auto count = inputs == rd::forward_inputs::basic    ? 2u
                : inputs == rd::forward_inputs::mapped ? 4u
                                                       : 3u;
-  auto request =
-      get(rd::geometry_upload_request::begin(d, {static_cast<std::uint32_t>(part.vertices.size()),
-                                                 streams, std::span(attrs).first(count), indices}));
+  if (!part.uv1.empty())
+    attrs[count++] = {4, 1, 0, rd::vertex_format::float2};
+  auto request = get(
+      rd::geometry_upload_request::begin(d, {static_cast<std::uint32_t>(part.vertices.size()),
+                                             std::span(streams).first(part.uv1.empty() ? 1u : 2u),
+                                             std::span(attrs).first(count), indices}));
   auto geo = completed(co_await std::move(request));
   rd::object obj;
   obj.levels = {{0, get(rd::mesh::create(d, geo))}};
@@ -325,13 +321,13 @@ caors::task<rd::object> upload(gpu::device& d, const viewer::part& part) {
 caors::task<void> publish(textures& cache, gpu::device& d, const viewer::part& part,
                           rd::material_instance& mat, rd::object& obj) {
   using schema = rd::standard_surface;
-  rd::surface_values values{part.color,     part.emission,  part.metallic,
-                            part.roughness, part.occlusion, part.normal_scale};
+  rd::surface_values values{part.color,     part.emission,     part.metallic, part.roughness,
+                            part.occlusion, part.normal_scale, part.cutoff};
   if (part.textures) {
     auto maps = cache.available(part.textures);
     if (part.textures.emission && !maps.emission)
       values.emission = {};
-    check(schema::apply(d, mat, values, maps).ok());
+    check(schema::apply(d, mat, values, maps, part.uv).ok());
   } else
     check(schema::apply(mat, values).ok());
   auto pending =
@@ -413,7 +409,9 @@ struct model_stream {
           cache.defaults = completed(co_await rd::create_surface_defaults(d));
         co_await cache.prepare_samplers(d, part.textures);
       }
-      materials.emplace_back(get(rd::standard_surface::create(lib, inputs_for(part))));
+      materials.emplace_back(get(rd::standard_surface::create(lib, part.inputs())));
+      check(materials.back().set_alpha_mode(part.alpha).ok());
+      check(materials.back().set_sidedness(part.sides).ok());
       co_await publish(cache, d, part, materials.back(), objects.back());
       rd::change add{rd::operation::create, {}, objects.back()};
       ids.push_back(get(world.apply(next, {&add, 1})).front());

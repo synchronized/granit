@@ -71,5 +71,6 @@ if (!mode) {
   await run('?decode');
   await run('?upload');
   await run('?corrupt');
+  await run('?material');
 }
 await run('');

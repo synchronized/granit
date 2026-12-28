@@ -49,6 +49,7 @@ struct regression {
   bool fallback = false, retained = false;
   std::optional<rd::material> before_failure;
   bool helmet = false;
+  std::optional<rd::alpha_mode> expected_alpha;
   bool cancel_decode = false;
   unsigned loading_frames = 0;
   size_t last_count = 0, last_loaded = 0;
@@ -96,6 +97,11 @@ struct regression {
   bool readback(unsigned frame, SDL_Window* window, auto bytes, const auto& orbit,
                 const model_stream& model) {
     update_window(window, bytes);
+    if (expected_alpha && !model.objects.empty()) {
+      const auto& snapshot = model.objects.front().materials.front();
+      check(snapshot.alpha() == *expected_alpha);
+      check(snapshot.sidedness() == rd::surface_sidedness::double_sided);
+    }
     if (!frame) {
       ++loading_frames;
       const size_t center = 4 * (width * (height / 2) + width / 2);
@@ -188,7 +194,7 @@ struct regression {
       event.button.down = false;
       check(SDL_PushEvent(&event));
     };
-    if (frame > 1 || helmet) {
+    if (frame > 1 || helmet || expected_alpha) {
       size_t changed = 0;
       for (unsigned y = 80; y < height - 80; ++y)
         for (unsigned x = 260; x < width - 120; ++x) {
@@ -198,6 +204,23 @@ struct regression {
             ++changed;
         }
       check(changed > 1000);
+    }
+    // 变换贴图改变原来的连续色带，单独检查两张贴图替换预览后产生的像素变化。
+    if (expected_alpha) {
+      check(frame == 1 && model.loaded == 2);
+      if (*expected_alpha == rd::alpha_mode::mask) {
+        unsigned holes = 0;
+        for (unsigned y = 80; y < height - 80; ++y)
+          for (unsigned x = 260; x < width - 120; ++x) {
+            const auto i = 4 * (y * width + x);
+            if (previous[i] != sky_pixels[i] &&
+                std::memcmp(bytes.data() + i, sky_pixels.data() + i, 3) == 0)
+              ++holes;
+          }
+        check(holes > 1000);
+      }
+      std::puts("viewer-material-ok");
+      return false;
     }
     previous.assign(bytes.begin(), bytes.end());
     if (frame == 1) {
@@ -310,10 +333,26 @@ int main(int argc, char** argv) {
     bool helmet = mode == "--helmet";
     bool base = mode == "--base-only";
     bool fallback = mode == "--fallback";
-    bool smoke = mode == "--smoke" || cancel || helmet || base || fallback;
-    check(smoke || dual || mode == "--check" || mode == "--check-samplers");
+    bool material = mode == "--MASK" || mode == "--BLEND";
+    bool smoke = material || mode == "--smoke" || cancel || helmet || base || fallback;
+    check(smoke || dual || mode == "--check" || mode == "--check-samplers" ||
+          mode == "--check-material");
     auto path = argc > 2 ? caors::string(argv[2]) : sample_path(helmet);
     auto parts = viewer::load(path.c_str());
+    if (mode == "--check-material") {
+      check(parts.size() == 1);
+      const auto& part = parts.front();
+      check(part.sides == rd::surface_sidedness::double_sided &&
+            part.alpha == rd::alpha_mode::mask && part.cutoff == .25f);
+      const auto& uv = part.uv.base_color;
+      check(uv.set == rd::surface_uv_set::uv1 && uv.offset.x == .25f && uv.offset.y == .5f &&
+            uv.rotation == .75f && uv.scale.x == 2 && uv.scale.y == 3);
+      check(part.uv.metallic_roughness.set == rd::surface_uv_set::uv0);
+      check(part.uv1.size() == part.vertices.size() && !part.uv1.empty());
+      for (const auto& value : part.uv1)
+        check(value[0] == .125f && value[1] == .875f);
+      return 0;
+    }
     if (mode == "--check-samplers") {
       check_samplers(parts);
       check_mip_requests();
@@ -360,6 +399,8 @@ int main(int argc, char** argv) {
     check(!dual || direct);
     ImGui::CreateContext();
     regression output;
+    if (material)
+      output.expected_alpha = mode == "--MASK" ? rd::alpha_mode::mask : rd::alpha_mode::blend;
     if (fallback) {
       auto plain = parts.front();
       plain.textures = {};

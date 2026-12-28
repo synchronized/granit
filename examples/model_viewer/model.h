@@ -7,7 +7,7 @@
 #include <caors/containers/vector.h>
 #include <caors/math/types.h>
 #include <cstdint>
-#include <granit/gpu/device.h>
+#include <granit/standard/material/surface.h>
 #include <memory>
 
 namespace viewer {
@@ -38,6 +38,16 @@ struct part {
   caors::vec3 emission{};
   float normal_scale = 1, occlusion = 1;
   maps textures;
+  granit::rendering::alpha_mode alpha = granit::rendering::alpha_mode::opaque;
+  granit::rendering::surface_sidedness sides = granit::rendering::surface_sidedness::single_sided;
+  float cutoff = .5f;
+  granit::rendering::surface_uvs uv;
+  caors::vector<std::array<float, 2>> uv1;
+  [[nodiscard]] auto inputs() const {
+    return granit::rendering::standard_surface_layout::select_inputs(
+        {bool(textures.base), bool(textures.metal), bool(textures.normal), bool(textures.occlusion),
+         bool(textures.emission)});
+  }
 };
 caors::vector<part> load(const char* path);
 } // namespace viewer
