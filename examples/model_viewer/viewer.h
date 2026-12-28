@@ -74,6 +74,7 @@ struct host {
   gpu::pixel_extent extent{width, height};
   float aspect() const { return float(extent.width) / extent.height; }
   int drag = -1;
+  std::optional<viewer::decode_job> decoder{};
   bool process_event(const SDL_Event& e) {
     auto& io = ImGui::GetIO();
     if (e.type == SDL_EVENT_QUIT || (e.type == SDL_EVENT_KEY_DOWN && e.key.key == SDLK_ESCAPE))
@@ -347,12 +348,12 @@ struct model_stream {
   caors::vector<rd::material_instance> materials;
   textures cache;
   caors::vector<image_request> queue;
-  std::optional<viewer::decode_job> decoder;
+  std::optional<viewer::decode_job>& decoder;
   size_t triangles{}, total{}, loaded{}, failed{};
   size_t processed() const { return loaded + failed; }
   std::uint64_t mip_us{};
 
-  model_stream() {
+  explicit model_stream(host& h) : decoder(h.decoder) {
     get(world.replace({1, 0}, {}));
     source = get(world.publish());
   }
@@ -516,7 +517,7 @@ caors::task<void> render_scene(host& h, window_owner& window, caors::vector<view
   auto opening = h.root.request_device({.required_surfaces = targets});
   auto d = completed(co_await std::move(opening));
   auto lib = get(gpu::shader_library::load_archive(standard_shaders::archive()));
-  model_stream model;
+  model_stream model(h);
   auto filter = [&](rd::post_effect effect,
                     gpu::texture_format format = rgba) -> caors::task<rd::post_filter> {
     auto request = get(rd::post_request::begin(d, lib, effect, format));
@@ -695,9 +696,10 @@ caors::task<void> render_scene(host& h, window_owner& window, caors::vector<view
 }
 
 struct loop {
+  host& h;
   viewer::application app;
   bool quitting = false;
-  loop(host& owner, caors::task<void> work) : app(owner.root, std::move(work)) {}
+  loop(host& owner, caors::task<void> work) : h(owner), app(owner.root, std::move(work)) {}
   void cancel() {
     if (!quitting) {
       quitting = true;
@@ -706,7 +708,7 @@ struct loop {
   }
   bool tick() {
     try {
-      return app.tick();
+      return app.tick([&] { return !h.decoder || h.decoder->drain(); });
     } catch (const stopped&) {
       if (!quitting)
         throw std::runtime_error("unexpected viewer cancellation");

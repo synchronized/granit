@@ -383,14 +383,40 @@ int main(int argc, char** argv) {
       const auto& maps = parts.front().textures;
       check(maps.base && maps.metal);
       viewer::decode_job job;
+      check(!job.submitted());
+      job.start(std::make_shared<viewer::image>());
+      try {
+        (void)job.poll();
+        throw std::runtime_error("empty image accepted");
+      } catch (const viewer::image_error&) {
+        check(!job.submitted());
+      }
       for (const auto& source : {maps.base.source, maps.metal.source}) {
         job.start(source);
         auto result = job.poll();
+        check(job.submitted());
+        try {
+          job.start(source);
+          throw std::runtime_error("overlapping decode accepted");
+        } catch (const std::logic_error&) {
+          check(job.submitted());
+        }
         while (!result) {
           std::this_thread::yield();
           result = job.poll();
         }
+        check(!job.submitted());
         std::printf("decoded %u x %u\n", result->width, result->height);
+      }
+      job.start(maps.base.source);
+      check(!job.poll() && job.submitted());
+      while (!job.drain())
+        std::this_thread::yield();
+      check(job.drain() && !job.submitted());
+      try {
+        job.start(maps.base.source);
+        throw std::runtime_error("closed decoder accepted work");
+      } catch (const std::logic_error&) {
       }
       return 0;
     }

@@ -46,6 +46,10 @@ public:
   void cancel() { runtime.request_cancel(); }
 
   bool tick() {
+    return tick([] { return true; });
+  }
+
+  template <class Drain> bool tick(Drain drain) {
     root.poll();
     render.poll_n(1);
     if (!closing && task.ready() && runtime.drained()) {
@@ -61,7 +65,8 @@ public:
       root.request_close();
       closing = true;
     }
-    if (!closing || !root.close_status().drained())
+    // 任务退出后再收回借用的后台服务，和 GPU 同时排空。
+    if (!closing || !drain() || !root.close_status().drained())
       return false;
     render.close();
     if (!root.close_status().error().ok())

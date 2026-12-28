@@ -9,7 +9,7 @@ namespace viewer::tests {
 struct progress {
   struct expected_failure {};
   granit::gpu::instance root = granit::gpu::create_instance().value();
-  unsigned step = 0;
+  unsigned step = 0, drains = 0;
   application app{root, run()};
 
   caors::task<void> run() {
@@ -25,10 +25,11 @@ struct progress {
   bool tick() {
     auto before = step;
     try {
-      if (app.tick() || step > before + 1)
+      // 模拟独立后台服务需要多轮排空，任务异常也必须等两侧完成才交付。
+      if (app.tick([&] { return ++drains >= 3; }) || step > before + 1)
         throw std::runtime_error("unexpected viewer progress");
     } catch (const expected_failure&) {
-      if (before < 1 || step != 2 || !root.close_status().drained())
+      if (before < 1 || step != 2 || drains < 3 || !root.close_status().drained())
         throw std::runtime_error("viewer failed before drain");
       return true;
     }
