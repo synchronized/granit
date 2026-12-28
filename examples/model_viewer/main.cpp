@@ -20,12 +20,17 @@ struct window_output {
   bool shown = false;
 #if CAORS_PLATFORM_WEB
   unsigned steps = 0;
+  double started = 0;
   bool immediate = false;
   void schedule() {
     if (!shown)
       return;
     // 一帧需要多轮设备通知。每轮仍返回浏览器，呈现后或连续等待过久时让出到下一次刷新。
-    const bool next = steps != 0 && steps < 64;
+    // 即时回调可能在几毫秒内就跑完几十轮。按经过时间让出，另设轮数上限。
+    const double now = emscripten_get_now();
+    if (steps == 1)
+      started = now;
+    const bool next = steps != 0 && steps < 512 && now - started < 32;
     if (next != immediate) {
       check(emscripten_set_main_loop_timing(next ? EM_TIMING_SETIMMEDIATE : EM_TIMING_RAF, 1) == 0);
       immediate = next;

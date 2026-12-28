@@ -536,6 +536,8 @@ caors::task<void> render_scene(host& h, window_owner& window, caors::vector<view
   Uint64 last = SDL_GetTicks();
   std::optional<viewer::model_request> loading;
   bool baking = false;
+  // 设备只弱引用管线。保留最近一份完整绘制定义到下一帧准备完毕，不保留图执行和交换链图像。
+  rd::pipeline_definition previous;
   unsigned frame = 0, ready_frames = 0;
   for (;;) {
     co_await next_tick();
@@ -668,7 +670,18 @@ caors::task<void> render_scene(host& h, window_owner& window, caors::vector<view
                          .shadows = {.resolution = 1024, .cascade_count = 1, .depth_bias = .004f},
                          .exposure = {0, h.exposure}})
                 .ok());
-      recipe = completed(co_await state.wait());
+      // 图层和场景准备互不依赖。两边同时等待时，在同一轮推进，先完成的一边只取一次。
+      bool scene_ready = false;
+      while (!get(renderer.advance(d))) {
+        if (auto scene = state.try_take(d)) {
+          recipe = get(std::move(*scene));
+          scene_ready = true;
+          break;
+        }
+        co_await next_tick();
+      }
+      if (!scene_ready)
+        recipe = completed(co_await state.wait());
     }
     while (!get(renderer.advance(d)))
       co_await next_tick();
@@ -688,6 +701,8 @@ caors::task<void> render_scene(host& h, window_owner& window, caors::vector<view
       add(download{encoded.color()});
     }
     auto runtime = get(recipe.definition.instantiate(d));
+    if (ready)
+      previous = std::move(recipe.definition);
     auto built =
         get(runtime.build(d, {frame, 1, 1, pixels.width, pixels.height, lighting ? hdr : rgba}));
     rg::execution exec(std::move(built.plan));

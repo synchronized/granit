@@ -59,6 +59,16 @@
   window.addEventListener('error', e => report('ERROR ' + e.message));
   window.addEventListener('unhandledrejection', e => report('ERROR ' + e.reason));
   let ready = false, images = 0, sky = false, preview = false;
+  // 默认头盔完成加载后的缩放只改变相机。直接观察后端创建，避免用机器相关的帧率门槛。
+  if (!location.search) {
+    for (const method of ['createShaderModule', 'createRenderPipeline', 'createRenderPipelineAsync']) {
+      const create = GPUDevice.prototype[method];
+      GPUDevice.prototype[method] = function(...args) {
+        if (ready) report('ERROR unexpected creation during zoom: ' + method);
+        return create.apply(this, args);
+      };
+    }
+  }
   let reads = 0, aborted = false, sceneRead = false, bufferRead = false;
   const fetchResource = window.fetch.bind(window);
   window.fetch = (url, options) => {
