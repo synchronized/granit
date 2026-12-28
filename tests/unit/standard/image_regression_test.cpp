@@ -56,8 +56,8 @@ TEST_CASE("整图比较拒绝透明背景残色和阴影边缘缺失", "[standar
 }
 
 TEST_CASE("两层半透明叠加只接受一致的整幅量化结果", "[standard_image_regression]") {
-  const auto& blend = baselines[3];
-  REQUIRE(blend.round == 26);
+  const auto& blend_case = baselines[3];
+  REQUIRE(blend_case.round == 26);
   std::array<std::byte, bytes> image{};
   for (int alpha : {191, 192}) {
     constexpr unsigned inset[] = {3, 2, 1, 1, 0};
@@ -65,16 +65,16 @@ TEST_CASE("两层半透明叠加只接受一致的整幅量化结果", "[standar
       for (unsigned x = 4 + inset[row]; x < 12 - inset[row]; ++x) {
         auto offset = ((row + 6) * width + x) * 4;
         for (unsigned c = 0; c < 4; ++c) {
-          image[offset + c] = std::byte(c == 3 ? alpha : blend.left[0][c]);
-          image[offset + 16 * 4 + c] = std::byte(blend.right[c]);
+          image[offset + c] = std::byte(c == 3 ? alpha : blend_case.left[0][c]);
+          image[offset + 16 * 4 + c] = std::byte(blend_case.right[c]);
         }
       }
     }
-    REQUIRE_FALSE(compare(blend, image));
+    REQUIRE_FALSE(compare(blend_case, image));
     auto& last = image[(10 * width + 11) * 4 + 3];
     for (int wrong : {190, 383 - alpha, 193}) {
       last = std::byte(wrong);
-      auto error = compare(blend, image);
+      auto error = compare(blend_case, image);
       REQUIRE(error);
       CHECK(error->x == 11);
       CHECK(error->y == 10);
