@@ -96,6 +96,8 @@ run("${CMAKE_COMMAND}" -S "${CMAKE_CURRENT_LIST_DIR}/layout" -B "${work}/layout"
   ${args} "-DGranitMaterialLayout_DIR=${layout_dir}" -DORDER=verify_runtime
   "-DGranit_DIR=${prefix}/${libdir}/cmake/Granit")
 run("${CMAKE_COMMAND}" --build "${work}/layout" ${configuration})
+run("${CMAKE_CTEST_COMMAND}" --test-dir "${work}/layout" ${ctest_config}
+  --no-tests=error --output-on-failure)
 foreach(mode IN ITEMS installed parent)
   set(dir "${work}/${mode}")
   set(client "${fixture}")
