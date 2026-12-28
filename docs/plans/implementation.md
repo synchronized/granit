@@ -5,6 +5,8 @@
 
 [路线图](../roadmap.md) · [任务与前置](task-catalog.md) · [阶段证据](../records/acceptance.md)
 
+[v0.92.0 分阶段计划](../versions/v0.92.0.md#实施计划)已完成 P1 设计审计，尚未实施。
+
 [v0.91.0 分阶段计划](../versions/v0.91.0.md#实施计划)已完成，覆盖逐槽采样、多级纹理和失败回退。
 
 ## Gneiss 交付缺口核对
