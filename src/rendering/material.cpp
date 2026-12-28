@@ -452,8 +452,13 @@ struct material::data {
   alpha_mode alpha;
   surface_sidedness sidedness;
   bool discarded;
+  caors::shared_byte_buffer constants;
   caors::vector<material> projections;
 };
+std::span<const std::byte> detail::draw_access::constants(const material& m) noexcept {
+  auto view = m.data_->constants.view();
+  return {view.data(), view.size()};
+}
 material_result<material> material::program(std::string_view usage) const {
   auto& list = data_->definition.programs_;
   if (list) {
@@ -719,15 +724,18 @@ material_result<void> material_instance::publish_impl(const gpu::device& d,
     discarded = std::clamp(color[3], 0.f, 1.f) < std::clamp(factors[3], 0.f, 1.f);
   }
   auto snapshot = [&](const material_template& target, prepared_material::state& part) {
-    return std::make_shared<material::data>(material::data{target,
-                                                           revision_,
-                                                           std::move(part.layout),
-                                                           std::move(part.group),
-                                                           std::move(part.buffer),
-                                                           alpha_,
-                                                           sidedness_,
-                                                           discarded,
-                                                           {}});
+    return std::make_shared<material::data>(material::data{
+        target,
+        revision_,
+        std::move(part.layout),
+        std::move(part.group),
+        std::move(part.buffer),
+        alpha_,
+        sidedness_,
+        discarded,
+        // 复用上传数据，让贴图通道能按已发布的常量选择顶点输入。
+        target.resource_parameters().empty() ? caors::shared_byte_buffer{} : std::move(part.bytes),
+        {}});
   };
   auto next = snapshot(definition_, *s);
   for (std::size_t i = 0; i < s->projections.size(); ++i)

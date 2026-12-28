@@ -10,6 +10,7 @@ struct draw_access {
   static void watch(draw_pipeline_request& request, gpu::detail::notification* waiter) noexcept {
     request.watch(waiter);
   }
+  static std::span<const std::byte> constants(const material&) noexcept;
   static const gpu::reflected_entry* reflection(const material_template&) noexcept;
   static material_result<draw_pipeline_request>
   prepare(const gpu::device&, std::optional<material>, const gpu::shader_artifact* vertex,

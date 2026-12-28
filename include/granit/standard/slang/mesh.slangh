@@ -5,6 +5,7 @@
 struct Vertex {
 #ifdef GRANIT_MAPPED
   [[vk::location(2)]] float2 uv;
+  [[vk::location(4)]] float2 uv1;
 #ifndef GRANIT_BASE_ONLY
   [[vk::location(3)]] float4 tangent;
 #endif
@@ -22,7 +23,7 @@ struct Vertex {
 };
 struct Output {
 #ifdef GRANIT_MAPPED
-  [[vk::location(2)]] float2 uv;
+  [[vk::location(2)]] float4 uv;
 #ifndef GRANIT_BASE_ONLY
   [[vk::location(3)]] float4 tangent;
 #endif
@@ -42,7 +43,7 @@ Output main(Vertex v) {
   float3 c = cross(v.w0.xyz, v.w1.xyz);
   o.normal = (a*v.normal.x + b*v.normal.y + c*v.normal.z) * sign(dot(v.w0.xyz,a));
 #ifdef GRANIT_MAPPED
-  o.uv = v.uv;
+  o.uv = float4(v.uv, v.uv1);
 #ifndef GRANIT_BASE_ONLY
   float3 t = v.w0.xyz*v.tangent.x + v.w1.xyz*v.tangent.y + v.w2.xyz*v.tangent.z;
   o.tangent = float4(t,v.tangent.w*sign(dot(v.w0.xyz,a)));

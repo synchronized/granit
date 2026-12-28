@@ -8,8 +8,14 @@
 [[vk::binding(1, 1)]] Texture2D<float4> granit_base_color_map;
 [[vk::binding(2, 1)]] SamplerState granit_base_color_sampler;
 #endif
-void granit_sample_base(float2 uv, inout GranitSurface surface) {
-  surface.base_color *= granit_base_color_map.Sample(granit_base_color_sampler, uv);
+// 两行仿射矩阵在宿主预计算，首行 w 选择坐标集。
+float2 granit_uv(float4 uv, float4 x, float4 y) {
+  float3 point = float3(x.w == 0.0 ? uv.xy : uv.zw, 1.0);
+  return float2(dot(x.xyz, point), dot(y.xyz, point));
+}
+void granit_sample_base(float4 uv, inout GranitSurface surface) {
+  surface.base_color *= granit_base_color_map.Sample(granit_base_color_sampler,
+      granit_uv(uv, surface.base_color_uv_x, surface.base_color_uv_y));
 }
 
 #ifndef GRANIT_BASE_ONLY
@@ -25,19 +31,23 @@ void granit_sample_base(float2 uv, inout GranitSurface surface) {
 [[vk::binding(10, 1)]] SamplerState granit_emission_sampler;
 
 // 颜色纹理通过 sRGB 视图解码，数据纹理直接读取线性值。
-void granit_sample_maps(float2 uv, inout GranitSurface surface) {
+void granit_sample_maps(float4 uv, inout GranitSurface surface) {
   granit_sample_base(uv,surface);
-  float4 mr = granit_metallic_roughness_map.Sample(granit_metallic_roughness_sampler, uv);
+  float4 mr = granit_metallic_roughness_map.Sample(granit_metallic_roughness_sampler,
+      granit_uv(uv, surface.metallic_roughness_uv_x, surface.metallic_roughness_uv_y));
   surface.emission_metallic.w *= mr.b;
   surface.surface_factors.x *= mr.g;
-  surface.surface_factors.y *= granit_occlusion_map.Sample(granit_occlusion_sampler, uv).r;
-  surface.emission_metallic.rgb *= granit_emission_map.Sample(granit_emission_sampler, uv).rgb;
+  surface.surface_factors.y *= granit_occlusion_map.Sample(granit_occlusion_sampler,
+      granit_uv(uv, surface.occlusion_uv_x, surface.occlusion_uv_y)).r;
+  surface.emission_metallic.rgb *= granit_emission_map.Sample(granit_emission_sampler,
+      granit_uv(uv, surface.emission_uv_x, surface.emission_uv_y)).rgb;
 }
 #ifndef GRANIT_NO_NORMAL
-void granit_sample_surface(float2 uv, float4 tangent, inout float3 normal,
+void granit_sample_surface(float4 uv, float4 tangent, inout float3 normal,
                            inout GranitSurface surface) {
   granit_sample_maps(uv,surface);
-  float3 local = granit_normal_map.Sample(granit_normal_sampler, uv).xyz*2.0-1.0;
+  float3 local = granit_normal_map.Sample(granit_normal_sampler,
+      granit_uv(uv, surface.normal_uv_x, surface.normal_uv_y)).xyz*2.0-1.0;
   local.xy *= surface.surface_factors.z;
   if (dot(normal,normal) <= 0.0 || dot(local,local) <= 0.0) return;
   float3 n = normalize(normal);

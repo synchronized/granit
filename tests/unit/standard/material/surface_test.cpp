@@ -7,8 +7,53 @@
 #include <cstring>
 #include <granit/rendering/material.h>
 #include <granit/standard/material/surface.h>
+#include <limits>
 
 namespace granit::rendering {
+TEST_CASE("逐槽坐标在离线与运行时保持相同的变换顺序", "[standard_material]") {
+  using enum forward_layout_issue;
+  constexpr auto inputs = forward_inputs::mapped;
+  auto schema = standard_surface::create(portable::standard(), inputs).value();
+  material_instance instance(schema);
+  surface_uvs uv{};
+  uv.emission = {
+      .set = surface_uv_set::uv1, .offset = {.25f, .5f}, .scale = {2, 3}, .rotation = 1.57079633f};
+  auto edits = standard_surface::mapped_edits(inputs, {}, uv);
+  REQUIRE(edits.ok());
+  auto offline = schema.layout().pack(edits.value()).value();
+  REQUIRE(instance.edit(edits.value()).ok());
+  auto packed = instance.pack().value();
+  std::array<float, 52> data{};
+  REQUIRE(packed.view().size() == sizeof(data));
+  REQUIRE(offline.size() == sizeof(data));
+  CHECK(std::memcmp(offline.data(), packed.view().data(), sizeof(data)) == 0);
+  std::memcpy(data.data(), packed.view().data(), sizeof(data));
+  for (unsigned i = 12; i < 44; i += 8) {
+    CHECK(data[i] == 1);
+    CHECK(data[i + 3] == 0);
+    CHECK(data[i + 5] == 1);
+  }
+  CHECK(std::abs(data[44]) < 1e-5f);
+  CHECK(std::abs(data[45] + 3) < 1e-5f);
+  CHECK(data[46] == .25f);
+  CHECK(data[47] == 1);
+  CHECK(std::abs(data[48] - 2) < 1e-5f);
+  CHECK(std::abs(data[49]) < 1e-5f);
+  CHECK(data[50] == .5f);
+  CHECK(uv.check(forward_inputs::textured) == invalid_transform);
+  uv.normal.set = surface_uv_set::uv1;
+  CHECK(uv.check(inputs) == unsupported_normal_uv);
+  uv.normal = {.scale = {-1, 1}};
+  CHECK(uv.check(inputs) == unsupported_normal_uv);
+  uv.normal = {.rotation = .5f};
+  CHECK(uv.check(inputs) == unsupported_normal_uv);
+  uv.normal = {};
+  uv.occlusion.offset.x = std::numeric_limits<float>::infinity();
+  CHECK(standard_surface::mapped_edits(inputs, {}, uv).failed());
+  uv.occlusion = {.set = static_cast<surface_uv_set>(99)};
+  CHECK(uv.check(inputs) == invalid_transform);
+}
+
 TEST_CASE("标准布局仅对贴图模板推迟遮罩判定", "[standard_material]") {
   using layout = standard_surface_layout;
   REQUIRE(layout::description().alpha);

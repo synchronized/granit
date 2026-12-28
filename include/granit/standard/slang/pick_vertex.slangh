@@ -11,13 +11,14 @@ struct Input {
   [[vk::location(6)]] float4 pixel;
 #ifdef GRANIT_MASK_PASS
   [[vk::location(7)]] float2 uv;
+  [[vk::location(8)]] float2 uv1;
 #endif
 };
 struct Output {
   float4 position : SV_Position;
   [[vk::location(0)]] float4 id;
 #ifdef GRANIT_MASK_PASS
-  [[vk::location(1)]] float2 uv;
+  [[vk::location(1)]] float4 uv;
 #endif
 };
 Output main(Input v) {
@@ -28,7 +29,7 @@ Output main(Input v) {
   o.position = float4(clip.xy * v.pixel.xy + clip.w * v.pixel.zw, clip.zw);
   o.id = v.id;
 #ifdef GRANIT_MASK_PASS
-  o.uv = v.uv;
+  o.uv = float4(v.uv, v.uv1);
 #endif
   return o;
 }

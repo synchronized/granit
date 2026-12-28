@@ -6,7 +6,7 @@
 float4 main(bool front : SV_IsFrontFace,
             [[vk::location(0)]] float3 world,
             [[vk::location(1)]] float3 normal,
-            [[vk::location(2)]] float2 uv
+            [[vk::location(2)]] float4 uv
 #if !defined(GRANIT_BASE_ONLY) && !defined(GRANIT_NO_NORMAL)
             , [[vk::location(3)]] float4 tangent
 #endif

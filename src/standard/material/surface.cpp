@@ -18,13 +18,13 @@ material_result<void> standard_surface::apply(material_instance& instance,
                                               const surface_values& v) {
   return instance.edit(v.edits());
 }
-material_result<void> standard_surface::apply(const gpu::device& d, material_instance& instance,
-                                              const surface_values& values,
-                                              const surface_maps& maps) {
+namespace {
+material_result<void> apply_maps(const gpu::device& d, material_instance& instance,
+                                 const surface_maps& maps, std::span<const parameter_edit> edits) {
   auto definition = instance.definition();
-  if (definition.group_index() != 1 || !matches(definition))
+  if (definition.group_index() != 1 || !standard_surface::matches(definition))
     return caors::unexpected{material_issue::incompatible};
-  const auto fields = mapped_description().resources;
+  const auto fields = standard_surface::mapped_description().resources;
   std::array<material_resources, 10> set{};
   std::array<parameter_id, 10> clear{};
   std::size_t i = 0, n = 0, c = 0;
@@ -45,7 +45,28 @@ material_result<void> standard_surface::apply(const gpu::device& d, material_ins
       clear[c++] = sampler;
     }
   }
-  return instance.edit(d, std::span(set).first(n), values.edits(), std::span(clear).first(c));
+  return instance.edit(d, std::span(set).first(n), edits, std::span(clear).first(c));
+}
+}
+material_result<void> standard_surface::apply(const gpu::device& d, material_instance& instance,
+                                              const surface_values& values,
+                                              const surface_maps& maps) {
+  return apply_maps(d, instance, maps, values.edits());
+}
+material_result<void> standard_surface::apply(const gpu::device& d, material_instance& instance,
+                                              const surface_values& values,
+                                              const surface_maps& maps, const surface_uvs& uv) {
+  auto definition = instance.definition();
+  if (definition.group_index() != 1)
+    return caors::unexpected{material_issue::incompatible};
+  const auto inputs = definition.layout().resource(normal_map) ? forward_inputs::mapped
+                      : definition.layout().resource(emission_map)
+                          ? forward_inputs::mapped_no_normal
+                          : forward_inputs::textured;
+  auto edits = mapped_edits(inputs, values, uv);
+  if (edits.failed())
+    return caors::unexpected{edits.error()};
+  return apply_maps(d, instance, maps, edits.value());
 }
 
 material_result<prepared_material> standard_surface::prepare(const gpu::device& d,
@@ -73,7 +94,7 @@ material_result<prepared_material> standard_surface::prepare(const gpu::device& 
 bool standard_surface::matches(const material_template& t) noexcept {
   auto* info = detail::draw_access::reflection(t);
   if (t.group_index() == 1) {
-    if (!info || !matches_block(*info, 1))
+    if (!info || !matches_block(*info, 1, true))
       return false;
     auto resources =
         t.resource_parameters().size() == textured_description().resources.size()
@@ -91,7 +112,7 @@ bool standard_surface::matches(const material_template& t) noexcept {
     }
   } else if (!surface_layout(info))
     return false;
-  for (auto& p : description().parameters) {
+  for (auto& p : (t.group_index() == 1 ? mapped_description() : description()).parameters) {
     auto i = std::ranges::find(t.parameters(), p.id, &parameter_desc::id);
     if (i == t.parameters().end() || i->member != p.member ||
         !std::holds_alternative<caors::vec4>(i->initial))
@@ -150,7 +171,7 @@ material_result<material_template> standard_surface::create(gpu::shader_program 
   auto desc = description();
   if (program && program->fragment && !program->fragment->reflection.entries().empty()) {
     const auto& entry = program->fragment->reflection.entries().front();
-    if (matches_block(entry, 1)) {
+    if (matches_block(entry, 1, true)) {
       auto maps = map_description(gpu::target_shader_format(), entry);
       if (maps.failed())
         return caors::unexpected{maps.error().issue};

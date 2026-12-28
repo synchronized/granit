@@ -236,6 +236,9 @@ void compare(const fs::path& root) {
                             binding_kind::uniform_buffer,
                             {{0, 16, 1, 0}, {16, 16, 1, 0}, {32, 16, 1, 0}}});
       if (uv || mapped || textured)
+        for (unsigned offset = 48; offset < 208; offset += 16)
+          expected.back().fields.push_back({offset, 16, 1, 0});
+      if (uv || mapped || textured)
         for (unsigned i = 1; i <= (textured ? 2u : 10u); ++i) {
           if (uv && (i == 5 || i == 6))
             continue;

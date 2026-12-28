@@ -29,13 +29,13 @@ rd::surface_values values{.metallic = 0.2f, .roughness = 0.5f};
 auto bytes = layout.value().pack(values.edits());
 ```
 
-- `resolve` 接受组 0 的独立常量入口或组 1 的标准贴图材质。两者的绑定 0 均为
-  48 字节标准块，拒绝错位、缺失或错误类型。贴图入口的视图组由 Forward 检查。
+- `resolve` 接受组 0 的独立常量入口或组 1 的标准贴图材质。绑定 0 的纯色块为 48 字节，
+  贴图块为 208 字节。拒绝错位、缺失或错误类型。贴图入口的视图组由 Forward 检查。
   反射缺少类型时返回 `missing_type`。通用布局解析允许按名称重排，不能替代标准校验。
 - 从 [Shader Tools](shader-tools.md#离线读取阶段) 的归档视图传入 `fragment->reflection`。
   直接消费编译结果时调用 `shader_tools::resolve_standard_surface(format, interface)`，
   有 `paired_layout` 时优先使用配对接口。跨目标复用字节前检查 `compare(other).bytes`。
-- `matches_block(entry, group)` 仅检查指定组绑定 0 的标准块，允许旧反射缺少类型。
+- `matches_block(entry, group, mapped)` 仅检查绑定 0。贴图须传 `true`，纯色默认 `false`。
   默认组为 0。标准 Forward 光照片元用组 0 共享灯光、阴影与环境，用组 1
   复用材质快照的绑定组。独立无光照入口仍用组 0。升级时重新生成标准归档与嵌入头，
   旧单组光照片元会在准备时被拒绝。
@@ -154,6 +154,34 @@ Forward 为贴图遮罩设置 `granit_mask = 1`，保留 `granit_blend = 0`。
 投影和拾取从同一材质组读取常量、基础色和采样器。孔洞既不投影也不遮挡后方的拾取。
 不同视图的采样足迹可能不同。切换纹理应发布新快照，原地改写纹理内容须等待在途读取
 结束并使阴影缓存失效。使用旧标准归档时请重新编译，缺少必要的特化或辅助程序会失败。
+
+### 逐槽纹理坐标
+
+离线使用最终贴图用途选择模板。运行时传入同一份坐标配置，贴图可以稍后驻留。
+
+```cpp
+rd::surface_uvs uv{};
+uv.base_color = {.set = rd::surface_uv_set::uv1, .offset = {0.25f, 0.f},
+                 .scale = {2.f, 1.f}, .rotation = 0.5f};
+auto inputs = rd::standard_surface_layout::select_inputs({.base_color = true});
+auto issue = rd::check_forward_layout(vertex_layout, inputs, uv);
+if (issue == rd::forward_layout_issue::none) {
+  auto edits = rd::standard_surface_layout::mapped_edits(inputs, values, uv);
+  // 成功后用 layout.pack(edits.value()) 离线打包。
+}
+```
+
+- `surface_uvs` 的五个槽与 `surface_maps` 同名，默认 UV0 和单位变换。先缩放，再绕原点
+  旋转（弧度），最后平移。UV1 使用位置 4 的 `float2`，仍须提供 UV0。未选择 UV1
+  时可只提供 UV0。遮罩投影和拾取只检查并使用基色槽的坐标。
+- 预检拒绝非有限数值、未知坐标集和模板未声明槽的非默认配置。法线槽的切线基来自
+  UV0，只支持正缩放与平移，其他变换返回 `unsupported_normal_uv`。
+- `standard_surface::apply(device, instance, values, maps, uv)` 一次更新所有坐标、
+  常量与贴图。失败保留原修订。省略最后一个参数时保留已有坐标，显式传 `{}` 可重置。
+  每个带资源的材质快照保留上传常量供绘制检查，生命周期随快照结束。
+- 三种贴图模板在原三个向量后按上表顺序各追加两行 `float4`，前三项为仿射矩阵，
+  首行第四项选 UV0 或 UV1，次行第四项保留为零。需重新生成归档并重编消费者。
+  旧 48 字节贴图块会被拒绝，纯色块保持不变。
 
 ### 透明混合与排序
 

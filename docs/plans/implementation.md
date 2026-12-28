@@ -5,7 +5,7 @@
 
 [路线图](../roadmap.md) · [任务与前置](task-catalog.md) · [阶段证据](../records/acceptance.md)
 
-[v0.93.0 分阶段计划](../versions/v0.93.0.md#实施计划)已完成 P4 透明混合与排序，下一步实施逐槽 UV 变换与 UV1。
+[v0.93.0 分阶段计划](../versions/v0.93.0.md#实施计划)已完成 P5 逐槽坐标变换和 UV1，下一步接入 Model Viewer。
 
 [v0.92.0 分阶段计划](../versions/v0.92.0.md#实施计划)已完成，覆盖新纹理分批初始化、异步请求和双端查看器验收。
 

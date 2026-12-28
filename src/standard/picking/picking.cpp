@@ -44,7 +44,7 @@ struct pick_request::state {
   gpu::queue queue;
   caors::vector<object_id> ids;
   caors::vector<instance> records;
-  caors::map<std::array<std::size_t, 7>, variant> layouts;
+  caors::map<std::array<std::size_t, 9>, variant> layouts;
   caors::vector<group> groups;
   std::optional<gpu::buffer_request> pending;
   gpu::buffer buffer;
@@ -135,15 +135,22 @@ pick_result<pick_request> pick_request::begin(const gpu::device& d, gpu::shader_
         (!mask && (!entry->bindings.empty() || !entry->members.empty())))
       return caors::unexpected{incompatible};
     const auto& source = mesh.streams()[pos->stream];
-    std::array<std::size_t, 7> key{source.stride, pos->offset};
+    std::array<std::size_t, 9> key{source.stride, pos->offset};
     auto raster = detail::surface_raster(packet.binding.sidedness(), packet.world);
     key[5] = static_cast<std::size_t>(raster.cull);
     key[6] = static_cast<std::size_t>(raster.front);
     gpu::bind_group_layout_ref layout{};
     std::optional<material> surface;
     auto uv = std::ranges::find(fields, 2u, &vertex_attribute::location);
+    auto second = uv;
     if (mask) {
-      if (uv == fields.end() || uv->format != vertex_format::float2)
+      auto needed = detail::requires_uv1(packet.binding, true);
+      if (!needed)
+        return caors::unexpected{incompatible};
+      if (*needed)
+        second = std::ranges::find(fields, 4u, &vertex_attribute::location);
+      if (second == fields.end() || second->format != vertex_format::float2 || uv == fields.end() ||
+          uv->format != vertex_format::float2)
         return caors::unexpected{incompatible};
       surface = packet.binding;
       layout = surface->layout();
@@ -153,20 +160,25 @@ pick_result<pick_request> pick_request::begin(const gpu::device& d, gpu::shader_
         material_layouts.push_back(layout);
       key[3] = mesh.streams()[uv->stream].stride;
       key[4] = uv->offset;
+      key[7] = mesh.streams()[second->stream].stride;
+      key[8] = second->offset;
     }
     auto [it, fresh] = s->layouts.try_emplace(key);
     if (fresh) {
       gpu::vertex_stream_layout streams[] = {{source.stride, false},
                                              {sizeof(instance), true},
-                                             {static_cast<std::uint32_t>(key[3]), false}};
-      gpu::vertex_attribute attrs[8] = {{0, 0, pos->offset, gpu::vertex_format::float3}};
+                                             {static_cast<std::uint32_t>(key[3]), false},
+                                             {static_cast<std::uint32_t>(key[7]), false}};
+      gpu::vertex_attribute attrs[9] = {{0, 0, pos->offset, gpu::vertex_format::float3}};
       for (unsigned i = 0; i < 6; ++i)
         attrs[i + 1] = {i + 1, 1, i * 16, gpu::vertex_format::float4};
-      if (mask)
+      if (mask) {
         attrs[7] = {7, 2, uv->offset, vertex_format::float2};
+        attrs[8] = {8, 3, second->offset, vertex_format::float2};
+      }
       auto req = detail::draw_access::prepare(
           d, surface, stages.vertex, "main", format, {gpu::compare_mode::less, true}, layout, *fs,
-          *entry, {std::span(streams).first(mask ? 3 : 2), std::span(attrs).first(mask ? 8 : 7)},
+          *entry, {std::span(streams).first(mask ? 4 : 2), std::span(attrs).first(mask ? 9 : 7)},
           {}, {}, {}, raster);
       if (req.failed())
         return caors::unexpected{incompatible};
@@ -184,6 +196,8 @@ pick_result<pick_request> pick_request::begin(const gpu::device& d, gpu::shader_
     if (mask) {
       const auto& texcoords = mesh.streams()[uv->stream];
       draw.streams.push_back({texcoords.buffer.ref(), texcoords.offset});
+      const auto& other = mesh.streams()[second->stream];
+      draw.streams.push_back({other.buffer.ref(), other.offset});
       draw.inputs = rg::draw_bindings{surface->group()};
     }
     s->groups.push_back({mesh, std::move(surface), &it->second, std::move(draw)});

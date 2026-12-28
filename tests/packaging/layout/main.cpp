@@ -13,6 +13,29 @@ int main() {
   static_assert(rd::check_forward_layout(gpu::vertex_layout{streams, attrs}) ==
                 rd::forward_layout_issue::none);
   using schema = rd::standard_surface_layout;
+  using enum rd::forward_layout_issue;
+  constexpr gpu::vertex_stream_layout dual[] = {{40}};
+  gpu::vertex_attribute fields[] = {attrs[0],
+                                    attrs[1],
+                                    {2, 0, 24, gpu::vertex_format::float2},
+                                    {4, 0, 32, gpu::vertex_format::float2}};
+  rd::surface_uvs uv{};
+  uv.base_color.set = rd::surface_uv_set::uv1;
+  auto inputs = schema::select_inputs({.base_color = true});
+  auto check = [&](unsigned count) {
+    return rd::check_forward_layout(gpu::vertex_layout{dual, std::span(fields).first(count)},
+                                    inputs, uv);
+  };
+  if (check(4) != none || check(3) != missing_uv1 || check(2) != missing_uv ||
+      !schema::mapped_edits(inputs, {}, uv))
+    return 3;
+  fields[3].format = gpu::vertex_format::float3;
+  fields[3].offset = 24;
+  if (check(4) != invalid_uv1)
+    return 4;
+  uv.emission.rotation = 1;
+  if (check(4) != invalid_transform || schema::mapped_edits(inputs, {}, uv))
+    return 5;
   const gpu::shader_binding surface{0, 0, gpu::binding_kind::uniform_buffer,
                                     gpu::shader_stage::fragment, 48};
   gpu::shader_member members[] = {

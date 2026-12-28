@@ -10,7 +10,7 @@ float4 main(bool front : SV_IsFrontFace,
             [[vk::location(0)]] float3 world : TEXCOORD0,
             [[vk::location(1)]] float3 normal : TEXCOORD1
 #ifdef GRANIT_MAPPED
-            , [[vk::location(2)]] float2 uv : TEXCOORD2
+            , [[vk::location(2)]] float4 uv : TEXCOORD2
 #if !defined(GRANIT_BASE_ONLY) && !defined(GRANIT_NO_NORMAL)
             , [[vk::location(3)]] float4 tangent : TEXCOORD3
 #endif

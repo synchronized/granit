@@ -69,7 +69,7 @@ forward_inputs required_inputs(const material_template& surface) {
 
 bool compatible(const gpu::reflected_entry& entry, std::span<const gpu::binding_layout> layout,
                 std::span<const resource_parameter_desc> resources = {}) {
-  if (!standard_surface_layout::matches_block(entry, 1) ||
+  if (!standard_surface_layout::matches_block(entry, 1, !resources.empty()) ||
       entry.bindings.size() != layout.size() + 1 + resources.size())
     return false;
   for (const auto& resource : resources) {
@@ -80,7 +80,7 @@ bool compatible(const gpu::reflected_entry& entry, std::span<const gpu::binding_
         field->sampling != resource.sampling || field->visibility != fragment_stage)
       return false;
   }
-  std::size_t members = 3;
+  std::size_t members = resources.empty() ? 3 : standard_surface_layout::mapped_byte_size / 16;
   for (auto& expected : layout) {
     auto in_view = [&](const auto& field) {
       return field.group == 0 && field.binding == expected.binding;
@@ -412,6 +412,14 @@ opaque_request::scene_impl(const gpu::device& d, const draw_list& list, gpu::tex
                                                                : forward_inputs::basic;
     if (check_forward_layout(mesh, inputs) != forward_layout_issue::none)
       return caors::unexpected{material_issue::incompatible};
+    if (inputs != forward_inputs::basic) {
+      auto needed = detail::requires_uv1(packet.binding, !lights);
+      auto fields = mesh.attributes();
+      auto second = std::ranges::find(fields, 4u, &vertex_attribute::location);
+      if (!needed ||
+          (*needed && (second == fields.end() || second->format != vertex_format::float2)))
+        return caors::unexpected{material_issue::incompatible};
+    }
     items.push_back({packet.binding, library, vertex, "main", packet.part.count});
   }
   auto result = start(d, items, format, lights, library, fragment, "main", images, index, env);
@@ -445,6 +453,19 @@ opaque_request::scene_impl(const gpu::device& d, const draw_list& list, gpu::tex
     auto& first = packets[batch.first];
     vs.raster = detail::surface_raster(first.binding.sidedness(), first.world);
     vs.fields.assign(mesh.attributes().begin(), mesh.attributes().end());
+    if (lights ? required_inputs(first.binding.definition()) != forward_inputs::basic
+               : detail::sampled_mask(first.binding)) {
+      // 单坐标网格让额外输入复用 UV0，避免增加着色器变体。
+      auto second = std::ranges::find(vs.fields, 4u, &vertex_attribute::location);
+      if (second == vs.fields.end() || second->format != vertex_format::float2) {
+        auto alias = *std::ranges::find(vs.fields, 2u, &vertex_attribute::location);
+        alias.location = 4;
+        if (second == vs.fields.end())
+          vs.fields.push_back(alias);
+        else
+          *second = alias;
+      }
+    }
     for (auto& stream : mesh.streams()) {
       vs.streams.push_back({stream.stride, false});
       draw.streams.push_back({stream.buffer.ref(), stream.offset});

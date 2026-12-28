@@ -6,7 +6,7 @@
 #include "surface.slangh"
 #include "maps.slangh"
 
-void granit_clip_uv(float2 uv) {
+void granit_clip_uv(float4 uv) {
   GranitSurface surface = granit_surface;
   granit_sample_base(uv, surface);
   granit_clip(surface);

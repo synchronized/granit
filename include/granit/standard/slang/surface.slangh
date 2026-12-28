@@ -9,6 +9,18 @@ struct GranitSurface {
   float4 base_color;
   float4 emission_metallic;
   float4 surface_factors;
+#if defined(GRANIT_MAPPED) || defined(GRANIT_MASK_PASS)
+  float4 base_color_uv_x;
+  float4 base_color_uv_y;
+  float4 metallic_roughness_uv_x;
+  float4 metallic_roughness_uv_y;
+  float4 normal_uv_x;
+  float4 normal_uv_y;
+  float4 occlusion_uv_x;
+  float4 occlusion_uv_y;
+  float4 emission_uv_x;
+  float4 emission_uv_y;
+#endif
 };
 void granit_clip(GranitSurface surface) {
   if (saturate(surface.base_color.a) < saturate(surface.surface_factors.w))

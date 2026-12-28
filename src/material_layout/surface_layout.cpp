@@ -25,7 +25,53 @@ material_layout_desc standard_surface_layout::description() noexcept {
           .parameters = fields,
           .alpha = alpha_parameters{base_color, surface_factors}};
 }
+namespace {
+struct uv_field {
+  parameter_id id;
+  std::string_view name;
+};
+constexpr uv_field uv_fields[] = {
+    {parameter_id::literal("11a06555-0ee9-4bc8-94b9-a738c855aa20"), "base_color_uv_x"},
+    {parameter_id::literal("11a06555-0ee9-4bc8-94b9-a738c855aa21"), "base_color_uv_y"},
+    {parameter_id::literal("11a06555-0ee9-4bc8-94b9-a738c855aa22"), "metallic_roughness_uv_x"},
+    {parameter_id::literal("11a06555-0ee9-4bc8-94b9-a738c855aa23"), "metallic_roughness_uv_y"},
+    {parameter_id::literal("11a06555-0ee9-4bc8-94b9-a738c855aa24"), "normal_uv_x"},
+    {parameter_id::literal("11a06555-0ee9-4bc8-94b9-a738c855aa25"), "normal_uv_y"},
+    {parameter_id::literal("11a06555-0ee9-4bc8-94b9-a738c855aa26"), "occlusion_uv_x"},
+    {parameter_id::literal("11a06555-0ee9-4bc8-94b9-a738c855aa27"), "occlusion_uv_y"},
+    {parameter_id::literal("11a06555-0ee9-4bc8-94b9-a738c855aa28"), "emission_uv_x"},
+    {parameter_id::literal("11a06555-0ee9-4bc8-94b9-a738c855aa29"), "emission_uv_y"},
+};
+}
+caors::result<std::array<parameter_edit, 13>, material_issue>
+standard_surface_layout::mapped_edits(forward_inputs inputs, const surface_values& values,
+                                      const surface_uvs& uv) {
+  if (inputs == forward_inputs::basic || uv.check(inputs) != forward_layout_issue::none)
+    return caors::unexpected{material_issue::invalid_parameter};
+  std::array<parameter_edit, 13> result{};
+  std::ranges::copy(values.edits(), result.begin());
+  unsigned i = 0;
+  for (auto& v : uv.slots()) {
+    float c = std::cos(v.rotation), s = std::sin(v.rotation);
+    result[3 + i] = {uv_fields[i].id, caors::vec4{c * v.scale.x, -s * v.scale.y, v.offset.x,
+                                                  v.set == surface_uv_set::uv1 ? 1.f : 0.f}};
+    ++i;
+    result[3 + i] = {uv_fields[i].id, caors::vec4{s * v.scale.x, c * v.scale.y, v.offset.y, 0}};
+    ++i;
+  }
+  return result;
+}
 material_layout_desc standard_surface_layout::mapped_description() {
+  static const auto fields = [] {
+    std::array<parameter_desc, 13> parameters{};
+    std::ranges::copy(description().parameters, parameters.begin());
+    const auto defaults = mapped_edits(forward_inputs::mapped, {}, {}).value();
+    for (unsigned i = 3; i < parameters.size(); ++i) {
+      auto name = uv_fields[i - 3].name;
+      parameters[i] = {defaults[i].id, name, name, *defaults[i].value};
+    }
+    return parameters;
+  }();
   using enum gpu::binding_kind;
   static const resource_parameter_desc resources[] = {
       {base_color_map, "base_color_map", texture, {1}},
@@ -40,6 +86,7 @@ material_layout_desc standard_surface_layout::mapped_description() {
       {emission_sampler, "emission_sampler", sampler, {10}},
   };
   auto result = description();
+  result.parameters = fields;
   result.group = 1;
   result.alpha->sampled = true;
   result.resources = resources;
@@ -61,26 +108,27 @@ material_layout_desc standard_surface_layout::textured_description() {
   return result;
 }
 
-bool standard_surface_layout::matches_block(const gpu::reflected_entry& entry,
-                                            std::uint32_t group) noexcept {
+bool standard_surface_layout::matches_block(const gpu::reflected_entry& entry, std::uint32_t group,
+                                            bool mapped) noexcept {
+  const auto size = mapped ? mapped_byte_size : byte_size;
   if (entry.stage != gpu::shader_stage::fragment)
     return false;
   bool found = false;
   for (const auto& b : entry.bindings) {
     if (b.group != group || b.binding)
       continue;
-    if (found || b.kind != gpu::binding_kind::uniform_buffer || b.min_size != byte_size ||
+    if (found || b.kind != gpu::binding_kind::uniform_buffer || b.min_size != size ||
         b.visibility != gpu::shader_stage::fragment)
       return false;
     found = true;
   }
-  const auto fields = description().parameters;
+  const auto fields = (mapped ? mapped_description() : description()).parameters;
   unsigned seen = 0;
   for (const auto& m : entry.members) {
     if (m.group != group || m.binding)
       continue;
-    if (m.offset >= byte_size || m.offset % 16 || m.size != 16 || m.alignment != 16 ||
-        m.count != 1 || m.stride || m.matrix.dimension || !m.valid_type() ||
+    if (m.offset >= size || m.offset % 16 || m.size != 16 || m.alignment != 16 || m.count != 1 ||
+        m.stride || m.matrix.dimension || !m.valid_type() ||
         (m.scalar != gpu::scalar_kind::unknown && m.scalar != gpu::scalar_kind::float32))
       return false;
     const auto index = static_cast<unsigned>(m.offset / 16);
@@ -88,7 +136,7 @@ bool standard_surface_layout::matches_block(const gpu::reflected_entry& entry,
       return false;
     seen |= 1u << index;
   }
-  return found && seen == 7;
+  return found && seen == (1u << fields.size()) - 1;
 }
 caors::result<material_layout_desc, layout_error>
 standard_surface_layout::map_description(gpu::shader_format target,
@@ -113,7 +161,7 @@ standard_surface_layout::map_description(gpu::shader_format target,
 
 caors::result<material_layout, layout_error>
 standard_surface_layout::resolve(gpu::shader_format target, const gpu::reflected_entry& entry) {
-  if (matches_block(entry, 1)) {
+  if (matches_block(entry, 1, true)) {
     auto desc = map_description(target, entry);
     if (desc.failed())
       return caors::unexpected{desc.error()};

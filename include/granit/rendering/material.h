@@ -77,6 +77,7 @@ enum class alpha_mode { opaque, mask, blend };
 enum class surface_sidedness { unchanged, single_sided, double_sided };
 /** 已发布快照，持有原定义、布局和绑定，公开引用随快照或设备失效。 */
 class material {
+  friend struct detail::draw_access;
   struct data;
   std::shared_ptr<const data> data_;
   friend class material_instance;

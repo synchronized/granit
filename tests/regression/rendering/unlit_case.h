@@ -725,7 +725,20 @@ struct mapped_case {
         rd::surface_maps maps{.base_color = map};
         if (partial)
           maps.occlusion = rd::surface_map{white_view.ref(), sampler.ref()};
-        UNLIT_CHECK(schema::apply(d, *instance, values, maps).ok());
+        rd::surface_uvs uv{};
+        uv.normal.rotation = 1;
+        UNLIT_CHECK(schema::apply(d, *instance, values, maps, uv).failed());
+        UNLIT_CHECK(instance->revision() == rev);
+        uv.normal = {};
+        if (mask)
+          uv.base_color = {
+              .set = rd::surface_uv_set::uv1, .offset = {1, .25f}, .rotation = 1.57079633f};
+        // 资源替换沿用已设坐标，省略坐标也应保留遮罩边界。
+        if (previous) {
+          UNLIT_CHECK(schema::apply(d, *instance, values, maps).ok());
+        } else {
+          UNLIT_CHECK(schema::apply(d, *instance, values, maps, uv).ok());
+        }
         UNLIT_CHECK(instance->revision() == rev + 1);
       } else {
         if (back_lighting)
@@ -984,10 +997,13 @@ class scenario {
       const float positions[] = {-0.28f, -0.35f, 0, 0.28f, -0.35f, 0, 0, 0.35f, 0};
       const float normals[] = {0, 0, 1, 0, 0, 1, 0, 0, 1};
       float uv_tangent[] = {.75f, .5f, 1, 0, 0, 1, .75f, .5f, 1, 0, 0, 1, .75f, .5f, 1, 0, 0, 1};
-      if (mask_pass_) {
-        uv_tangent[0] = 0;
-        uv_tangent[6] = 1;
-        uv_tangent[12] = .5f;
+      if (mask_pass_ && textured) {
+        // UV0 恒定，UV1 的 x 也恒定。只有旋转、平移 UV1 后才能恢复原来的左右分界。
+        for (unsigned i : {0u, 6u, 12u}) {
+          uv_tangent[i + 1] = .9f;
+          uv_tangent[i + 2] = .25f;
+          uv_tangent[i + 3] = i == 0 ? 1.f : i == 6 ? 0.f : .5f;
+        }
       }
       rd::vertex_data streams[] = {{std::as_bytes(std::span(positions)), 12},
                                    {std::as_bytes(std::span(normals)), 12},
@@ -996,6 +1012,8 @@ class scenario {
                                        {1, 1, 0, rd::vertex_format::float3},
                                        {2, 2, 0, rd::vertex_format::float2},
                                        {3, 2, 8, rd::vertex_format::float4}};
+      if (mask_pass_ && textured)
+        fields[3] = {4, 2, 8, rd::vertex_format::float2};
       const std::uint16_t short_indices[] = {0, 0, 1, 2};
       const std::uint32_t long_indices[] = {0, 0, 1, 2};
       std::optional<rd::index_data> indices;
@@ -1005,7 +1023,7 @@ class scenario {
         indices = rd::index_data{std::as_bytes(std::span(long_indices)), rd::index_format::uint32};
       auto request = rd::geometry_upload_request::begin(
           device, {3, std::span(streams).first(mapped_ ? 3u : 2u),
-                   std::span(fields).first(textured  ? 3u
+                   std::span(fields).first(textured  ? (mask_pass_ ? 4u : 3u)
                                            : mapped_ ? 4u
                                                      : 2u),
                    indices});
@@ -1516,6 +1534,7 @@ public:
               UNLIT_CHECK(std::abs(lower(24, 0) - 50) <= 2 && lower(24, 2) == 16 &&
                           lower(24, 3) == 64 && lower(23, 3) == 0);
               std::puts("textured-blend-ok");
+              std::puts("transformed-uv1-ok");
             }
             // 128 sRGB 转线性后约 0.216，加上粗糙表面的镜面项。
             UNLIT_CHECK(std::abs(value - 44) <= 2);

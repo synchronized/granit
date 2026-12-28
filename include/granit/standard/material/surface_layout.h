@@ -4,6 +4,7 @@
 #pragma once
 #include <array>
 #include <granit/rendering/material_layout.h>
+#include <granit/standard/forward/layout.h>
 
 namespace granit::rendering {
 /** 标准表面常量。默认值与模板一致，颜色使用线性空间。 */
@@ -15,8 +16,20 @@ struct surface_values {
   [[nodiscard]] std::array<parameter_edit, 3> edits() const;
 };
 
+/** 描述最终使用的贴图，独立于当前驻留状态。 */
+struct surface_map_usage {
+  bool base_color{}, metallic_roughness{}, normal{}, occlusion{}, emission{};
+};
 /** 标准表面常量契约。只依赖 CPU 布局包，不持有设备或着色器库。 */
 struct standard_surface_layout {
+  /** 按最终资产的贴图需求选择最小布局，渐进加载时保持选择不变。 */
+  [[nodiscard]] static constexpr forward_inputs select_inputs(surface_map_usage usage) noexcept {
+    if (usage.normal)
+      return forward_inputs::mapped;
+    if (usage.metallic_roughness || usage.occlusion || usage.emission)
+      return forward_inputs::mapped_no_normal;
+    return usage.base_color ? forward_inputs::textured : forward_inputs::basic;
+  }
   static constexpr auto base_color = parameter_id::literal("11a06555-0ee9-4bc8-94b9-a738c855aa01");
   static constexpr auto emission_metallic =
       parameter_id::literal("11a06555-0ee9-4bc8-94b9-a738c855aa02");
@@ -42,6 +55,10 @@ struct standard_surface_layout {
   static constexpr auto emission_sampler =
       parameter_id::literal("11a06555-0ee9-4bc8-94b9-a738c855aa19");
   static constexpr std::uint32_t byte_size = 48;
+  static constexpr std::uint32_t mapped_byte_size = byte_size + 10 * 16;
+  /** 贴图模板的完整常量覆盖。无效坐标不会生成部分编辑。 */
+  [[nodiscard]] static caors::result<std::array<parameter_edit, 13>, material_issue>
+  mapped_edits(forward_inputs, const surface_values&, const surface_uvs&);
   /** 字段和名称借用自静态存储，在所属模块卸载前有效。 */
   [[nodiscard]] static material_layout_desc description() noexcept;
   /** 第 1 组基色贴图布局，仅含基色纹理与普通采样器，沿用完整布局的 GUID。 */
@@ -51,8 +68,8 @@ struct standard_surface_layout {
   /** 保留原绑定号，省略法线及其采样器。 */
   [[nodiscard]] static material_layout_desc mapped_no_normal_description();
   /** 只检查片元入口的指定组第 0 绑定，允许其他绑定及缺少类型的旧反射。 */
-  [[nodiscard]] static bool matches_block(const gpu::reflected_entry&,
-                                          std::uint32_t group = 0) noexcept;
+  [[nodiscard]] static bool matches_block(const gpu::reflected_entry&, std::uint32_t group = 0,
+                                          bool mapped = false) noexcept;
   /** 解析独立常量入口或含视图绑定的标准贴图入口。成功后布局独立于输入，缺少类型返回 missing_type。
    */
   [[nodiscard]] static caors::result<material_layout, layout_error>
