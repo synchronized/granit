@@ -8,6 +8,7 @@ import {rm} from 'node:fs/promises';
 import {createServer} from 'node:http';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
+import {summarize} from './interaction.mjs';
 
 const [, , folder, chrome, mode] = process.argv;
 if (!folder || !chrome || (mode && !['--timing', '--interaction'].includes(mode)))
@@ -66,7 +67,11 @@ async function run(query) {
       timer = setTimeout(() => reject(Error('等待查看器排空超时')), 90000);
     });
     if (!result.startsWith('DONE ')) throw Error(result);
-    console.log(result);
+    if (mode === '--interaction') {
+      const report = JSON.parse(result.slice(5));
+      report.interaction = summarize(report.marks.events);
+      console.log('DONE ' + JSON.stringify(report));
+    } else console.log(result);
   } finally {
     clearTimeout(timer);
     server.close();
