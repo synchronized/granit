@@ -48,6 +48,8 @@ float3 granit_direct_pbr(float3 position, float3 normal, GranitSurface surface) 
     float3 l;
     float3 incident = granit_incident(i, position, l);
 #ifdef GRANIT_SHADOWS
+    // 背光时直接光贡献为零，跳过该灯的阴影采样，保留其他灯和环境光。
+    if (dot(n, l) <= 0.0) continue;
     incident *= granit_shadow_factor(i, position);
 #endif
     sum += granit_direct_light(b, n, v, l, incident);
