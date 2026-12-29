@@ -124,6 +124,8 @@ export function summarizeCpu(rows) {
 // 同帧合并的移动共享提交时间，每次移动都从各自的派发时刻计时。
 export function summarizeDrag(events) {
   const moves = [], camera = [], render = [], total = [], refresh = [];
+  const intervening = [];
+  let canvases = 0;
   let sampled = 0, submitted = 0, merged = 0, snapshot;
   for (const [time, kind, id] of events) {
     // 每次移动只匹配包含该输入的画布提交之后的首个刷新回调。
@@ -134,6 +136,7 @@ export function summarizeDrag(events) {
     if (kind === 'move') {
       if (id !== moves.length + 1) throw Error('拖动编号不连续');
       moves.push(time);
+      intervening.push(canvases);
     }
     if (kind === 'orbit') {
       if (!Number.isSafeInteger(id) || id < 1 || id < sampled || id > moves.length)
@@ -141,9 +144,12 @@ export function summarizeDrag(events) {
       sampled = id;
       snapshot = time;
     }
-    if (kind !== 'canvas' || sampled === submitted) continue;
+    if (kind !== 'canvas') continue;
+    ++canvases;
+    if (sampled === submitted) continue;
     merged += sampled - submitted - 1;
     while (submitted < sampled) {
+      intervening[submitted] = canvases - 1 - intervening[submitted];
       const sent = moves[submitted++];
       camera.push(snapshot - sent);
       render.push(time - snapshot);
@@ -152,8 +158,11 @@ export function summarizeDrag(events) {
   }
   if (!submitted || submitted !== moves.length) throw Error('未提交最后一次拖动');
   const distribution = times => stats(times.map(t => t * 1e6));
-  return {merged, firstMs: total[0],
-          maxMs: Math.max(...total), ...distribution(total),
+  const detail = i => ({move: i + 1, toCameraMs: camera[i], toSubmitMs: render[i],
+                        staleSubmits: intervening[i]});
+  const maxMs = Math.max(...total);
+  return {merged, firstMs: total[0], first: detail(0), worst: detail(total.indexOf(maxMs)),
+          maxMs, ...distribution(total),
           nextRefresh: refresh.length ? distribution(refresh) : null,
           toCamera: distribution(camera), toSubmit: distribution(render)};
 }

@@ -91,6 +91,16 @@ test('相机采样后到达的移动延至下一帧，同一输入只统计一�
   assert.equal(result.toSubmit.p95Ms, 5);
 });
 
+test('首次和最慢移动分开归因，只统计派发后仍沿用旧视角的画布提交', () => {
+  const result = summarizeDrag([
+    [0, 'canvas'], [1, 'move', 1], [2, 'canvas'], [3, 'orbit', 1], [5, 'canvas'],
+    [6, 'move', 2], [7, 'offscreen'], [8, 'move', 3], [9, 'orbit', 3], [16, 'canvas']
+  ]);
+  assert.deepEqual(result.first, {move: 1, toCameraMs: 2, toSubmitMs: 2, staleSubmits: 1});
+  assert.deepEqual(result.worst, {move: 2, toCameraMs: 3, toSubmitMs: 7, staleSubmits: 0});
+  assert.equal(result.merged, 1);
+});
+
 test('刷新耗时排除提交前的回调，合并输入分别计时，末尾缺少回调时不推算', () => {
   const result = summarizeDrag([
     [0, 'move', 1], [2, 'move', 2], [3, 'orbit', 2], [4, 'refresh'], [6, 'canvas'],

@@ -57,7 +57,8 @@ struct platform {
   void presented(bool first) {
     frame_presented = true;
     if (first) {
-      granit_examples::check(SDL_SetHint(SDL_HINT_MAIN_CALLBACK_RATE, "0"));
+      // SDL 在下一轮才应用回调频率提示。现在就切换，避免把加载定时器当作首次刷新。
+      granit_examples::check(emscripten_set_main_loop_timing(EM_TIMING_RAF, 1) == 0);
       watching = SDL_AddEventWatch(on_input, this);
       first_refresh = true;
     }
