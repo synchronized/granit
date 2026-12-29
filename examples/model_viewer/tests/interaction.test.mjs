@@ -91,6 +91,14 @@ test('相机采样后到达的移动延至下一帧，同一输入只统计一�
   assert.equal(result.toSubmit.p95Ms, 5);
 });
 
+test('刷新耗时排除提交前的回调，合并输入分别计时，末尾缺少回调时不推算', () => {
+  const result = summarizeDrag([
+    [0, 'move', 1], [2, 'move', 2], [3, 'orbit', 2], [4, 'refresh'], [6, 'canvas'],
+    [10, 'refresh'], [12, 'refresh'], [13, 'move', 3], [14, 'orbit', 3], [15, 'canvas']
+  ]);
+  assert.deepEqual(result.nextRefresh, {count: 2, p50Ms: 8, p95Ms: 10});
+});
+
 test('拒绝无法对应输入的相机编号和未提交的末次移动', () => {
   assert.throws(() => summarizeDrag([[0, 'orbit', 1]]), /编号无效/);
   assert.throws(() => summarizeDrag([[0, 'move', 2]]), /不连续/);

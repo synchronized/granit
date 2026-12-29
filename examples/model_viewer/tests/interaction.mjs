@@ -123,9 +123,14 @@ export function summarizeCpu(rows) {
 
 // 同帧合并的移动共享提交时间，每次移动都从各自的派发时刻计时。
 export function summarizeDrag(events) {
-  const moves = [], camera = [], render = [], total = [];
+  const moves = [], camera = [], render = [], total = [], refresh = [];
   let sampled = 0, submitted = 0, merged = 0, snapshot;
   for (const [time, kind, id] of events) {
+    // 每次移动只匹配包含该输入的画布提交之后的首个刷新回调。
+    if (kind === 'refresh') {
+      while (refresh.length < submitted)
+        refresh.push(time - moves[refresh.length]);
+    }
     if (kind === 'move') {
       if (id !== moves.length + 1) throw Error('拖动编号不连续');
       moves.push(time);
@@ -149,5 +154,6 @@ export function summarizeDrag(events) {
   const distribution = times => stats(times.map(t => t * 1e6));
   return {merged, firstMs: total[0],
           maxMs: Math.max(...total), ...distribution(total),
+          nextRefresh: refresh.length ? distribution(refresh) : null,
           toCamera: distribution(camera), toSubmit: distribution(render)};
 }

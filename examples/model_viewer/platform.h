@@ -56,8 +56,11 @@ struct platform {
   }
   void presented(bool first) {
     frame_presented = true;
-    if (first)
+    if (first) {
       granit_examples::check(SDL_SetHint(SDL_HINT_MAIN_CALLBACK_RATE, "0"));
+      watching = SDL_AddEventWatch(on_input, this);
+      first_refresh = true;
+    }
   }
   bool frame_presented = false;
   double deadline = 0;
@@ -66,7 +69,26 @@ struct platform {
   unsigned spins{};
   int timer{};
   unsigned sleeps{}, fallbacks{};
+  bool watching{}, first_refresh{}, waiting_input{};
+  double last_motion = -1;
+
+  // SDL 入队时只唤醒主循环。相机仍由下一次 SDL_AppEvent 更新。
+  static bool SDLCALL on_input(void* data, SDL_Event* event) {
+    if (!SDL_IsMainThread())
+      return true;
+    auto& self = *static_cast<platform*>(data);
+    if (event->type == SDL_EVENT_MOUSE_MOTION)
+      self.last_motion = emscripten_get_now();
+    if (self.waiting_input &&
+        (event->type == SDL_EVENT_MOUSE_MOTION || event->type == SDL_EVENT_MOUSE_BUTTON_DOWN ||
+         event->type == SDL_EVENT_MOUSE_BUTTON_UP || event->type == SDL_EVENT_MOUSE_WHEEL ||
+         event->type == SDL_EVENT_KEY_DOWN || event->type == SDL_EVENT_QUIT))
+      self.wake();
+    return true;
+  }
   ~platform() {
+    if (watching)
+      SDL_RemoveEventWatch(on_input, this);
     if (timer)
       emscripten_clear_timeout(timer);
   }
@@ -74,15 +96,20 @@ struct platform {
   void wake() noexcept {
     spins = 0;
     if (timer) {
+      waiting_input = false;
       emscripten_clear_timeout(timer);
       timer = 0;
       emscripten_resume_main_loop();
     }
   }
   granit::gpu::progress_callback progress_hook() {
-    return {this, [](void* self) noexcept { static_cast<platform*>(self)->wake(); }};
+    return {this, [](void* data) noexcept {
+              auto& self = *static_cast<platform*>(data);
+              if (!self.waiting_input)
+                self.wake();
+            }};
   }
-  void schedule(bool shown, const granit::gpu::instance& root, bool closing) {
+  void schedule(bool shown, const granit::gpu::instance& root, bool closing, bool rotating) {
     if (!shown)
       return;
     // 呈现后交还刷新回调。设备通知可能需要很多次很短的推进，按实际经过时间让出。
@@ -92,12 +119,24 @@ struct platform {
     const bool next = !frame_presented && now < deadline;
     // 呈现后的刷新回调先让同轮输入送达，再用即时回调采集相机。
     // 耗尽预算后恢复的是在途帧，直接推进即可。
+    const bool refresh = defer_frame;
     defer_frame = frame_presented;
     frame_presented = false;
     if (next != immediate) {
       granit_examples::check(
           emscripten_set_main_loop_timing(next ? EM_TIMING_SETIMMEDIATE : EM_TIMING_RAF, 1) == 0);
       immediate = next;
+    }
+    if (refresh && next && !closing && watching) {
+      // 首次就绪或连续旋转时，给稍晚到达的移动留出时间。已有新输入和停拖时直接推进。
+      const double age = now - last_motion;
+      const bool expect_motion =
+          (first_refresh && last_motion < 0) || (rotating && age > 8 && age < 25);
+      first_refresh = false;
+      if (expect_motion) {
+        pause(true);
+        return;
+      }
     }
     if (!next || closing || !root.pending_wakeup()) {
       spins = 0;
@@ -106,17 +145,24 @@ struct platform {
     // 有限快速推进，给并行准备留出机会。映射和其他工作仍可能需要主动轮询。
     if (++spins < 8)
       return;
+    pause(false);
+  }
+  void pause(bool input) {
     spins = 0;
     timer = emscripten_set_timeout(
         [](void* data) {
           auto& self = *static_cast<platform*>(data);
           self.timer = 0;
-          ++self.fallbacks;
+          if (!self.waiting_input)
+            ++self.fallbacks;
+          self.waiting_input = false;
           emscripten_resume_main_loop();
         },
-        8, this);
+        input ? 6 : 8, this);
     if (timer) {
-      ++sleeps;
+      waiting_input = input;
+      if (!input)
+        ++sleeps;
       emscripten_pause_main_loop();
     }
   }
@@ -156,7 +202,7 @@ struct platform {
   void presented(bool) {}
   static constexpr bool defer_frame = false;
   granit::gpu::progress_callback progress_hook() { return {}; }
-  void schedule(bool, const granit::gpu::instance&, bool) {}
+  void schedule(bool, const granit::gpu::instance&, bool, bool) {}
   void report_wakeups() const {}
 };
 #endif

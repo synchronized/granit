@@ -129,7 +129,9 @@ SDL_AppResult SDL_AppIterate(void* state) {
     const bool deferred = !current.driver.quitting && current.output.defer_frame;
     if (!deferred && current.driver.tick())
       return SDL_APP_SUCCESS;
-    current.output.schedule(current.output.shown, current.h.root, current.driver.quitting);
+    const int drag = current.h.drag;
+    current.output.schedule(current.output.shown, current.h.root, current.driver.quitting,
+                            drag == 0 || drag == 1);
     current.h.timing.pause(deferred || (!current.driver.quitting && current.driver.app.waiting()));
     return SDL_APP_CONTINUE;
   } catch (const stopped&) {
