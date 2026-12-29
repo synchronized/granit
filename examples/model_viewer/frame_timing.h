@@ -21,7 +21,11 @@ struct frame_timing {
     last = now;
     ++ticks;
   }
-  void pause() { enter(current); }
+  void pause(bool waiting) {
+    if (enabled && started && waiting)
+      ++idle;
+    enter(current);
+  }
   void enter(phase next) {
     if (!enabled || !started)
       return;
@@ -39,11 +43,11 @@ struct frame_timing {
       for (unsigned i = 0; i < count; ++i)
         std::printf(" %llu %llu", static_cast<unsigned long long>(active[i]),
                     static_cast<unsigned long long>(gaps[i]));
-      std::putchar('\n');
+      std::printf(" %u\n", idle);
     }
     active = {};
     gaps = {};
-    ticks = 0;
+    ticks = idle = 0;
     started = true;
     last = timestamp();
   }
@@ -56,7 +60,7 @@ private:
   }
   bool started{};
   phase current = between;
-  unsigned ticks{};
+  unsigned ticks{}, idle{};
   std::uint64_t last{};
   std::array<std::uint64_t, count> active{}, gaps{};
 };

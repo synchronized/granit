@@ -91,12 +91,15 @@ function stats(values) {
   return {count: values.length, p50Ms: ms(.5), p95Ms: ms(.95)};
 }
 
-// 每行首项为推进次数，后续按阶段交替记录回调内、回调外的纳秒数。
+// 每行首项为推进次数，随后按阶段记录回调内外的纳秒数，末尾可附无任务回调次数。
 export function summarizeCpu(rows) {
   const names = ['between', 'ui', 'forward', 'graph', 'resources', 'present'];
   if (!rows.length) throw Error('未收到完整的主线程时序');
+  const columns = 1 + names.length * 2;
+  const hasIdle = rows[0].length === columns + 1;
   for (const row of rows) {
-    if (row.length !== 1 + names.length * 2 || row.some(n => !Number.isSafeInteger(n) || n < 0))
+    if (row.length !== columns + Number(hasIdle) || (hasIdle && row.at(-1) > row[0]) ||
+        row.some(n => !Number.isSafeInteger(n) || n < 0))
       throw Error('主线程时序格式错误');
   }
   const sum = values => values.reduce((a, b) => a + b, 0);
@@ -109,6 +112,7 @@ export function summarizeCpu(rows) {
   const ticks = rows.map(row => row[0]).sort((a, b) => a - b);
   return {
     ticksPerFrame: sum(ticks) / ticks.length,
+    idlePerFrame: hasIdle ? sum(rows.map(row => row.at(-1))) / rows.length : null,
     ticksP95: ticks[Math.ceil(ticks.length * .95) - 1],
     ticksMax: ticks.at(-1),
     total: summary(totals),

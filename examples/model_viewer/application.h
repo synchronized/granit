@@ -28,6 +28,7 @@ class application {
   caors::async_runtime runtime;
   std::exception_ptr failure;
   bool closing = false;
+  bool ran_task = false;
   caors::join_handle<void> task;
 
   caors::task<void> observe(caors::task<void> work) {
@@ -45,13 +46,15 @@ public:
                                  .value()) {}
   void cancel() { runtime.request_cancel(); }
 
+  bool waiting() const noexcept { return !closing && !ran_task; }
+
   bool tick() {
     return tick([] { return true; });
   }
 
   template <class Drain> bool tick(Drain drain) {
     root.poll();
-    render.poll_n(1);
+    ran_task = render.poll_n(1) != 0;
     if (!closing && task.ready() && runtime.drained()) {
       auto result = std::move(task).try_get();
       if (!result.ok() && !failure) {

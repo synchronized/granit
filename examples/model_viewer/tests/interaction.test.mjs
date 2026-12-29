@@ -66,4 +66,13 @@ test('快速推进次数超过 512 时保留峰值，单帧尖峰不抬高二十
   assert.equal(result.ticksPerFrame, 137);
   assert.equal(result.ticksP95, 90);
   assert.equal(result.ticksMax, 1030);
+  assert.equal(result.idlePerFrame, null);
+});
+
+test('统计没有执行任务的回调，拒绝越界计数与混合格式', () => {
+  const first = [3, ...Array(12).fill(0), 2];
+  const second = [5, ...Array(12).fill(0), 4];
+  assert.equal(summarizeCpu([first, second]).idlePerFrame, 3);
+  assert.throws(() => summarizeCpu([[1, ...Array(12).fill(0), 2]]), /格式错误/);
+  assert.throws(() => summarizeCpu([first, second.slice(0, -1)]), /格式错误/);
 });
