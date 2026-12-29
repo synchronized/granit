@@ -5,7 +5,8 @@
 
 本教程用无窗口设备走通异步启动和关闭。按[构建指南](../guides/build.md)准备 SDK，
 给应用链接 `granit::gpu`。先运行[无窗口示例](../../examples/headless/README.md)的 `granit_gpu_minimal`，
-确认能读回 4 字节。下面将[命令行宿主](../../examples/headless/host.h)的等待过程拆成事件循环步骤。
+确认能读回 4 字节。[命令行宿主](../../examples/headless/host.h)通过协程等待设备。
+下面直接使用 GPU 接口，将等待过程拆成事件循环步骤。
 
 ## 1. 在宿主保存实例和请求
 

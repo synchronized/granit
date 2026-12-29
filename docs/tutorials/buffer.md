@@ -15,7 +15,8 @@
 - 上传时缓冲区接收字节，需要 `copy_dst`。
 - 下载时同一个缓冲区提供字节，需要 `copy_src`。
 
-[桌面等待函数](../../examples/common/desktop_wait.h) `wait(h, request)` 在等待期间推进实例，直到 `request.try_take()` 交付结果。
+`co_await std::move(request)` 移交请求。等待期间由[宿主推进器](../../examples/common/application.h)
+推进实例和执行器，恢复后用 `completed` 检查结果并取出缓冲区。
 局部变量 `buffer` 持有资源，录制时用 `buffer.ref()` 借出身份。
 
 ## 2. 沿同一个编码器跟踪数据
@@ -23,7 +24,7 @@
 找到 `upload_buffer` 和 `read_buffer`。前者用 `std::as_bytes` 取得整数的字节表示，
 从偏移 0 写入。后者从同一偏移读回相同长度。两条命令按顺序录制，只需一次提交。
 
-跟进 [host.h](../../examples/headless/host.h) 的 `submit`。先检查队列接纳和提交完成，
+跟进 [host.h](../../examples/headless/host.h) 的 `print_readback`。先检查队列接纳并等待提交完成，
 再单独取回 `download`。提交成功仍可能遇到回读失败。
 若程序报告提交失败，先按[提交回执](../reference/gpu.md#提交回执)检查拒绝原因。
 

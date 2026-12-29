@@ -20,8 +20,9 @@
 若误传初始版本 `tmp`，图会拒绝读取未初始化的字节。
 
 `std::move(graph).compile()` 冻结定义并生成计划。`execution.begin` 启动准备。
-[桌面等待函数](../../examples/common/desktop_wait.h)推进实例，直到 `execution.poll(d)`
-就绪。随后提交，由 `h.submit` 检查回执并取得下载结果。
+`execution.poll(d)` 返回未就绪时，`co_await next_tick()` 让出执行器，
+等[宿主](../../examples/common/application.h)再次推进实例后重试。
+就绪后提交，由 `print_readback` 检查回执并取得下载结果。
 
 ## 3. 把传输范围改成 16 字节
 

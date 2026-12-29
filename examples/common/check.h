@@ -2,12 +2,12 @@
 // Copyright (c) 2026 Granit contributors
 
 #pragma once
-#include <cstdio>
 #include <granit/gpu/device.h>
 #include <source_location>
 #include <stdexcept>
 #include <string>
 #include <type_traits>
+#include <utility>
 
 namespace granit_examples {
 namespace gpu = granit::gpu;
@@ -43,51 +43,5 @@ inline void check_submit(const gpu::submit_receipt& receipt,
   if (!receipt.accepted())
     fail(receipt, where);
   check(receipt.observer.has_value(), where);
-}
-
-// 仅供桌面示例使用。由宿主决定事件处理、退出和让出策略，浏览器必须返回事件循环。
-template <class Host, class Operation>
-auto wait(Host& host, Operation&& op,
-          std::source_location where = std::source_location::current()) {
-  auto inspect = [&] {
-    if constexpr (requires { op.try_take(); })
-      return op.try_take();
-    else if constexpr (requires { op.status(); })
-      return op.status();
-    else
-      return op();
-  };
-  for (;;) {
-    host.pump();
-    auto ready = inspect();
-    // 图执行等分步操作返回 result<bool>，其余操作返回 optional<result<T>>。
-    if constexpr (requires { ready.ok(); }) {
-      static_assert(std::is_same_v<typename decltype(ready)::value_type, bool>);
-      if (get(std::move(ready), where))
-        return;
-    } else if (ready) {
-      return get(std::move(*ready), where);
-    }
-    host.pause();
-  }
-}
-
-// 退出后只推进排空，避免再次处理退出事件导致清理中断。
-template <class Host> bool drain(Host& host) {
-  auto& root = host.root;
-  root.request_close();
-  while (!root.close_status().drained()) {
-    root.poll();
-    if (!root.close_status().drained())
-      host.pause();
-  }
-  auto closed = root.close_status();
-  if (closed.error().ok())
-    return true;
-  char buffer[256];
-  auto report = closed.format_fault(buffer);
-  std::fprintf(stderr, "close code=%d %.*s\n", closed.error().code().value(),
-               static_cast<int>(report.size()), report.empty() ? "" : report.data());
-  return false;
 }
 } // namespace granit_examples

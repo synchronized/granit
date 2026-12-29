@@ -12,7 +12,7 @@
 在 `render` 中找出 `tone`、`light` 和 `renderer`。示例用标准着色器库准备色调映射
 和环境光，再创建可共享的 `forward_renderer`。`forward_view_state` 只服务当前视图。
 
-`renderer.begin` 接收上一课得到的 `view`。宿主推进实例并通过 `state.try_take(d)`
+`renderer.begin` 接收上一课得到的 `view`。用 `co_await state.wait()` 等待场景准备完成，再用 `completed`
 取出 `recipe`。此时拿到的是构建图所需的配置，像素还没有交给 CPU。
 
 ## 2. 找到最终颜色的去向

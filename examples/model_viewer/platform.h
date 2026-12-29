@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Granit contributors
 
 #pragma once
-#include "../common/desktop_wait.h"
+#include "../common/check.h"
 #include <SDL3/SDL.h>
 #include <caors/platform/detection.h>
 #include <cstdio>

@@ -13,14 +13,15 @@
 对照 `vertices`、`streams` 和 `attrs`，确认每个顶点的步长是 24 字节，
 位置从偏移 0 开始，法线从偏移 12 开始。
 
-`geometry_upload_request::begin` 复制三个顶点和布局。把请求保存在循环外，
-由 `wait` 推进实例并调用 `upload.try_take(d)`，上传完成后取得几何。
+`geometry_upload_request::begin` 复制三个顶点和布局。
+`co_await std::move(upload)` 等待上传完成，随后用 `completed` 取得几何。
 `mesh::create(d, geo)` 使用全部顶点，唯一图元引用第 0 个材质槽。接下来要让这个槽有可用的材质。
 
 ## 2. 将材质交给场景
 
 找到 `surface::apply(mat, ...)`。一次编辑写入基色等参数。`prepare(d)` 产生候选，
-`mat.try_publish(d, pending)` 成功后才把材质快照放进 `obj.materials`。
+`co_await std::move(pending)` 等待候选就绪。`mat.publish` 成功后，
+用 `mat.current(d)` 取得材质快照并放进 `obj.materials`。
 
 返回 `render`，找到 `snapshot::create(objects)`。它复制这组对象，生成相机可观察的
 独立快照 `source`。本例只渲染一次，无需保留可更新的场景。
@@ -33,7 +34,7 @@
 
 ```cpp
 std::printf("scene %zu visible %zu\n", source.objects().size(), view.objects().visible().size());
-return;
+co_return;
 ```
 
 1. 重新构建并运行，预期为 `scene 1 visible 1`。相机位于 `{0, 0, 2}`，默认朝负 Z 看。

@@ -78,8 +78,9 @@ if (!done)
 ## 在事件循环中推进异步操作
 
 在设备线程每轮调用一次 `instance.poll()`，随后检查各个在途操作。等待时保留请求，
-返回宿主循环。不要在回调里重入推进，也不要每帧重新发起同一个请求。[桌面示例的等待函数](../../examples/common/desktop_wait.h)
-用 `wait(h, request)` 取走结果，用 `wait(h, *receipt.observer)` 等待已接纳的提交。
+返回宿主循环。不要在回调里重入推进，也不要每帧重新发起同一个请求。
+[示例推进器](../../examples/common/application.h)在推进实例后执行至多一项协程任务。
+[无窗口宿主](../../examples/headless/host.h)用 `co_await` 分别等待提交完成和回读结果。
 窗口示例在等待期间继续处理退出事件。浏览器要让出事件循环才能收到后端通知。
 
 | 操作 | 每轮检查 | 完成、取消与资源寿命 |
@@ -127,7 +128,8 @@ auto snapshot = std::move(*published).value();
 
 临时资源仍由宿主保活至发布。需要自行选择发布帧时，沿用
 [分步准备与发布](../design/rendering/material.md#127129-准备发布与迁移)。
-实际调用见[无窗口前向示例](../../examples/headless/forward_rendering.cpp)。
+[无窗口前向示例](../../examples/headless/forward_rendering.cpp)使用协程等待候选，
+随后显式调用 `mat.publish` 和 `mat.current`。
 
 ### 可选的宿主唤醒
 

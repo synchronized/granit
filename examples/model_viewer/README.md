@@ -201,7 +201,7 @@ Web 构建用 `-DGRANIT_VIEWER_HDR=/path/to/sky.hdr` 将环境图复制为页面
 取消，继续迭代到排空后才由 `SDL_AppQuit` 释放会话和 ImGui。桌面请求 1000 Hz 的推进上限，
 一次推进可能只完成部分异步工作。原生测试宿主保留独立的事件泵以便注入输入。
 
-[宿主推进器](application.h)私有使用 `caors::async`。一次 `tick()` 调用一次
+[宿主推进器](../common/application.h)与无窗口示例共用，示例私有链接 `caors::async`。一次 `tick()` 调用一次
 `instance.poll()`，再从执行器取至多一项工作。设备、交换链、几何上传和回读等待完成通知，
 ImGui 图层和 Forward 场景可在同一轮分别推进，图层先就绪时转为等待场景通知。
 完整加载后保留最近一帧的绘制定义，直到下一帧完成实例化。设备按已有规则复用匹配的

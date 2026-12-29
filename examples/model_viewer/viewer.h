@@ -2,9 +2,9 @@
 // Copyright (c) 2026 Granit contributors
 
 #pragma once
-#include "../common/desktop_wait.h"
+#include "../common/application.h"
+#include "../common/check.h"
 #include "../common/orbit_camera.h"
-#include "application.h"
 #include "decode_job.h"
 #include "frame_timing.h"
 #include "model.h"
@@ -17,6 +17,7 @@
 #include <cstddef>
 #include <cstdio>
 #include <cstring>
+#include <granit/integrations/caors/geometry_async.h>
 #include <granit/integrations/caors/standard_async.h>
 #include <granit/integrations/caors/texture_async.h>
 #include <granit/integrations/imgui/renderer.h>
@@ -24,7 +25,6 @@
 #include <granit/rendering/geometry_upload.h>
 #include <granit/standard/forward/forward.h>
 #include <granit/standard/material/surface.h>
-#include <source_location>
 #include <standard.h>
 #include <stdexcept>
 #include <string>
@@ -41,21 +41,10 @@ constexpr auto rgba = gpu::texture_format::rgba8_unorm;
 constexpr unsigned width = 768, height = 512;
 constexpr gpu::pixel_extent secondary_size{512, 384};
 using granit_examples::check;
+using granit_examples::completed;
 using granit_examples::get;
-using viewer::next_tick;
-using viewer::stopped;
-
-template <class T, class... E>
-T completed(caors::result<T, std::variant<E...>> result,
-            std::source_location where = std::source_location::current()) {
-  if (!result) {
-    if (auto* failure = std::get_if<caors::operation_failure>(&result.error());
-        failure && failure->code == caors::operation_errc::cancelled)
-      throw stopped{};
-    std::visit([&](const auto& error) { granit_examples::fail(error, where); }, result.error());
-  }
-  return std::move(result).value();
-}
+using granit_examples::next_tick;
+using granit_examples::stopped;
 
 struct download {
   rd::key<rg::version> input;
@@ -776,7 +765,7 @@ caors::task<void> render_scene(host& h, window_owner& window, caors::vector<view
 
 struct loop {
   host& h;
-  viewer::application app;
+  granit_examples::application app;
   bool quitting = false;
   loop(host& owner, caors::task<void> work) : h(owner), app(owner.root, std::move(work)) {}
   void cancel() {

@@ -7,7 +7,7 @@
 int main() {
   using namespace sample;
   namespace rg = granit::render_graph;
-  return run([](host& h, gpu::device& d) {
+  return run([](gpu::device& d) -> caors::task<void> {
     rg::builder graph;
     auto tmp = get(
         graph.create_buffer("tmp", 4, gpu::buffer_usage::copy_src | gpu::buffer_usage::copy_dst));
@@ -16,7 +16,8 @@ int main() {
     auto plan = get(std::move(graph).compile());
     rg::execution execution(std::move(plan));
     get(execution.begin(d));
-    wait(h, [&] { return execution.poll(d); });
-    h.submit(get(execution.submit(d)));
+    while (!get(execution.poll(d)))
+      co_await next_tick();
+    co_await print_readback(get(execution.submit(d)));
   });
 }
