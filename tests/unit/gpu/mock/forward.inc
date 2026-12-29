@@ -7,8 +7,11 @@ TEST_CASE("Forward 按连续材质拆批，复用管线并区分镜像绕序", "
   auto order = GENERATE(grouped, alternating, mirrored);
   auto root = create_instance().value();
   {
-    // 32 条实例记录各占 128 字节，其他用例仍使用默认的 512 字节上限。
-    auto d = open_ready(root, 4096);
+    constexpr auto light_size = rd::forward_lighting::rows * sizeof(caors::vec4);
+    constexpr auto total = 32 * 128 + light_size;
+    auto combined = GENERATE(false, true);
+    auto d = open_ready(root, combined ? total : total - 1);
+    bool scene_upload = false;
     auto advance = [&](auto ready) {
       auto submits = latest->submits;
       // 每批独立推进模块和管线请求，命中缓存也需要发布句柄。
@@ -16,6 +19,15 @@ TEST_CASE("Forward 按连续材质拆批，复用管线并区分镜像绕序", "
         if (ready())
           return;
         if (submits != latest->submits) {
+          if (scene_upload) {
+            const auto& uses = impl::latest_commands->uses;
+            REQUIRE(uses.size() == 2);
+            CHECK((uses[0].target == uses[1].target) == combined);
+            CHECK(uses[0].size == light_size);
+            CHECK(uses[1].offset == (combined ? light_size : 0));
+            CHECK(uses[1].size == 32 * 128);
+            scene_upload = false;
+          }
           impl::latest_commands->safe = true;
           submits = latest->submits;
         }
@@ -34,6 +46,7 @@ TEST_CASE("Forward 按连续材质拆批，复用管线并区分镜像绕序", "
     const auto modules = impl::module_creations;
     std::optional<rd::forward_opaque> previous;
     for (unsigned frame = 0; frame < 2; ++frame) {
+      scene_upload = true;
       auto request =
           rd::opaque_request::begin_scene(d, list, texture_format::rgba8_unorm, lights,
                                           caors::math::mat4_t<float>{1.f}, portable::standard())
@@ -44,12 +57,13 @@ TEST_CASE("Forward 按连续材质拆批，复用管线并区分镜像绕序", "
           return false;
         if (ready->failed())
           FAIL("issue=" << int(ready->error()) << " modules=" << impl::module_creations - modules
-                         << " pipeline=" << impl::pipeline_creations - pipelines
-                         << " submits=" << latest->submits);
+                        << " pipeline=" << impl::pipeline_creations - pipelines
+                        << " submits=" << latest->submits);
         previous.emplace(std::move(*ready).value());
         return true;
       });
       CAPTURE(frame, order);
+      CHECK_FALSE(scene_upload);
       CHECK(impl::pipeline_creations - pipelines == (order == mirrored ? 2u : 1u));
       CHECK(impl::module_creations - modules == 2);
       CHECK(latest->back_ccw == 1);

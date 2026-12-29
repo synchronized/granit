@@ -115,7 +115,7 @@ struct opaque_request::lighting_job {
   std::optional<forward_lighting> lights;
   std::optional<shadow_maps> maps;
   std::array<caors::vec4, 20> constants{};
-  std::uint64_t shadow_offset{}, env_offset{};
+  std::uint64_t shadow_offset{}, env_offset{}, uniform_bytes{}, instance_offset{};
   std::array<caors::vec4, 6> environment_rows{};
   gpu::shader_library library;
   const gpu::shader_artifact* shader;
@@ -154,15 +154,14 @@ struct opaque_request::lighting_job {
       return;
     // 同一次上传的只读常量共用一个缓冲。保持反射大小不变，仅对齐绑定起点。
     const auto alignment = std::max<std::uint64_t>(4, d.binding_limits().uniform_offset_alignment);
-    std::uint64_t size = 0;
     auto append = [&](std::uint64_t bytes) {
-      auto offset = (size + alignment - 1) / alignment * alignment;
-      size = offset + bytes;
+      auto offset = (uniform_bytes + alignment - 1) / alignment * alignment;
+      uniform_bytes = offset + bytes;
       return offset;
     };
     if (l) {
       lights = *l;
-      size = light_bytes;
+      uniform_bytes = light_bytes;
     }
     if (images) {
       maps = *images;
@@ -172,8 +171,21 @@ struct opaque_request::lighting_job {
     }
     if (environment)
       env_offset = append(sizeof(environment_rows));
-    buffer_request =
-        d.request_buffer({size, gpu::buffer_usage::uniform | gpu::buffer_usage::copy_dst});
+  }
+  void request_buffers(const gpu::device& d, std::uint64_t instances = 0) {
+    using enum gpu::buffer_usage;
+    // 常量区以 vec4 结束，尾部可直接作为实例流。单缓冲超限时保留独立分配。
+    const auto limit = d.limits().max_buffer_size;
+    if (instances && uniform_bytes && uniform_bytes <= limit &&
+        instances <= limit - uniform_bytes) {
+      instance_offset = uniform_bytes;
+      buffer_request = d.request_buffer({uniform_bytes + instances, uniform | vertex | copy_dst});
+      return;
+    }
+    if (uniform_bytes)
+      buffer_request = d.request_buffer({uniform_bytes, uniform | copy_dst});
+    if (instances)
+      instance_request = d.request_buffer({instances, vertex | copy_dst});
   }
 };
 material_result<opaque_request>
@@ -181,7 +193,10 @@ opaque_request::begin_lit(const gpu::device& d, std::span<const opaque_item> ite
                           gpu::texture_format format, const forward_lighting& lights,
                           gpu::shader_library library, std::string_view fragment,
                           std::string_view entry) {
-  return start(d, items, format, &lights, std::move(library), fragment, entry, nullptr, 0);
+  auto result = start(d, items, format, &lights, std::move(library), fragment, entry, nullptr, 0);
+  if (result.ok() && result.value().lighting_)
+    result.value().lighting_->request_buffers(d);
+  return result;
 }
 material_result<opaque_request>
 opaque_request::start(const gpu::device& d, std::span<const opaque_item> items,
@@ -370,13 +385,15 @@ material_result<opaque_request> opaque_request::begin_sky(const gpu::device& d,
   if (!caors::math::try_inverse(vp, inv))
     return caors::unexpected{material_issue::invalid_parameter};
   auto result = start(d, {}, format, nullptr, std::move(library), "sky", "main", nullptr, 0, &env);
-  if (result.ok())
+  if (result.ok()) {
+    result.value().lighting_->request_buffers(d);
     for (int c = 0; c < 4; ++c) {
       auto v = inv[c];
       if (!std::isfinite(v.x) || !std::isfinite(v.y) || !std::isfinite(v.z) || !std::isfinite(v.w))
         return caors::unexpected{material_issue::invalid_parameter};
       result.value().lighting_->environment_rows[2 + std::size_t(c)] = {v.x, v.y, v.z, v.w};
     }
+  }
   return result;
 }
 material_result<opaque_request>
@@ -436,6 +453,7 @@ opaque_request::scene_impl(const gpu::device& d, const draw_list& list, gpu::tex
     return result;
   auto& out = result.value();
   auto& job = *out.lighting_;
+  job.request_buffers(d, packets.size() * stride);
   job.transforms.reserve(packets.size() * 8);
   // 每条记录按列写出，避免将宿主矩阵私有布局暴露给着色器。
   for (auto& packet : packets) {
@@ -483,7 +501,7 @@ opaque_request::scene_impl(const gpu::device& d, const draw_list& list, gpu::tex
     vs.streams.push_back({stride, true});
     for (unsigned col = 0; col < 8; ++col)
       vs.fields.push_back({8 + col, slot, 16 * col, vertex_format::float4});
-    draw.streams.push_back({{}, batch.first * stride});
+    draw.streams.push_back({{}, job.instance_offset + batch.first * stride});
     if (auto* idx = mesh.indices())
       draw.indices = gpu::index_source{idx->buffer.ref(), idx->offset, idx->format};
     draw.vertices = mesh.vertex_count();
@@ -491,8 +509,6 @@ opaque_request::scene_impl(const gpu::device& d, const draw_list& list, gpu::tex
     draw.count = part.count;
     draw.instances = batch.count;
   }
-  job.instance_request = d.request_buffer(
-      {packets.size() * stride, gpu::buffer_usage::vertex | gpu::buffer_usage::copy_dst});
   return result;
 }
 std::optional<material_result<forward_opaque>> opaque_request::advance_async() {
@@ -537,6 +553,9 @@ material_result<bool> opaque_request::prepare_buffers() {
     if (result->failed())
       return caors::unexpected{material_issue::allocation_failed};
     job.buffer = std::move(*result).value();
+    if (job.instance_offset)
+      for (auto& draw : data_->draws)
+        draw.streams.back().buffer = job.buffer.ref();
   }
   if (job.instance_request) {
     auto result = job.instance_request->try_take();
@@ -584,7 +603,8 @@ material_result<bool> opaque_request::prepare_upload(const gpu::device& d, opaqu
     return caors::unexpected{material_issue::upload_failed};
   if (!job.transforms.empty() &&
       encoder.value()
-          .upload_buffer(data_->instances.ref(), 0, std::as_bytes(std::span(job.transforms)))
+          .upload_buffer(job.instance_offset ? job.buffer.ref() : data_->instances.ref(),
+                         job.instance_offset, std::as_bytes(std::span(job.transforms)))
           .failed())
     return caors::unexpected{material_issue::upload_failed};
   if (sky) {
@@ -759,6 +779,9 @@ std::optional<material_result<forward_opaque>> opaque_request::try_take(const gp
     }
     if (!ready.value())
       return std::nullopt;
+    // 绑定组只保活原生资源，实例流还需要可用于后续录制的公开身份。
+    if (lighting_->instance_offset)
+      data_->instances = std::move(lighting_->buffer);
     lighting_.reset();
   }
   while (data_->pipelines.size() < requests_.size()) {
