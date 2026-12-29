@@ -58,6 +58,8 @@ def check_features(compiler, headers, temp, validator, tint, full):
     subset("canvas", canvas, root)
     subset("picking,debug", canvas | {"canvas_world_canvas_solid",
                                       "pick_vertex_canvas_solid", "masked_pick_vertex_masked_pick"})
+    subset("picking,skinning", {"pick_vertex_canvas_solid", "masked_pick_vertex_masked_pick",
+                                 "skin_pick_vertex_canvas_solid", "skin_masked_pick_vertex_masked_pick"})
     subset("base-color", {"mesh_unlit"} | lit("mesh", "forward")
            | lit("textured_mesh", "textured_forward"))
     paths = {"mesh_unlit", "mesh_cast", "textured_mesh_masked_cast"}
@@ -123,7 +125,7 @@ def check_library(compiler, headers, temp, validator, tint):
         return [line for line in index.splitlines() if line.startswith(b'"standard" ')]
 
     stats = subprocess.check_output([compiler, "inspect", "--stats", archive], text=True).splitlines()
-    if len(stats) != 3 or any(not line.startswith(f"{target} programs=44 stages=35 code=")
+    if len(stats) != 3 or any(not line.startswith(f"{target} programs=64 stages=42 code=")
                                for line, target in zip(stats, ("vulkan", "webgpu"))):
         raise RuntimeError(f"标准库共享阶段计数错误 {stats}")
     code = sum(int(line.split("code=")[1]) for line in stats[:2])
@@ -132,7 +134,7 @@ def check_library(compiler, headers, temp, validator, tint):
         raise RuntimeError(f"归档字节统计错误 {stats}")
     check_features(compiler, headers, temp, validator, tint, archive)
     both = programs(archive)
-    if len(both) != 88:
+    if len(both) != 128:
         raise RuntimeError("双目标程序数量错误")
     for target in ("unknown", "webgpu"):
         out = Path(temp, "rejected", target)
@@ -149,7 +151,7 @@ def check_library(compiler, headers, temp, validator, tint):
         if set(out.iterdir()) != {out / "standard.grshlib"}:
             raise RuntimeError("单目标构建写出额外文件")
         entries = programs(out / "standard.grshlib")
-        if len(entries) != 44 or entries != [p for p in both if target.encode() in p]:
+        if len(entries) != 64 or entries != [p for p in both if target.encode() in p]:
             raise RuntimeError(f"{target} 裁剪结果错误")
 
 
@@ -358,14 +360,24 @@ def main():
                          for name, count in expected.items() if name.startswith("mapped_")})
         expected.update({name.replace("mapped_", "textured_"): count
                          for name, count in expected.items() if name.startswith("mapped_")})
+        for name, count in list(expected.items()):
+            if name.endswith("_blend") or name == "mesh_unlit":
+                continue
+            if name.startswith(("mesh_", "mapped_mesh_", "textured_mesh_",
+                                "pick_vertex_", "masked_pick_vertex_")):
+                skin = {"mesh_cast": "cast_cast",
+                        "textured_mesh_masked_cast": "masked_cast_masked_cast"}.get(name, name)
+                expected["skin_" + skin] = count + 1
         actual = Counter(shlex.split(line)[0] for line in deps.splitlines())
         if actual != expected:
             sys.exit(f"标准 Program 依赖变化 {actual}")
         for ext in ("spv", "wgsl"):
-            if len(list(Path(temp).glob(f"*.{ext}"))) != 51:
-                sys.exit(f"标准库应输出 51 个 {ext} 入口")
+            if len(list(Path(temp).glob(f"*.{ext}"))) != 58:
+                sys.exit(f"标准库应输出 58 个 {ext} 入口")
         run(host, source, headers, temp)
         for name in (
+            "skin_mesh", "skin_textured_mesh", "skin_mapped_mesh", "skin_pick_vertex",
+            "skin_masked_pick_vertex", "skin_cast", "skin_masked_cast",
             "masked_pick", "masked_pick_vertex", "masked_cast",
             "triangle", "pick_vertex", "canvas_world", "canvas_vertex", "canvas_image",
             "canvas_solid", "fullscreen", "fxaa", "encode_srgb", "filmic", "mapped_mesh", "mapped_ibl",

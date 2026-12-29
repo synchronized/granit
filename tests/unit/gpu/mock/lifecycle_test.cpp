@@ -43,6 +43,7 @@ profile_capabilities timestamp_caps(native_task&) noexcept {
 struct native_task {
   unsigned reject_shader{};
   std::uint64_t max_slice{UINT64_MAX};
+  std::uint64_t max_buffer_size{512};
   bool staging_busy{};
   bool ready{};
   bool busy{};
@@ -242,7 +243,7 @@ progress advance(native_task& task, bool closing, bool&) noexcept {
   return {task.ready ? close_blocker::none : close_blocker::callback,
           {},
           request_stage::device,
-          {512, 16384, 2048}};
+          {task.max_buffer_size, 16384, 2048}};
 }
 void dispose(native_task* task) noexcept {
   --live;

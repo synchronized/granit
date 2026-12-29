@@ -54,6 +54,10 @@ bool valid(const object& item) {
     if (!std::isfinite(level.distance) || level.distance <= previous)
       return false;
     previous = level.distance;
+    if (level.resident)
+      for (auto& part : level.resident->primitives())
+        if (part.source.required_joints() > item.pose.size())
+          return false;
     if (level.resident && (level.resident->primitives().empty() ||
                            level.resident->material_slots() > item.materials.size()))
       return false;

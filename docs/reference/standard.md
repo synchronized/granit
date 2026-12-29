@@ -247,6 +247,30 @@ auto issue = rd::check_forward_layout(gpu::vertex_layout{streams, fields});
 链接 `granit::standard` 并包含 `opaque.h` 后可直接调用 `check_forward_layout(geo)`。
 该调用不保活资源。设备归属、缓冲区用途、容量及索引范围见[几何与绘制](rendering.md#几何与绘制)。
 
+### GPU 蒙皮
+
+使用 [geometry_upload.h](../../include/granit/rendering/geometry_upload.h) 的
+`geometry_upload_desc::skin` 给每个顶点提供一个 `skin_vertex`。四个关节索引均须在
+0–255 内，零权重的槽也要引用有效关节。四个权重须有限、非负，总和与 1 的差不超过
+0.0001。上传会复制数据并追加一条流，占用位置 5、6，各为一个 `float4`。
+留空时沿用原有静态布局。已上传的关节流在几何寿命内须保持不变。
+
+使用 [skin.h](../../include/granit/rendering/skin.h) 的
+`palette_request::begin(device, matrices)` 传入 1–256 个对象空间的最终仿射变换。
+请求立即复制矩阵，在设备线程调用 `try_take(device)` 或通过
+[geometry_async.h](../../include/granit/integrations/caors/geometry_async.h) 等待。
+将成功结果赋给 `object::pose`。后续只需提交新矩阵，世界变换仍由 `object::world` 给出。
+宿主负责逆绑定、坐标空间转换和变形后的世界包围体。
+
+场景检查所有驻留图元的 `geometry::required_joints()`，拒绝矩阵不足的对象。
+收集绘制时检查设备归属。快照和绘制列表共享只读版本，旧版本可跨帧完成。
+每个版本使用一个 16 KiB 的 uniform 缓冲区。不同版本分批绘制，姿态变化使投影缓存失效。
+静态图元无需姿态绑定。标准前向颜色与深度、投影和拾取在顶点着色器中共用四影响
+线性混合，拾取将该流映射到位置 9、10，保留对象编号和像素变换。
+
+裁剪标准着色器库时，在原有功能上追加 `skinning`，例如
+`--features forward-renderer,base-color,pbr,picking,skinning`。缺少所需程序时准备失败。
+
 ## 前向准备
 
 - [forward_renderer](../../include/granit/standard/forward/forward.h) 与
