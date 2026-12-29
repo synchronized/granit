@@ -70,12 +70,19 @@
       const create = prototype[name];
       creations[method] = 0;
       prototype[name] = function(...args) {
-        if (marks.ready !== undefined) ++creations[method];
+        if (marks.ready !== undefined) {
+          if (!preparing && method === 'createBuffer') {
+            mark('firstBuffer');
+            preparing = true;
+          }
+          ++creations[method];
+        }
         return create.apply(this, args);
       };
     }
   }
   let acquired = false, last;
+  let preparing = false;
   const current = GPUCanvasContext.prototype.getCurrentTexture;
   GPUCanvasContext.prototype.getCurrentTexture = function(...args) {
     const texture = current.apply(this, args);
@@ -90,6 +97,7 @@
     const result = submit.apply(this, args);
     mark(acquired ? 'canvas' : 'offscreen');
     if (interaction && acquired && marks.ready !== undefined) {
+      preparing = false;
       submissions.push(elapsed() - marks.ready);
       // 只比较完整的头盔缩放帧。阴影外还有新纹理时，前批可能仍在途，图内分配不能复用。
       const now = marks.creations;

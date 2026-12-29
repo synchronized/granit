@@ -19,3 +19,14 @@ test('只统计完整帧，跨帧通知和刷新不增加提交次数', () => {
 test('单次提交没有可测间隔', () => {
   assert.throws(() => summarize([[0, 'canvas']]), /不足两次/);
 });
+
+test('只配对上一帧的画布通知，排除未完成的尾帧', () => {
+  const events = [
+    [0, 'canvas'], [0, 'wait', 1], [2, 'firstBuffer'], [3, 'offscreen'], [3, 'wait', 2],
+    [4, 'done', 1], [10, 'canvas'], [10, 'wait', 3], [11, 'failed', 3], [14, 'firstBuffer'],
+    [15, 'done', 2], [20, 'canvas'], [20, 'wait', 4], [21, 'firstBuffer']
+  ];
+  assert.deepEqual(summarize(events).pipeline, {
+    samples: 2, overlapping: 1, peakPending: 2, firstBufferP50Ms: 2
+  });
+});
