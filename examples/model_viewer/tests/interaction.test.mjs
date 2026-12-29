@@ -3,7 +3,7 @@
 
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {summarize, summarizePasses} from './interaction.mjs';
+import {summarize, summarizeCpu, summarizePasses} from './interaction.mjs';
 
 test('只统计完整帧，跨帧通知和刷新不增加提交次数', () => {
   const events = [
@@ -43,4 +43,19 @@ test('按提交累加同名通道，保留零耗时，剔除不完整的时间�
   assert.throws(() => summarizePasses([]), /未收到/);
   assert.throws(() => summarizePasses([[1, -1, 'opaque']]), /未收到/);
   assert.throws(() => summarizePasses([[0, 1, 'opaque']]), /格式错误/);
+});
+
+test('按帧计算回调内外时间，再计算百分位', () => {
+  const result = summarizeCpu([
+    [3, 0, 7000000, 0, 0, 2000000, 1000000, 0, 0, 0, 0, 0, 0],
+    [7, 0, 1000000, 0, 0, 7000000, 0, 500000, 0, 0, 0, 0, 0]
+  ]);
+  assert.equal(result.ticksPerFrame, 5);
+  assert.equal(result.total.elapsed.p50Ms, 8.5);
+  assert.equal(result.total.active.p95Ms, 7.5);
+  assert.equal(result.phases.forward.elapsed.p50Ms, 3);
+  assert.equal(result.phases.between.gap.p95Ms, 7);
+  assert.throws(() => summarizeCpu([]), /未收到/);
+  assert.throws(() => summarizeCpu([[1, 0]]), /格式错误/);
+  assert.throws(() => summarizeCpu([Array(13).fill(-1)]), /格式错误/);
 });

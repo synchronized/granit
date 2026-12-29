@@ -6,6 +6,7 @@
 #include "../common/orbit_camera.h"
 #include "application.h"
 #include "decode_job.h"
+#include "frame_timing.h"
 #include "model.h"
 #include <SDL3/SDL.h>
 #include <algorithm>
@@ -73,6 +74,7 @@ struct host {
   granit_examples::orbit_camera orbit{};
   float exposure{.45f}, light = 4;
   bool profile = false;
+  viewer::frame_timing timing{};
   gpu::pixel_extent extent{width, height};
   float aspect() const { return float(extent.width) / extent.height; }
   int drag = -1;
@@ -638,6 +640,7 @@ caors::task<void> render_scene(host& h, window_owner& window, caors::vector<view
         }
       } while (batch.has_more);
     }
+    h.timing.enter(viewer::frame_timing::ui);
     CAORS_PROFILE_SCOPE("viewer.render");
     io.DisplaySize = {float(pixels.width), float(pixels.height)};
     auto now = SDL_GetTicks();
@@ -683,6 +686,7 @@ caors::task<void> render_scene(host& h, window_owner& window, caors::vector<view
     camera.horizontal_shift = .23f; // 给左侧面板留空。
     rd::view view;
     check(view.consume(*model.source, camera, pixels).ok());
+    h.timing.enter(viewer::frame_timing::forward);
     rd::forward_recipe recipe{};
     if (lighting && model.objects.empty()) {
       auto sky = get(
@@ -712,6 +716,7 @@ caors::task<void> render_scene(host& h, window_owner& window, caors::vector<view
     }
     while (!get(renderer.advance(d)))
       co_await next_tick();
+    h.timing.enter(viewer::frame_timing::graph);
     check(renderer.publish(ImGui::GetDrawData()->Textures).ok());
     auto layer = get(renderer.take());
     if (lighting)
@@ -732,6 +737,7 @@ caors::task<void> render_scene(host& h, window_owner& window, caors::vector<view
       previous = std::move(recipe.definition);
     auto built =
         get(runtime.build(d, {frame, 1, 1, pixels.width, pixels.height, lighting ? hdr : rgba}));
+    h.timing.enter(viewer::frame_timing::resources);
     auto& slot = executions[index];
     if (slot)
       slot->replace_plan(std::move(built.plan));
@@ -741,9 +747,12 @@ caors::task<void> render_scene(host& h, window_owner& window, caors::vector<view
     get(exec.begin(d));
     while (!get(exec.poll(d)))
       co_await next_tick();
+    h.timing.enter(viewer::frame_timing::present);
     if (direct) {
       if (!(co_await output.present(window, d, exec, displays, index, ready_frames)))
         co_return;
+      if (ready)
+        h.timing.finish();
       CAORS_PROFILE_FRAME_MARK();
       continue;
     }
@@ -754,6 +763,8 @@ caors::task<void> render_scene(host& h, window_owner& window, caors::vector<view
     auto bytes = image.bytes.view();
     if (!output.readback(ready_frames, window.get(), bytes, orbit, model))
       co_return;
+    if (ready)
+      h.timing.finish();
     CAORS_PROFILE_FRAME_MARK();
   }
 }

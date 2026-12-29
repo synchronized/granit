@@ -46,7 +46,12 @@
     Module.arguments = ['--gpu-profile'];
     marks.passes = [];
   }
-  const interaction = profile || location.search === '?interaction';
+  const cpu = location.search === '?cpu-profile';
+  if (cpu) {
+    Module.arguments = ['--cpu-profile'];
+    marks.cpuFrames = [];
+  }
+  const interaction = cpu || profile || location.search === '?interaction';
   const submissions = [];
   const events = [];
   const mark = (kind, id) => {
@@ -136,6 +141,11 @@
   }
   const print = Module.print;
   Module.print = text => {
+    if (cpu && text.startsWith('cpu-frame ')) {
+      if (marks.ready !== undefined && marks.interactionMs === undefined)
+        marks.cpuFrames.push(text.trim().split(/ +/).slice(1).map(Number));
+      return;
+    }
     if (profile && text === 'gpu-profile unavailable')
       return Module.printErr('当前设备或构建不支持 GPU 时间戳');
     if (profile && text.startsWith('gpu-pass ')) {

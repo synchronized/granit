@@ -78,14 +78,38 @@ export function summarizePasses(samples) {
     totals.push(sum);
   }
   if (!totals.length) throw Error('未收到有效 GPU 时间戳');
-  function stats(values) {
-    values.sort((a, b) => a - b);
-    const ms = p => values[Math.ceil(values.length * p) - 1] / 1e6;
-    return {count: values.length, p50Ms: ms(.5), p95Ms: ms(.95)};
-  }
   return {
     invalid: submissions.size - totals.length,
     total: stats(totals),
     passes: Object.fromEntries(Array.from(passes, ([name, values]) => [name, stats(values)]))
+  };
+}
+
+function stats(values) {
+  values.sort((a, b) => a - b);
+  const ms = p => values[Math.ceil(values.length * p) - 1] / 1e6;
+  return {count: values.length, p50Ms: ms(.5), p95Ms: ms(.95)};
+}
+
+// 每行首项为推进次数，后续按阶段交替记录回调内、回调外的纳秒数。
+export function summarizeCpu(rows) {
+  const names = ['between', 'ui', 'forward', 'graph', 'resources', 'present'];
+  if (!rows.length) throw Error('未收到完整的主线程时序');
+  for (const row of rows) {
+    if (row.length !== 1 + names.length * 2 || row.some(n => !Number.isSafeInteger(n) || n < 0))
+      throw Error('主线程时序格式错误');
+  }
+  const sum = values => values.reduce((a, b) => a + b, 0);
+  const summary = (values) => ({
+    active: stats(values.map(([a]) => a)),
+    gap: stats(values.map(([, b]) => b)),
+    elapsed: stats(values.map(([a, b]) => a + b))
+  });
+  const totals = rows.map(row => [1, 2].map(k => sum(names.map((_, i) => row[2 * i + k]))));
+  return {
+    ticksPerFrame: sum(rows.map(row => row[0])) / rows.length,
+    total: summary(totals),
+    phases: Object.fromEntries(names.map((name, i) =>
+      [name, summary(rows.map(row => row.slice(1 + 2 * i, 3 + 2 * i)))]))
   };
 }

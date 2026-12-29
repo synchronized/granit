@@ -21,14 +21,20 @@ struct launch_options {
   granit::gpu::pixel_extent extent;
   float exposure = .45f;
   std::string model_path, environment;
-  bool profile{};
+  bool profile{}, cpu_profile{};
 };
 
 #if CAORS_PLATFORM_WEB
 struct platform {
   static SDL_AppResult configure(launch_options& options, int argc, char** argv) {
-    if (argc > 1 && std::string_view(argv[1]) == "--gpu-profile") {
-      options.profile = true;
+    while (argc > 1) {
+      const std::string_view flag(argv[1]);
+      if (flag == "--gpu-profile")
+        options.profile = true;
+      else if (flag == "--cpu-profile")
+        options.cpu_profile = true;
+      else
+        break;
       --argc;
       ++argv;
     }
@@ -75,8 +81,9 @@ struct platform {
 #else
 struct platform {
   static SDL_AppResult configure(launch_options& options, int argc, char** argv) {
-    auto& [extent, exposure, model_path, environment, profile] = options;
+    auto& [extent, exposure, model_path, environment, profile, cpu_profile] = options;
     CLI::App app{"Granit 模型查看器"};
+    app.add_flag("--cpu-profile", cpu_profile, "输出各帧阶段的回调内外耗时");
     app.add_flag("--gpu-profile", profile, "输出渲染通道 GPU 时间戳");
     app.add_option("model,--model", model_path, "glTF 或 GLB 模型")->check(CLI::ExistingFile);
     app.add_option("environment,--environment", environment, "等距柱状 HDR 环境图")

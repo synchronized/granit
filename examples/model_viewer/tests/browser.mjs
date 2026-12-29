@@ -8,11 +8,11 @@ import {rm} from 'node:fs/promises';
 import {createServer} from 'node:http';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {summarize, summarizePasses} from './interaction.mjs';
+import {summarize, summarizeCpu, summarizePasses} from './interaction.mjs';
 
 const [, , folder, chrome, mode] = process.argv;
-if (!folder || !chrome || (mode && !['--timing', '--interaction', '--gpu-profile'].includes(mode)))
-  throw Error('需要查看器输出目录和 Chrome 可执行路径，可选 --timing、--interaction 或 --gpu-profile');
+if (!folder || !chrome || (mode && !['--timing', '--interaction', '--gpu-profile', '--cpu-profile'].includes(mode)))
+  throw Error('需要查看器输出目录和 Chrome 可执行路径，可选 --timing、--interaction、--gpu-profile 或 --cpu-profile');
 
 const script = readFileSync(new URL(mode ? './timing.js' : './browser.js', import.meta.url), 'utf8');
 const files = new Map([['/index.html', 'text/html; charset=utf-8'],
@@ -67,9 +67,10 @@ async function run(query) {
       timer = setTimeout(() => reject(Error('等待查看器排空超时')), 90000);
     });
     if (!result.startsWith('DONE ')) throw Error(result);
-    if (mode === '--interaction' || mode === '--gpu-profile') {
+    if (mode && mode !== '--timing') {
       const report = JSON.parse(result.slice(5));
       report.interaction = summarize(report.marks.events);
+      if (mode === '--cpu-profile') report.cpu = summarizeCpu(report.marks.cpuFrames);
       if (mode === '--gpu-profile') report.gpu = summarizePasses(report.marks.passes);
       console.log('DONE ' + JSON.stringify(report));
     } else console.log(result);
@@ -99,4 +100,4 @@ if (!mode) {
   await run('?corrupt');
   await run('?material');
 }
-await run(mode === '--gpu-profile' ? '?gpu-profile' : mode === '--interaction' ? '?interaction' : '');
+await run(mode && mode !== '--timing' ? '?' + mode.slice(2) : '');
