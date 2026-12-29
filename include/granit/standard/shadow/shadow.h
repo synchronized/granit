@@ -85,8 +85,9 @@ class shadow_cache {
   struct state;
   std::unique_ptr<state> state_;
   material_result<bool> advance(const gpu::device&);
-  // 仅供 Forward 提前准备绑定。所有绘制就绪前不得发布。
-  std::optional<shadow_maps> binding_maps() const;
+  // begin 成功后常量已固定，视图仍可能在创建。仅供 Forward 提前申请场景资源。
+  shadow_maps pending_maps() const;
+  bool views_ready() const noexcept;
 
 public:
   shadow_cache();

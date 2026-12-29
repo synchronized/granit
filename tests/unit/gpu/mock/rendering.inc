@@ -662,6 +662,17 @@ TEST_CASE("Forward 等待随视图移动，取消归还等待权，失效隔离�
     CHECK(std::get<rd::material_issue>(std::move(second).try_get().value().error()) ==
           rd::material_issue::stale);
     CHECK_FALSE(moved.try_take(d));
+    // 场景请求已建立，阴影视图仍在途。此时接管等待不能漏掉视图或天空上传的通知。
+    auto resumed = start(moved);
+    for (int i = 0; i < 32 && !resumed.ready(); ++i) {
+      root.poll();
+      auto before = latest->submits;
+      render.poll();
+      if (latest->submits != before)
+        impl::latest_commands->safe = true;
+    }
+    REQUIRE(resumed.ready());
+    CHECK(std::move(resumed).try_get().value().ok());
     moved.invalidate();
     CHECK(runtime.drained());
     render.close();

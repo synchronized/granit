@@ -185,10 +185,9 @@ material_result<bool> shadow_cache::begin(const gpu::device& d, const shadow_pla
   state_ = std::move(next);
   return false;
 }
-std::optional<shadow_maps> shadow_cache::binding_maps() const {
-  if (!state_ || state_->images->views.size() != state_->lists.size())
-    return {};
-  return shadow_maps(state_->images);
+shadow_maps shadow_cache::pending_maps() const { return shadow_maps(state_->images); }
+bool shadow_cache::views_ready() const noexcept {
+  return state_->images->views.size() == state_->lists.size();
 }
 
 void shadow_cache::watch(gpu::detail::notification& node, bool attach) noexcept {

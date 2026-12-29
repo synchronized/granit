@@ -68,7 +68,7 @@ forward_view_state::request& forward_view_state::request::operator=(request&&) n
 forward_view_state::request forward_view_state::wait() & { return request(data_.get()); }
 void forward_view_state::watch(state& s, gpu::detail::notification& node, bool attach) noexcept {
   auto& w = *s.pending;
-  if (w.scene && !w.foreground)
+  if (w.scene && !w.foreground && s.cache.views_ready())
     w.scene->watch(node, attach);
   else if (!w.shadows_ready)
     s.cache.watch(node, attach);
@@ -194,18 +194,16 @@ std::optional<material_result<forward_recipe>> forward_view_state::advance(state
     }
   }
   if (!w.scene) {
-    // 场景上传只需要阴影视图和常量，阴影绘制仍须在发布配方前全部准备好。
-    auto maps = s.cache.binding_maps();
-    if (!maps)
-      return {};
+    // 场景缓冲与阴影视图并行创建。首次推进场景会构造绑定，须等全部视图就绪。
+    auto maps = s.cache.pending_maps();
     auto scene =
         opaque_request::begin_environment_scene(d, w.draws, gpu::texture_format::rgba16_float,
-                                                w.lighting, w.vp, c.library, c.environment, &*maps);
+                                                w.lighting, w.vp, c.library, c.environment, &maps);
     if (scene.failed())
       return fail(scene.error());
     w.scene.emplace(std::move(scene).value());
   }
-  if (!w.foreground) {
+  if (!w.foreground && s.cache.views_ready()) {
     if (auto scene = w.scene->try_take(d)) {
       if (scene->failed())
         return fail(scene->error());
