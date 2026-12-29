@@ -53,3 +53,39 @@ export function summarize(events) {
   }
   return summary;
 }
+
+// 同一次提交内同名绘制先求和。任一时间戳无效时整次提交不参与统计。
+export function summarizePasses(samples) {
+  const submissions = new Map();
+  for (const [id, ns, name] of samples) {
+    if (!Number.isSafeInteger(id) || id < 1 || !Number.isSafeInteger(ns) || !name)
+      throw Error('GPU 时间戳记录格式错误');
+    if (!submissions.has(id)) submissions.set(id, new Map());
+    const frame = submissions.get(id);
+    if (ns < 0) submissions.set(id, null);
+    else if (frame) frame.set(name, (frame.get(name) ?? 0) + ns);
+  }
+  const totals = [];
+  const passes = new Map();
+  for (const frame of submissions.values()) {
+    if (!frame) continue;
+    let sum = 0;
+    for (const [name, ns] of frame) {
+      if (!passes.has(name)) passes.set(name, []);
+      passes.get(name).push(ns);
+      sum += ns;
+    }
+    totals.push(sum);
+  }
+  if (!totals.length) throw Error('未收到有效 GPU 时间戳');
+  function stats(values) {
+    values.sort((a, b) => a - b);
+    const ms = p => values[Math.ceil(values.length * p) - 1] / 1e6;
+    return {count: values.length, p50Ms: ms(.5), p95Ms: ms(.95)};
+  }
+  return {
+    invalid: submissions.size - totals.length,
+    total: stats(totals),
+    passes: Object.fromEntries(Array.from(passes, ([name, values]) => [name, stats(values)]))
+  };
+}

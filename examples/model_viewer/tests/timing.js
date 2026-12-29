@@ -41,7 +41,12 @@
       return pending;
     };
   }
-  const interaction = location.search === '?interaction';
+  const profile = location.search === '?gpu-profile';
+  if (profile) {
+    Module.arguments = ['--gpu-profile'];
+    marks.passes = [];
+  }
+  const interaction = profile || location.search === '?interaction';
   const submissions = [];
   const events = [];
   const mark = (kind, id) => {
@@ -101,8 +106,9 @@
       submissions.push(elapsed() - marks.ready);
       // 只比较完整的头盔缩放帧。阴影外还有新纹理时，前批可能仍在途，图内分配不能复用。
       const now = marks.creations;
+      // 时间戳采集为每次画布提交额外创建查询解析缓冲和回读缓冲。
       if (last && now.createTexture - last.createTexture <= 1 &&
-          (now.createBuffer - last.createBuffer > 5 ||
+          (now.createBuffer - last.createBuffer > (profile ? 7 : 5) ||
            now.createBindGroup - last.createBindGroup > 3))
         Module.printErr('缩放期间重复创建缓冲或绑定组 ' + JSON.stringify({last, now}));
       last = {...now};
@@ -130,6 +136,13 @@
   }
   const print = Module.print;
   Module.print = text => {
+    if (profile && text === 'gpu-profile unavailable')
+      return Module.printErr('当前设备或构建不支持 GPU 时间戳');
+    if (profile && text.startsWith('gpu-pass ')) {
+      const [, frame, ns, ...name] = text.split(' ');
+      marks.passes.push([Number(frame), Number(ns), name.join(' ')]);
+      return;
+    }
     print(text);
     if (text.startsWith('mip-us ')) marks.mipWorkMs = Number(text.slice(7)) / 1000;
     if (text.includes('正在加载模型')) marks.model = elapsed();

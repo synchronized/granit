@@ -3,7 +3,7 @@
 
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {summarize} from './interaction.mjs';
+import {summarize, summarizePasses} from './interaction.mjs';
 
 test('只统计完整帧，跨帧通知和刷新不增加提交次数', () => {
   const events = [
@@ -29,4 +29,18 @@ test('只配对上一帧的画布通知，排除未完成的尾帧', () => {
   assert.deepEqual(summarize(events).pipeline, {
     samples: 2, overlapping: 1, peakPending: 2, firstBufferP50Ms: 2
   });
+});
+
+test('按提交累加同名通道，保留零耗时，剔除不完整的时间戳', () => {
+  const result = summarizePasses([
+    [1, 1000000, 'opaque'], [1, 2000000, 'opaque'], [1, 500000, 'shadow'],
+    [2, 0, 'opaque'], [3, 4000000, 'opaque'], [3, -1, 'shadow'], [3, 1, 'canvas']
+  ]);
+  assert.equal(result.invalid, 1);
+  assert.deepEqual(result.total, {count: 2, p50Ms: 0, p95Ms: 3.5});
+  assert.deepEqual(result.passes.opaque, {count: 2, p50Ms: 0, p95Ms: 3});
+  assert.equal(result.passes.shadow.count, 1);
+  assert.throws(() => summarizePasses([]), /未收到/);
+  assert.throws(() => summarizePasses([[1, -1, 'opaque']]), /未收到/);
+  assert.throws(() => summarizePasses([[0, 1, 'opaque']]), /格式错误/);
 });

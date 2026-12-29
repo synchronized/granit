@@ -70,7 +70,7 @@ SDL_AppResult SDL_AppInit(void** state, int argc, char** argv) {
     auto result = viewer::platform::configure(options, argc, argv);
     if (result != SDL_APP_CONTINUE)
       return result;
-    const auto& [extent, exposure, model_path, environment] = options;
+    const auto& [extent, exposure, model_path, environment, profile] = options;
     const char* model = model_path.empty() ? nullptr : model_path.c_str();
     const char* env = environment.empty() ? nullptr : environment.c_str();
     check(SDL_Init(SDL_INIT_VIDEO));
@@ -93,6 +93,7 @@ SDL_AppResult SDL_AppInit(void** state, int argc, char** argv) {
                                              std::move(path), env, kind.ok());
     current->h.extent = extent;
     current->h.exposure = exposure;
+    current->h.profile = profile;
     *state = current.release();
     return SDL_APP_CONTINUE;
   } catch (const std::exception& error) {

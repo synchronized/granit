@@ -72,6 +72,7 @@ struct host {
   const char* environment = nullptr;
   granit_examples::orbit_camera orbit{};
   float exposure{.45f}, light = 4;
+  bool profile = false;
   gpu::pixel_extent extent{width, height};
   float aspect() const { return float(extent.width) / extent.height; }
   int drag = -1;
@@ -539,7 +540,8 @@ caors::task<void> render_scene(host& h, window_owner& window, caors::vector<view
   // 设备只弱引用管线。保留最近一份完整绘制定义到下一帧准备完毕，每个视图复用图执行，交换链图像逐帧获取。
   rd::pipeline_definition previous;
   std::optional<rg::execution> executions[2];
-  unsigned frame = 0, ready_frames = 0;
+  unsigned frame = 0, ready_frames = 0, profiled = 0;
+  std::optional<gpu::completion_point> last_profile;
   for (;;) {
     co_await next_tick();
     const unsigned index = second && ready_frames % 2 ? 1u : 0u;
@@ -612,6 +614,30 @@ caors::task<void> render_scene(host& h, window_owner& window, caors::vector<view
     ++frame;
     if (ready)
       ++ready_frames;
+    // 首次完整呈现后开始采集，只读取已发布的结果，不等待当前帧。
+    if (h.profile && ready_frames == 2) {
+      if (!d.profiling_capabilities().render || d.start_profiling({true, false, false}).failed()) {
+        std::puts("gpu-profile unavailable");
+        h.profile = false;
+      }
+    }
+    if (h.profile && ready_frames > 2) {
+      gpu::profile_sample samples[16];
+      gpu::profile_batch batch;
+      do {
+        batch = d.collect_profiles(samples);
+        for (std::size_t i = 0; i < batch.count; ++i) {
+          const auto& sample = samples[i];
+          if (sample.submission != last_profile) {
+            last_profile = sample.submission;
+            ++profiled;
+          }
+          std::printf("gpu-pass %u %lld %s\n", profiled,
+                      sample.duration ? static_cast<long long>(sample.duration->count()) : -1LL,
+                      sample.name.data());
+        }
+      } while (batch.has_more);
+    }
     CAORS_PROFILE_SCOPE("viewer.render");
     io.DisplaySize = {float(pixels.width), float(pixels.height)};
     auto now = SDL_GetTicks();
