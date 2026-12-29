@@ -11,6 +11,7 @@
 
 namespace {
 struct window_output : viewer::platform {
+  viewer::frame_rate rate;
   bool shown = false;
   void ready(SDL_Window* window) {
     presented(!shown);
@@ -31,13 +32,17 @@ struct window_output : viewer::platform {
     auto image = co_await out.acquire();
     if (!image || !(co_await out.show(d, exec, *image)))
       check(out.chain.request_reconfigure(out.config).ok());
-    else if (ready_frames)
-      ready(window.get());
+    else {
+      rate.presented(SDL_GetTicks());
+      if (ready_frames)
+        ready(window.get());
+    }
     co_return true;
   }
   bool readback(unsigned ready_frames, SDL_Window* window, auto bytes, const auto&,
                 const model_stream&) {
     update_window(window, bytes);
+    rate.presented(SDL_GetTicks());
     if (ready_frames)
       ready(window);
     return true;

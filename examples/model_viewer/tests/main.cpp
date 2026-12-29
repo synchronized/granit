@@ -45,6 +45,7 @@ void check_mip_requests() {
 }
 
 struct regression {
+  viewer::frame_rate rate;
   std::weak_ptr<const caors::background::output> geometry;
   void progress(SDL_Window* window, const char* message) { SDL_SetWindowTitle(window, message); }
   void textures_ready(std::uint64_t mip_us) {
@@ -75,6 +76,7 @@ struct regression {
     auto image = co_await out.acquire();
     check(image.has_value());
     check((co_await out.show(d, exec, *image)));
+    rate.presented(SDL_GetTicks());
     if (!frame)
       co_return true;
     auto& left = displays.front();
@@ -104,6 +106,7 @@ struct regression {
   }
   bool readback(unsigned frame, SDL_Window* window, auto bytes, const auto& orbit,
                 const model_stream& model) {
+    rate.presented(SDL_GetTicks());
     if (model.total)
       check(geometry.expired() == (model.objects.size() == model.total));
     update_window(window, bytes);
@@ -479,6 +482,16 @@ int main(int argc, char** argv) {
               part.textures.metal.source == part.textures.occlusion.source);
     }
     if (mode == "--check") {
+      viewer::frame_rate rate;
+      for (unsigned ms = 0; ms < 500; ms += 20)
+        rate.presented(ms);
+      check(rate.fps == 0);
+      rate.presented(500);
+      check(rate.fps == 50);
+      rate.presented(750);
+      check(rate.fps == 50);
+      rate.presented(1300);
+      check(rate.fps == 2.5);
       check(parts.size() == 1 && parts.front().mesh.index_count() == 11808 &&
             parts.front().textures);
       const auto& maps = parts.front().textures;

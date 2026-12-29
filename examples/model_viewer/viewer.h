@@ -392,8 +392,13 @@ struct model_stream {
   }
   bool ready() const { return total && total == objects.size() && processed() == queue.size(); }
 
-  void draw_status(bool sky) const {
+  void draw_status(bool sky, double fps) const {
     ImGui::Text("%zu triangles", triangles);
+    ImGui::SameLine();
+    if (fps > 0)
+      ImGui::Text("%.1f FPS", fps);
+    else
+      ImGui::TextUnformatted("-- FPS");
     if (failed)
       ImGui::Text("Skipped textures: %zu", failed);
     if (ready()) {
@@ -653,7 +658,7 @@ caors::task<void> render_scene(host& h, window_owner& window, caors::vector<view
     ImGui::SetNextWindowPos({12, 12}, ImGuiCond_Once);
     ImGui::SetNextWindowSize({226, 300}, ImGuiCond_Once);
     if (ImGui::Begin("Granit / Forward PBR")) {
-      model.draw_status(bool(lighting));
+      model.draw_status(bool(lighting), output.rate.fps);
       ImGui::SliderFloat("Sun", &h.light, 0, 10);
       ImGui::SliderFloat("EV", &h.exposure, -3, 3);
       ImGui::SliderAngle("Yaw", &orbit.yaw, -180, 180);
