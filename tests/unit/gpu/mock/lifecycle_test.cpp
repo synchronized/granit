@@ -42,6 +42,7 @@ profile_capabilities timestamp_caps(native_task&) noexcept {
   return {true, true, true, true, true};
 }
 struct native_task {
+  std::shared_ptr<progress_channel> channel;
   unsigned reject_shader{};
   std::uint64_t max_buffer_size{512};
   unsigned back_ccw{}, back_cw{};
@@ -243,10 +244,13 @@ caors::result<surface_caps> inspect_target(native_task&, const surface_target& t
     return caors::unexpected{caors::error{caors::errc::unsupported}};
   return caps_builder::make(true, false, false, false);
 }
-native_task* prepare(device_desc, bool, native_task*, presentation) noexcept {
+native_task* prepare(device_desc, bool, native_task*, presentation,
+                     const std::shared_ptr<progress_channel>& channel) noexcept {
   latest = new (std::nothrow) native_task{};
-  if (latest)
+  if (latest) {
+    latest->channel = channel;
     ++live;
+  }
   return latest;
 }
 progress advance(native_task& task, bool closing, bool&) noexcept {
@@ -273,6 +277,37 @@ using granit::gpu::detail::live;
 static_assert(!std::is_copy_constructible_v<surface>);
 static_assert(std::is_trivially_copyable_v<surface_source>);
 static_assert(!std::is_default_constructible_v<surface_source>);
+
+TEST_CASE("唤醒只提示推进，多个操作独立计数，关闭后继续排空", "[lifecycle]") {
+  unsigned calls{};
+  progress_callback hook{&calls, [](void* p) noexcept { ++*static_cast<unsigned*>(p); }};
+  auto root = create_instance({.progress = hook}).value();
+  auto other = create_instance().value();
+  auto request = root.request_device();
+  auto channel = latest->channel;
+  REQUIRE(channel);
+  CHECK_FALSE(root.pending_wakeup());
+  channel->pending += 2;
+  CHECK(root.pending_wakeup());
+  CHECK_FALSE(other.pending_wakeup());
+  latest->ready = true;
+  channel->complete();
+  CHECK(calls == 1);
+  CHECK(root.pending_wakeup());
+  CHECK_FALSE(request.try_take());
+  root.poll();
+  auto device = request.try_take();
+  REQUIRE(device);
+  REQUIRE(device->ok());
+  root.request_close();
+  CHECK_FALSE(root.close_status().drained());
+  channel->complete();
+  CHECK(calls == 2);
+  CHECK_FALSE(root.pending_wakeup());
+  latest->quiet = true;
+  root.poll();
+  CHECK(root.close_status().drained());
+}
 
 TEST_CASE("窗口来源复制与切换保留对应平台数据", "[lifecycle]") {
   int host{}, window{};

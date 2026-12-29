@@ -10,6 +10,7 @@
 #include <string_view>
 #if CAORS_PLATFORM_WEB
 #include <emscripten.h>
+#include <emscripten/eventloop.h>
 #else
 #include <CLI/CLI.hpp>
 #include <cmath>
@@ -62,7 +63,26 @@ struct platform {
   double deadline = 0;
   bool immediate = false;
   bool defer_frame = false;
-  void schedule(bool shown) {
+  unsigned spins{};
+  int timer{};
+  unsigned sleeps{}, fallbacks{};
+  ~platform() {
+    if (timer)
+      emscripten_clear_timeout(timer);
+  }
+  // 恢复只排入一次后续迭代。浏览器主线程串行交付，后续通知只重置计数。
+  void wake() noexcept {
+    spins = 0;
+    if (timer) {
+      emscripten_clear_timeout(timer);
+      timer = 0;
+      emscripten_resume_main_loop();
+    }
+  }
+  granit::gpu::progress_callback progress_hook() {
+    return {this, [](void* self) noexcept { static_cast<platform*>(self)->wake(); }};
+  }
+  void schedule(bool shown, const granit::gpu::instance& root, bool closing) {
     if (!shown)
       return;
     // 呈现后交还刷新回调。设备通知可能需要很多次很短的推进，按实际经过时间让出。
@@ -79,7 +99,28 @@ struct platform {
           emscripten_set_main_loop_timing(next ? EM_TIMING_SETIMMEDIATE : EM_TIMING_RAF, 1) == 0);
       immediate = next;
     }
+    if (!next || closing || !root.pending_wakeup()) {
+      spins = 0;
+      return;
+    }
+    // 有限快速推进，给并行准备留出机会。映射和其他工作仍可能需要主动轮询。
+    if (++spins < 8)
+      return;
+    spins = 0;
+    timer = emscripten_set_timeout(
+        [](void* data) {
+          auto& self = *static_cast<platform*>(data);
+          self.timer = 0;
+          ++self.fallbacks;
+          emscripten_resume_main_loop();
+        },
+        8, this);
+    if (timer) {
+      ++sleeps;
+      emscripten_pause_main_loop();
+    }
   }
+  void report_wakeups() const { std::printf("cpu-wake %u %u\n", sleeps, fallbacks); }
 };
 #else
 struct platform {
@@ -114,7 +155,9 @@ struct platform {
   void textures_ready(std::uint64_t) {}
   void presented(bool) {}
   static constexpr bool defer_frame = false;
-  void schedule(bool) {}
+  granit::gpu::progress_callback progress_hook() { return {}; }
+  void schedule(bool, const granit::gpu::instance&, bool) {}
+  void report_wakeups() const {}
 };
 #endif
 } // namespace viewer

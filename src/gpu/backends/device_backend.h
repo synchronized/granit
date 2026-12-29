@@ -5,6 +5,7 @@
 
 #include "memory/memory.h"
 #include "presentation/surface.h"
+#include <memory>
 
 namespace granit::gpu::detail {
 
@@ -77,9 +78,20 @@ struct progress {
   bool lost{};
 };
 
+// 只在设备线程使用。各设备共享实例的通知计数，未排空便放弃实例时先断开宿主。
+struct progress_channel {
+  progress_callback callback;
+  std::size_t pending{};
+  void complete() noexcept {
+    --pending;
+    if (callback.wake)
+      callback.wake(callback.context);
+  }
+};
+
 // selected 仅在调用内借用。任务必须自行持有所需的适配器依赖。
-native_task* prepare(device_desc desc, bool adapter_only, native_task* selected,
-                     presentation) noexcept;
+native_task* prepare(device_desc desc, bool adapter_only, native_task* selected, presentation,
+                     const std::shared_ptr<progress_channel>&) noexcept;
 progress advance(native_task& task, bool closing, bool& initializing) noexcept;
 void dispose(native_task* task) noexcept;
 

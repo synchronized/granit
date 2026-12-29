@@ -251,7 +251,7 @@ progress native_task::initialize() {
   return {{}, {}, request_stage::device, gpu.limits};
 }
 native_task* prepare(device_desc desc, bool adapter_only, native_task* selected,
-                     presentation requested) noexcept {
+                     presentation requested, const std::shared_ptr<progress_channel>&) noexcept {
   auto* task = new (std::nothrow) native_task{};
   if (task) {
     task->desc = desc;

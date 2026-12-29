@@ -45,22 +45,25 @@ native_resource* checked_create(native_task& task, T* out, Create create) noexce
   if (!out->handle)
     out->code = caors::errc::backend_failure;
   auto cb = WGPU_POP_ERROR_SCOPE_CALLBACK_INFO_INIT;
-  cb.mode = WGPUCallbackMode_AllowProcessEvents;
   cb.userdata1 = out;
   cb.callback = [](WGPUPopErrorScopeStatus status, WGPUErrorType type, WGPUStringView, void* data,
-                   void*) {
+                   void* context) {
     auto& value = *static_cast<T*>(data);
     if (status != WGPUPopErrorScopeStatus_Success || type != WGPUErrorType_NoError)
       value.code = type == WGPUErrorType_OutOfMemory ? caors::errc::out_of_memory
                                                      : caors::errc::backend_failure;
     --value.pending;
+    signal_callback(context);
   };
   out->pending = 3;
-  for (int i = 0; i < 3; ++i)
+  for (int i = 0; i < 3; ++i) {
+    arm_callback(cb, task.channel.get());
     if (!wgpuDevicePopErrorScope(task.device, cb).id) {
+      signal_callback(cb.userdata2);
       --out->pending;
       out->code = caors::errc::backend_failure;
     }
+  }
   return out;
 }
 inline WGPUTextureFormat color_format(texture_format format) noexcept {

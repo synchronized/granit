@@ -97,6 +97,7 @@ if (!mode) {
   await run('?missing');
   await run('?decode');
   await run('?upload');
+  await run('?cancel-progress');
   await run('?corrupt');
   await run('?material');
 }

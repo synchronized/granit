@@ -129,6 +129,23 @@ auto snapshot = std::move(*published).value();
 [分步准备与发布](../design/rendering/material.md#127129-准备发布与迁移)。
 实际调用见[无窗口前向示例](../../examples/headless/forward_rendering.cpp)。
 
+### 可选的宿主唤醒
+
+创建实例时可用 `gpu::instance_desc::progress` 传入借用的上下文指针和
+`void (*wake)(void*) noexcept`。回调和上下文必须活到实例排空。当前单线程 WebGPU
+在队列完成和部分错误作用域返回时发出提示，包括失败路径。回调可能在登记期间触发。
+只安排稍后的设备线程迭代，允许合并多次提示。不要在回调里调用 Granit、WebGPU、
+恢复协程或等待锁。请求结果仍由宿主调用 `instance.poll()` 推进并交付。
+
+`instance.pending_wakeup()` 表示当前有登记了提示的在途操作。可先做有限次快速推进，
+仍有提示待返回时设置超时兜底，暂缓下一次轮询。提示和超时只应恢复一次。
+等待范围不覆盖所有操作，例如映射、初始化和窗口事件。返回 false 也不表示设备空闲。
+退出时停止退避并持续推进，直到实例、执行器和外部任务排空。
+未指定回调时保留原轮询行为。Vulkan 当前不发提示，查询返回 false。
+
+[查看器](../../examples/model_viewer/platform.h)通过浏览器事件循环恢复宿主。
+Caors 完成源负责向协程交付结果，手动执行器仍须宿主推进。
+
 ## 在 Caors 协程中等待 GPU
 
 链接 `granit::gpu` 和 `caors::async`，包含

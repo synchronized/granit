@@ -29,6 +29,7 @@ struct command_execution final : recorded_work {
   WGPURenderPassEncoder render{};
   WGPUComputePassEncoder compute{};
   WGPUDevice device{};
+  progress_channel* channel{};
   unsigned callbacks{};
   bool failed{};
   bool quiet() const noexcept override { return callbacks == 0; }
@@ -36,16 +37,18 @@ struct command_execution final : recorded_work {
     wgpuDevicePushErrorScope(device, WGPUErrorFilter_Validation);
     action();
     auto cb = WGPU_POP_ERROR_SCOPE_CALLBACK_INFO_INIT;
-    cb.mode = WGPUCallbackMode_AllowProcessEvents;
+    arm_callback(cb, channel);
     cb.userdata1 = this;
     cb.callback = [](WGPUPopErrorScopeStatus status, WGPUErrorType type, WGPUStringView, void* data,
-                     void*) {
+                     void* context) {
       auto& self = *static_cast<command_execution*>(data);
       self.failed |= status != WGPUPopErrorScopeStatus_Success || type != WGPUErrorType_NoError;
       --self.callbacks;
+      signal_callback(context);
     };
     ++callbacks;
     if (!wgpuDevicePopErrorScope(device, cb).id) {
+      signal_callback(cb.userdata2);
       --callbacks;
       failed = true;
     }
@@ -166,6 +169,7 @@ struct command_execution final : recorded_work {
   }
   evidence result{};
   submission_evidence start(native_task& task) noexcept override {
+    channel = task.channel.get();
     if (!commands) {
       device = task.device;
       encoder = wgpuDeviceCreateCommandEncoder(device, nullptr);
@@ -177,14 +181,15 @@ struct command_execution final : recorded_work {
         return submission_evidence::rejected_consumed;
     }
     auto callback = WGPU_QUEUE_WORK_DONE_CALLBACK_INFO_INIT;
-    callback.mode = WGPUCallbackMode_AllowProcessEvents;
     callback.userdata1 = this;
-    callback.callback = [](WGPUQueueWorkDoneStatus status, WGPUStringView, void* data, void*) {
+    callback.callback = [](WGPUQueueWorkDoneStatus status, WGPUStringView, void* data,
+                           void* context) {
       auto& self = *static_cast<command_execution*>(data);
       if (status == WGPUQueueWorkDoneStatus_Success)
         self.result = {caors::errc::success, true};
       else
         self.result = {caors::errc::backend_failure, false};
+      signal_callback(context);
     };
     checked([&] {
       // 私有页只在统一提交时写入队列，录制或拒绝不产生队列工作。
@@ -198,8 +203,11 @@ struct command_execution final : recorded_work {
       }
       wgpuQueueSubmit(task.queue, 1, &commands);
     });
-    if (!wgpuQueueOnSubmittedWorkDone(task.queue, callback).id)
+    arm_callback(callback, channel);
+    if (!wgpuQueueOnSubmittedWorkDone(task.queue, callback).id) {
+      signal_callback(callback.userdata2);
       return submission_evidence::indeterminate;
+    }
     return submission_evidence::accepted;
   }
   evidence inspect() noexcept override {
@@ -484,6 +492,7 @@ std::unique_ptr<recorded_work> begin_commands(native_task& task) noexcept {
   if (!work)
     return {};
   work->device = task.device;
+  work->channel = task.channel.get();
   work->rendering = true;
   auto limits = WGPU_LIMITS_INIT;
   if (wgpuDeviceGetLimits(task.device, &limits) != WGPUStatus_Success)

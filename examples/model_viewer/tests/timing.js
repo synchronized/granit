@@ -141,6 +141,14 @@
   }
   const print = Module.print;
   Module.print = text => {
+    if (cpu && text.startsWith('cpu-wake ')) {
+      const [, waits, timeouts] = text.split(' ').map(Number);
+      if (!Number.isSafeInteger(waits) || !Number.isSafeInteger(timeouts) ||
+          waits < timeouts || timeouts < 0)
+        return Module.printErr('无效的唤醒统计');
+      marks.wakeups = {waits, timeouts};
+      return;
+    }
     if (cpu && text.startsWith('cpu-frame ')) {
       if (marks.ready !== undefined && marks.interactionMs === undefined)
         marks.cpuFrames.push(text.trim().split(/ +/).slice(1).map(Number));

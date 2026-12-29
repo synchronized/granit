@@ -47,6 +47,8 @@
   const duringRead = Boolean(stopAt);
   const missing = location.search === '?missing';
   const early = location.search === '?early';
+  const cancelProgress = location.search === '?cancel-progress';
+  let released = false;
   // 操作编号按 viewer_decoder::module 的声明顺序从 1 开始。
   const cancelOp = {'?bake': 2, '?inspect': 3, '?mesh': 4}[location.search];
   const jobs = [];
@@ -183,6 +185,9 @@
     }
     if (!text.includes('已关闭')) return;
     if (duringRead && (!aborted || images)) report('ERROR read not aborted before shutdown');
+    else if (cancelProgress && (!requested || !released))
+      report('ERROR shutdown before queue notification');
+    else if (cancelProgress) report('DONE pending queue drained');
     else if (cancel && requested) report('DONE cancelled and drained');
     else if (!cancel && ready && !resumed) report('ERROR animation frames did not resume');
     else if (!cancel && ready && changed > 1000) report('DONE drained ' + brown + ' warm, ' + changed + ' changed');
@@ -225,6 +230,20 @@
     return;
   }
 
+  if (cancelProgress) {
+    // 保留首个交互帧的真实队列通知，跨刷新请求退出，随后才允许完成交付。
+    const done = GPUQueue.prototype.onSubmittedWorkDone;
+    GPUQueue.prototype.onSubmittedWorkDone = function(...args) {
+      const pending = done.apply(this, args);
+      if (!ready || requested) return pending;
+      requested = true;
+      const gate = new Promise(resolve => raf(() => {
+        exit();
+        raf(resolve);
+      }));
+      return Promise.all([pending, gate]).then(() => { released = true; });
+    };
+  }
   // 只在取得画布纹理后的提交上比较像素，忽略同一帧的离屏提交。
   let acquired = false, injected = false;
   const current = GPUCanvasContext.prototype.getCurrentTexture;
@@ -260,7 +279,7 @@
         if (images > 0 && images < 15 && warm > 1000) preview = true;
         return;
       }
-      if (warm < 1000 || !resumed) return;
+      if (cancelProgress || warm < 1000 || !resumed) return;
       if (!previous) {
         brown = warm;
         previous = pixels;

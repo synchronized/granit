@@ -140,6 +140,7 @@ struct state {
       --dependency->probes;
     dependencies.clear();
   }
+  std::shared_ptr<progress_channel> channel;
   bool is_root{};
   bool initializing{};
   bool closing{};
@@ -215,6 +216,8 @@ bool step(state& item) noexcept;
 void drop(state* value) noexcept {
   if (!value || --value->references)
     return;
+  if (value->channel)
+    value->channel->callback = {};
   if (value->is_root && value->head) {
     // 宿主违反排空约定。不能销毁仍可能被回调或原生工作线程访问的记录。
     std::fputs("Granit: instance destroyed before drain\n", stderr);
@@ -568,6 +571,20 @@ link link::create(instance_desc desc) noexcept {
     out.immediate_ = caors::errc::out_of_memory;
     return out;
   }
+  if (desc.progress.wake) {
+#if defined(__cpp_exceptions)
+    try {
+#endif
+      out.ptr_->channel = std::make_shared<progress_channel>();
+      out.ptr_->channel->callback = desc.progress;
+#if defined(__cpp_exceptions)
+    } catch (const std::bad_alloc&) {
+      delete std::exchange(out.ptr_, nullptr);
+      out.immediate_ = caors::errc::out_of_memory;
+      return out;
+    }
+#endif
+  }
   out.ptr_->is_root = true;
   out.ptr_->kinds = kinds;
   return out;
@@ -805,7 +822,7 @@ link link::start(device_desc desc, bool adapter_only) const noexcept {
     }
   }
   desc.required_surfaces = {};
-  item->task = prepare(desc, adapter_only, ptr_->task, {root->kinds, item->targets});
+  item->task = prepare(desc, adapter_only, ptr_->task, {root->kinds, item->targets}, root->channel);
   if (!item->task) {
     delete item;
     return out;
@@ -1169,6 +1186,10 @@ caors::result<memory_stats> link::usage() const noexcept {
 void link::release_resource() noexcept {
   if (ptr_)
     ptr_->owned.reset();
+}
+
+bool link::pending_wakeup() const noexcept {
+  return ptr_ && ptr_->channel && ptr_->channel->pending != 0;
 }
 
 void link::poll() noexcept {

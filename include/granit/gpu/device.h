@@ -64,9 +64,17 @@ struct device_desc {
   /** 允许在设备创建时启用可选时间戳。仍需显式开始采集。 */
   bool request_timestamps{true};
 };
+/** 可选的宿主唤醒提示。上下文借用至实例排空。回调只可安排后续推进，
+ * 不得阻塞、重入 Granit 或直接运行协程。可合并多次通知。 */
+struct progress_callback {
+  void* context{};
+  void (*wake)(void*) noexcept {};
+};
 struct instance_desc {
   /** 仅声明宿主平台，空列表保留离屏路径。 */
   std::span<const surface_kind> presentation_sources{};
+  /** 当前由单线程 WebGPU 的队列和校验回调在设备线程触发。其他后端仍须轮询。 */
+  progress_callback progress{};
 };
 /** 传输许可，可按位组合。 */
 enum class buffer_usage : std::uint32_t {
@@ -776,6 +784,7 @@ public:
   caors::result<memory_stats> usage() const noexcept;
   void release_resource() noexcept;
   link start(device_desc, bool) const noexcept;
+  bool pending_wakeup() const noexcept;
   void poll() noexcept;
   void stop() noexcept;
   void cancel() noexcept;
@@ -1752,6 +1761,9 @@ public:
   [[nodiscard]] adapter_request request_adapter(device_desc desc = {}) const noexcept {
     return adapter_request(link_.start(desc, true));
   }
+  /** 设备线程查询是否有已登记唤醒的在途操作。仅用于有界退避，
+   * 不表示所有工作都可等待通知。关闭期间须持续推进。 */
+  [[nodiscard]] bool pending_wakeup() const noexcept { return link_.pending_wakeup(); }
   /** 有界推进所有子操作。不得重入。浏览器须返回事件循环。 */
   void poll() noexcept { link_.poll(); }
   /** 幂等停止接纳，取消未交付请求并关闭所有子设备。 */

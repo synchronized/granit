@@ -52,19 +52,21 @@ struct window_output : viewer::platform {
 struct session {
   window_owner window;
   caors::string environment;
+  window_output output;
   host h;
   std::atomic_bool stop_requested{};
-  window_output output;
   caors::string path;
   loop driver;
   caors::task<void> start(bool direct) {
     co_await next_tick();
     co_await render_scene(h, window, {}, direct, output, nullptr, path.c_str());
   }
-  session(window_owner w, gpu::instance root, caors::string model, const char* env, bool direct)
+  session(window_owner w, gpu::instance_desc desc, caors::string model, const char* env,
+          bool direct)
       : window(std::move(w)), environment(env ? env : ""),
-        h{std::move(root), env ? environment.c_str() : nullptr}, path(std::move(model)),
-        driver(h, start(direct)) {}
+        h{get(gpu::create_instance({desc.presentation_sources, output.progress_hook()})),
+          env ? environment.c_str() : nullptr},
+        path(std::move(model)), driver(h, start(direct)) {}
 };
 
 } // namespace
@@ -94,8 +96,8 @@ SDL_AppResult SDL_AppInit(void** state, int argc, char** argv) {
     constexpr bool helmet = false;
 #endif
     auto path = model ? caors::string(model) : sample_path(helmet);
-    auto current = std::make_unique<session>(std::move(window), get(gpu::create_instance(desc)),
-                                             std::move(path), env, kind.ok());
+    auto current =
+        std::make_unique<session>(std::move(window), desc, std::move(path), env, kind.ok());
     current->h.extent = extent;
     current->h.exposure = exposure;
     current->h.profile = profile;
@@ -127,7 +129,7 @@ SDL_AppResult SDL_AppIterate(void* state) {
     const bool deferred = !current.driver.quitting && current.output.defer_frame;
     if (!deferred && current.driver.tick())
       return SDL_APP_SUCCESS;
-    current.output.schedule(current.output.shown);
+    current.output.schedule(current.output.shown, current.h.root, current.driver.quitting);
     current.h.timing.pause(deferred || (!current.driver.quitting && current.driver.app.waiting()));
     return SDL_APP_CONTINUE;
   } catch (const stopped&) {
@@ -142,6 +144,8 @@ void SDL_AppQuit(void* state, SDL_AppResult result) {
   // 初始化失败和命令行提前返回时可能没有会话。SDL 随后自行调用 SDL_Quit。
   std::unique_ptr<session> owner(static_cast<session*>(state));
   bool closed = owner && result == SDL_APP_SUCCESS;
+  if (owner && owner->h.timing.enabled)
+    owner->output.report_wakeups();
   owner.reset();
   if (ImGui::GetCurrentContext())
     ImGui::DestroyContext();
