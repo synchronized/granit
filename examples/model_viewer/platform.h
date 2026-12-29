@@ -61,6 +61,7 @@ struct platform {
   bool frame_presented = false;
   double deadline = 0;
   bool immediate = false;
+  bool defer_frame = false;
   void schedule(bool shown) {
     if (!shown)
       return;
@@ -69,6 +70,9 @@ struct platform {
     if (!immediate)
       deadline = now + 32;
     const bool next = !frame_presented && now < deadline;
+    // 呈现后的刷新回调先让同轮输入送达，再用即时回调采集相机。
+    // 耗尽预算后恢复的是在途帧，直接推进即可。
+    defer_frame = frame_presented;
     frame_presented = false;
     if (next != immediate) {
       granit_examples::check(
@@ -109,6 +113,7 @@ struct platform {
   void progress(SDL_Window* window, const char* message) { SDL_SetWindowTitle(window, message); }
   void textures_ready(std::uint64_t) {}
   void presented(bool) {}
+  static constexpr bool defer_frame = false;
   void schedule(bool) {}
 };
 #endif

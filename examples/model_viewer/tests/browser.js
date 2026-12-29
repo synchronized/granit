@@ -225,6 +225,14 @@
     return;
   }
 
+  // 只在取得画布纹理后的提交上比较像素，忽略同一帧的离屏提交。
+  let acquired = false, injected = false;
+  const current = GPUCanvasContext.prototype.getCurrentTexture;
+  GPUCanvasContext.prototype.getCurrentTexture = function(...args) {
+    const texture = current.apply(this, args);
+    acquired = true;
+    return texture;
+  };
   const read = document.createElement('canvas');
   read.width = 768;
   read.height = 512;
@@ -237,6 +245,8 @@
       resumeJob = undefined;
       resume();
     }
+    if (!acquired) return;
+    acquired = false;
     queueMicrotask(() => {
       if (changed > 1000) return;
       ctx.drawImage(canvas, 0, 0);
@@ -250,16 +260,24 @@
         if (images > 0 && images < 15 && warm > 1000) preview = true;
         return;
       }
-      if (warm < 1000) return;
+      if (warm < 1000 || !resumed) return;
       if (!previous) {
         brown = warm;
         previous = pixels;
-        canvas.dispatchEvent(new WheelEvent('wheel', {
-          deltaY: -240, clientX: 500, clientY: 250, bubbles: true
-        }));
-      } else if (delta > 1000) {
+        const zoom = () => {
+          injected = true;
+          canvas.dispatchEvent(new WheelEvent('wheel', {
+            deltaY: -240, clientX: 500, clientY: 250, bubbles: true
+          }));
+        };
+        // 默认场景在查看器同轮刷新回调之后注入，其他场景保留提交后立即注入。
+        if (!location.search) raf(zoom);
+        else zoom();
+      } else if (injected && delta > 1000) {
         changed = delta;
         exit();
+      } else if (injected && !location.search) {
+        report('ERROR wheel input missed the next canvas submission');
       }
     });
   };
