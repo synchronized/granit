@@ -59,3 +59,11 @@ test('按帧计算回调内外时间，再计算百分位', () => {
   assert.throws(() => summarizeCpu([[1, 0]]), /格式错误/);
   assert.throws(() => summarizeCpu([Array(13).fill(-1)]), /格式错误/);
 });
+
+test('快速推进次数超过 512 时保留峰值，单帧尖峰不抬高二十帧的 P95', () => {
+  const rows = Array.from({length: 20}, (_, i) => [i === 0 ? 1030 : 90, ...Array(12).fill(0)]);
+  const result = summarizeCpu(rows);
+  assert.equal(result.ticksPerFrame, 137);
+  assert.equal(result.ticksP95, 90);
+  assert.equal(result.ticksMax, 1030);
+});

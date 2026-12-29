@@ -106,8 +106,11 @@ export function summarizeCpu(rows) {
     elapsed: stats(values.map(([a, b]) => a + b))
   });
   const totals = rows.map(row => [1, 2].map(k => sum(names.map((_, i) => row[2 * i + k]))));
+  const ticks = rows.map(row => row[0]).sort((a, b) => a - b);
   return {
-    ticksPerFrame: sum(rows.map(row => row[0])) / rows.length,
+    ticksPerFrame: sum(ticks) / ticks.length,
+    ticksP95: ticks[Math.ceil(ticks.length * .95) - 1],
+    ticksMax: ticks.at(-1),
     total: summary(totals),
     phases: Object.fromEntries(names.map((name, i) =>
       [name, summary(rows.map(row => row.slice(1 + 2 * i, 3 + 2 * i)))]))
