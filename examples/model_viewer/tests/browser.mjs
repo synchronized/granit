@@ -10,11 +10,16 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {summarize, summarizeCpu, summarizePasses} from './interaction.mjs';
 
-const [, , folder, chrome, mode] = process.argv;
-if (!folder || !chrome || (mode && !['--timing', '--interaction', '--gpu-profile', '--cpu-profile'].includes(mode)))
-  throw Error('需要查看器输出目录和 Chrome 可执行路径，可选 --timing、--interaction、--gpu-profile 或 --cpu-profile');
+const [, , folder, chrome, ...args] = process.argv;
+const windowed = args.includes('--windowed');
+const modes = args.filter(arg => arg !== '--windowed');
+const [mode] = modes;
+const supported = ['--timing', '--interaction', '--gpu-profile', '--cpu-profile', '--input-profile'];
+if (!folder || !chrome || modes.length > 1 || (mode && !supported.includes(mode)))
+  throw Error('需要查看器输出目录和 Chrome 可执行路径，可加 --windowed 和一种采样模式 ' + supported.join('、'));
 
-const script = readFileSync(new URL(mode ? './timing.js' : './browser.js', import.meta.url), 'utf8');
+const timing = mode && mode !== '--input-profile';
+const script = readFileSync(new URL(timing ? './timing.js' : './browser.js', import.meta.url), 'utf8');
 const files = new Map([['/index.html', 'text/html; charset=utf-8'],
   ['/granit_model_viewer.js', 'text/javascript'],
   ['/granit_model_viewer.wasm', 'application/wasm'],
@@ -56,8 +61,9 @@ async function run(query) {
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   const url = 'http://127.0.0.1:' + server.address().port + '/index.html' + query;
-  const browser = spawn(chrome, ['--headless=new', '--no-first-run', '--enable-unsafe-webgpu',
-    '--window-size=1000,780', '--user-data-dir=' + profile, url], {windowsHide: true, stdio: 'ignore'});
+  const flags = windowed ? ['--no-default-browser-check'] : ['--headless=new'];
+  const browser = spawn(chrome, [...flags, '--no-first-run', '--enable-unsafe-webgpu',
+    '--window-size=1000,780', '--user-data-dir=' + profile, url], {windowsHide: !windowed, stdio: 'ignore'});
   let timer;
   try {
     const result = await new Promise((resolve, reject) => {
@@ -67,7 +73,7 @@ async function run(query) {
       timer = setTimeout(() => reject(Error('等待查看器排空超时')), 90000);
     });
     if (!result.startsWith('DONE ')) throw Error(result);
-    if (mode && mode !== '--timing') {
+    if (timing && mode !== '--timing') {
       const report = JSON.parse(result.slice(5));
       report.interaction = summarize(report.marks.events);
       if (mode === '--cpu-profile') report.cpu = summarizeCpu(report.marks.cpuFrames);

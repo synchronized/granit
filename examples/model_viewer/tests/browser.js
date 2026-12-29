@@ -6,6 +6,10 @@
   const report = body => fetch('/result', {method: 'POST', body});
   const corrupt = location.search === '?corrupt';
   const material = location.search === '?material';
+  const input = location.search === '?input-profile';
+  const sampleCount = 24;
+  const samples = [];
+  let sentAt, settled = 0;
   let blended = false;
   // 只替换当前页面收到的 JSON，几何和贴图仍经由实际服务器读取。
   const blendScene = async response => {
@@ -62,6 +66,10 @@
   window.addEventListener('error', e => report('ERROR ' + e.message));
   window.addEventListener('unhandledrejection', e => report('ERROR ' + e.reason));
   let ready = false, images = 0, sky = false, preview = false;
+  if (input) document.addEventListener('visibilitychange', () => {
+    if (ready && samples.length < sampleCount && document.hidden)
+      report('ERROR input profiling requires a visible page');
+  });
   // 默认头盔完成加载后的缩放只改变相机。直接观察后端创建，避免用机器相关的帧率门槛。
   if (!location.search) {
     for (const method of ['createShaderModule', 'createRenderPipeline', 'createRenderPipelineAsync']) {
@@ -191,7 +199,11 @@
     else if (cancelProgress) report(cancelBatch ? 'DONE combined upload drained' : 'DONE pending queue drained');
     else if (cancel && requested) report('DONE cancelled and drained');
     else if (!cancel && ready && !resumed) report('ERROR animation frames did not resume');
-    else if (!cancel && ready && changed > 1000) report('DONE drained ' + brown + ' warm, ' + changed + ' changed');
+    else if (input && samples.length === sampleCount) {
+      const ordered = [...samples].sort((a, b) => a - b);
+      const percentile = p => ordered[Math.ceil(samples.length * p) - 1];
+      report('DONE ' + JSON.stringify({samples, p50Ms: percentile(.5), p95Ms: percentile(.95)}));
+    } else if (!cancel && ready && changed > 1000) report('DONE drained ' + brown + ' warm, ' + changed + ' changed');
     else report('ERROR unexpected shutdown');
   };
   if (early) {
@@ -295,6 +307,7 @@
     }
     if (!acquired) return;
     acquired = false;
+    const submitted = input ? performance.now() : 0;
     queueMicrotask(() => {
       if (changed > 1000) return;
       ctx.drawImage(canvas, 0, 0);
@@ -310,23 +323,39 @@
       }
       if (cancelBatch && !requested && ++batchFrames >= 12)
         report('ERROR no combined scene and sky upload');
+      if (input && document.hidden) return report('ERROR input profiling requires a visible page');
+      if (input && injected && warm < 1000) return report('ERROR missing model after wheel input');
       if (cancelProgress || warm < 1000 || !resumed) return;
       if (!previous) {
+        if (input && ++settled < 5) return;
         brown = warm;
         previous = pixels;
         const zoom = () => {
+          const event = new WheelEvent('wheel', {
+            deltaY: input ? (samples.length % 2 ? 120 : -120) : -240,
+            clientX: 500, clientY: 250, bubbles: true
+          });
           injected = true;
-          canvas.dispatchEvent(new WheelEvent('wheel', {
-            deltaY: -240, clientX: 500, clientY: 250, bubbles: true
-          }));
+          if (input) sentAt = performance.now();
+          canvas.dispatchEvent(event);
         };
         // 默认场景在查看器同轮刷新回调之后注入，其他场景保留提交后立即注入。
-        if (!location.search) raf(zoom);
+        if (input || !location.search) raf(zoom);
         else zoom();
       } else if (injected && delta > 1000) {
+        if (input) {
+          // 读回只确认本次提交可见的模型变化，延迟截止到提交返回。
+          samples.push(submitted - sentAt);
+          if (samples.length < sampleCount) {
+            previous = undefined;
+            injected = false;
+            settled = 0;
+            return;
+          }
+        }
         changed = delta;
         exit();
-      } else if (injected && !location.search) {
+      } else if (injected && (input || !location.search)) {
         report('ERROR wheel input missed the next canvas submission');
       }
     });

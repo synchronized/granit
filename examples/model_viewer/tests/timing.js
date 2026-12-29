@@ -52,6 +52,12 @@
     marks.cpuFrames = [];
   }
   const interaction = cpu || profile || location.search === '?interaction';
+  // 后台页会节流甚至暂停动画回调，不能与前台交互采样混用。
+  function checkVisible() {
+    if (interaction && marks.ready !== undefined && marks.interactionMs === undefined && document.hidden)
+      Module.printErr('交互采样期间页面不可见');
+  }
+  document.addEventListener('visibilitychange', checkVisible);
   const submissions = [];
   const events = [];
   const mark = (kind, id) => {
@@ -167,6 +173,7 @@
     if (text.includes('正在加载贴图')) marks.textures = elapsed();
     if (text.includes('拖动旋转')) {
       marks.ready = elapsed();
+      checkVisible();
       if (interaction) requestAnimationFrame(zoom);
       else exit();
     }
