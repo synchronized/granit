@@ -45,7 +45,7 @@ struct native_task {
   std::shared_ptr<progress_channel> channel;
   unsigned reject_shader{};
   std::uint64_t max_buffer_size{512};
-  unsigned back_ccw{}, back_cw{};
+  unsigned back_ccw{}, back_cw{}, bind_groups{};
   std::uint64_t max_slice{UINT64_MAX};
   bool staging_busy{};
   bool ready{};
@@ -203,7 +203,9 @@ native_resource* create_pipeline(native_task& task, const resource_record& recor
   last_pipeline = new native_resource;
   return last_pipeline;
 }
-native_resource* create_bindings(native_task&, const resource_record&) {
+native_resource* create_bindings(native_task& task, const resource_record& record) {
+  if (record.kind == request_stage::bind_group)
+    ++task.bind_groups;
   ++binding_creations;
   last_binding = new native_resource;
   return last_binding;

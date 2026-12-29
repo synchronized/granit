@@ -5,6 +5,7 @@
 #include "../../shared/vector_checks.h"
 #include "../program.h"
 #include <algorithm>
+#include <array>
 #include <caors/containers/vector.h>
 #include <cmath>
 #include <granit/standard/canvas/canvas.h>
@@ -185,17 +186,26 @@ std::optional<material_result<canvas_layer>> canvas_request::try_take(const gpu:
       return fail(allocation_failed);
     s.bindings = std::move(*ready).value();
     s.layout.reset();
-    // 裁剪框改变不影响纹理绑定，保留批次顺序并复用最近的图集。
-    const canvas_state* last = nullptr;
+    // 只查本次请求最近创建的绑定，避免交替图集反复分配，也限制大量不同纹理的查找成本。
+    std::array<const canvas_state*, 8> recent{};
     for (auto& b : s.list.batches_) {
       if (!textured(b.state))
         continue;
-      if (!last || last->image != b.state.image || last->sampler != b.state.sampler) {
+      auto index = s.groups.size();
+      const auto count = std::min(index, recent.size());
+      for (std::size_t i = 1; i <= count; ++i) {
+        const auto* prior = recent[(index - i) % recent.size()];
+        if (prior->image == b.state.image && prior->sampler == b.state.sampler) {
+          index -= i;
+          break;
+        }
+      }
+      if (index == s.groups.size()) {
         gpu::binding entries[] = {{0, b.state.image}, {1, b.state.sampler}};
         s.groups.push_back(d.request_bind_group(s.bindings.ref(), entries));
-        last = &b.state;
+        recent[index % recent.size()] = &b.state;
       }
-      s.group_indices.push_back(s.groups.size() - 1);
+      s.group_indices.push_back(index);
     }
   }
   while (out.groups.size() < s.groups.size()) {

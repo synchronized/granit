@@ -1,6 +1,59 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Granit contributors
 
+TEST_CASE("Canvas 交替图集复用绑定，区分采样器并保留裁剪批次", "[standard_device]") {
+  namespace rd = granit::rendering;
+  auto root = create_instance().value();
+  {
+    auto d = open_ready(root, 4096);
+    auto take = [&](auto request) {
+      root.poll();
+      auto ready = request.try_take();
+      REQUIRE(ready);
+      REQUIRE(ready->ok());
+      return std::move(*ready).value();
+    };
+    auto texture =
+        take(d.request_texture({4, 4, 1, 1, texture_format::rgba8_unorm, texture_usage::sampled}));
+    auto a = take(d.request_texture_view(texture.ref()));
+    auto b = take(d.request_texture_view(texture.ref()));
+    auto first = take(d.request_sampler());
+    auto second = take(d.request_sampler({filter_mode::linear, filter_mode::linear}));
+    rd::canvas_list list;
+    auto append = [&](auto& view, auto& sampler, std::optional<rd::canvas_rect> clip = {}) {
+      REQUIRE(list.fill_rect({0, 0, 4, 4}, {1, 1, 1, 1}, {view.ref(), sampler.ref(), clip}).ok());
+    };
+    append(a, first);
+    append(b, first);
+    append(a, first, rd::canvas_rect{0, 0, 2, 2});
+    append(a, second);
+    REQUIRE(list.batch_count() == 4);
+    auto job = rd::canvas_request::begin(d, portable::standard(), texture_format::rgba8_unorm,
+                                         {{0, 0}, {4, 4}}, list);
+    REQUIRE(job.ok());
+    auto before = latest->bind_groups;
+    auto submits = latest->submits;
+    bool done = false;
+    for (int i = 0; i < 32 && !done; ++i) {
+      if (auto layer = job.value().try_take(d)) {
+        REQUIRE(layer->ok());
+        done = true;
+      }
+      if (latest->submits != submits) {
+        impl::latest_commands->safe = true;
+        submits = latest->submits;
+      }
+      root.poll();
+    }
+    REQUIRE(done);
+    CHECK(latest->bind_groups - before == 3);
+  }
+  root.request_close();
+  for (int i = 0; i < 8; ++i)
+    root.poll();
+  CHECK(root.close_status().drained());
+}
+
 TEST_CASE("拾取拒绝损坏编号，区分背景、失败和提交后换代", "[standard_device]") {
   namespace rd = granit::rendering;
   auto root = create_instance().value();
