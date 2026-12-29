@@ -46,7 +46,9 @@
     Module.arguments = ['--gpu-profile'];
     marks.passes = [];
   }
-  const cpu = location.search === '?cpu-profile';
+  const late = location.search === '?drag-late';
+  const drag = late || location.search === '?drag-profile';
+  const cpu = drag || location.search === '?cpu-profile';
   if (cpu) {
     Module.arguments = ['--cpu-profile'];
     marks.cpuFrames = [];
@@ -121,7 +123,7 @@
       if (last && now.createTexture - last.createTexture <= 1 &&
           (now.createBuffer - last.createBuffer > (profile ? 7 : 5) ||
            now.createBindGroup - last.createBindGroup > 3))
-        Module.printErr('缩放期间重复创建缓冲或绑定组 ' + JSON.stringify({last, now}));
+        Module.printErr('交互期间重复创建缓冲或绑定组 ' + JSON.stringify({last, now}));
       last = {...now};
     }
     acquired = false;
@@ -130,23 +132,42 @@
   const exit = () => canvas.dispatchEvent(new KeyboardEvent('keydown', {
     key: 'Escape', code: 'Escape', keyCode: 27, bubbles: true
   }));
-  // 每次浏览器刷新注入一次往返缩放，记录真正取得画布之后的提交。
-  function zoom() {
+  // 每次浏览器刷新注入一次移动或缩放，记录真正取得画布之后的提交。
+  let ticks = 0;
+  function interact() {
     mark('refresh');
     const t = elapsed() - marks.ready;
-    if (t >= 5000) {
+    if (drag ? ticks >= orbitDrag.steps + 5 : t >= 5000) {
+      if (drag && events.filter(([, kind]) => kind === 'move').length !== orbitDrag.steps)
+        return Module.printErr('未完成全部拖动事件派发');
       marks.interactionMs = t;
       marks.canvasSubmits = submissions;
       if (!submissions.length) return Module.printErr('交互期间无画布提交');
       return exit();
     }
-    canvas.dispatchEvent(new WheelEvent('wheel', {
+    if (drag) {
+      if (ticks < orbitDrag.steps) {
+        const index = ticks;
+        const move = () => {
+          mark('move', index + 1);
+          orbitDrag.move(index);
+        };
+        // 延后派发，覆盖相机已采样、当前帧尚在准备的情况。计时从实际派发开始。
+        if (late) setTimeout(move, 4);
+        else move();
+      } else if (ticks === orbitDrag.steps) orbitDrag.release();
+      ++ticks;
+    } else canvas.dispatchEvent(new WheelEvent('wheel', {
       deltaY: Math.sin(t / 300) * 10, clientX: 500, clientY: 250, bubbles: true
     }));
-    requestAnimationFrame(zoom);
+    requestAnimationFrame(interact);
   }
   const print = Module.print;
   Module.print = text => {
+    if (cpu && text.startsWith('cpu-orbit ')) {
+      if (drag) mark('orbit', Number(text.slice(10)));
+      return;
+    }
     if (cpu && text.startsWith('cpu-wake ')) {
       const [, waits, timeouts] = text.split(' ').map(Number);
       if (!Number.isSafeInteger(waits) || !Number.isSafeInteger(timeouts) ||
@@ -174,7 +195,7 @@
     if (text.includes('拖动旋转')) {
       marks.ready = elapsed();
       checkVisible();
-      if (interaction) requestAnimationFrame(zoom);
+      if (interaction) requestAnimationFrame(interact);
       else exit();
     }
     if (text.includes('已关闭')) {

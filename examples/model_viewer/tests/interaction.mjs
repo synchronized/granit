@@ -42,7 +42,7 @@ export function summarize(events) {
     count = 0;
   }
   const frames = intervals.length;
-  if (!frames) throw Error('缩放期间画布提交不足两次，无法比较帧间隔');
+  if (!frames) throw Error('交互期间画布提交不足两次，无法比较帧间隔');
   intervals.sort((a, b) => a - b);
   const percentile = p => intervals[Math.ceil(frames * p) - 1];
   const summary = {frames, offscreenCounts, p50Ms: percentile(.5), p95Ms: percentile(.95)};
@@ -119,4 +119,35 @@ export function summarizeCpu(rows) {
     phases: Object.fromEntries(names.map((name, i) =>
       [name, summary(rows.map(row => row.slice(1 + 2 * i, 3 + 2 * i)))]))
   };
+}
+
+// 同帧合并的移动共享提交时间，每次移动都从各自的派发时刻计时。
+export function summarizeDrag(events) {
+  const moves = [], camera = [], render = [], total = [];
+  let sampled = 0, submitted = 0, merged = 0, snapshot;
+  for (const [time, kind, id] of events) {
+    if (kind === 'move') {
+      if (id !== moves.length + 1) throw Error('拖动编号不连续');
+      moves.push(time);
+    }
+    if (kind === 'orbit') {
+      if (!Number.isSafeInteger(id) || id < 1 || id < sampled || id > moves.length)
+        throw Error('相机输入编号无效');
+      sampled = id;
+      snapshot = time;
+    }
+    if (kind !== 'canvas' || sampled === submitted) continue;
+    merged += sampled - submitted - 1;
+    while (submitted < sampled) {
+      const sent = moves[submitted++];
+      camera.push(snapshot - sent);
+      render.push(time - snapshot);
+      total.push(time - sent);
+    }
+  }
+  if (!submitted || submitted !== moves.length) throw Error('未提交最后一次拖动');
+  const distribution = times => stats(times.map(t => t * 1e6));
+  return {merged, firstMs: total[0],
+          maxMs: Math.max(...total), ...distribution(total),
+          toCamera: distribution(camera), toSubmit: distribution(render)};
 }

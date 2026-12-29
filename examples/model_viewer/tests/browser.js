@@ -6,10 +6,17 @@
   const report = body => fetch('/result', {method: 'POST', body});
   const corrupt = location.search === '?corrupt';
   const material = location.search === '?material';
-  const input = location.search === '?input-profile';
-  const sampleCount = 24;
-  const samples = [];
-  let sentAt, settled = 0;
+  const drag = location.search === '?drag-check';
+  const input = drag || location.search === '?input-profile';
+  const sampleCount = drag ? orbitDrag.steps : 24;
+  const samples = [], phases = [];
+  let sentAt, dispatched, lastOffscreenAt, lastInput, settled = 0;
+  function move() {
+    sentAt = performance.now();
+    injected = true;
+    orbitDrag.move(samples.length);
+    dispatched = performance.now();
+  }
   let blended = false;
   // 只替换当前页面收到的 JSON，几何和贴图仍经由实际服务器读取。
   const blendScene = async response => {
@@ -202,7 +209,8 @@
     else if (input && samples.length === sampleCount) {
       const ordered = [...samples].sort((a, b) => a - b);
       const percentile = p => ordered[Math.ceil(samples.length * p) - 1];
-      report('DONE ' + JSON.stringify({samples, p50Ms: percentile(.5), p95Ms: percentile(.95)}));
+      report('DONE ' + JSON.stringify({samples, phases, firstMs: samples[0],
+        maxMs: ordered.at(-1), p50Ms: percentile(.5), p95Ms: percentile(.95)}));
     } else if (!cancel && ready && changed > 1000) report('DONE drained ' + brown + ' warm, ' + changed + ' changed');
     else report('ERROR unexpected shutdown');
   };
@@ -305,13 +313,18 @@
       resumeJob = undefined;
       resume();
     }
-    if (!acquired) return;
+    if (!acquired) {
+      if (input && injected) lastOffscreenAt = performance.now();
+      return;
+    }
     acquired = false;
     const submitted = input ? performance.now() : 0;
     queueMicrotask(() => {
       if (changed > 1000) return;
+      const readStart = input ? performance.now() : 0;
       ctx.drawImage(canvas, 0, 0);
       const pixels = ctx.getImageData(260, 80, 388, 352).data;
+      const readAt = input ? performance.now() : 0;
       let warm = 0, delta = 0;
       for (let i = 0; i < pixels.length; i += 4) {
         if (pixels[i] > pixels[i + 2] + 15) warm++;
@@ -324,12 +337,13 @@
       if (cancelBatch && !requested && ++batchFrames >= 12)
         report('ERROR no combined scene and sky upload');
       if (input && document.hidden) return report('ERROR input profiling requires a visible page');
-      if (input && injected && warm < 1000) return report('ERROR missing model after wheel input');
+      if (input && injected && warm < 1000) return report('ERROR missing model after input');
       if (cancelProgress || warm < 1000 || !resumed) return;
       if (!previous) {
-        if (input && ++settled < 5) return;
+        if (input && !drag && ++settled < 5) return;
         brown = warm;
         previous = pixels;
+        if (drag) return raf(move);
         const zoom = () => {
           const event = new WheelEvent('wheel', {
             deltaY: input ? (samples.length % 2 ? 120 : -120) : -240,
@@ -338,6 +352,7 @@
           injected = true;
           if (input) sentAt = performance.now();
           canvas.dispatchEvent(event);
+          if (input) dispatched = performance.now();
         };
         // 默认场景在查看器同轮刷新回调之后注入，其他场景保留提交后立即注入。
         if (input || !location.search) raf(zoom);
@@ -346,17 +361,28 @@
         if (input) {
           // 读回只确认本次提交可见的模型变化，延迟截止到提交返回。
           samples.push(submitted - sentAt);
+          phases.push({dispatchMs: dispatched - sentAt,
+            lastOffscreenMs: lastOffscreenAt === undefined ? null : lastOffscreenAt - sentAt,
+            readbackMs: readAt - readStart,
+            intervalMs: lastInput === undefined ? null : sentAt - lastInput});
+          lastInput = sentAt;
+          lastOffscreenAt = undefined;
           if (samples.length < sampleCount) {
-            previous = undefined;
             injected = false;
+            if (drag) {
+              previous = pixels;
+              return raf(move);
+            }
+            previous = undefined;
             settled = 0;
             return;
           }
+          if (drag) orbitDrag.release();
         }
         changed = delta;
         exit();
       } else if (injected && (input || !location.search)) {
-        report('ERROR wheel input missed the next canvas submission');
+        report('ERROR input missed the next canvas submission at sample ' + (samples.length + 1));
       }
     });
   };

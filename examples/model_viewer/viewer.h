@@ -67,6 +67,7 @@ struct host {
   gpu::pixel_extent extent{width, height};
   float aspect() const { return float(extent.width) / extent.height; }
   int drag = -1;
+  unsigned orbit_events{};
   examples::io::reader files{};
   viewer::decode_backend worker{};
   std::optional<viewer::decode_job> decoder{};
@@ -89,8 +90,11 @@ struct host {
       io.AddMousePosEvent(e.motion.x, e.motion.y);
       if (drag == 2)
         orbit.pan(e.motion.xrel, e.motion.yrel, extent.height);
-      else if (drag >= 0)
+      else if (drag >= 0) {
         orbit.orbit(e.motion.xrel, e.motion.yrel, extent.height);
+        if (timing.enabled)
+          ++orbit_events;
+      }
     }
     if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN || e.type == SDL_EVENT_MOUSE_BUTTON_UP) {
       int button = e.button.button == SDL_BUTTON_LEFT     ? 0
@@ -670,6 +674,9 @@ caors::task<void> render_scene(host& h, window_owner& window, caors::vector<view
               .ok());
     rd::camera camera;
     auto viewpoint = orbit;
+    // 对照宿主派发的拖动次数，区分本帧已采纳的移动和准备期间到达的新输入。
+    if (h.timing.enabled && h.orbit_events)
+      std::printf("cpu-orbit %u\n", h.orbit_events);
     if (index)
       viewpoint.yaw += .8f;
     camera.forward = -viewpoint.direction();

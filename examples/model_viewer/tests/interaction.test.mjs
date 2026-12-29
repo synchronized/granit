@@ -3,7 +3,7 @@
 
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {summarize, summarizeCpu, summarizePasses} from './interaction.mjs';
+import {summarize, summarizeCpu, summarizeDrag, summarizePasses} from './interaction.mjs';
 
 test('只统计完整帧，跨帧通知和刷新不增加提交次数', () => {
   const events = [
@@ -75,4 +75,24 @@ test('统计没有执行任务的回调，拒绝越界计数与混合格式', ()
   assert.equal(summarizeCpu([first, second]).idlePerFrame, 3);
   assert.throws(() => summarizeCpu([[1, ...Array(12).fill(0), 2]]), /格式错误/);
   assert.throws(() => summarizeCpu([first, second.slice(0, -1)]), /格式错误/);
+});
+
+test('相机采样后到达的移动延至下一帧，同一输入只统计一次', () => {
+  const result = summarizeDrag([
+    [0, 'move', 1], [2, 'orbit', 1], [3, 'move', 2], [7, 'canvas'],
+    [8, 'orbit', 1], [9, 'canvas'], [10, 'move', 3], [11, 'orbit', 3], [14, 'canvas']
+  ]);
+  assert.equal(result.firstMs, 7);
+  assert.equal(result.count, 3);
+  assert.equal(result.merged, 1);
+  assert.equal(result.p50Ms, 7);
+  assert.equal(result.maxMs, 11);
+  assert.equal(result.toCamera.p95Ms, 8);
+  assert.equal(result.toSubmit.p95Ms, 5);
+});
+
+test('拒绝无法对应输入的相机编号和未提交的末次移动', () => {
+  assert.throws(() => summarizeDrag([[0, 'orbit', 1]]), /编号无效/);
+  assert.throws(() => summarizeDrag([[0, 'move', 2]]), /不连续/);
+  assert.throws(() => summarizeDrag([[0, 'move', 1], [1, 'orbit', 1]]), /未提交/);
 });

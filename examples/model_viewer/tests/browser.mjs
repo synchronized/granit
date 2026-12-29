@@ -8,18 +8,22 @@ import {rm} from 'node:fs/promises';
 import {createServer} from 'node:http';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {summarize, summarizeCpu, summarizePasses} from './interaction.mjs';
+import {summarize, summarizeCpu, summarizeDrag, summarizePasses} from './interaction.mjs';
 
 const [, , folder, chrome, ...args] = process.argv;
 const windowed = args.includes('--windowed');
 const modes = args.filter(arg => arg !== '--windowed');
 const [mode] = modes;
-const supported = ['--timing', '--interaction', '--gpu-profile', '--cpu-profile', '--input-profile'];
+const supported = ['--timing', '--interaction', '--gpu-profile', '--cpu-profile',
+                   '--input-profile', '--drag-profile', '--drag-late', '--drag-check'];
 if (!folder || !chrome || modes.length > 1 || (mode && !supported.includes(mode)))
   throw Error('需要查看器输出目录和 Chrome 可执行路径，可加 --windowed 和一种采样模式 ' + supported.join('、'));
 
-const timing = mode && mode !== '--input-profile';
-const script = readFileSync(new URL(timing ? './timing.js' : './browser.js', import.meta.url), 'utf8');
+const timing = mode && mode !== '--input-profile' && mode !== '--drag-check';
+const dragProfile = mode === '--drag-profile' || mode === '--drag-late';
+const readScript = path => readFileSync(new URL(path, import.meta.url), 'utf8');
+const pointer = (dragProfile || mode === '--drag-check') ? readScript('./drag.js') : '';
+const script = pointer + readScript(timing ? './timing.js' : './browser.js');
 const files = new Map([['/index.html', 'text/html; charset=utf-8'],
   ['/granit_model_viewer.js', 'text/javascript'],
   ['/granit_model_viewer.wasm', 'application/wasm'],
@@ -76,7 +80,9 @@ async function run(query) {
     if (timing && mode !== '--timing') {
       const report = JSON.parse(result.slice(5));
       report.interaction = summarize(report.marks.events);
-      if (mode === '--cpu-profile') report.cpu = summarizeCpu(report.marks.cpuFrames);
+      if (dragProfile) report.drag = summarizeDrag(report.marks.events);
+      if (mode === '--cpu-profile' || dragProfile)
+        report.cpu = summarizeCpu(report.marks.cpuFrames);
       if (mode === '--gpu-profile') report.gpu = summarizePasses(report.marks.passes);
       console.log('DONE ' + JSON.stringify(report));
     } else console.log(result);
