@@ -201,6 +201,8 @@
 
 ### [174 标准效果与窗口组合](rendering.md#174-标准效果与窗口组合)
 
+### [查看器 WebGPU 通知与轮询实验](rendering.md#查看器-webgpu-通知与轮询实验)
+
 ### [M8 独立消费者 · GSI/GSC/GRP](rendering.md#m8-独立消费者--gsigscgrp)
 
 ## [诊断、回归与基准](diagnostics.md)

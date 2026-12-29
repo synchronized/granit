@@ -158,6 +158,36 @@ ImGui 在交换链上的逐像素输出。Linux 后续已复验独立查看器�
   Chrome WebGPU 另以 Emscripten Release 父工程运行双 Canvas，得到
   `image-regression-ok`、`forward-pixels-ok`、`surface-pair-ok` 和 `gpu-live-ok`。
 
+### 查看器 WebGPU 通知与轮询实验
+
+2026-12-29，Windows，Chrome 159.0.8154.113 无头模式，提交 `558cb522` 的 Emscripten
+Release。使用 [查看器计时脚本](../../examples/model_viewer/tests/timing.js)的
+`--cpu-profile` 路径，在 FlightHelmet 完整加载后连续缩放五秒。仅在本地测试页做对照，
+未改变产品调度，原命令本身不会启用实验。
+
+- 两组均旁听已有 `onSubmittedWorkDone` 和 `popErrorScope` 的 Promise，记录待定数量。
+  对照组保持原调度。实验组在登记、成功或失败时重置计数并释放暂存的即时消息。
+  有待定 Promise 且连续到第八次 `setimmediate` 投递时，最多暂存一条，8 ms 定时器兜底。
+  该消息名来自本次 Emscripten 生成代码。拦截页面消息只用于估计收益，不能作为宿主契约。
+- 运行次序为实验、对照、对照、实验、实验、对照。下表取各组三轮指标的中位数。
+  无任务指执行器没有执行渲染任务，回调内时间含调度影响。
+
+| 组别 | 平均回调次数/帧 | 平均无任务次数/帧 | 回调内耗时 P50 | 提交间隔 P95 |
+|---|---:|---:|---:|---:|
+| 对照 | 283 | 163 | 4.0 ms | 20.3 ms |
+| 两类通知 | 55 | 9 | 3.6 ms | 20.0 ms |
+
+三轮实验共暂存 3314 次，4 次由定时器恢复。另两轮仅用队列登记和完成信号，
+分别触发 31、27 次兜底，提交间隔 P95 为 28.7、28.9 ms。不能只依赖队列完成。
+在提交后和同轮刷新回调后分别注入 24 次滚轮事件，对照组和两类通知组均在下一次画布
+提交看到模型区域变化。没有测量显示器延迟、功耗或整机 CPU 收益。
+
+[设备推进](../../src/gpu/backends/webgpu/device.cpp)先分发 WebGPU 回调，
+[实例轮询](../../src/gpu/core/device.cpp)再通知请求等待者，
+[协程适配](../../include/granit/integrations/caors/compound_async.h)通过 Caors 完成源恢复。
+仅在执行器入队时通知宿主无法覆盖最前面的等待。本次没有验证停轮询时的取消、设备丢失、
+后台标签页与销毁竞态，也未验证其他浏览器。
+
 ## M8 独立消费者 · GSI/GSC/GRP
 
 180–183 按[独立构建步骤](../guides/build.md)复验。Windows 宿主使用安装的 ShaderTools
