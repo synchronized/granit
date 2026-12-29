@@ -77,6 +77,10 @@ for (std::size_t i = 0; i < batch.count; ++i) {
 零纳秒有效。样本自有文本，可脱离设备保存。collect 消费已返回项，空输出不消费，
 has_more 只描述此刻的就绪队列。示例见[安装消费者](../../tests/backends/common/lifecycle.cpp)。
 
+渲染图按物理通道计时。同一条 `draw_opaque` 或 `draw_layer` 命令内，连续绘制的绑定组
+逐槽相同时共用一个通道，切换管线仍可共用。绑定组改变后开启新通道并保留已有附件内容。
+例如绑定顺序为 A、A、B、A 时，四次绘制对应三个渲染通道样本。
+
 每设备最多 32 个录制块，每块 64 个区间，最多缓存 1024 条就绪结果。满池跳过，
 满队列丢弃新结果。未饱和时 accepted_scopes 等于 pending_scopes、valid_samples
 和 invalid_samples 之和。discarded_samples 与终态重叠。严格基准要独占采集，

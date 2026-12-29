@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Granit contributors
 
+#include <algorithm>
 #include <caors/containers/vector.h>
 #ifdef CAORS_PROFILE_TRACY
 #include <caors/profiling/profiling.h>
@@ -96,19 +97,25 @@ bool encode(gpu::command_encoder& encoder, const detail::command& c,
       return encoder.begin_render_pass(view.view.ref(), load, {}, {view.depth.ref(), load}, c.label)
                  .ok() &&
              encoder.end_pass().ok();
-    for (auto& draw : c.draws) {
+    // 同一命令内附件和标签固定。只合并绑定组逐槽相同的连续绘制，保持原顺序。
+    for (std::size_t i = 0; i < c.draws.size();) {
+      const auto groups = c.draws[i].inputs.groups();
       gpu::depth_attachment depth{};
       if (c.op == detail::action::draw_opaque)
         depth = {view.depth.ref(), load};
-      if (encoder.begin_render_pass(view.view.ref(), load, draw.inputs.groups(), depth, c.label)
-              .failed() ||
-          (draw.streams.empty()
-               ? encoder.draw(draw.pipeline, draw.vertices)
-               : encoder.draw_geometry(draw.pipeline,
-                                       {draw.streams, draw.indices, draw.vertices, draw.first,
-                                        draw.count, draw.instances, draw.clip}))
-              .failed() ||
-          encoder.end_pass().failed())
+      if (encoder.begin_render_pass(view.view.ref(), load, groups, depth, c.label).failed())
+        return false;
+      do {
+        const auto& draw = c.draws[i++];
+        auto result = draw.streams.empty()
+                          ? encoder.draw(draw.pipeline, draw.vertices)
+                          : encoder.draw_geometry(
+                                draw.pipeline, {draw.streams, draw.indices, draw.vertices,
+                                                draw.first, draw.count, draw.instances, draw.clip});
+        if (result.failed())
+          return false;
+      } while (i < c.draws.size() && std::ranges::equal(groups, c.draws[i].inputs.groups()));
+      if (encoder.end_pass().failed())
         return false;
       load = gpu::attachment_load::load;
     }

@@ -383,6 +383,104 @@ TEST_CASE("图执行在设备预算不足时回滚，在途资源不回池，完
   CHECK(root.close_status().drained());
 }
 
+TEST_CASE("图只合并连续且逐槽同组的绘制，切换管线保持绘制顺序", "[graph]") {
+  namespace rg = granit::render_graph;
+  auto root = create_instance().value();
+  {
+    auto d = open_ready(root);
+    auto take = [&](auto request) {
+      root.poll();
+      auto ready = request.try_take();
+      REQUIRE(ready);
+      REQUIRE(ready->ok());
+      return std::move(*ready).value();
+    };
+    auto group = take(d.request_bind_group_layout({}));
+    auto common = take(d.request_bind_group(group.ref(), {}));
+    auto a = take(d.request_bind_group(group.ref(), {}));
+    auto b = take(d.request_bind_group(group.ref(), {}));
+    REQUIRE(a.ref() != b.ref());
+    bind_group_layout_ref slots[]{group.ref(), group.ref()};
+    auto layout = take(d.request_pipeline_layout(slots));
+    auto vs = take(d.request_shader_module(portable::program("sample")->vertex->code));
+    auto fs = take(d.request_shader_module(portable::program("sample")->fragment->code));
+    graphics_pipeline_desc desc{layout.ref(), {vs.ref(), "main"}, {fs.ref(), "main"}};
+    desc.depth = {compare_mode::less, true};
+    auto first = take(d.request_graphics_pipeline(desc));
+    desc.depth = {compare_mode::greater, true};
+    auto second = take(d.request_graphics_pipeline(desc));
+
+    rg::builder graph;
+    auto pass = graph.add_pass("opaque").value();
+    auto output = [&](const char* name, texture_format format) {
+      auto slot = graph.create_texture(name, {4, 4, 1, 1, format, texture_usage::render_attachment})
+                      .value();
+      return graph
+          .write(pass, slot, rg::write_mode::discard, texture_view_desc{0, 1, 0, 1},
+                 rg::coverage::full)
+          .value();
+    };
+    auto color = output("color", texture_format::rgba8_unorm);
+    auto depth = output("depth", texture_format::depth32_float);
+    rg::draw_bindings x{common.ref(), a.ref()}, y{common.ref(), b.ref()};
+    REQUIRE(graph.side_effect(pass).ok());
+    REQUIRE(
+        graph
+            .record(pass, std::pair{color, depth},
+                    [x, y, p = first.ref(), q = second.ref()](const auto& out, rg::recorder& r) {
+                      rg::opaque_draw draws[]{{p, x, 3}, {q, x, 3}, {q, y, 3}, {p, x, 3}};
+                      r.draw_opaque(out.first, out.second, draws);
+                    })
+            .ok());
+    rg::execution exec(std::move(graph).finish().value().compile().value());
+    for (bool profile : {false, true}) {
+#if GRANIT_ENABLE_GPU_PROFILING
+      if (profile)
+        REQUIRE(d.start_profiling({true, false, false}).ok());
+#else
+      if (profile)
+        break;
+#endif
+      REQUIRE(exec.begin(d).ok());
+      bool ready = false;
+      for (int i = 0; i < 8 && !ready; ++i) {
+        root.poll();
+        ready = exec.poll(d).value();
+      }
+      REQUIRE(ready);
+      const auto& uses = impl::latest_commands->uses;
+      using enum impl::access_kind;
+      REQUIRE(uses.size() == 7);
+      CHECK(uses[0].kind == clear_attachment);
+      CHECK(uses[0].depth_load == attachment_load::clear);
+      for (auto i : {3, 5}) {
+        CHECK(uses[i].kind == load_attachment);
+        CHECK(uses[i].depth_load == attachment_load::load);
+      }
+      for (auto i : {1, 2, 4, 6})
+        CHECK(uses[i].kind == draw);
+      CHECK(uses[1].target != uses[2].target);
+      CHECK(uses[2].target == uses[4].target);
+      CHECK(uses[1].target == uses[6].target);
+      CHECK(uses[0].groups != uses[3].groups);
+      CHECK(uses[0].groups == uses[5].groups);
+      auto receipt = exec.submit(d).value();
+      REQUIRE(receipt.observer);
+      impl::latest_commands->safe = true;
+      root.poll();
+      REQUIRE(receipt.observer->status()->ok());
+#if GRANIT_ENABLE_GPU_PROFILING
+      profile_sample samples[4];
+      CHECK(d.collect_profiles(samples).count == (profile ? 3 : 0));
+#endif
+    }
+  }
+  root.request_close();
+  for (int i = 0; i < 8; ++i)
+    root.poll();
+  CHECK(root.close_status().drained());
+}
+
 TEST_CASE("图提交拒绝尺寸不匹配和已取消的窗口图像，拒绝后仍可提交", "[graph]") {
   namespace rg = granit::render_graph;
   surface_kind kinds[] = {surface_kind::canvas};
