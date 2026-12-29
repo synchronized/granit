@@ -178,14 +178,6 @@ std::optional<material_result<forward_recipe>> forward_view_state::advance(state
     s.pending.reset();
     return caors::unexpected{issue};
   };
-  // 天空上传不依赖阴影。每轮分别推进，完成的一侧保留结果，不重复提交或取走。
-  if (!w.background) {
-    if (auto sky = w.sky.try_take(d)) {
-      if (sky->failed())
-        return fail(sky->error());
-      w.background.emplace(std::move(*sky).value());
-    }
-  }
   if (!w.shadows_ready) {
     if (auto ready = s.cache.poll(d)) {
       if (ready->failed())
@@ -202,6 +194,21 @@ std::optional<material_result<forward_recipe>> forward_view_state::advance(state
     if (scene.failed())
       return fail(scene.error());
     w.scene.emplace(std::move(scene).value());
+  }
+  // 上传只读常量不依赖阴影视图。两边共用同一次提交，绑定仍各自等待所需视图。
+  if (!w.background && !w.foreground) {
+    auto sent = w.scene->prepare_upload(d, &w.sky);
+    if (sent.failed())
+      return fail(sent.error());
+    if (!sent.value())
+      return {};
+  }
+  if (!w.background) {
+    if (auto sky = w.sky.try_take(d)) {
+      if (sky->failed())
+        return fail(sky->error());
+      w.background.emplace(std::move(*sky).value());
+    }
   }
   if (!w.foreground && s.cache.views_ready()) {
     if (auto scene = w.scene->try_take(d)) {

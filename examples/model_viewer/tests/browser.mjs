@@ -98,6 +98,7 @@ if (!mode) {
   await run('?decode');
   await run('?upload');
   await run('?cancel-progress');
+  await run('?cancel-batch');
   await run('?corrupt');
   await run('?material');
 }

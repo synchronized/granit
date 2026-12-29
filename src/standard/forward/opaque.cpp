@@ -140,6 +140,7 @@ struct opaque_request::lighting_job {
   gpu::bind_group_layout layout;
   gpu::buffer buffer;
   std::optional<gpu::submission> upload;
+  bool bindings_started{};
   bool uploaded{};
   gpu::bind_group_request view_group;
   lighting_job(const gpu::device& d, const forward_lighting* l, gpu::shader_library lib,
@@ -519,7 +520,7 @@ void opaque_request::watch(gpu::detail::notification& node, bool attach) noexcep
     async_access::attach(job.view_group, waiter);
 }
 
-material_result<bool> opaque_request::prepare_lighting(const gpu::device& d) {
+material_result<bool> opaque_request::prepare_buffers() {
   auto& job = *lighting_;
   if ((job.lights || data_->sky) && job.layout.empty()) {
     auto result = job.layout_request.try_take();
@@ -548,36 +549,73 @@ material_result<bool> opaque_request::prepare_lighting(const gpu::device& d) {
       draw.streams.back().buffer = data_->instances.ref();
     job.instance_request.reset();
   }
-  if (!job.upload) {
-    auto encoder = d.create_command_encoder();
-    if (encoder.failed() ||
-        (job.lights && encoder.value()
-                           .upload_buffer(job.buffer.ref(), 0, std::as_bytes(job.lights->values()))
-                           .failed()) ||
-        (job.maps && encoder.value()
-                         .upload_buffer(job.buffer.ref(), job.shadow_offset,
-                                        std::as_bytes(std::span(job.constants)))
-                         .failed()))
-      return caors::unexpected{material_issue::upload_failed};
-    if (data_->environment && encoder.value()
-                                  .upload_buffer(job.buffer.ref(), job.env_offset,
-                                                 std::as_bytes(std::span(job.environment_rows)))
-                                  .failed())
-      return caors::unexpected{material_issue::upload_failed};
-    if (!job.transforms.empty() &&
-        encoder.value()
-            .upload_buffer(data_->instances.ref(), 0, std::as_bytes(std::span(job.transforms)))
+  return true;
+}
+
+material_result<bool> opaque_request::prepare_upload(const gpu::device& d, opaque_request* sky) {
+  if (!lighting_ || lighting_->upload)
+    return true;
+  auto ready = prepare_buffers();
+  if (ready.failed() || !ready.value())
+    return ready;
+  // 天空仅有环境常量。缓冲尚未就绪时保留独立上传，避免给场景增加等待条件。
+  if (sky) {
+    auto available = sky->prepare_buffers();
+    if (available.failed())
+      return caors::unexpected{available.error()};
+    if (!available.value())
+      sky = nullptr;
+  }
+  auto& job = *lighting_;
+  auto encoder = d.create_command_encoder();
+  if (encoder.failed() ||
+      (job.lights && encoder.value()
+                         .upload_buffer(job.buffer.ref(), 0, std::as_bytes(job.lights->values()))
+                         .failed()) ||
+      (job.maps && encoder.value()
+                       .upload_buffer(job.buffer.ref(), job.shadow_offset,
+                                      std::as_bytes(std::span(job.constants)))
+                       .failed()))
+    return caors::unexpected{material_issue::upload_failed};
+  if (data_->environment && encoder.value()
+                                .upload_buffer(job.buffer.ref(), job.env_offset,
+                                               std::as_bytes(std::span(job.environment_rows)))
+                                .failed())
+    return caors::unexpected{material_issue::upload_failed};
+  if (!job.transforms.empty() &&
+      encoder.value()
+          .upload_buffer(data_->instances.ref(), 0, std::as_bytes(std::span(job.transforms)))
+          .failed())
+    return caors::unexpected{material_issue::upload_failed};
+  if (sky) {
+    auto& background = *sky->lighting_;
+    if (encoder.value()
+            .upload_buffer(background.buffer.ref(), background.env_offset,
+                           std::as_bytes(std::span(background.environment_rows)))
             .failed())
       return caors::unexpected{material_issue::upload_failed};
-    auto cmd = std::move(encoder).value().finish();
-    if (cmd.failed())
-      return caors::unexpected{material_issue::upload_failed};
-    auto sent = data_->queue.submit(cmd.value());
-    if (sent.retry_after_poll())
-      return false;
-    if (!sent.accepted())
-      return caors::unexpected{material_issue::upload_failed};
-    job.upload = sent.observer;
+  }
+  auto cmd = std::move(encoder).value().finish();
+  if (cmd.failed())
+    return caors::unexpected{material_issue::upload_failed};
+  auto sent = data_->queue.submit(cmd.value());
+  if (sent.retry_after_poll())
+    return false;
+  if (!sent.accepted())
+    return caors::unexpected{material_issue::upload_failed};
+  job.upload = sent.observer;
+  if (sky)
+    sky->lighting_->upload = sent.observer;
+  return true;
+}
+
+material_result<bool> opaque_request::prepare_lighting(const gpu::device& d) {
+  auto ready = prepare_upload(d);
+  if (ready.failed() || !ready.value())
+    return ready;
+  auto& job = *lighting_;
+  if (!job.bindings_started) {
+    job.bindings_started = true;
     // 各绘制共享同一份光照上传，已发布材质不因相机或灯光变化重新打包。
     if (job.lights || data_->sky) {
       caors::vector<gpu::binding> entries;

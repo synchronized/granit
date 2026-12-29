@@ -47,7 +47,8 @@
   const duringRead = Boolean(stopAt);
   const missing = location.search === '?missing';
   const early = location.search === '?early';
-  const cancelProgress = location.search === '?cancel-progress';
+  const cancelBatch = location.search === '?cancel-batch';
+  const cancelProgress = cancelBatch || location.search === '?cancel-progress';
   let released = false;
   // 操作编号按 viewer_decoder::module 的声明顺序从 1 开始。
   const cancelOp = {'?bake': 2, '?inspect': 3, '?mesh': 4}[location.search];
@@ -187,7 +188,7 @@
     if (duringRead && (!aborted || images)) report('ERROR read not aborted before shutdown');
     else if (cancelProgress && (!requested || !released))
       report('ERROR shutdown before queue notification');
-    else if (cancelProgress) report('DONE pending queue drained');
+    else if (cancelProgress) report(cancelBatch ? 'DONE combined upload drained' : 'DONE pending queue drained');
     else if (cancel && requested) report('DONE cancelled and drained');
     else if (!cancel && ready && !resumed) report('ERROR animation frames did not resume');
     else if (!cancel && ready && changed > 1000) report('DONE drained ' + brown + ' warm, ' + changed + ' changed');
@@ -231,11 +232,39 @@
   }
 
   if (cancelProgress) {
-    // 保留首个交互帧的真实队列通知，跨刷新请求退出，随后才允许完成交付。
+    // 场景还写入实例顶点流。画布提交也会写入多个常量缓冲，不能将其当成合批。
+    let combined = false;
+    if (cancelBatch) {
+      const targets = new WeakMap();
+      const instances = new WeakSet();
+      const batches = new WeakSet();
+      const copy = GPUCommandEncoder.prototype.copyBufferToBuffer;
+      GPUCommandEncoder.prototype.copyBufferToBuffer = function(...args) {
+        const destination = args[2];
+        if (ready && (destination.usage & GPUBufferUsage.VERTEX)) instances.add(this);
+        if (ready && (destination.usage & GPUBufferUsage.UNIFORM)) {
+          if (!targets.has(this)) targets.set(this, new Set());
+          targets.get(this).add(destination);
+        }
+        return copy.apply(this, args);
+      };
+      const finish = GPUCommandEncoder.prototype.finish;
+      GPUCommandEncoder.prototype.finish = function(...args) {
+        const commands = finish.apply(this, args);
+        if (instances.has(this) && targets.get(this)?.size >= 2) batches.add(commands);
+        return commands;
+      };
+      const submit = GPUQueue.prototype.submit;
+      GPUQueue.prototype.submit = function(commands) {
+        combined = !acquired && commands.some(command => batches.has(command));
+        return submit.call(this, commands);
+      };
+    }
+    // 保留选中提交的真实队列通知，跨刷新请求退出，随后才允许完成交付。
     const done = GPUQueue.prototype.onSubmittedWorkDone;
     GPUQueue.prototype.onSubmittedWorkDone = function(...args) {
       const pending = done.apply(this, args);
-      if (!ready || requested) return pending;
+      if (!ready || requested || (cancelBatch && !combined)) return pending;
       requested = true;
       const gate = new Promise(resolve => raf(() => {
         exit();
@@ -245,7 +274,7 @@
     };
   }
   // 只在取得画布纹理后的提交上比较像素，忽略同一帧的离屏提交。
-  let acquired = false, injected = false;
+  let acquired = false, injected = false, batchFrames = 0;
   const current = GPUCanvasContext.prototype.getCurrentTexture;
   GPUCanvasContext.prototype.getCurrentTexture = function(...args) {
     const texture = current.apply(this, args);
@@ -279,6 +308,8 @@
         if (images > 0 && images < 15 && warm > 1000) preview = true;
         return;
       }
+      if (cancelBatch && !requested && ++batchFrames >= 12)
+        report('ERROR no combined scene and sky upload');
       if (cancelProgress || warm < 1000 || !resumed) return;
       if (!previous) {
         brown = warm;
