@@ -20,7 +20,8 @@ enum feature : unsigned {
   post = 1u << 10,
   cast = 1u << 11,
   combined = 1u << 12,
-  tone = 1u << 13
+  tone = 1u << 13,
+  skinning = 1u << 14
 };
 struct combination {
   std::string_view vertex, fragment;
@@ -71,8 +72,28 @@ inline constexpr combination programs[] = {
     {"canvas_vertex", "canvas_solid", canvas},
     {"canvas_world", "canvas_solid", debug},
     {"pick_vertex", "canvas_solid", picking},
+    {"skin_mesh", "forward", forward | skinning},
+    {"skin_textured_mesh", "textured_forward", forward | base_color | skinning},
+    {"skin_textured_mesh", "textured_ibl", ibl | base_color | skinning},
+    {"skin_textured_mesh", "textured_shadow_ibl", combined | base_color | skinning},
+    {"skin_textured_mesh", "textured_shadowed", shadow | base_color | skinning},
+    {"skin_textured_mesh", "uv_ibl", ibl | pbr | skinning},
+    {"skin_textured_mesh", "uv_forward", forward | pbr | skinning},
+    {"skin_textured_mesh", "uv_shadowed", shadow | pbr | skinning},
+    {"skin_textured_mesh", "uv_shadow_ibl", combined | pbr | skinning},
+    {"skin_mapped_mesh", "mapped_ibl", ibl | pbr | skinning},
+    {"skin_mapped_mesh", "mapped_forward", forward | pbr | skinning},
+    {"skin_mapped_mesh", "mapped_shadowed", shadow | pbr | skinning},
+    {"skin_mapped_mesh", "mapped_shadow_ibl", combined | pbr | skinning},
+    {"skin_mesh", "shadowed", shadow | skinning},
+    {"skin_mesh", "ibl", ibl | skinning},
+    {"skin_mesh", "shadow_ibl", combined | skinning},
+    {"skin_cast", "cast", cast | skinning},
+    {"skin_masked_cast", "masked_cast", cast | skinning},
+    {"skin_masked_pick_vertex", "masked_pick", picking | skinning},
+    {"skin_pick_vertex", "canvas_solid", picking | skinning},
 };
 inline constexpr std::string_view headers[] = {
-    "mask_pass",   "cast",          "pick_vertex", "mapped_direct", "maps",     "mesh", "effects",
-    "environment", "shadow_filter", "ibl",         "surface",       "lighting", "pbr"};
+    "skin",    "mask_pass",   "cast",          "pick_vertex", "mapped_direct", "maps",     "mesh",
+    "effects", "environment", "shadow_filter", "ibl",         "surface",       "lighting", "pbr"};
 } // namespace granit::detail::standard_program

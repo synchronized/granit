@@ -20,6 +20,7 @@ unsigned select_features(std::string_view list) {
     unsigned flags;
   };
   constexpr option options[] = {
+      {"skinning", skinning},
       {"unlit", unlit},
       {"forward", forward},
       {"base-color", base_color},

@@ -3,6 +3,7 @@
 
 add_library(granit_rendering STATIC
   draw.cpp
+  skin.cpp
   geometry.cpp
   geometry_upload.cpp
   material.cpp
@@ -24,6 +25,7 @@ target_sources(granit_rendering PUBLIC FILE_SET HEADERS BASE_DIRS "${root}/inclu
     "${root}/include/granit/integrations/caors/rendering_async.h"
     "${root}/include/granit/rendering/material.h"
     "${root}/include/granit/rendering/pipeline.h"
+    "${root}/include/granit/rendering/skin.h"
     "${root}/include/granit/rendering/scene.h"
     "${root}/include/granit/rendering/view.h")
 install(TARGETS granit_rendering EXPORT GranitRendering

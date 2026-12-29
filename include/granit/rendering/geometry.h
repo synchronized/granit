@@ -42,6 +42,14 @@ class geometry {
 
 public:
   geometry() = default;
+  /** 返回经上传校验的关节数量下限，零表示静态几何。 */
+  [[nodiscard]] std::uint32_t required_joints() const noexcept { return joints_; }
+
+private:
+  friend class geometry_upload_request;
+  std::uint32_t joints_{};
+
+public:
   /** 仅同一份不可变几何的副本相等。 */
   friend bool operator==(const geometry&, const geometry&) noexcept = default;
   /** 设备线程检查归属、用途、布局和容量，复制输入。索引值由上传方保证。 */
