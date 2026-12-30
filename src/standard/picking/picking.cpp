@@ -246,6 +246,11 @@ pick_result<pick_request> pick_request::begin(const gpu::device& d, gpu::shader_
         auto c = clip[i];
         row.columns[i] = {c.x, c.y, c.z, c.w};
       }
+      if (pose.size()) {
+        // 蒙皮拾取用两个分量保存序号，另外两个保存逐实例关节偏移。
+        const auto first = item.pose.first_joint();
+        row.id = {float(id & 0xffffu), float(id >> 16), float(first & 0xffffu), float(first >> 16)};
+      }
       s->records.push_back(row);
     }
   }

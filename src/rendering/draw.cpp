@@ -67,7 +67,7 @@ scene_result<caors::vector<draw_batch>> draw_list::batches(std::uint32_t max_ins
     if (!result.empty() && result.back().count < max_instances) {
       auto& a = packets_[result.back().first];
       auto& b = packets_[i];
-      if (a.pose == b.pose && a.binding.group() == b.binding.group() &&
+      if (a.pose.group() == b.pose.group() && a.binding.group() == b.binding.group() &&
           a.part.source == b.part.source && a.part.first == b.part.first &&
           a.part.count == b.part.count &&
           detail::surface_raster(a.binding.sidedness(), a.world) ==

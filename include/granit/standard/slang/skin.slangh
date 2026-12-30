@@ -8,11 +8,13 @@ struct Joint { float4 x, y, z; };
 struct Skin {
   float3 x, y, z, t;
 };
-Skin blend_skin(float4 joints, float4 weights) {
+// 两个 16 位整数可在 FP32 实例属性中精确传递。
+Skin blend_skin(float4 joints, float4 weights, float2 offset) {
+  uint base = uint(offset.x) | (uint(offset.y) << 16);
   Skin s;
   s.x = s.y = s.z = s.t = float3(0);
   [unroll] for (int i = 0; i < 4; ++i) {
-    Joint joint = palette[uint(joints[i])];
+    Joint joint = palette[base + uint(joints[i])];
     s.x += joint.x.xyz * weights[i];
     s.y += joint.y.xyz * weights[i];
     s.z += joint.z.xyz * weights[i];

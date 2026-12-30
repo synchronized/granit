@@ -40,7 +40,8 @@ public:
   [[nodiscard]] std::span<const draw_packet> packets() const noexcept { return packets_; }
   /** 每个包一个键。空键保持原位并分隔可稳定排序的区间。 */
   [[nodiscard]] scene_result<void> sort(std::span<const std::optional<std::uint64_t>> keys);
-  /** 同绘制条件下按连续兼容范围分批。排序后需重新取得批次。 */
+  /** 同绘制条件下按连续兼容范围分批。共享绑定的不同姿态可合批，
+   * 自定义实例流须逐包处理 pose.first_joint()。排序后需重新取得批次。 */
   [[nodiscard]] scene_result<caors::vector<draw_batch>> batches(std::uint32_t max_instances) const;
   /** 按单次绑定的字节预算分批，尾部不足一条记录的空间不计入容量。 */
   [[nodiscard]] scene_result<caors::vector<draw_batch>> batches(instance_layout layout) const;

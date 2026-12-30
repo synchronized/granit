@@ -145,10 +145,9 @@ TEST_CASE("几何上传校验输入、一次交付并按提交状态退休", "[r
       }
       REQUIRE(latest->submits == 1);
       auto& commands = *impl::latest_commands;
-      REQUIRE(commands.uses.size() == 2);
-      CHECK(commands.uses[0].target == commands.uses[1].target);
+      REQUIRE(commands.uses.size() == 1);
       CHECK(commands.uses[0].offset == 0);
-      CHECK(commands.uses[1].offset == 2048);
+      CHECK(commands.uses[0].size == 3936);
       CHECK(latest->buffer_upload_bytes == 3936);
       std::array<float, 24> saved{};
       std::memcpy(saved.data(), commands.upload_prefix.data(), sizeof(saved));
@@ -166,32 +165,35 @@ TEST_CASE("几何上传校验输入、一次交付并按提交状态退休", "[r
       auto& versions = ready->value();
       REQUIRE(versions.size() == 2);
       CHECK(versions[0].layout() == versions[1].layout());
-      CHECK(versions[0].group() != versions[1].group());
+      CHECK(versions[0].group() == versions[1].group());
+      CHECK(versions[0] != versions[1]);
+      CHECK(versions[0].first_joint() == 0);
+      CHECK(versions[1].first_joint() == 41);
       auto old = versions[1];
       ready.reset();
       CHECK(old.size() == 41);
       CHECK(d.contains(old.group()));
       CHECK(request.try_take(d)->failed());
     }
-    SECTION("批次受对齐后容量限制，跨批次保留旧版本") {
+    SECTION("紧凑批次受缓冲容量限制，跨批次保留旧版本") {
       using matrix = caors::math::mat4_t<float>;
       matrix joint{1.f};
-      std::array<rd::palette_matrices, 65> poses;
+      std::array<rd::palette_matrices, 342> poses;
       poses.fill({&joint, 1});
       CHECK(rd::palette_batch_request::begin(d, poses).failed());
-      auto batch = rd::palette_batch_request::begin(d, std::span(poses).first(64)).value();
+      auto batch = rd::palette_batch_request::begin(d, std::span(poses).first(341)).value();
       for (unsigned i = 0; i < 80 && !latest->submits; ++i) {
         root.poll();
         REQUIRE_FALSE(batch.try_take(d));
       }
       REQUIRE(latest->submits == 1);
-      CHECK(latest->buffer_upload_bytes == 64 * 48);
+      CHECK(latest->buffer_upload_bytes == 341 * 48);
       impl::latest_commands->safe = true;
       root.poll();
       auto ready = batch.try_take(d);
       REQUIRE(ready);
       REQUIRE(ready->ok());
-      REQUIRE(ready->value().size() == 64);
+      REQUIRE(ready->value().size() == 341);
       auto old = ready->value().back();
       ready.reset();
       joint[3][0] = 4;

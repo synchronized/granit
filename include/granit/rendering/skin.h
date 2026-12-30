@@ -17,7 +17,9 @@ class joint_palette {
 public:
   friend bool operator==(const joint_palette&, const joint_palette&) noexcept = default;
   [[nodiscard]] std::uint32_t size() const noexcept;
-  /** 借用至最后一个版本副本释放或设备关闭。 */
+  /** 本版本在共享绑定内的矩阵起始下标，空版本返回零。 */
+  [[nodiscard]] std::uint32_t first_joint() const noexcept;
+  /** 批内共享绑定。借用至最后一个版本副本释放或设备关闭。 */
   [[nodiscard]] gpu::bind_group_ref group() const noexcept;
   [[nodiscard]] gpu::bind_group_layout_ref layout() const noexcept;
 };
@@ -39,7 +41,7 @@ public:
   palette_batch_request& operator=(palette_batch_request&&) noexcept;
   ~palette_batch_request();
   /** 设备线程立即复制非空批次。每个姿态含 1 至 256 个有限仿射矩阵。
-   * 批内共享布局和缓冲，每个版本独立绑定。缓冲须容纳对齐后的全部姿态。
+   * 批内共享布局、缓冲和绑定组。总字节数须符合缓冲及单次存储绑定上限。
    */
   [[nodiscard]] static caors::result<palette_batch_request>
   begin(const gpu::device&, std::span<const palette_matrices>);

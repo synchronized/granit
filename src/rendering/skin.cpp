@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Granit contributors
 
 #include "../gpu/device_borrow.h"
+#include <algorithm>
 #include <cmath>
 #include <granit/rendering/skin.h>
 
@@ -14,33 +15,28 @@ constexpr gpu::binding_layout field{0, gpu::binding_kind::read_only_storage,
 struct palette_storage {
   gpu::buffer buffer;
   gpu::bind_group_layout layout;
+  gpu::bind_group group;
 };
 auto invalid() { return caors::unexpected{caors::error{caors::errc::invalid_argument}}; }
 }
 struct joint_palette::data {
-  std::uint32_t count{};
+  std::uint32_t first{}, count{};
   std::shared_ptr<const palette_storage> storage;
-  gpu::bind_group group;
 };
 std::uint32_t joint_palette::size() const noexcept { return data_ ? data_->count : 0; }
+std::uint32_t joint_palette::first_joint() const noexcept { return data_ ? data_->first : 0; }
 gpu::bind_group_ref joint_palette::group() const noexcept {
-  return data_ ? data_->group.ref() : gpu::bind_group_ref{};
+  return data_ ? data_->storage->group.ref() : gpu::bind_group_ref{};
 }
 gpu::bind_group_layout_ref joint_palette::layout() const noexcept {
   return data_ ? data_->storage->layout.ref() : gpu::bind_group_layout_ref{};
 }
 struct palette_batch_request::state {
-  struct item {
-    std::shared_ptr<joint_palette::data> pose;
-    std::uint64_t offset{};
-    gpu::bind_group_request group;
-  };
+  gpu::bind_group_request group;
   gpu::queue queue;
   std::shared_ptr<palette_storage> storage = std::make_shared<palette_storage>();
   caors::vector<columns> values;
-  caors::vector<item> items;
   caors::vector<joint_palette> results;
-  std::size_t current{};
   gpu::buffer_request buffer;
   gpu::bind_group_layout_request layout;
   gpu::command_buffer commands;
@@ -61,29 +57,25 @@ palette_batch_request::begin(const gpu::device& d, std::span<const palette_matri
     if (s->queue.check(d, gpu::queue_operation::transfer).failed())
       return invalid();
     const auto caps = d.binding_limits();
-    const auto alignment = caps.storage_offset_alignment;
-    const auto limit = d.limits().max_buffer_size;
-    std::uint64_t bytes = 0;
+    const auto limit = std::min(d.limits().max_buffer_size, caps.max_storage_binding_size);
+    const auto capacity =
+        std::min<std::uint64_t>({limit / sizeof(columns), SIZE_MAX / sizeof(columns), UINT32_MAX});
     std::size_t count = 0;
     for (auto matrices : poses) {
       if (matrices.empty() || matrices.size() > 256)
         return invalid();
-      const auto size = matrices.size() * sizeof(columns);
-      const auto padding = alignment ? (alignment - bytes % alignment) % alignment : 0;
-      if (!alignment || size > caps.max_storage_binding_size || padding > limit - bytes ||
-          size > limit - bytes - padding || matrices.size() > SIZE_MAX / sizeof(columns) - count)
+      if (!caps.storage_offset_alignment || matrices.size() > capacity - count)
         return caors::unexpected{caors::error{caors::errc::unsupported}};
-      bytes += padding;
-      auto pose = std::make_shared<joint_palette::data>();
-      pose->count = static_cast<std::uint32_t>(matrices.size());
-      pose->storage = s->storage;
-      s->items.push_back({std::move(pose), bytes, {}});
-      bytes += size;
       count += matrices.size();
     }
-    s->results.resize(poses.size());
+    s->results.reserve(poses.size());
     s->values.reserve(count);
     for (auto matrices : poses) {
+      auto pose = std::make_shared<joint_palette::data>();
+      pose->first = static_cast<std::uint32_t>(s->values.size());
+      pose->count = static_cast<std::uint32_t>(matrices.size());
+      pose->storage = s->storage;
+      s->results.emplace_back().data_ = std::move(pose);
       for (const auto& m : matrices) {
         if (m[3][3] != 1.f)
           return invalid();
@@ -102,7 +94,8 @@ palette_batch_request::begin(const gpu::device& d, std::span<const palette_matri
         s->values.push_back(value);
       }
     }
-    s->buffer = d.request_buffer({bytes, gpu::buffer_usage::storage | gpu::buffer_usage::copy_dst});
+    s->buffer = d.request_buffer(
+        {count * sizeof(columns), gpu::buffer_usage::storage | gpu::buffer_usage::copy_dst});
     s->layout = d.request_bind_group_layout({&field, 1});
     return palette_batch_request(std::move(s));
   } catch (const std::bad_alloc&) {
@@ -121,8 +114,8 @@ void palette_batch_request::watch(gpu::detail::notification& node, bool attach) 
     async_access::attach(s.buffer, waiter);
   else if (s.storage->layout.empty())
     async_access::attach(s.layout, waiter);
-  else if (s.current < s.items.size())
-    async_access::attach(s.items[s.current].group, waiter);
+  else if (s.storage->group.empty())
+    async_access::attach(s.group, waiter);
   else
     async_access::watch_upload(s.queue, s.upload, node, attach);
 }
@@ -151,35 +144,24 @@ palette_batch_request::try_take(const gpu::device& d) {
     if (!*ready)
       return stop(ready->error().reason);
     p.layout = std::move(*ready).value();
-    for (auto& item : s.items) {
-      gpu::binding entry{0, p.buffer.ref(), item.offset, item.pose->count * sizeof(columns)};
-      item.group = d.request_bind_group(p.layout.ref(), {&entry, 1});
-    }
+    gpu::binding entry{0, p.buffer.ref(), 0, s.values.size() * sizeof(columns)};
+    s.group = d.request_bind_group(p.layout.ref(), {&entry, 1});
   }
-  while (s.current < s.items.size()) {
-    auto& item = s.items[s.current];
-    auto ready = item.group.try_take();
+  if (p.group.empty()) {
+    auto ready = s.group.try_take();
     if (!ready)
       return {};
     if (!*ready)
       return stop(ready->error().reason);
-    item.pose->group = std::move(*ready).value();
-    s.results[s.current++].data_ = item.pose;
+    p.group = std::move(*ready).value();
   }
   if (!s.upload && s.commands.empty()) {
     auto encoder = d.create_command_encoder();
     if (!encoder)
       return stop(encoder.error());
-    // 每个绑定只覆盖实际矩阵。对齐间隙既不上传，也不暴露给着色器。
-    auto values = std::span(s.values);
-    for (const auto& item : s.items) {
-      auto size = item.pose->count;
-      auto uploaded =
-          encoder->upload_buffer(p.buffer.ref(), item.offset, std::as_bytes(values.first(size)));
-      if (!uploaded)
-        return stop(uploaded.error());
-      values = values.subspan(size);
-    }
+    auto uploaded = encoder->upload_buffer(p.buffer.ref(), 0, std::as_bytes(std::span(s.values)));
+    if (!uploaded)
+      return stop(uploaded.error());
     auto cmd = std::move(*encoder).finish();
     if (!cmd)
       return stop(cmd.error());

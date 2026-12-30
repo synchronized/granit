@@ -916,7 +916,8 @@ class scenario {
     UNLIT_CHECK(ready->ok() && ready->value().size() == 2);
     rest_ = std::move(ready->value()[0]);
     moved_ = std::move(ready->value()[1]);
-    UNLIT_CHECK(rest_.layout() == moved_.layout() && rest_.group() != moved_.group());
+    UNLIT_CHECK(rest_.layout() == moved_.layout() && rest_.group() == moved_.group());
+    UNLIT_CHECK(rest_ != moved_ && rest_.first_joint() == 0 && moved_.first_joint() == 2);
     palette_.reset();
     return true;
   }
@@ -1319,11 +1320,9 @@ class scenario {
               .value();
       return true;
     }
-    UNLIT_CHECK(list.batches(2).value().size() ==
-                (mask_pass_ && scene_case == 18 ? 7u
-                 : scene_case == 25 || textured || (skin && pose_frame_ == pose_frame::moved)
-                     ? 2u
-                     : 1u));
+    UNLIT_CHECK(list.batches(2).value().size() == (mask_pass_ && scene_case == 18 ? 7u
+                                                   : scene_case == 25 || textured ? 2u
+                                                                                  : 1u));
     if (scene_case >= 19 && scene_case < 25) {
       UNLIT_CHECK(list.packets().size() == 2);
       receivers_ = std::move(list);
@@ -1728,7 +1727,7 @@ public:
           return false;
         }
         reuse_ = false;
-        // 从新姿态回看旧版本时，只有矩阵绑定变化，缓存必须自行识别。
+        // 从新姿态回看旧版本时，同一绑定内只有姿态版本变化，缓存必须自行识别。
         if (pose_frame_ == pose_frame::fixed)
           shadows_.invalidate();
         plan_.reset();

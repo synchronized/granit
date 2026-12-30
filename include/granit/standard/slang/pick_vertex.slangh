@@ -31,14 +31,19 @@ struct Output {
 Output main(Input v) {
   float3 p = v.position;
 #ifdef GRANIT_SKIN_GROUP
-  Skin s = blend_skin(v.joints, v.weights);
+  Skin s = blend_skin(v.joints, v.weights, v.id.zw);
   p = skin_position(s,p);
 #endif
   float4 clip = v.c0*p.x + v.c1*p.y + v.c2*p.z + v.c3;
   Output o;
   // 在齐次空间平移并缩放选中像素，保留主视图的深度和透视裁剪。
   o.position = float4(clip.xy * v.pixel.xy + clip.w * v.pixel.zw, clip.zw);
+#ifdef GRANIT_SKIN_GROUP
+  uint2 id = uint2(v.id.xy);
+  o.id = float4(id.x & 255, id.x >> 8, id.y & 255, id.y >> 8) / 255.0;
+#else
   o.id = v.id;
+#endif
 #ifdef GRANIT_MASK_PASS
   o.uv = float4(v.uv, v.uv1);
 #endif
