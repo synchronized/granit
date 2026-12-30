@@ -46,7 +46,8 @@
     Module.arguments = ['--gpu-profile'];
     marks.passes = [];
   }
-  const late = location.search === '?drag-late';
+  const spaced = location.search === '?drag-spaced';
+  const late = spaced || location.search === '?drag-late';
   const drag = late || location.search === '?drag-profile';
   const cpu = drag || location.search === '?cpu-profile';
   if (cpu) {
@@ -132,8 +133,8 @@
   const exit = () => canvas.dispatchEvent(new KeyboardEvent('keydown', {
     key: 'Escape', code: 'Escape', keyCode: 27, bubbles: true
   }));
-  // 每次浏览器刷新注入一次移动或缩放，记录真正取得画布之后的提交。
-  let ticks = 0;
+  // 按浏览器刷新节奏注入移动或缩放，记录真正取得画布之后的提交。
+  let ticks = 0, refreshes = 0;
   function interact() {
     mark('refresh');
     const t = elapsed() - marks.ready;
@@ -146,6 +147,9 @@
       return exit();
     }
     if (drag) {
+      // 每隔一次刷新派发，覆盖上一帧采样后到达、下一帧没有后续输入的情况。
+      if (spaced && ticks < orbitDrag.steps && refreshes++ % 2)
+        return requestAnimationFrame(interact);
       if (ticks < orbitDrag.steps) {
         const index = ticks;
         const move = () => {
