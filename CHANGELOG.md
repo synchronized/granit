@@ -15,7 +15,8 @@
 - ImGui 跨帧复用字体绑定和已完成的几何缓冲，顶点与索引分别更新。Canvas 可选用 `canvas_cache`。
 - 优化渲染图临时资源和 Forward 常量上传。查看器异步加载资源并在后台处理模型与环境贴图，
   增加帧率显示和拖动延迟测量。部署 Web 查看器时需一并提供解码 Worker 和模型资源。
-
+- WebGPU 支持进展通知。宿主可用 `pending_wakeup()` 判断是否有已登记唤醒的在途操作，
+  据此短暂减少轮询。关闭期间仍须持续推进。
 - 新增 `surface_options` 和无设备的四参数 `check_forward_layout`，按最终贴图用途预检网格。
 - `standard_surface::apply_full` 可一次更新常量、贴图、坐标、Alpha 和面向。失败保留候选，
   实际变化只增一次修订。原有 `apply` 保持局部更新语义。Model Viewer 已采用完整更新。
