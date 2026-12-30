@@ -7,6 +7,7 @@
 #include <granit/standard/lighting/lighting.h>
 
 namespace granit::rendering {
+class opaque_request;
 /** 距离以米计。指定正交全高时忽略透视垂直视场角（弧度）。 */
 struct shadow_camera {
   caors::vec3 eye{}, forward{0, 0, -1}, up{0, 1, 0};
@@ -87,6 +88,7 @@ class shadow_cache {
   material_result<bool> advance(const gpu::device&);
   // begin 成功后常量已固定，视图仍可能在创建。仅供 Forward 提前申请场景资源。
   shadow_maps pending_maps() const;
+  opaque_request* pending_draw() noexcept;
   bool views_ready() const noexcept;
 
 public:

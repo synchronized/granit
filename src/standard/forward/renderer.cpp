@@ -22,7 +22,7 @@ struct forward_view_state::state {
     opaque_request sky;
     std::optional<opaque_request> scene;
     std::optional<forward_opaque> background, foreground;
-    bool shadows_ready{};
+    bool uploaded{}, shadows_ready{};
   };
   std::shared_ptr<const forward_renderer::config> owner;
   shadow_cache cache;
@@ -68,7 +68,7 @@ forward_view_state::request& forward_view_state::request::operator=(request&&) n
 forward_view_state::request forward_view_state::wait() & { return request(data_.get()); }
 void forward_view_state::watch(state& s, gpu::detail::notification& node, bool attach) noexcept {
   auto& w = *s.pending;
-  if (w.scene && !w.foreground && s.cache.views_ready())
+  if (w.scene && !w.foreground && (!w.uploaded || s.cache.views_ready()))
     w.scene->watch(node, attach);
   else if (!w.shadows_ready)
     s.cache.watch(node, attach);
@@ -178,15 +178,8 @@ std::optional<material_result<forward_recipe>> forward_view_state::advance(state
     s.pending.reset();
     return caors::unexpected{issue};
   };
-  if (!w.shadows_ready) {
-    if (auto ready = s.cache.poll(d)) {
-      if (ready->failed())
-        return fail(ready->error());
-      w.shadows_ready = true;
-    }
-  }
   if (!w.scene) {
-    // 场景缓冲与阴影视图并行创建。首次推进场景会构造绑定，须等全部视图就绪。
+    // 常量只依赖投影计划。首次构造场景绑定时仍须等全部阴影视图就绪。
     auto maps = s.cache.pending_maps();
     auto scene =
         opaque_request::begin_environment_scene(d, w.draws, gpu::texture_format::rgba16_float,
@@ -195,13 +188,21 @@ std::optional<material_result<forward_recipe>> forward_view_state::advance(state
       return fail(scene.error());
     w.scene.emplace(std::move(scene).value());
   }
-  // 上传只读常量不依赖阴影视图。两边共用同一次提交，绑定仍各自等待所需视图。
-  if (!w.background && !w.foreground) {
-    auto sent = w.scene->prepare_upload(d, &w.sky);
+  // 先提交场景常量与已就绪的投影实例流，再推进阴影绘制，避免提前单独上传。
+  if (!w.uploaded) {
+    auto sent = w.scene->prepare_upload(d, &w.sky, s.cache.pending_draw());
     if (sent.failed())
       return fail(sent.error());
     if (!sent.value())
       return {};
+    w.uploaded = true;
+  }
+  if (!w.shadows_ready) {
+    if (auto ready = s.cache.poll(d)) {
+      if (ready->failed())
+        return fail(ready->error());
+      w.shadows_ready = true;
+    }
   }
   if (!w.background) {
     if (auto sky = w.sky.try_take(d)) {

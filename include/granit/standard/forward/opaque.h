@@ -54,7 +54,8 @@ class opaque_request {
   struct lighting_job;
   std::shared_ptr<lighting_job> lighting_;
   material_result<bool> prepare_buffers();
-  material_result<bool> prepare_upload(const gpu::device&, opaque_request* sky = nullptr);
+  material_result<bool> prepare_upload(const gpu::device&, opaque_request* sky = nullptr,
+                                       opaque_request* shadow = nullptr);
   material_result<bool> prepare_lighting(const gpu::device&);
   opaque_request() = default;
   friend class shadow_cache;
