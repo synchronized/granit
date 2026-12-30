@@ -373,6 +373,11 @@ float3 indirect = granit_indirect_light(material, irradiance, filtered, ab, occl
 
 ## 阴影与输出
 
+方向光按相机前向深度划分 `shadow_settings::cascade_count` 级，
+`distance` 限制最远接收深度。每级沿光线传播方向剔除完全落在接收区下游的投影物，
+保留与边界相交或可能从上游投影到接收区的物体。因此逆光时，超出阴影距离的角色
+仍可能参与近景投影。自定义 `shadow_camera` 应覆盖需要接收阴影的视野。
+
 [shadow_cache](../../include/granit/standard/shadow/shadow.h) 按投影光源和视图独占，
 在设备线程调用。`begin` 替换在途等待，成功值为真表示命中已完成的缓存。
 `poll` 取得 `shadow_maps` 后，贴图按需由主图写入。原地修改几何内容前使缓存失效。

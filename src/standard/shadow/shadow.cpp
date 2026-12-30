@@ -44,8 +44,8 @@ float caster_start(const snapshot& source, vec dir) {
   return start;
 }
 }
-scene_result<void> shadow_plan::append(const snapshot& source, vec eye, matrix vp, float a,
-                                       float b) {
+scene_result<void> shadow_plan::append(const snapshot& source, vec eye, matrix vp, float a, float b,
+                                       std::optional<float> caster_end) {
   if (!(a < b))
     return invalid;
   for (int c = 0; c < 4; ++c)
@@ -53,7 +53,10 @@ scene_result<void> shadow_plan::append(const snapshot& source, vec eye, matrix v
       if (!std::isfinite(vp[c][r]))
         return invalid;
   visibility layer;
-  auto status = layer.consume(source, m::extract_frustum<m::clip_depth::zero_to_one>(vp), eye);
+  auto clip = m::extract_frustum<m::clip_depth::zero_to_one>(vp);
+  if (caster_end)
+    clip.far_plane.distance = std::min(clip.far_plane.distance, *caster_end);
+  auto status = layer.consume(source, clip, eye);
   if (status.failed())
     return caors::unexpected{status.error()};
   layers_.push_back({vp, a, b, std::move(layer)});
@@ -77,6 +80,9 @@ scene_result<shadow_plan> shadow_plan::directional(const snapshot& source,
   auto axis = camera.forward / std::sqrt(length);
   auto basis = orientation(*dir);
   float start = caster_start(source, *dir);
+  const float axial = std::abs(m::dot(axis, *dir));
+  const auto transverse = m::cross(axis, *dir);
+  const float radial = std::sqrt(m::dot(transverse, transverse));
   shadow_plan result(s);
   result.axis_ = {axis.x, axis.y, axis.z, -m::dot(camera.eye, axis)};
   result.direction_ = {dir->x, dir->y, dir->z, 0};
@@ -104,7 +110,11 @@ scene_result<shadow_plan> shadow_plan::directional(const snapshot& source,
     float far_z = -local.z + radius + step;
     light_view[3][2] = near_z;
     auto projection = m::orthographic_rh_zo(-extent, extent, -extent, extent, 0, far_z - near_z);
-    auto status = result.append(source, camera.eye, projection * light_view, a, b);
+    // 接收区域沿光线的半径由轴向半深和横截面半对角线投影共同限定。
+    // 只收紧投影物的远裁面，保留上游遮挡物和原有贴图矩阵、深度偏移。
+    const float reach = axial * half + radial * std::hypot(y, y * camera.aspect);
+    const float caster_end = -local.z + reach + step;
+    auto status = result.append(source, camera.eye, projection * light_view, a, b, caster_end);
     if (status.failed())
       return caors::unexpected{status.error()};
     a = b;

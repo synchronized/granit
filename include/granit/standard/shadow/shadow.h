@@ -5,6 +5,7 @@
 #include <caors/containers/vector.h>
 #include <granit/rendering/pipeline.h>
 #include <granit/standard/lighting/lighting.h>
+#include <optional>
 
 namespace granit::rendering {
 class opaque_request;
@@ -33,7 +34,8 @@ class shadow_plan {
   std::uint32_t resolution_;
   float depth_bias_;
   explicit shadow_plan(shadow_settings s) : resolution_(s.resolution), depth_bias_(s.depth_bias) {}
-  scene_result<void> append(const snapshot&, caors::vec3, caors::math::mat4_t<float>, float, float);
+  scene_result<void> append(const snapshot&, caors::vec3, caors::math::mat4_t<float>, float, float,
+                            std::optional<float> caster_end = {});
 
 public:
   /** 按相机前向深度由近到远划分，拒绝无效投影、光源和质量设置。 */
