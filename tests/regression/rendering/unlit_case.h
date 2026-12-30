@@ -896,7 +896,7 @@ class scenario {
   rd::scene skin_world_{2};
   std::optional<rd::snapshot> previous_;
   std::optional<rd::palette_batch_request> palette_;
-  rd::joint_palette rest_, moved_;
+  rd::joint_palette rest_, moved_, single_;
   std::vector<std::pair<rd::pick_request, std::optional<rd::object_id>>> skin_picks_;
   bool prepare_poses(gpu::device& device) {
     if (rest_.size())
@@ -905,23 +905,33 @@ class scenario {
       using matrix = caors::math::mat4_t<float>;
       matrix rest[]{matrix{1.f}, matrix{1.f}};
       matrix moved[]{matrix{1.f}, matrix{1.f}};
-      moved[1][3][0] = -1;
-      moved[1][3][2] = .5f;
-      rd::palette_matrices poses[]{rest, moved};
+      // 同一帧对的 1/4 与 1/2 分别复现静止和位移参考姿态。跨过 16 位偏移边界。
+      rest[1][3][0] = 1;
+      rest[1][3][2] = -.5f;
+      moved[1][3][0] = -3;
+      moved[1][3][2] = 1.5f;
+      std::vector<matrix> padding(256, matrix{1.f});
+      std::vector<rd::palette_matrices> poses(256, rd::palette_matrices{padding});
+      poses.insert(poses.begin(), rest);
+      poses.emplace_back(moved);
       palette_.emplace(rd::palette_batch_request::begin(device, poses).value());
     }
     auto ready = palette_->try_take(device);
     if (!ready)
       return false;
-    UNLIT_CHECK(ready->ok() && ready->value().size() == 2);
-    rest_ = std::move(ready->value()[0]);
-    moved_ = std::move(ready->value()[1]);
+    UNLIT_CHECK(ready->ok() && ready->value().size() == 258);
+    const auto& first = ready->value().front();
+    const auto& last = ready->value().back();
+    single_ = ready->value()[1];
+    rest_ = first.interpolate(last, .25f).value();
+    moved_ = first.interpolate(last, .5f).value();
     UNLIT_CHECK(rest_.layout() == moved_.layout() && rest_.group() == moved_.group());
-    UNLIT_CHECK(rest_ != moved_ && rest_.first_joint() == 0 && moved_.first_joint() == 2);
+    UNLIT_CHECK(rest_ != moved_ && rest_.first_joint() == 0 && moved_.target_joint() == 65538);
     palette_.reset();
     return true;
   }
   bool mask_pass_{};
+  bool skin_mask_{};
   bool back_lighting_{};
   std::optional<rd::shadow_plan> plan_;
   std::optional<gpu::shader_library> shaders_;
@@ -1040,7 +1050,7 @@ class scenario {
         return false;
     }
     bool skin = scene_case == 19 && pose_frame_ != pose_frame::fixed;
-    if (skin && !prepare_poses(device))
+    if ((skin || skin_mask_) && !prepare_poses(device))
       return false;
     if (!mesh_request_ && !previous_) {
       // 两条流及索引都在本轮退出时释放，下一轮才创建实际几何。
@@ -1081,8 +1091,8 @@ class scenario {
                                            : mapped_  ? 4u
                                                       : 2u),
                    indices,
-                   skin ? std::span<const rd::skin_vertex>{influences}
-                        : std::span<const rd::skin_vertex>{}});
+                   (skin || skin_mask_) ? std::span<const rd::skin_vertex>{influences}
+                                        : std::span<const rd::skin_vertex>{}});
       UNLIT_CHECK(request.ok());
       mesh_request_.emplace(std::move(request).value());
       return false;
@@ -1125,6 +1135,8 @@ class scenario {
       obj.bounds = caors::math::sphere{{obj.world[3][0], 0, 0.5f}, 0.5f};
       obj.materials.push_back(surfaces_.front());
       obj.levels = {{0, mesh}};
+      if (skin_mask_)
+        obj.pose = rest_;
     }
     if (textured) {
       UNLIT_CHECK(rd::check_forward_layout(geo, rd::forward_inputs::textured) ==
@@ -1242,6 +1254,7 @@ class scenario {
       objects[0].world[3][0] = objects[2].world[3][0] = 0;
       objects[0].world[3][2] = .25f;
       objects[2].world[3][2] = 1.75f;
+      objects[1].pose = single_;
       objects[2].pose = moved_;
       objects[0].bounds = caors::math::sphere{{-.25f, 0, .375f}, .75f};
     }
@@ -1262,7 +1275,7 @@ class scenario {
         source = *previous_;
     }
     if (mask_pass_ && scene_case == 18) {
-      auto ids = mask_world_.replace({1, 0}, objects).value();
+      auto ids = mask_world_.replace({skin_mask_ ? 2u : 1u, 0}, objects).value();
       rd::visibility view;
       UNLIT_CHECK(view.consume(mask_world_.publish().value(), clip, {0, 0, 100}).ok());
       auto picking = rd::draw_list::collect(device, view).value();
@@ -1288,6 +1301,10 @@ class scenario {
     auto list = rd::draw_list::collect(device, camera).value();
     if (skin) {
       auto rows = source.value().objects();
+      // 单姿态和插值实例在排序后仍须合批，并保留各自的采样参数与拾取身份。
+      std::optional<std::uint64_t> order[]{1, 0};
+      UNLIT_CHECK(list.sort(order).ok());
+      UNLIT_CHECK(list.packets()[0].pose == single_ && list.packets()[1].id == rows[0].id);
       auto pick = [&](unsigned x, std::optional<rd::object_id> id, float near_plane = 0) {
         caors::math::mat4_t<float> projection{1.f};
         projection[3][2] = -near_plane;
@@ -1390,7 +1407,7 @@ class scenario {
       if (textured)
         UNLIT_CHECK(
             rd::opaque_request::begin_scene(device, list, format, lights, vp, library()).failed());
-      if (mask_pass_) {
+      if (mask_pass_ && !skin_mask_) {
         // 仅贴图材质需要混合。缺少贴图混合入口必须失败，缺少纯色混合入口应可绘制。
         gpu::shader_artifact subset[] = {portable::artifact("mesh"), portable::artifact("forward"),
                                          portable::artifact("textured_mesh"),
@@ -1741,6 +1758,12 @@ public:
         mask_pass_ = true;
         return false;
       }
+      // 复用遮罩孔洞和拾取基线。两个非静止关键帧插值得到单位变换。
+      if (mask_pass_ && !skin_mask_) {
+        skin_mask_ = true;
+        return false;
+      }
+      skin_mask_ = false;
       mask_pass_ = false;
       if (round_ == 25 && !back_lighting_) {
         back_lighting_ = true;

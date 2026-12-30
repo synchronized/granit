@@ -43,7 +43,7 @@ Output main(Vertex v) {
   Output o;
   float3 p = v.position;
 #ifdef GRANIT_SKIN_GROUP
-  Skin s = blend_skin(v.joints, v.weights, float2(v.w0.w, v.w1.w));
+  Skin s = blend_skin(v.joints, v.weights, float4(v.w0.w, v.w1.w, v.w2.w, v.w3.w));
   p = skin_position(s,p);
   float3 n = v.normal;
   float3 a0 = cross(s.y,s.z);

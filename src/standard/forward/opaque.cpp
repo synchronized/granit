@@ -5,6 +5,7 @@
 #include "../../rendering/draw_access.h"
 #include "../../rendering/draw_list_access.h"
 #include "../mask.h"
+#include "../skin_instance.h"
 #include <algorithm>
 #include <bit>
 #include <caors/containers/string.h>
@@ -472,11 +473,11 @@ opaque_request::scene_impl(const gpu::device& d, const draw_list& list, gpu::tex
           return caors::unexpected{material_issue::incompatible};
         job.transforms.push_back({v.x, v.y, v.z, v.w});
       }
-    // 裁剪矩阵已独立保存，世界矩阵固定末行的前两项可携带关节偏移。
+    // 裁剪矩阵已独立保存，世界矩阵固定末行可携带逐实例采样参数。
     if (packet.pose.size()) {
-      const auto first = packet.pose.first_joint();
-      job.transforms[job.transforms.size() - 8].w = float(first & 0xffffu);
-      job.transforms[job.transforms.size() - 7].w = float(first >> 16);
+      auto sample = detail::skin_instance(packet.pose);
+      for (unsigned i = 0; i < 4; ++i)
+        job.transforms[job.transforms.size() - 8 + i].w = sample[i];
     }
   }
   for (std::size_t i = 0; i < items.size(); ++i) {

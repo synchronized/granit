@@ -4,6 +4,7 @@
 #include "../../rendering/draw_access.h"
 #include "../../rendering/draw_list_access.h"
 #include "../mask.h"
+#include "../skin_instance.h"
 #include <algorithm>
 #include <array>
 #include <caors/containers/map.h>
@@ -247,9 +248,19 @@ pick_result<pick_request> pick_request::begin(const gpu::device& d, gpu::shader_
         row.columns[i] = {c.x, c.y, c.z, c.w};
       }
       if (pose.size()) {
-        // 蒙皮拾取用两个分量保存序号，另外两个保存逐实例关节偏移。
-        const auto first = item.pose.first_joint();
-        row.id = {float(id & 0xffffu), float(id >> 16), float(first & 0xffffu), float(first >> 16)};
+        auto sample = detail::skin_instance(item.pose);
+        row.id = {float(id & 0xffffu), float(id >> 16), sample.x, sample.y};
+        if (item.pose.weight() != 0) {
+          // 把像素缩放提前乘入裁剪矩阵，为双帧采样腾出两个分量。
+          for (auto& c : row.columns) {
+            c.x *= pixel.x;
+            c.y *= pixel.y;
+            if (!std::isfinite(c.x) || !std::isfinite(c.y))
+              return caors::unexpected{invalid_parameter};
+          }
+          row.pixel.x = sample.z;
+          row.pixel.y = sample.w;
+        }
       }
       s->records.push_back(row);
     }

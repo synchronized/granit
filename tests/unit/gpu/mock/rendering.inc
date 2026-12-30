@@ -169,9 +169,29 @@ TEST_CASE("几何上传校验输入、一次交付并按提交状态退休", "[r
       CHECK(versions[0] != versions[1]);
       CHECK(versions[0].first_joint() == 0);
       CHECK(versions[1].first_joint() == 41);
+      const auto& a = versions[0];
+      const auto& b = versions[1];
+      CHECK(a.interpolate(b, 0).value() == a);
+      CHECK(a.interpolate(b, 1).value() == b);
+      CHECK(a.interpolate(a, .5f).value() == a);
+      CHECK(a.interpolate({}, 0).failed());
+      CHECK(rd::joint_palette{}.interpolate(b, 1).failed());
+      for (float t : {-1.f, 1.1f, std::numeric_limits<float>::infinity(),
+                      std::numeric_limits<float>::quiet_NaN()})
+        CHECK(a.interpolate(b, t).failed());
+      auto mixed = b.interpolate(a, .25f).value();
+      CHECK(mixed.first_joint() == 41);
+      CHECK(mixed.target_joint() == 0);
+      CHECK(mixed.weight() == .25f);
+      CHECK(mixed == b.interpolate(a, .25f).value());
+      CHECK(mixed != b.interpolate(a, .5f).value());
+      CHECK(mixed.interpolate(a, 0).failed());
+      CHECK(a.interpolate(mixed, 1).failed());
+      CHECK(latest->submits == 1);
       auto old = versions[1];
       ready.reset();
       CHECK(old.size() == 41);
+      CHECK(d.contains(mixed.group()));
       CHECK(d.contains(old.group()));
       CHECK(request.try_take(d)->failed());
     }
@@ -298,6 +318,7 @@ TEST_CASE("几何上传校验输入、一次交付并按提交状态退休", "[r
       REQUIRE(newer);
       REQUIRE(newer->ok());
       CHECK(newer->value().group() != old.group());
+      CHECK(old.interpolate(newer->value(), .5f).failed());
       CHECK(d.contains(old.group()));
       CHECK(d.contains(old.layout()));
     }
@@ -343,6 +364,7 @@ TEST_CASE("几何上传校验输入、一次交付并按提交状态退休", "[r
         REQUIRE(result->size() == 2);
         CHECK((*result)[0].size() == 1);
         CHECK((*result)[1].size() == 2);
+        CHECK((*result)[0].interpolate((*result)[1], .5f).failed());
       }
       runtime.close();
       render.close();

@@ -13,12 +13,22 @@ class joint_palette {
   friend class palette_batch_request;
   struct data;
   std::shared_ptr<const data> data_;
+  std::uint32_t target_{};
+  float weight_{};
 
 public:
   friend bool operator==(const joint_palette&, const joint_palette&) noexcept = default;
   [[nodiscard]] std::uint32_t size() const noexcept;
   /** 本版本在共享绑定内的矩阵起始下标，空版本返回零。 */
   [[nodiscard]] std::uint32_t first_joint() const noexcept;
+  /** 生成同批等长原始姿态的逐关节仿射插值，副本共享存储，无分配或上传。
+   * 权重必须有限且在 [0,1]，端点返回对应原始版本。拒绝空版本和嵌套插值。
+   * 不保证旋转刚性。可跨线程读取，绘制时仍须验证设备归属。 */
+  [[nodiscard]] caors::result<joint_palette> interpolate(const joint_palette& target,
+                                                         float weight) const noexcept;
+  /** 目标姿态的矩阵起点。单姿态返回自身起点，插值权重为零。 */
+  [[nodiscard]] std::uint32_t target_joint() const noexcept;
+  [[nodiscard]] float weight() const noexcept { return weight_; }
   /** 批内共享绑定。借用至最后一个版本副本释放或设备关闭。 */
   [[nodiscard]] gpu::bind_group_ref group() const noexcept;
   [[nodiscard]] gpu::bind_group_layout_ref layout() const noexcept;

@@ -287,7 +287,7 @@ auto issue = rd::check_forward_layout(gpu::vertex_layout{streams, fields});
 `palette_request::begin(device, matrices)` 传入 1–256 个对象空间的最终仿射变换。
 请求立即复制矩阵，在设备线程调用 `try_take(device)` 或通过
 [geometry_async.h](../../include/granit/integrations/caors/geometry_async.h) 等待。
-将成功结果赋给 `object::pose`。后续只需提交新矩阵，世界变换仍由 `object::world` 给出。
+将成功结果赋给 `object::pose`。世界变换由 `object::world` 给出。
 宿主负责逆绑定、坐标空间转换和变形后的世界包围体。
 
 场景检查所有驻留图元的 `geometry::required_joints()`，拒绝矩阵不足的对象。
@@ -307,8 +307,27 @@ auto request = palette_batch_request::begin(device, poses);
 一次取得 `caors::vector<joint_palette>`。错误设备不消费请求，失败不交付部分结果。
 销毁或取消请求后，宿主仍需推进已接纳的工作。每批使用一份布局和一个只读存储缓冲，
 批内共用一个绑定组。矩阵连续存储，一次上传，每关节 48 字节。两个 41 关节姿态共
-3,936 字节。自定义绘制须从每个包的 `pose.first_joint()` 取得相对绑定起点的矩阵下标，
-再加上顶点的局部关节编号。标准绘制自动传递此下标。
+3,936 字节。标准绘制自动传递逐实例采样参数。
+
+**预烘焙动画。** 将关键帧按姿态批量上传一次，保留返回的版本数组。宿主根据播放进度
+选择两个帧下标和权重。下面的 `frames` 为已上传的同批版本，`a`、`b` 为有效下标。
+
+```cpp
+auto sample = frames[a].interpolate(frames[b], t);
+if (sample.ok())
+  actor.pose = sample.value();
+```
+
+`interpolate` 仅构造不可变版本，不分配或提交 GPU 资源。可在任意线程读取有效版本。
+两个输入须非空、同批、等长且未经插值。权重须有限且在 [0, 1] 内，违反约束返回
+`invalid_argument`。权重为 0 或 1 时分别返回起点或终点。相同版本插值仍返回原版本。
+可跨非相邻帧或从末帧回到首帧。宿主须保证骨架顺序和网格版本兼容。
+跨批过渡可在分段处重复边界帧。顶点着色器对最终仿射矩阵逐分量线性插值后蒙皮，
+大角度旋转可能收缩或退化，可提高烘焙采样密度。需要刚性旋转时由宿主求解后上传动态姿态。
+
+自定义绘制须从每个包的 `pose.first_joint()` 和 `pose.target_joint()` 取得相对绑定起点的
+矩阵下标，各加上顶点的局部关节编号，按 `pose.weight()` 混合。单姿态两下标相同，
+权重为零。保留旧快照的采样参数即可独立回放。
 
 整批字节数须同时满足 `max_buffer_size` 和 `max_storage_binding_size`，关节总数须可用
 32 位无符号整数表示。超出时返回 `unsupported`，宿主可拆成多批。
@@ -321,7 +340,7 @@ auto request = palette_batch_request::begin(device, poses);
 自定义绘制须持有姿态至命令录制完成，不能在释放版本后继续使用借用的绑定组。
 
 原有单姿态入口也按实际关节数上传。升级时重新生成含 `skinning` 的着色器归档和嵌入头，
-旧归档不识别批内偏移。新布局省略仿射矩阵的固定末行，
+旧归档可能无法识别批内偏移或双帧插值编码。新布局省略仿射矩阵的固定末行，
 三个 FP32 四维向量分别保存线性变换的三列，各自的 w 分量依次保存平移的 x、y、z。
 
 静态图元无需姿态绑定。标准前向颜色与深度、投影和拾取在顶点着色器中共用四影响

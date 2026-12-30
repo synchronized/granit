@@ -50,6 +50,25 @@ struct joint_palette::data {
 };
 std::uint32_t joint_palette::size() const noexcept { return data_ ? data_->count : 0; }
 std::uint32_t joint_palette::first_joint() const noexcept { return data_ ? data_->first : 0; }
+std::uint32_t joint_palette::target_joint() const noexcept {
+  return weight_ == 0 ? first_joint() : target_;
+}
+caors::result<joint_palette> joint_palette::interpolate(const joint_palette& target,
+                                                        float weight) const noexcept {
+  if (!data_ || !target.data_ || data_->storage != target.data_->storage ||
+      size() != target.size() || weight_ != 0 || target.weight_ != 0 ||
+      !(weight >= 0 && weight <= 1))
+    return invalid();
+  if (weight == 0 || *this == target)
+    return *this;
+  if (weight == 1)
+    return target;
+  // 批内所有矩阵由同一存储保活，目标只需保存偏移。
+  auto sample = *this;
+  sample.target_ = target.first_joint();
+  sample.weight_ = weight;
+  return sample;
+}
 gpu::bind_group_ref joint_palette::group() const noexcept {
   return data_ ? data_->storage->group.ref() : gpu::bind_group_ref{};
 }

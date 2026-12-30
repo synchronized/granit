@@ -31,7 +31,9 @@ struct Output {
 Output main(Input v) {
   float3 p = v.position;
 #ifdef GRANIT_SKIN_GROUP
-  Skin s = blend_skin(v.joints, v.weights, v.id.zw);
+  Skin s = blend_skin(v.joints, v.weights, float4(v.id.zw, v.pixel.xy));
+  // 插值实例已将像素缩放乘入裁剪矩阵，平移仍在齐次空间执行。
+  if (v.id.z < 0) v.pixel.xy = float2(1.0);
   p = skin_position(s,p);
 #endif
   float4 clip = v.c0*p.x + v.c1*p.y + v.c2*p.z + v.c3;
