@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Granit contributors
 
-struct Joint { float4 x, y, z, t; };
+// 三列的 xyz 保存线性变换，三个 w 依次保存平移。
+struct Joint { float4 x, y, z; };
 [[vk::binding(0, GRANIT_SKIN_GROUP)]] StructuredBuffer<Joint> palette;
 
 struct Skin {
@@ -15,7 +16,7 @@ Skin blend_skin(float4 joints, float4 weights) {
     s.x += joint.x.xyz * weights[i];
     s.y += joint.y.xyz * weights[i];
     s.z += joint.z.xyz * weights[i];
-    s.t += joint.t.xyz * weights[i];
+    s.t += float3(joint.x.w, joint.y.w, joint.z.w) * weights[i];
   }
   return s;
 }

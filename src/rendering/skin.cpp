@@ -7,8 +7,8 @@
 
 namespace granit::rendering {
 namespace {
-using columns = std::array<float, 16>;
-static_assert(sizeof(columns) == 64);
+using columns = std::array<float, 12>;
+static_assert(sizeof(columns) == 48);
 constexpr gpu::binding_layout field{0, gpu::binding_kind::read_only_storage,
                                     gpu::shader_stage::vertex, sizeof(columns)};
 struct palette_storage {
@@ -85,15 +85,19 @@ palette_batch_request::begin(const gpu::device& d, std::span<const palette_matri
     s->values.reserve(count);
     for (auto matrices : poses) {
       for (const auto& m : matrices) {
+        if (m[3][3] != 1.f)
+          return invalid();
+        // 仿射末行固定为 (0, 0, 0, 1)，将平移分量放入前三列各自的 w。
         columns value;
-        for (unsigned c = 0; c < 4; ++c) {
-          if (m[c][3] != (c == 3 ? 1.f : 0.f))
+        for (unsigned c = 0; c < 3; ++c) {
+          if (m[c][3] != 0.f || !std::isfinite(m[3][c]))
             return invalid();
-          for (unsigned r = 0; r < 4; ++r) {
+          for (unsigned r = 0; r < 3; ++r) {
             if (!std::isfinite(m[c][r]))
               return invalid();
             value[4 * c + r] = m[c][r];
           }
+          value[4 * c + 3] = m[3][c];
         }
         s->values.push_back(value);
       }

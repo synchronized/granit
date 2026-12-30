@@ -95,7 +95,13 @@ TEST_CASE("几何上传校验输入、一次交付并按提交状态退休", "[r
       joints[1][3][0] = std::numeric_limits<float>::infinity();
       CHECK(rd::palette_request::begin(d, joints).failed());
       joints[1][3][0] = 1;
-      std::array<matrix, 9> large;
+      joints[1][3][3] = 0;
+      CHECK(rd::palette_request::begin(d, joints).failed());
+      joints[1][3][3] = 1;
+      joints[1][2][1] = std::numeric_limits<float>::quiet_NaN();
+      CHECK(rd::palette_request::begin(d, joints).failed());
+      joints[1][2][1] = 0;
+      std::array<matrix, 11> large;
       large.fill(matrix{1.f});
       auto rejected = rd::palette_request::begin(peer, large);
       REQUIRE(rejected.failed());
@@ -113,7 +119,7 @@ TEST_CASE("几何上传校验输入、一次交付并按提交状态退休", "[r
       REQUIRE(ready);
       REQUIRE(ready->ok());
       CHECK(ready->value().size() == 2);
-      CHECK(latest->buffer_upload_bytes == 128);
+      CHECK(latest->buffer_upload_bytes == 96);
       CHECK(d.contains(ready->value().group()));
       CHECK_FALSE(peer.contains(ready->value().group()));
       CHECK(request.try_take(d)->failed());
@@ -122,6 +128,9 @@ TEST_CASE("几何上传校验输入、一次交付并按提交状态退休", "[r
       using matrix = caors::math::mat4_t<float>;
       std::array<matrix, 41> joints;
       joints.fill(matrix{1.f});
+      for (unsigned c = 0; c < 4; ++c)
+        for (unsigned r = 0; r < 3; ++r)
+          joints[0][c][r] = static_cast<float>(3 * c + r + 1);
       rd::palette_matrices poses[]{joints, joints};
       CHECK(rd::palette_batch_request::begin(d, {}).failed());
       poses[1] = {};
@@ -139,13 +148,16 @@ TEST_CASE("几何上传校验输入、一次交付并按提交状态退休", "[r
       REQUIRE(commands.uses.size() == 2);
       CHECK(commands.uses[0].target == commands.uses[1].target);
       CHECK(commands.uses[0].offset == 0);
-      CHECK(commands.uses[1].offset == 2816);
-      CHECK(latest->buffer_upload_bytes == 5248);
-      float saved{};
-      std::memcpy(&saved, commands.upload_prefix.data(), sizeof(saved));
-      CHECK(saved == 1.f);
+      CHECK(commands.uses[1].offset == 2048);
+      CHECK(latest->buffer_upload_bytes == 3936);
+      std::array<float, 24> saved{};
+      std::memcpy(saved.data(), commands.upload_prefix.data(), sizeof(saved));
+      const std::array<float, 24> expected{
+          1, 2, 3, 10, 4, 5, 6, 11, 7, 8, 9, 12, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0,
+      };
+      CHECK(saved == expected);
       REQUIRE_FALSE(request.try_take(d));
-      CHECK(latest->buffer_upload_bytes == 5248);
+      CHECK(latest->buffer_upload_bytes == 3936);
       commands.safe = true;
       root.poll();
       auto ready = request.try_take(d);
@@ -173,7 +185,7 @@ TEST_CASE("几何上传校验输入、一次交付并按提交状态退休", "[r
         REQUIRE_FALSE(batch.try_take(d));
       }
       REQUIRE(latest->submits == 1);
-      CHECK(latest->buffer_upload_bytes == 64 * 64);
+      CHECK(latest->buffer_upload_bytes == 64 * 48);
       impl::latest_commands->safe = true;
       root.poll();
       auto ready = batch.try_take(d);
@@ -214,12 +226,12 @@ TEST_CASE("几何上传校验输入、一次交付并按提交状态退休", "[r
         root.poll();
       }
       CHECK(latest->submits == 0);
-      REQUIRE(latest->buffer_upload_bytes == 192);
+      REQUIRE(latest->buffer_upload_bytes == 144);
       latest->busy = false;
       root.poll();
       render.poll();
       REQUIRE(latest->submits == 1);
-      CHECK(latest->buffer_upload_bytes == 192);
+      CHECK(latest->buffer_upload_bytes == 144);
       const bool cancel = GENERATE(false, true);
       if (cancel) {
         REQUIRE(task.request_cancel());
