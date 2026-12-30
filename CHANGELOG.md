@@ -8,6 +8,14 @@
 
 ## Unreleased
 
+## 0.94.0 - 2026-12-30
+
+- 标准渲染支持四影响 GPU 蒙皮。颜色、深度、投影和拾取共用逐实例姿态，旧快照可跨帧使用。
+  裁剪程序库时追加 `skinning`。每个姿态支持 1–256 个关节。
+- ImGui 跨帧复用字体绑定和已完成的几何缓冲，顶点与索引分别更新。Canvas 可选用 `canvas_cache`。
+- 优化渲染图临时资源和 Forward 常量上传。查看器异步加载资源并在后台处理模型与环境贴图，
+  增加帧率显示和拖动延迟测量。部署 Web 查看器时需一并提供解码 Worker 和模型资源。
+
 - 新增 `surface_options` 和无设备的四参数 `check_forward_layout`，按最终贴图用途预检网格。
 - `standard_surface::apply_full` 可一次更新常量、贴图、坐标、Alpha 和面向。失败保留候选，
   实际变化只增一次修订。原有 `apply` 保持局部更新语义。Model Viewer 已采用完整更新。
