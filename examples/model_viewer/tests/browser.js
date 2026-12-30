@@ -252,26 +252,29 @@
   }
 
   if (cancelProgress) {
-    // 场景还写入实例顶点流。画布提交也会写入多个常量缓冲，不能将其当成合批。
+    // 同一编码器须写入场景和天空两份常量，以及场景和投影两份独立的实例流。
     let combined = false;
     if (cancelBatch) {
       const targets = new WeakMap();
-      const instances = new WeakSet();
+      const instances = new WeakMap();
       const batches = new WeakSet();
       const copy = GPUCommandEncoder.prototype.copyBufferToBuffer;
       GPUCommandEncoder.prototype.copyBufferToBuffer = function(...args) {
         const destination = args[2];
-        if (ready && (destination.usage & GPUBufferUsage.VERTEX)) instances.add(this);
-        if (ready && (destination.usage & GPUBufferUsage.UNIFORM)) {
-          if (!targets.has(this)) targets.set(this, new Set());
-          targets.get(this).add(destination);
+        if (ready) {
+          const track = map => {
+            if (!map.has(this)) map.set(this, new Set());
+            map.get(this).add(destination);
+          };
+          if (destination.usage & GPUBufferUsage.VERTEX) track(instances);
+          if (destination.usage & GPUBufferUsage.UNIFORM) track(targets);
         }
         return copy.apply(this, args);
       };
       const finish = GPUCommandEncoder.prototype.finish;
       GPUCommandEncoder.prototype.finish = function(...args) {
         const commands = finish.apply(this, args);
-        if (instances.has(this) && targets.get(this)?.size >= 2) batches.add(commands);
+        if (instances.get(this)?.size >= 2 && targets.get(this)?.size >= 2) batches.add(commands);
         return commands;
       };
       const submit = GPUQueue.prototype.submit;
@@ -334,8 +337,13 @@
         if (images > 0 && images < 15 && warm > 1000) preview = true;
         return;
       }
-      if (cancelBatch && !requested && ++batchFrames >= 12)
-        report('ERROR no combined scene and sky upload');
+      if (cancelBatch && !requested) {
+        if (++batchFrames >= 12) return report('ERROR no combined scene, sky and shadow upload');
+        // 固定视角会命中阴影缓存。交替缩放以触发投影更新。
+        canvas.dispatchEvent(new WheelEvent('wheel', {
+          deltaY: batchFrames % 2 ? 120 : -120, clientX: 500, clientY: 250, bubbles: true
+        }));
+      }
       if (input && document.hidden) return report('ERROR input profiling requires a visible page');
       if (input && injected && warm < 1000) return report('ERROR missing model after input');
       if (cancelProgress || warm < 1000 || !resumed) return;

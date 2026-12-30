@@ -575,49 +575,48 @@ material_result<bool> opaque_request::prepare_buffers() {
   return true;
 }
 
-material_result<bool> opaque_request::prepare_upload(const gpu::device& d, opaque_request* sky) {
+material_result<bool> opaque_request::prepare_upload(const gpu::device& d, opaque_request* sky,
+                                                     opaque_request* shadow) {
   if (!lighting_ || lighting_->upload)
     return true;
   auto ready = prepare_buffers();
   if (ready.failed() || !ready.value())
     return ready;
-  // 天空仅有环境常量。缓冲尚未就绪时保留独立上传，避免给场景增加等待条件。
-  if (sky) {
-    auto available = sky->prepare_buffers();
-    if (available.failed())
-      return caors::unexpected{available.error()};
-    if (!available.value())
-      sky = nullptr;
-  }
-  auto& job = *lighting_;
+  // 只合并已就绪的请求。未就绪的天空或阴影仍可在各自推进时独立上传。
+  opaque_request* parts[]{this, sky, shadow};
   auto encoder = d.create_command_encoder();
-  if (encoder.failed() ||
-      (job.lights && encoder.value()
-                         .upload_buffer(job.buffer.ref(), 0, std::as_bytes(job.lights->values()))
-                         .failed()) ||
-      (job.maps && encoder.value()
-                       .upload_buffer(job.buffer.ref(), job.shadow_offset,
-                                      std::as_bytes(std::span(job.constants)))
-                       .failed()))
+  if (encoder.failed())
     return caors::unexpected{material_issue::upload_failed};
-  if (data_->environment && encoder.value()
-                                .upload_buffer(job.buffer.ref(), job.env_offset,
-                                               std::as_bytes(std::span(job.environment_rows)))
-                                .failed())
-    return caors::unexpected{material_issue::upload_failed};
-  if (!job.transforms.empty() &&
-      encoder.value()
-          .upload_buffer(job.instance_offset ? job.buffer.ref() : data_->instances.ref(),
-                         job.instance_offset, std::as_bytes(std::span(job.transforms)))
-          .failed())
-    return caors::unexpected{material_issue::upload_failed};
-  if (sky) {
-    auto& background = *sky->lighting_;
-    if (encoder.value()
-            .upload_buffer(background.buffer.ref(), background.env_offset,
-                           std::as_bytes(std::span(background.environment_rows)))
-            .failed())
+  auto& commands = encoder.value();
+  for (auto*& part : parts) {
+    if (!part || !part->lighting_ || part->lighting_->upload) {
+      part = nullptr;
+      continue;
+    }
+    if (part != this) {
+      auto available = part->prepare_buffers();
+      if (available.failed())
+        return caors::unexpected{available.error()};
+      if (!available.value()) {
+        part = nullptr;
+        continue;
+      }
+    }
+    auto& job = *part->lighting_;
+    auto upload = [&](std::uint64_t offset, auto values) {
+      return commands.upload_buffer(job.buffer.ref(), offset, std::as_bytes(values)).ok();
+    };
+    if ((job.lights && !upload(0, job.lights->values())) ||
+        (job.maps && !upload(job.shadow_offset, std::span(job.constants))) ||
+        (part->data_->environment && !upload(job.env_offset, std::span(job.environment_rows))))
       return caors::unexpected{material_issue::upload_failed};
+    if (!job.transforms.empty()) {
+      auto target = job.instance_offset ? job.buffer.ref() : part->data_->instances.ref();
+      if (commands
+              .upload_buffer(target, job.instance_offset, std::as_bytes(std::span(job.transforms)))
+              .failed())
+        return caors::unexpected{material_issue::upload_failed};
+    }
   }
   auto cmd = std::move(encoder).value().finish();
   if (cmd.failed())
@@ -627,9 +626,10 @@ material_result<bool> opaque_request::prepare_upload(const gpu::device& d, opaqu
     return false;
   if (!sent.accepted())
     return caors::unexpected{material_issue::upload_failed};
-  job.upload = sent.observer;
-  if (sky)
-    sky->lighting_->upload = sent.observer;
+  // 队列接纳后才发布同一张完成票据，重试时不会漏传其中一项。
+  for (auto* part : parts)
+    if (part)
+      part->lighting_->upload = sent.observer;
   return true;
 }
 

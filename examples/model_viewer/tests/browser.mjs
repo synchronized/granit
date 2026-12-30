@@ -14,13 +14,14 @@ const [, , folder, chrome, ...args] = process.argv;
 const windowed = args.includes('--windowed');
 const modes = args.filter(arg => arg !== '--windowed');
 const [mode] = modes;
+const dragModes = ['--drag-profile', '--drag-late', '--drag-spaced'];
 const supported = ['--timing', '--interaction', '--gpu-profile', '--cpu-profile',
-                   '--input-profile', '--drag-profile', '--drag-late', '--drag-check'];
+                   '--input-profile', ...dragModes, '--drag-check'];
 if (!folder || !chrome || modes.length > 1 || (mode && !supported.includes(mode)))
   throw Error('需要查看器输出目录和 Chrome 可执行路径，可加 --windowed 和一种采样模式 ' + supported.join('、'));
 
 const timing = mode && mode !== '--input-profile' && mode !== '--drag-check';
-const dragProfile = mode === '--drag-profile' || mode === '--drag-late';
+const dragProfile = dragModes.includes(mode);
 const readScript = path => readFileSync(new URL(path, import.meta.url), 'utf8');
 const pointer = (dragProfile || mode === '--drag-check') ? readScript('./drag.js') : '';
 const script = pointer + readScript(timing ? './timing.js' : './browser.js');

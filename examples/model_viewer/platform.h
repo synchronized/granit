@@ -71,15 +71,18 @@ struct platform {
   int timer{};
   unsigned sleeps{}, fallbacks{};
   bool watching{}, first_refresh{}, waiting_input{};
-  double last_motion = -1;
+  static constexpr int input_wait_ms = 6;
+  double last_motion = -1, previous_motion = -1;
 
   // SDL 入队时只唤醒主循环。相机仍由下一次 SDL_AppEvent 更新。
   static bool SDLCALL on_input(void* data, SDL_Event* event) {
     if (!SDL_IsMainThread())
       return true;
     auto& self = *static_cast<platform*>(data);
-    if (event->type == SDL_EVENT_MOUSE_MOTION)
+    if (event->type == SDL_EVENT_MOUSE_MOTION) {
+      self.previous_motion = self.last_motion;
       self.last_motion = emscripten_get_now();
+    }
     if (self.waiting_input &&
         (event->type == SDL_EVENT_MOUSE_MOTION || event->type == SDL_EVENT_MOUSE_BUTTON_DOWN ||
          event->type == SDL_EVENT_MOUSE_BUTTON_UP || event->type == SDL_EVENT_MOUSE_WHEEL ||
@@ -131,8 +134,13 @@ struct platform {
     if (refresh && next && !closing && watching) {
       // 首次就绪或连续旋转时，给稍晚到达的移动留出时间。已有新输入和停拖时直接推进。
       const double age = now - last_motion;
-      const bool expect_motion =
-          (first_refresh && last_motion < 0) || (rotating && age > 8 && age < 25);
+      // 稀疏拖动只在预计下一次移动落入兜底窗口时等待，避免刚收到输入又空等。
+      const double interval = last_motion - previous_motion;
+      const bool sparse = previous_motion >= 0 && interval >= 25;
+      const bool due =
+          sparse ? age >= 25 && interval <= 50 && age <= interval && interval - age <= input_wait_ms
+                 : age > 8 && age < 25;
+      const bool expect_motion = (first_refresh && last_motion < 0) || (rotating && due);
       first_refresh = false;
       if (expect_motion) {
         pause(true);
@@ -159,7 +167,7 @@ struct platform {
           self.waiting_input = false;
           emscripten_resume_main_loop();
         },
-        input ? 6 : 8, this);
+        input ? input_wait_ms : 8, this);
     if (timer) {
       waiting_input = input;
       if (!input)

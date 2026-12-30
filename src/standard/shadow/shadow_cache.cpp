@@ -193,6 +193,12 @@ material_result<bool> shadow_cache::begin(const gpu::device& d, const shadow_pla
   return false;
 }
 shadow_maps shadow_cache::pending_maps() const { return shadow_maps(state_->images); }
+opaque_request* shadow_cache::pending_draw() noexcept {
+  if (state_->jobs.empty())
+    return nullptr;
+  auto& job = state_->jobs[state_->current];
+  return job.draw ? nullptr : &job.request;
+}
 bool shadow_cache::views_ready() const noexcept {
   return state_->images->views.size() == state_->lists.size();
 }
