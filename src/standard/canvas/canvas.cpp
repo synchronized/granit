@@ -8,6 +8,7 @@
 #include <array>
 #include <caors/containers/vector.h>
 #include <cmath>
+#include <cstring>
 #include <granit/standard/canvas/canvas.h>
 #include <limits>
 #include <string>
@@ -79,11 +80,38 @@ void canvas_list::clear() noexcept {
   indices_.clear();
   vertices_.clear();
 }
+namespace {
+struct canvas_page {
+  gpu::buffer buffer;
+  caors::vector<canvas_vertex> vertices;
+  caors::vector<std::uint32_t> indices;
+  rg::pass_observer reader;
+  bool idle() const {
+    auto last = reader.latest();
+    if (!last)
+      return true;
+    auto result = last->status();
+    return result && result->ok();
+  }
+};
+struct atlas_binding {
+  canvas_state key;
+  gpu::bind_group_layout layout;
+  gpu::bind_group group;
+};
+}
+struct canvas_cache::data {
+  std::array<std::shared_ptr<canvas_page>, 3> pages;
+  std::shared_ptr<atlas_binding> atlas;
+};
 struct canvas_layer::data {
   gpu::queue queue;
   gpu::texture_format format{};
   canvas_viewport viewport;
   gpu::buffer geometry;
+  std::shared_ptr<canvas_page> page;
+  std::shared_ptr<atlas_binding> atlas;
+  gpu::buffer_ref stream() const { return page ? page->buffer.ref() : geometry.ref(); }
   gpu::graphics_pipeline solid, image;
   caors::vector<gpu::bind_group> groups;
   caors::vector<rg::opaque_draw> draws;
@@ -94,6 +122,8 @@ struct canvas_request::state {
   gpu::shader_library library;
   canvas_list list;
   gpu::buffer_request buffer;
+  std::shared_ptr<canvas_cache::data> cache;
+  bool write_vertices = true, write_indices = true, prepared = false, single_atlas = false;
   std::optional<gpu::bind_group_layout_request> layout;
   gpu::bind_group_layout bindings;
   std::optional<draw_pipeline_request> solid, image;
@@ -107,7 +137,8 @@ canvas_request& canvas_request::operator=(canvas_request&&) noexcept = default;
 canvas_request::~canvas_request() = default;
 material_result<canvas_request>
 canvas_request::begin(const gpu::device& d, gpu::shader_library library, gpu::texture_format format,
-                      canvas_viewport viewport, const canvas_list& list, std::size_t budget) {
+                      canvas_viewport viewport, const canvas_list& list, std::size_t budget,
+                      canvas_cache* cache) {
   using enum material_issue;
   if (!detail::finite_components(viewport.origin) || !detail::finite_components(viewport.extent) ||
       viewport.extent[0] <= 0 || viewport.extent[1] <= 0 || !gpu::is_color_format(format))
@@ -158,9 +189,47 @@ canvas_request::begin(const gpu::device& d, gpu::shader_library library, gpu::te
           b.min_size)
         return caors::unexpected{incompatible};
   }
-  if (sampled)
+  if (cache && bytes) {
+    if (!cache->data_)
+      cache->data_ = std::make_shared<canvas_cache::data>();
+    s->cache = cache->data_;
+    const auto& first = list.batches_.front().state;
+    s->single_atlas = sampled && !solid && std::ranges::all_of(list.batches_, [&](auto& b) {
+                        return first.image == b.state.image && first.sampler == b.state.sampler;
+                      });
+    auto& atlas = s->cache->atlas;
+    if (s->single_atlas && atlas && atlas->key.image == first.image &&
+        atlas->key.sampler == first.sampler && d.contains(atlas->group.ref()))
+      s->result->atlas = atlas;
+    // 完全相同的页可以并发只读。局部改写必须同时满足宿主独占和 GPU 已完成。
+    auto& pages = s->cache->pages;
+    auto candidate = pages.end();
+    for (auto it = pages.begin(); it != pages.end(); ++it) {
+      auto& p = *it;
+      if (!p || p->vertices.size() != list.vertices_.size() ||
+          p->indices.size() != list.indices_.size() || !d.contains(p->buffer.ref()))
+        continue;
+      bool v = std::memcmp(p->vertices.data(), s->list.vertices_.data(),
+                           p->vertices.size() * sizeof(canvas_vertex)) != 0;
+      bool i = p->indices != s->list.indices_;
+      if (!v && !i) {
+        s->result->page = p;
+        s->write_vertices = s->write_indices = false;
+        break;
+      }
+      if (candidate == pages.end() && p.use_count() == 1 && p->idle()) {
+        candidate = it;
+        s->write_vertices = v;
+        s->write_indices = i;
+      }
+    }
+    // 写入前移出缓存，取消或失败的页不能再次命中旧内容。
+    if (!s->result->page && candidate != pages.end())
+      s->result->page = std::move(*candidate);
+  }
+  if (sampled && !s->result->atlas)
     s->layout = d.request_bind_group_layout(layout);
-  if (bytes)
+  if (bytes && !s->result->page)
     s->buffer = d.request_buffer({bytes, gpu::buffer_usage::copy_dst | gpu::buffer_usage::vertex |
                                              gpu::buffer_usage::index});
   return canvas_request(std::move(s));
@@ -217,13 +286,26 @@ std::optional<material_result<canvas_layer>> canvas_request::try_take(const gpu:
     out.groups.push_back(std::move(*ready).value());
   }
   auto vertices = std::as_bytes(std::span(s.list.vertices_));
-  if (!vertices.empty() && out.geometry.ref() == gpu::buffer_ref{}) {
-    auto ready = s.buffer.try_take();
-    if (!ready)
-      return std::nullopt;
-    if (ready->failed())
-      return fail(allocation_failed);
-    out.geometry = std::move(*ready).value();
+  if (s.single_atlas && !out.atlas) {
+    out.atlas = std::make_shared<atlas_binding>();
+    out.atlas->key = s.list.batches_.front().state;
+    out.atlas->layout = std::move(s.bindings);
+    out.atlas->group = std::move(out.groups.front());
+  }
+  if (!vertices.empty() && !s.prepared) {
+    if (!out.page) {
+      auto ready = s.buffer.try_take();
+      if (!ready)
+        return std::nullopt;
+      if (ready->failed())
+        return fail(allocation_failed);
+      if (s.cache) {
+        out.page = std::make_shared<canvas_page>();
+        out.page->buffer = std::move(*ready).value();
+      } else
+        out.geometry = std::move(*ready).value();
+    }
+    s.prepared = true;
     static_assert(sizeof(canvas_vertex) == 32 && offsetof(canvas_vertex, position) == 0 &&
                   offsetof(canvas_vertex, uv) == 8 && offsetof(canvas_vertex, color) == 16);
     constexpr gpu::vertex_stream_layout streams[] = {{sizeof(canvas_vertex)}};
@@ -237,23 +319,25 @@ std::optional<material_result<canvas_layer>> canvas_request::try_take(const gpu:
       auto pair = detail::standard_stages(s.library, "canvas_vertex",
                                           image ? "canvas_image" : "canvas_solid");
       auto* fs = pair.fragment;
-      auto req =
-          detail::draw_access::prepare(d, {}, pair.vertex, "main", out.format, {},
-                                       image ? s.bindings.ref() : gpu::bind_group_layout_ref{}, *fs,
-                                       *fs->reflection.find("main", gpu::shader_stage::fragment),
-                                       {streams, attrs}, gpu::blend_mode::source_over);
+      auto req = detail::draw_access::prepare(
+          d, {}, pair.vertex, "main", out.format, {},
+          image ? (out.atlas ? out.atlas->layout.ref() : s.bindings.ref())
+                : gpu::bind_group_layout_ref{},
+          *fs, *fs->reflection.find("main", gpu::shader_stage::fragment), {streams, attrs},
+          gpu::blend_mode::source_over);
       if (req.failed())
         return fail(req.error());
       (image ? s.image : s.solid) = std::move(req).value();
     }
   }
-  if (!vertices.empty() && !s.upload) {
+  if (!vertices.empty() && (s.write_vertices || s.write_indices) && !s.upload) {
     auto e = d.create_command_encoder();
-    if (e.failed() || e.value().upload_buffer(out.geometry.ref(), 0, vertices).failed() ||
-        e.value()
-            .upload_buffer(out.geometry.ref(), vertices.size(),
-                           std::as_bytes(std::span(s.list.indices_)))
-            .failed())
+    if (e.failed() ||
+        (s.write_vertices && e.value().upload_buffer(out.stream(), 0, vertices).failed()) ||
+        (s.write_indices && e.value()
+                                .upload_buffer(out.stream(), vertices.size(),
+                                               std::as_bytes(std::span(s.list.indices_)))
+                                .failed()))
       return fail(upload_failed);
     auto cmd = std::move(e).value().finish();
     if (cmd.failed())
@@ -289,13 +373,28 @@ std::optional<material_result<canvas_layer>> canvas_request::try_take(const gpu:
     bool image = textured(b.state);
     out.draws.push_back(
         {image ? out.image.ref() : out.solid.ref(),
-         image ? out.groups[s.group_indices[group++]].ref() : gpu::bind_group_ref{},
+         image ? (out.atlas ? out.atlas->group.ref() : out.groups[s.group_indices[group++]].ref())
+               : gpu::bind_group_ref{},
          static_cast<std::uint32_t>(s.list.vertices_.size()),
-         {{out.geometry.ref(), 0}},
-         gpu::index_source{out.geometry.ref(), vertices.size(), gpu::index_format::uint32},
+         {{out.stream(), 0}},
+         gpu::index_source{out.stream(), vertices.size(), gpu::index_format::uint32},
          b.first,
          b.count});
     out.clips.push_back(b.state.clip);
+  }
+  if (s.cache) {
+    if (out.atlas)
+      s.cache->atlas = out.atlas;
+    if (s.write_vertices || s.write_indices) {
+      out.page->vertices = std::move(s.list.vertices_);
+      out.page->indices = std::move(s.list.indices_);
+      auto& pages = s.cache->pages;
+      auto free = std::ranges::find(pages, nullptr);
+      if (free == pages.end())
+        --free;
+      std::move_backward(pages.begin(), free, free + 1);
+      pages.front() = out.page;
+    }
   }
   canvas_layer result(std::move(s.result));
   state_.reset();
@@ -320,7 +419,7 @@ bool canvas_layer::build(const feature_input& ctx, blackboard& board, rg::builde
   auto width = ctx.current.width, height = ctx.current.height;
   auto name = "canvas." + std::to_string(ctx.feature_index);
   auto pass = graph.add_pass(name);
-  if (pass.failed())
+  if (pass.failed() || (data_->page && graph.observe(pass.value(), data_->page->reader).failed()))
     return false;
   std::optional<rg::version> target;
   if (input_)

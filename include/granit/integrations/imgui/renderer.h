@@ -91,6 +91,7 @@ class renderer {
   gpu::texture_format format_;
   std::optional<gpu::queue> queue_;
   gpu::sampler sampler_;
+  rendering::canvas_cache canvas_cache_;
   images images_;
   std::unique_ptr<frame> pending_;
   key sequence_{};
@@ -401,7 +402,8 @@ public:
         if (list.append(item.vertices, item.indices, item.state).failed())
           return caors::unexpected{issue::invalid_data};
       }
-      auto request = rendering::canvas_request::begin(d, library_, format_, f.viewport, list);
+      auto request = rendering::canvas_request::begin(d, library_, format_, f.viewport, list,
+                                                      SIZE_MAX, &canvas_cache_);
       if (request.failed())
         return caors::unexpected{issue::canvas_failed};
       f.canvas = std::move(request).value();

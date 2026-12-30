@@ -47,6 +47,98 @@ TEST_CASE("Canvas 交替图集复用绑定，区分采样器并保留裁剪批�
     }
     REQUIRE(done);
     CHECK(latest->bind_groups - before == 3);
+    rd::canvas_cache cache;
+    auto frame = [&](float x, bool flip, auto& sampler, bool solid = false) -> rd::canvas_layer {
+      rd::canvas_list next;
+      rd::canvas_vertex vertices[] = {{{x, 0}, {}}, {{1, 0}, {}}, {{0, 1}, {}}};
+      std::uint32_t indices[]{0, flip ? 2u : 1u, flip ? 1u : 2u};
+      rd::canvas_state state{};
+      if (!solid)
+        state = {a.ref(), sampler.ref(), {}};
+      REQUIRE(next.append(vertices, indices, state).ok());
+      auto request = rd::canvas_request::begin(d, portable::standard(), texture_format::rgba8_unorm,
+                                               {{0, 0}, {4, 4}}, next, SIZE_MAX, &cache)
+                         .value();
+      for (int i = 0; i < 32; ++i) {
+        root.poll();
+        if (auto layer = request.try_take(d)) {
+          REQUIRE(layer->ok());
+          return std::move(*layer).value();
+        }
+        if (latest->submits != submits) {
+          impl::latest_commands->safe = true;
+          submits = latest->submits;
+        }
+      }
+      FAIL("画布准备未完成");
+    };
+    frame(0, false, first);
+    auto buffers = latest->buffers;
+    auto bytes = latest->buffer_upload_bytes;
+    frame(0, false, first);
+    CHECK(latest->buffer_upload_bytes == bytes);
+    CHECK(latest->buffers == buffers);
+    frame(1, false, first);
+    CHECK(latest->buffer_upload_bytes == bytes + 96);
+    frame(1, true, first);
+    CHECK(latest->buffer_upload_bytes == bytes + 108);
+    CHECK(latest->buffers == buffers);
+    CHECK(latest->bind_groups - before == 4);
+    {
+      auto held = frame(1, true, first);
+      frame(2, true, second);
+      CHECK(latest->buffers == buffers + 1);
+      CHECK(latest->bind_groups - before == 5);
+      bytes = latest->buffer_upload_bytes;
+      frame(1, true, second);
+      CHECK(latest->buffer_upload_bytes == bytes);
+    }
+    cache = {};
+    frame(1, true, second);
+    CHECK(latest->buffers == buffers + 2);
+    CHECK(latest->bind_groups - before == 6);
+    // 图层与图都已销毁，提交仍未完成时不能写回旧页。
+    cache = {};
+    impl::simulated_commands* reading{};
+    {
+      auto layer = frame(0, false, first, true);
+      rd::pipeline_definition recipe;
+      recipe.add(rd::requirement::required, [layer](const auto&) { return layer; });
+      recipe.add_texture_readback("read", layer.color());
+      auto built = recipe.instantiate(d)
+                       .value()
+                       .build(d, {1, 1, 1, 4, 4, texture_format::rgba8_unorm})
+                       .value();
+      granit::render_graph::execution exec(std::move(built.plan));
+      REQUIRE(exec.begin(d).ok());
+      for (unsigned i = 0; i < 16; ++i) {
+        root.poll();
+        if (exec.poll(d).value()) {
+          reading = impl::latest_commands;
+          REQUIRE(exec.submit(d).value().accepted());
+          submits = latest->submits;
+          break;
+        }
+      }
+      REQUIRE(reading);
+    }
+    buffers = latest->buffers;
+    {
+      rd::canvas_list changed;
+      rd::canvas_vertex vertices[] = {{{2, 0}, {}}, {{1, 0}, {}}, {{0, 1}, {}}};
+      std::uint32_t indices[]{0, 1, 2};
+      REQUIRE(changed.append(vertices, indices).ok());
+      auto pending = rd::canvas_request::begin(d, portable::standard(), texture_format::rgba8_unorm,
+                                               {{0, 0}, {4, 4}}, changed, SIZE_MAX, &cache);
+      REQUIRE(pending.ok());
+      root.poll();
+      CHECK(latest->buffers == buffers + 1);
+    }
+    reading->safe = true;
+    root.poll();
+    buffers = latest->buffers;
+    frame(2, false, first, true);
+    CHECK(latest->buffers == buffers);
   }
   root.request_close();
   for (int i = 0; i < 8; ++i)

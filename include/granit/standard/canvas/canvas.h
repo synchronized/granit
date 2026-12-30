@@ -67,6 +67,12 @@ public:
   [[nodiscard]] readiness prepare(const feature_input&) const noexcept;
   [[nodiscard]] bool build(const feature_input&, blackboard&, render_graph::builder&) const;
 };
+/** 设备线程串行复用。副本共享最近三份几何和单图集绑定，清空不影响在途请求。 */
+class canvas_cache {
+  friend class canvas_request;
+  struct data;
+  std::shared_ptr<data> data_;
+};
 /** 设备线程异步请求。销毁可放弃结果，不撤销已接纳的上传。 */
 class canvas_request {
   struct state;
@@ -80,7 +86,7 @@ public:
   /** 返回前复制列表和视口，保活着色器库。预算只计算顶点和索引字节。 */
   [[nodiscard]] static material_result<canvas_request>
   begin(const gpu::device&, gpu::shader_library, gpu::texture_format, canvas_viewport,
-        const canvas_list&, std::size_t budget = SIZE_MAX);
+        const canvas_list&, std::size_t budget = SIZE_MAX, canvas_cache* cache = nullptr);
   /** 空表示等待，终态只能消费一次。 */
   [[nodiscard]] std::optional<material_result<canvas_layer>> try_take(const gpu::device&);
 };

@@ -45,7 +45,8 @@ struct native_task {
   std::shared_ptr<progress_channel> channel;
   unsigned reject_shader{};
   std::uint64_t max_buffer_size{512};
-  unsigned back_ccw{}, back_cw{}, bind_groups{};
+  unsigned back_ccw{}, back_cw{}, bind_groups{}, buffers{};
+  std::uint64_t buffer_upload_bytes{};
   std::uint64_t max_slice{UINT64_MAX};
   bool staging_busy{};
   bool ready{};
@@ -85,6 +86,8 @@ struct simulated_commands final : recorded_work {
   bool initializing_at_stage{};
   std::array<std::byte, 128> upload_prefix{};
   bool stage(command_use& use, const std::byte* input) noexcept override {
+    if (owner && input && use.kind == access_kind::upload)
+      owner->buffer_upload_bytes += use.size;
     if (input && use.kind == access_kind::upload)
       std::memcpy(upload_prefix.data(), input,
                   std::min<std::uint64_t>(use.size, upload_prefix.size()));
@@ -128,7 +131,8 @@ std::unique_ptr<recorded_work> begin_commands(native_task& task) noexcept {
   }
   return std::unique_ptr<recorded_work>(latest_commands);
 }
-native_resource* create_buffer(native_task&, buffer_desc d, memory_account& account) noexcept {
+native_resource* create_buffer(native_task& task, buffer_desc d, memory_account& account) noexcept {
+  ++task.buffers;
   struct host_buffer final : native_resource {
     std::byte data[64]{};
     caors::errc begin_map(std::byte*& out) noexcept override {

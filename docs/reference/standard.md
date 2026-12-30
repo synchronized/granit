@@ -352,6 +352,11 @@ Y 轴由上至下映射到纹理。视锥外按可见处理。
 ## 二维叠加与调试
 
 - [Canvas](../../include/granit/standard/canvas/canvas.h) 的图外纹理视图与采样器成对借用至请求就绪。
+  在设备线程给 `canvas_request::begin` 末尾传入可选 `canvas_cache*` 可跨请求复用资源。
+  ImGui 渲染器自动使用此缓存。单图集请求按视图和采样器身份复用绑定，裁剪矩形仍逐批设置。
+  缓存最多保留三份几何及其 CPU 副本。顶点和索引数量相同时分别比较内容，完全相同可共享。
+  局部更新要求旧图层和引用它的渲染图均已释放，且上次绘制提交已完成，否则另选空闲页或新建。
+  每次请求仍按完整几何检查预算。缓存副本共享存储，销毁或重置所有副本可释放缓存持有的引用。
 - [Text](../../include/granit/standard/text/text.h) 的 `font_key` 由宿主提供且非零，
   同一字形键的内容不可变。基线使用 Canvas 逻辑坐标。
 - [Debug Draw](../../include/granit/standard/debug/debug_draw.h) 的 `debug_list` 逐帧构建，
