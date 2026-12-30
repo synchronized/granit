@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Granit contributors
 
 #pragma once
+#include <caors/containers/vector.h>
 #include <caors/math/matrix.h>
 #include <granit/rendering/geometry.h>
 
@@ -9,7 +10,7 @@ namespace granit::rendering {
 
 /** 不可变设备版本。副本共享绑定及其资源，空版本用于静态对象。 */
 class joint_palette {
-  friend class palette_request;
+  friend class palette_batch_request;
   struct data;
   std::shared_ptr<const data> data_;
 
@@ -20,22 +21,47 @@ public:
   [[nodiscard]] gpu::bind_group_ref group() const noexcept;
   [[nodiscard]] gpu::bind_group_layout_ref layout() const noexcept;
 };
+/** 单个对象的最终蒙皮矩阵，仅在发起请求时借用。 */
+using palette_matrices = std::span<const caors::math::mat4_t<float>>;
+
+/** 同一设备上的不可变姿态批次。独占请求，销毁不撤回已接纳的提交。 */
+class palette_batch_request {
+  friend class palette_request;
+  friend struct gpu::detail::compound_async;
+  std::optional<caors::result<caors::vector<joint_palette>>> advance_async();
+  void watch(gpu::detail::notification&, bool) noexcept;
+  struct state;
+  std::unique_ptr<state> data_;
+  explicit palette_batch_request(std::unique_ptr<state>);
+
+public:
+  palette_batch_request(palette_batch_request&&) noexcept;
+  palette_batch_request& operator=(palette_batch_request&&) noexcept;
+  ~palette_batch_request();
+  /** 设备线程立即复制非空批次。每个姿态含 1 至 256 个有限仿射矩阵。
+   * 批内共享布局和缓冲，每个版本独立绑定。缓冲须容纳对齐后的全部姿态。
+   */
+  [[nodiscard]] static caors::result<palette_batch_request>
+  begin(const gpu::device&, std::span<const palette_matrices>);
+  /** 在原设备线程推进，按输入顺序一次交付全部版本。空表示等待，错误设备不消费。 */
+  [[nodiscard]] std::optional<caors::result<caors::vector<joint_palette>>>
+  try_take(const gpu::device&);
+};
+
 /** 设备线程独占，销毁放弃结果。 */
 class palette_request {
   friend struct gpu::detail::compound_async;
   std::optional<caors::result<joint_palette>> advance_async();
   void watch(gpu::detail::notification&, bool) noexcept;
-  struct state;
-  std::unique_ptr<state> data_;
-  explicit palette_request(std::unique_ptr<state>);
+  palette_batch_request batch_;
+  explicit palette_request(palette_batch_request batch) : batch_(std::move(batch)) {}
 
 public:
   palette_request(palette_request&&) noexcept;
   palette_request& operator=(palette_request&&) noexcept;
   ~palette_request();
   /** 立即复制 1 至 256 个有限仿射矩阵，输入为对象局部空间的最终蒙皮变换。 */
-  [[nodiscard]] static caors::result<palette_request>
-  begin(const gpu::device&, std::span<const caors::math::mat4_t<float>>);
+  [[nodiscard]] static caors::result<palette_request> begin(const gpu::device&, palette_matrices);
   /** 在原设备推进，空表示等待，终态取一次。错误设备不消费请求。 */
   [[nodiscard]] std::optional<caors::result<joint_palette>> try_take(const gpu::device&);
 };

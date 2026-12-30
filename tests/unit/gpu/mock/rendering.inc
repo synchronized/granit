@@ -95,12 +95,11 @@ TEST_CASE("几何上传校验输入、一次交付并按提交状态退休", "[r
       joints[1][3][0] = std::numeric_limits<float>::infinity();
       CHECK(rd::palette_request::begin(d, joints).failed());
       joints[1][3][0] = 1;
-      auto limited = rd::palette_request::begin(peer, joints).value();
-      root.poll();
-      auto rejected = limited.try_take(peer);
-      REQUIRE(rejected);
-      REQUIRE(rejected->failed());
-      REQUIRE(rejected->error().code() == caors::make_error_code(caors::errc::unsupported));
+      std::array<matrix, 9> large;
+      large.fill(matrix{1.f});
+      auto rejected = rd::palette_request::begin(peer, large);
+      REQUIRE(rejected.failed());
+      REQUIRE(rejected.error().code() == caors::make_error_code(caors::errc::unsupported));
       auto request = rd::palette_request::begin(d, joints).value();
       REQUIRE(request.try_take(peer)->failed());
       for (unsigned i = 0; i < 10 && !latest->submits; ++i) {
@@ -114,9 +113,136 @@ TEST_CASE("几何上传校验输入、一次交付并按提交状态退休", "[r
       REQUIRE(ready);
       REQUIRE(ready->ok());
       CHECK(ready->value().size() == 2);
+      CHECK(latest->buffer_upload_bytes == 128);
       CHECK(d.contains(ready->value().group()));
       CHECK_FALSE(peer.contains(ready->value().group()));
       CHECK(request.try_take(d)->failed());
+    }
+    SECTION("批量姿态共享布局并按实际矩阵数上传，旧版本保活") {
+      using matrix = caors::math::mat4_t<float>;
+      std::array<matrix, 41> joints;
+      joints.fill(matrix{1.f});
+      rd::palette_matrices poses[]{joints, joints};
+      CHECK(rd::palette_batch_request::begin(d, {}).failed());
+      poses[1] = {};
+      CHECK(rd::palette_batch_request::begin(d, poses).failed());
+      poses[1] = joints;
+      auto request = rd::palette_batch_request::begin(d, poses).value();
+      joints[0][0][0] = 7;
+      REQUIRE(request.try_take(peer)->failed());
+      for (unsigned i = 0; i < 10 && !latest->submits; ++i) {
+        root.poll();
+        REQUIRE_FALSE(request.try_take(d));
+      }
+      REQUIRE(latest->submits == 1);
+      auto& commands = *impl::latest_commands;
+      REQUIRE(commands.uses.size() == 2);
+      CHECK(commands.uses[0].target == commands.uses[1].target);
+      CHECK(commands.uses[0].offset == 0);
+      CHECK(commands.uses[1].offset == 2816);
+      CHECK(latest->buffer_upload_bytes == 5248);
+      float saved{};
+      std::memcpy(&saved, commands.upload_prefix.data(), sizeof(saved));
+      CHECK(saved == 1.f);
+      REQUIRE_FALSE(request.try_take(d));
+      CHECK(latest->buffer_upload_bytes == 5248);
+      commands.safe = true;
+      root.poll();
+      auto ready = request.try_take(d);
+      REQUIRE(ready);
+      REQUIRE(ready->ok());
+      auto& versions = ready->value();
+      REQUIRE(versions.size() == 2);
+      CHECK(versions[0].layout() == versions[1].layout());
+      CHECK(versions[0].group() != versions[1].group());
+      auto old = versions[1];
+      ready.reset();
+      CHECK(old.size() == 41);
+      CHECK(d.contains(old.group()));
+      CHECK(request.try_take(d)->failed());
+    }
+    SECTION("批次受对齐后容量限制，跨批次保留旧版本") {
+      using matrix = caors::math::mat4_t<float>;
+      matrix joint{1.f};
+      std::array<rd::palette_matrices, 65> poses;
+      poses.fill({&joint, 1});
+      CHECK(rd::palette_batch_request::begin(d, poses).failed());
+      auto batch = rd::palette_batch_request::begin(d, std::span(poses).first(64)).value();
+      for (unsigned i = 0; i < 80 && !latest->submits; ++i) {
+        root.poll();
+        REQUIRE_FALSE(batch.try_take(d));
+      }
+      REQUIRE(latest->submits == 1);
+      CHECK(latest->buffer_upload_bytes == 64 * 64);
+      impl::latest_commands->safe = true;
+      root.poll();
+      auto ready = batch.try_take(d);
+      REQUIRE(ready);
+      REQUIRE(ready->ok());
+      REQUIRE(ready->value().size() == 64);
+      auto old = ready->value().back();
+      ready.reset();
+      joint[3][0] = 4;
+      auto fresh = rd::palette_request::begin(d, {&joint, 1}).value();
+      for (unsigned i = 0; i < 10 && latest->submits < 2; ++i) {
+        root.poll();
+        REQUIRE_FALSE(fresh.try_take(d));
+      }
+      REQUIRE(latest->submits == 2);
+      impl::latest_commands->safe = true;
+      root.poll();
+      auto newer = fresh.try_take(d);
+      REQUIRE(newer);
+      REQUIRE(newer->ok());
+      CHECK(newer->value().group() != old.group());
+      CHECK(d.contains(old.group()));
+      CHECK(d.contains(old.layout()));
+    }
+    SECTION("不同长度的姿态按序交付，在途取消不提前释放资源") {
+      using matrix = caors::math::mat4_t<float>;
+      matrix joints[]{matrix{1.f}, matrix{1.f}};
+      rd::palette_matrices poses[]{std::span(joints).first(1), joints};
+      auto batch = rd::palette_batch_request::begin(d, poses).value();
+      caors::async_runtime runtime;
+      caors::manual_executor render{4, 4};
+      auto task = runtime.root_scope()
+                      .spawn(await_compound(std::move(batch)), caors::executor_ref{render})
+                      .value();
+      latest->busy = true;
+      for (int i = 0; i < 8 && !latest->buffer_upload_bytes; ++i) {
+        render.poll();
+        root.poll();
+      }
+      CHECK(latest->submits == 0);
+      REQUIRE(latest->buffer_upload_bytes == 192);
+      latest->busy = false;
+      root.poll();
+      render.poll();
+      REQUIRE(latest->submits == 1);
+      CHECK(latest->buffer_upload_bytes == 192);
+      const bool cancel = GENERATE(false, true);
+      if (cancel) {
+        REQUIRE(task.request_cancel());
+        render.poll();
+        CHECK(d.memory_usage().value().resources.backing > 0);
+      }
+      impl::latest_commands->safe = true;
+      for (int i = 0; i < 8; ++i) {
+        root.poll();
+        render.poll();
+      }
+      REQUIRE(task.ready());
+      auto result = std::move(task).try_get().value();
+      if (cancel) {
+        CHECK(result.failed());
+      } else {
+        REQUIRE(result.ok());
+        REQUIRE(result->size() == 2);
+        CHECK((*result)[0].size() == 1);
+        CHECK((*result)[1].size() == 2);
+      }
+      runtime.close();
+      render.close();
     }
     SECTION("错误布局和越界索引在申请前失败") {
       streams[0].stride = 10;

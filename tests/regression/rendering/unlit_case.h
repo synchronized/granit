@@ -895,24 +895,28 @@ class scenario {
   pose_frame pose_frame_{};
   rd::scene skin_world_{2};
   std::optional<rd::snapshot> previous_;
-  std::optional<rd::palette_request> palette_;
+  std::optional<rd::palette_batch_request> palette_;
   rd::joint_palette rest_, moved_;
   std::vector<std::pair<rd::pick_request, std::optional<rd::object_id>>> skin_picks_;
-  bool prepare_pose(gpu::device& device, rd::joint_palette& result, float x) {
-    if (result.size())
+  bool prepare_poses(gpu::device& device) {
+    if (rest_.size())
       return true;
     if (!palette_) {
       using matrix = caors::math::mat4_t<float>;
-      matrix joints[]{matrix{1.f}, matrix{1.f}};
-      joints[1][3][0] = x;
-      joints[1][3][2] = -x * .5f;
-      palette_.emplace(rd::palette_request::begin(device, joints).value());
+      matrix rest[]{matrix{1.f}, matrix{1.f}};
+      matrix moved[]{matrix{1.f}, matrix{1.f}};
+      moved[1][3][0] = -1;
+      moved[1][3][2] = .5f;
+      rd::palette_matrices poses[]{rest, moved};
+      palette_.emplace(rd::palette_batch_request::begin(device, poses).value());
     }
     auto ready = palette_->try_take(device);
     if (!ready)
       return false;
-    UNLIT_CHECK(ready->ok());
-    result = std::move(*ready).value();
+    UNLIT_CHECK(ready->ok() && ready->value().size() == 2);
+    rest_ = std::move(ready->value()[0]);
+    moved_ = std::move(ready->value()[1]);
+    UNLIT_CHECK(rest_.layout() == moved_.layout() && rest_.group() != moved_.group());
     palette_.reset();
     return true;
   }
@@ -1035,7 +1039,7 @@ class scenario {
         return false;
     }
     bool skin = scene_case == 19 && pose_frame_ != pose_frame::fixed;
-    if (skin && (!prepare_pose(device, rest_, 0) || !prepare_pose(device, moved_, -1)))
+    if (skin && !prepare_poses(device))
       return false;
     if (!mesh_request_ && !previous_) {
       // 两条流及索引都在本轮退出时释放，下一轮才创建实际几何。

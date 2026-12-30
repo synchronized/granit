@@ -292,7 +292,27 @@ auto issue = rd::check_forward_layout(gpu::vertex_layout{streams, fields});
 
 场景检查所有驻留图元的 `geometry::required_joints()`，拒绝矩阵不足的对象。
 收集绘制时检查设备归属。快照和绘制列表共享只读版本，旧版本可跨帧完成。
-每个版本使用一个 16 KiB 的 uniform 缓冲区。不同版本分批绘制，姿态变化使投影缓存失效。
+不同版本分批绘制，姿态变化使投影缓存失效。
+
+多个对象可把矩阵视图组成非空数组，调用 `palette_batch_request::begin`。例如
+
+```cpp
+using namespace granit::rendering;
+palette_matrices poses[]{first_matrices, second_matrices};
+auto request = palette_batch_request::begin(device, poses);
+```
+
+输入只借用到 `begin` 返回。用原设备的 `try_take` 或 Caors 协程等待，按输入顺序
+一次取得 `caors::vector<joint_palette>`。错误设备不消费请求，失败不交付部分结果。
+销毁或取消请求后，宿主仍需推进已接纳的工作。每批申请一份布局和一个只读存储缓冲，
+每个姿态有独立绑定范围。一次提交只传实际矩阵，每关节 64 字节。两个 41 关节姿态共
+5,248 字节。偏移按设备的 `storage_offset_alignment` 对齐，间隙不传输。
+
+对齐后总量须适合设备的 `max_buffer_size`，单姿态须满足存储绑定上限。超过时由宿主分批。
+保留任一版本会保活该批缓冲区和布局，建议按更新频率和寿命分批。跨帧更新新建批次。
+原有单姿态入口也按实际关节数上传。升级时重新生成含 `skinning` 的着色器归档和嵌入头，
+旧版固定长度 uniform 布局与新的顶点只读存储绑定不兼容。
+
 静态图元无需姿态绑定。标准前向颜色与深度、投影和拾取在顶点着色器中共用四影响
 线性混合，拾取将该流映射到位置 9、10，保留对象编号和像素变换。
 
