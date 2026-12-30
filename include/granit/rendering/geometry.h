@@ -57,6 +57,11 @@ public:
                                                       std::span<const vertex_stream>,
                                                       std::span<const vertex_attribute>,
                                                       std::optional<index_stream> indices = {});
+  /** 设备线程从原属性中选择非空子集。保留索引和蒙皮，按原顺序压紧仍使用的流。
+   * 属性须与原描述完全一致且不重复，蒙皮必须保留位置 5、6。结果共享缓冲所有权。
+   */
+  [[nodiscard]] caors::result<geometry> select_attributes(const gpu::device&,
+                                                          std::span<const vertex_attribute>) const;
   [[nodiscard]] std::uint32_t vertex_count() const noexcept;
   [[nodiscard]] std::span<const vertex_stream> streams() const noexcept;
   [[nodiscard]] std::span<const vertex_attribute> attributes() const noexcept;

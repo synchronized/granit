@@ -56,6 +56,34 @@ TEST_CASE("几何上传校验输入、一次交付并按提交状态退休", "[r
       CHECK(geo->value().required_joints() == 2);
       CHECK(geo->value().streams().back().stride == 32);
       CHECK(geo->value().indices()->offset == 168);
+      auto& full = geo->value();
+      auto fields = full.attributes();
+      REQUIRE(fields.size() == 4);
+      CHECK(full.select_attributes(d, fields).value() == full);
+      CHECK(full.select_attributes(peer, fields).failed());
+      CHECK(full.select_attributes(d, {}).failed());
+      CHECK(full.select_attributes(d, fields.first(2)).failed());
+      CHECK(full.select_attributes(d, fields.first(3)).failed());
+      rd::vertex_attribute subset[]{fields[0], fields[2], fields[3]};
+      auto forged = fields[2];
+      forged.offset = 4;
+      CHECK(full.select_attributes(d, std::array{fields[0], forged, fields[3]}).failed());
+      CHECK(full.select_attributes(d, std::array{fields[2], fields[2], fields[3]}).failed());
+      auto view = full.select_attributes(d, subset).value();
+      CHECK(full.attributes()[2].stream == 2);
+      CHECK(view.streams().size() == 2);
+      CHECK(view.streams().back().offset == full.streams().back().offset);
+      CHECK(view.streams().back().buffer.ref() == full.streams().back().buffer.ref());
+      geo.reset();
+      CHECK(view.valid_for(d));
+      CHECK(view.vertex_count() == 3);
+      CHECK(view.required_joints() == 2);
+      CHECK(view.attributes()[1].stream == 1);
+      CHECK(view.attributes()[2].stream == 1);
+      REQUIRE(view.indices());
+      CHECK(view.indices()->offset == 168);
+      CHECK(view.indices()->count == 3);
+      CHECK(latest->submits == 1);
     }
     SECTION("姿态矩阵必须仿射且有限，错误设备不消费请求") {
       using matrix = caors::math::mat4_t<float>;
@@ -1466,6 +1494,10 @@ TEST_CASE("几何共享范围并核对布局、索引及材质槽", "[rendering_
     CHECK(rd::geometry::create(d, UINT32_MAX, streams, attrs).failed());
     rd::index_stream index{data, 48, 4, rd::index_format::uint32};
     auto indexed = rd::geometry::create(d, 3, streams, attrs, index).value();
+    auto narrowed = indexed.select_attributes(d, std::span(attrs).first(1)).value();
+    CHECK(narrowed.required_joints() == 0);
+    CHECK(narrowed.indices()->buffer.ref() == id);
+    CHECK(narrowed.attributes().size() == 1);
     auto single = rd::mesh::create(d, indexed).value();
     REQUIRE(single.primitives().size() == 1);
     CHECK(single.material_slots() == 1);

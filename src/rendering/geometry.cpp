@@ -78,6 +78,45 @@ caors::result<geometry> geometry::create(const gpu::device& device, std::uint32_
   out.data_ = std::move(state);
   return out;
 }
+caors::result<geometry>
+geometry::select_attributes(const gpu::device& device,
+                            std::span<const vertex_attribute> selected) const {
+  if (selected.empty() || selected.size() > attributes().size() || !valid_for(device))
+    return invalid();
+  if (std::ranges::equal(selected, attributes()))
+    return *this;
+  if (joints_ && (std::ranges::find(selected, 5u, &vertex_attribute::location) == selected.end() ||
+                  std::ranges::find(selected, 6u, &vertex_attribute::location) == selected.end()))
+    return invalid();
+  try {
+    auto state = std::make_shared<data>();
+    state->vertices = vertex_count();
+    state->indices = data_->indices;
+    for (auto& field : selected) {
+      if (std::ranges::find(attributes(), field) == attributes().end() ||
+          std::ranges::find(state->attributes, field) != state->attributes.end())
+        return invalid();
+      state->attributes.push_back(field);
+    }
+    // 独立属性流可能被整个裁掉。按源流编号递增遍历，重编号只会向前移动。
+    for (std::size_t i = 0; i < streams().size(); ++i) {
+      auto slot = static_cast<std::uint32_t>(state->streams.size());
+      for (auto& field : state->attributes) {
+        if (field.stream != i)
+          continue;
+        if (state->streams.size() == slot)
+          state->streams.push_back(streams()[i]);
+        field.stream = slot;
+      }
+    }
+    geometry out;
+    out.data_ = std::move(state);
+    out.joints_ = joints_;
+    return out;
+  } catch (const std::bad_alloc&) {
+    return caors::unexpected{caors::error{caors::errc::out_of_memory}};
+  }
+}
 std::uint32_t geometry::vertex_count() const noexcept { return data_ ? data_->vertices : 0; }
 std::span<const vertex_stream> geometry::streams() const noexcept {
   return data_ ? std::span(data_->streams) : std::span<const vertex_stream>{};

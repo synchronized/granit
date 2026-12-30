@@ -101,6 +101,14 @@ CPU 副本、暂存和目标缓冲空间，宿主自行安排分批。
 
 [geometry_buffer](../../include/granit/rendering/geometry.h) 在设备线程接收唯一缓冲区所有权，
 失败保留输入，成功后副本共享寿命。几何创建检查布局与容量，上传方保证索引值合法。
+
+从已有几何裁剪属性时，调用 `full.select_attributes(device, filtered)`。从
+`full.attributes()` 复制要保留的属性，沿用原流编号、偏移和格式。例如去掉位置 3
+的切线，位置 4 的 UV1 保持不变。结果保留顶点数、索引和 `required_joints()`，
+共享缓冲区，按原流顺序移除未使用的流并更新属性流编号，无需重新上传。
+空集、重复或改写属性、跨设备和删除任一蒙皮属性（位置 5、6）都会失败。
+`geometry::create` 只创建静态几何，不从缓冲区内容推断蒙皮语义。
+
 [draw_list::collect](../../include/granit/rendering/draw.h) 在设备线程检查归属。
 绘制列表不依赖原视图的寿命。重排后重新取得包与批次，不能继续使用原借用。
 

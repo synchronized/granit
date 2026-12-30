@@ -1070,10 +1070,11 @@ class scenario {
       for (auto& v : influences)
         v = {{0, 1, 0, 1}, {.125f, .25f, .375f, .25f}};
       auto request = rd::geometry_upload_request::begin(
-          device, {3, std::span(streams).first(mapped_ ? 3u : 2u),
-                   std::span(fields).first(textured  ? (mask_pass_ ? 4u : 3u)
-                                           : mapped_ ? 4u
-                                                     : 2u),
+          device, {3, std::span(streams).first(mapped_ || skin ? 3u : 2u),
+                   std::span(fields).first(skin       ? 4u
+                                           : textured ? (mask_pass_ ? 4u : 3u)
+                                           : mapped_  ? 4u
+                                                      : 2u),
                    indices,
                    skin ? std::span<const rd::skin_vertex>{influences}
                         : std::span<const rd::skin_vertex>{}});
@@ -1091,6 +1092,15 @@ class scenario {
       UNLIT_CHECK(ready->ok());
       geo = std::move(*ready).value();
       mesh_request_.reset();
+      if (skin) {
+        // 模拟按图元去掉切线，保留原始缓冲和上传校验过的关节流。
+        auto fields = geo.attributes();
+        UNLIT_CHECK(fields.size() == 6);
+        geo = geo.select_attributes(
+                     device, std::array{fields[0], fields[1], fields[2], fields[4], fields[5]})
+                  .value();
+        UNLIT_CHECK(geo.required_joints() == 2);
+      }
     }
     auto* indices = geo.indices();
     rd::vertex_attribute attrs[] = {{0, 0, 0, rd::vertex_format::float3},
