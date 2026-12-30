@@ -268,6 +268,7 @@ template <request_stage Kind> class resource_ref {
   friend struct detail::sample_access;
   friend class device;
   template <class> friend class resource;
+  friend class detail::link;
   detail::resource_id id_{};
   explicit resource_ref(detail::resource_id id) noexcept : id_(id) {}
 
@@ -770,6 +771,7 @@ public:
   link allocate(request_stage, const resource_params&, std::string_view = {}) const noexcept;
   resource_id identity() const noexcept;
   bool contains(resource_id, request_stage) const noexcept;
+  bool group_idle(bind_group_ref) const noexcept;
   caors::result<inspection> inspect(resource_id, request_stage,
                                     std::span<resource_info>) const noexcept;
   caors::result<inspection> inspect_submission(completion_point,

@@ -14,6 +14,9 @@ public:
   explicit device_borrow(const queue& q) noexcept : view_(q.link_) {}
   device_borrow(const device_borrow&) = delete;
   ~device_borrow() { view_.link_ = link{}; }
+  static bool group_idle(const device& d, bind_group_ref group) noexcept {
+    return d.link_.group_idle(group);
+  }
   const device& get() const& noexcept { return view_; }
 };
 } // namespace granit::gpu::detail

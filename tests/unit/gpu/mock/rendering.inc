@@ -175,6 +175,95 @@ TEST_CASE("几何上传校验输入、一次交付并按提交状态退休", "[r
       CHECK(d.contains(old.group()));
       CHECK(request.try_take(d)->failed());
     }
+    SECTION("姿态缓存只复用同设备、同容量且没有版本或命令保活的页") {
+      using matrix = caors::math::mat4_t<float>;
+      matrix joints[]{matrix{1.f}, matrix{1.f}};
+      rd::palette_cache cache;
+      auto complete = [&](rd::palette_request request) {
+        auto before = latest->submits;
+        for (int i = 0; i < 10 && latest->submits == before; ++i) {
+          root.poll();
+          REQUIRE_FALSE(request.try_take(d));
+        }
+        REQUIRE(latest->submits == before + 1);
+        impl::latest_commands->safe = true;
+        root.poll();
+        auto result = request.try_take(d);
+        REQUIRE(result);
+        REQUIRE(result->ok());
+        return result->value();
+      };
+      auto upload = [&](unsigned count) {
+        return complete(
+            rd::palette_request::begin(d, std::span(joints).first(count), &cache).value());
+      };
+      auto first = upload(1);
+      auto group = first.group();
+      auto snapshot = first;
+      first = {};
+      joints[0][3][0] = 3;
+      auto second = upload(1);
+      CHECK(second.group() != group);
+      snapshot = {};
+      auto reused = upload(1);
+      CHECK(reused.group() == group);
+      CHECK(latest->buffer_upload_bytes == 144);
+      reused = {};
+      SECTION("不同尺寸不能复用，清空缓存不撤销快照") {
+        auto larger = upload(2);
+        CHECK(larger.group() != group);
+        cache = {};
+        CHECK_FALSE(d.contains(group));
+        CHECK(d.contains(second.group()));
+        CHECK(d.contains(larger.group()));
+      }
+      SECTION("其他设备不会取走本设备的空闲页") {
+        auto request = rd::palette_request::begin(peer, {joints, 1}, &cache).value();
+        CHECK(request.try_take(d)->failed());
+        auto same = upload(1);
+        CHECK(same.group() == group);
+      }
+      SECTION("取消已提交的更新不能让在途页重新进入缓存") {
+        {
+          auto request = rd::palette_request::begin(d, {joints, 1}, &cache).value();
+          REQUIRE_FALSE(request.try_take(d));
+          REQUIRE(latest->submits == 4);
+        }
+        CHECK_FALSE(d.contains(group));
+        impl::latest_commands->safe = true;
+        root.poll();
+        CHECK(upload(1).group() != group);
+      }
+      SECTION("录制和提交保活结束后才可复用") {
+        auto image = d.request_texture(
+            {8, 8, 1, 1, texture_format::rgba8_unorm, texture_usage::render_attachment});
+        root.poll();
+        auto color = std::move(*image.try_take()).value();
+        auto pending = d.request_texture_view(color.ref(), {});
+        root.poll();
+        auto view = std::move(*pending.try_take()).value();
+        auto version = upload(1);
+        REQUIRE(version.group() == group);
+        auto encoder = d.create_command_encoder().value();
+        REQUIRE(encoder.begin_render_pass(view.ref(), attachment_load::clear, group).ok());
+        REQUIRE(encoder.end_pass().ok());
+        auto commands = std::move(encoder).finish().value();
+        version = {};
+        const bool submit = GENERATE(false, true);
+        if (submit)
+          REQUIRE(d.default_queue().submit(commands).accepted());
+        auto request = rd::palette_request::begin(d, {joints, 1}, &cache).value();
+        if (submit) {
+          impl::latest_commands->safe = true;
+          root.poll();
+        }
+        commands = {};
+        auto other = complete(std::move(request));
+        CHECK(other.group() != group);
+        auto next = upload(1);
+        CHECK(next.group() == group);
+      }
+    }
     SECTION("紧凑批次受缓冲容量限制，跨批次保留旧版本") {
       using matrix = caors::math::mat4_t<float>;
       matrix joint{1.f};

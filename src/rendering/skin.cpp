@@ -13,12 +13,37 @@ static_assert(sizeof(columns) == 48);
 constexpr gpu::binding_layout field{0, gpu::binding_kind::read_only_storage,
                                     gpu::shader_stage::vertex, sizeof(columns)};
 struct palette_storage {
+  std::size_t count{};
   gpu::buffer buffer;
   gpu::bind_group_layout layout;
   gpu::bind_group group;
 };
 auto invalid() { return caors::unexpected{caors::error{caors::errc::invalid_argument}}; }
 }
+struct palette_cache::data {
+  std::array<std::shared_ptr<palette_storage>, 3> pages;
+  std::size_t next{};
+
+  std::shared_ptr<palette_storage> take(const gpu::device& d, std::size_t count) {
+    for (auto& page : pages) {
+      if (page && page->count == count && page.use_count() == 1 &&
+          gpu::detail::device_borrow::group_idle(d, page->group.ref()))
+        return std::move(page);
+    }
+    return {};
+  }
+
+  void put(const std::shared_ptr<palette_storage>& page) {
+    for (auto& slot : pages) {
+      if (!slot) {
+        slot = page;
+        return;
+      }
+    }
+    pages[next] = page;
+    next = (next + 1) % pages.size();
+  }
+};
 struct joint_palette::data {
   std::uint32_t first{}, count{};
   std::shared_ptr<const palette_storage> storage;
@@ -34,7 +59,8 @@ gpu::bind_group_layout_ref joint_palette::layout() const noexcept {
 struct palette_batch_request::state {
   gpu::bind_group_request group;
   gpu::queue queue;
-  std::shared_ptr<palette_storage> storage = std::make_shared<palette_storage>();
+  std::shared_ptr<palette_cache::data> cache;
+  std::shared_ptr<palette_storage> storage;
   caors::vector<columns> values;
   caors::vector<joint_palette> results;
   gpu::buffer_request buffer;
@@ -48,7 +74,8 @@ palette_batch_request& palette_batch_request::operator=(palette_batch_request&&)
 palette_batch_request::~palette_batch_request() = default;
 
 caors::result<palette_batch_request>
-palette_batch_request::begin(const gpu::device& d, std::span<const palette_matrices> poses) {
+palette_batch_request::begin(const gpu::device& d, std::span<const palette_matrices> poses,
+                             palette_cache* cache) {
   if (poses.empty())
     return invalid();
   try {
@@ -71,11 +98,6 @@ palette_batch_request::begin(const gpu::device& d, std::span<const palette_matri
     s->results.reserve(poses.size());
     s->values.reserve(count);
     for (auto matrices : poses) {
-      auto pose = std::make_shared<joint_palette::data>();
-      pose->first = static_cast<std::uint32_t>(s->values.size());
-      pose->count = static_cast<std::uint32_t>(matrices.size());
-      pose->storage = s->storage;
-      s->results.emplace_back().data_ = std::move(pose);
       for (const auto& m : matrices) {
         if (m[3][3] != 1.f)
           return invalid();
@@ -94,9 +116,28 @@ palette_batch_request::begin(const gpu::device& d, std::span<const palette_matri
         s->values.push_back(value);
       }
     }
-    s->buffer = d.request_buffer(
-        {count * sizeof(columns), gpu::buffer_usage::storage | gpu::buffer_usage::copy_dst});
-    s->layout = d.request_bind_group_layout({&field, 1});
+    if (cache) {
+      if (!cache->data_)
+        cache->data_ = std::make_shared<palette_cache::data>();
+      s->cache = cache->data_;
+      s->storage = s->cache->take(d, count);
+    }
+    if (!s->storage) {
+      s->storage = std::make_shared<palette_storage>();
+      s->storage->count = count;
+      s->buffer = d.request_buffer(
+          {count * sizeof(columns), gpu::buffer_usage::storage | gpu::buffer_usage::copy_dst});
+      s->layout = d.request_bind_group_layout({&field, 1});
+    }
+    std::uint32_t first = 0;
+    for (auto matrices : poses) {
+      auto pose = std::make_shared<joint_palette::data>();
+      pose->first = first;
+      pose->count = static_cast<std::uint32_t>(matrices.size());
+      first += pose->count;
+      pose->storage = s->storage;
+      s->results.emplace_back().data_ = std::move(pose);
+    }
     return palette_batch_request(std::move(s));
   } catch (const std::bad_alloc&) {
     return caors::unexpected{caors::error{caors::errc::out_of_memory}};
@@ -180,6 +221,9 @@ palette_batch_request::try_take(const gpu::device& d) {
     return {};
   if (!*done)
     return stop(done->error());
+  // 仅在上传完成后归还。失败或取消时让命令自行保活并退休，避免覆盖在途上传。
+  if (s.cache)
+    s.cache->put(s.storage);
   auto results = std::move(s.results);
   data_.reset();
   return results;
@@ -198,9 +242,9 @@ single(std::optional<caors::result<caors::vector<joint_palette>>> result) {
 palette_request::palette_request(palette_request&&) noexcept = default;
 palette_request& palette_request::operator=(palette_request&&) noexcept = default;
 palette_request::~palette_request() = default;
-caors::result<palette_request> palette_request::begin(const gpu::device& d,
-                                                      palette_matrices matrices) {
-  auto batch = palette_batch_request::begin(d, {&matrices, 1});
+caors::result<palette_request>
+palette_request::begin(const gpu::device& d, palette_matrices matrices, palette_cache* cache) {
+  auto batch = palette_batch_request::begin(d, {&matrices, 1}, cache);
   if (!batch)
     return caors::unexpected{batch.error()};
   return palette_request(std::move(*batch));

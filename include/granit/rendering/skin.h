@@ -26,6 +26,15 @@ public:
 /** 单个对象的最终蒙皮矩阵，仅在发起请求时借用。 */
 using palette_matrices = std::span<const caors::math::mat4_t<float>>;
 
+/** 设备线程独占的姿态缓存。最多保留三页，版本和命令均释放后可复用同容量页。
+ * 缓存可先于请求和姿态销毁。每次更新仍创建独立姿态版本。
+ */
+class palette_cache {
+  friend class palette_batch_request;
+  struct data;
+  std::shared_ptr<data> data_;
+};
+
 /** 同一设备上的不可变姿态批次。独占请求，销毁不撤回已接纳的提交。 */
 class palette_batch_request {
   friend class palette_request;
@@ -44,7 +53,7 @@ public:
    * 批内共享布局、缓冲和绑定组。总字节数须符合缓冲及单次存储绑定上限。
    */
   [[nodiscard]] static caors::result<palette_batch_request>
-  begin(const gpu::device&, std::span<const palette_matrices>);
+  begin(const gpu::device&, std::span<const palette_matrices>, palette_cache* cache = nullptr);
   /** 在原设备线程推进，按输入顺序一次交付全部版本。空表示等待，错误设备不消费。 */
   [[nodiscard]] std::optional<caors::result<caors::vector<joint_palette>>>
   try_take(const gpu::device&);
@@ -63,7 +72,8 @@ public:
   palette_request& operator=(palette_request&&) noexcept;
   ~palette_request();
   /** 立即复制 1 至 256 个有限仿射矩阵，输入为对象局部空间的最终蒙皮变换。 */
-  [[nodiscard]] static caors::result<palette_request> begin(const gpu::device&, palette_matrices);
+  [[nodiscard]] static caors::result<palette_request> begin(const gpu::device&, palette_matrices,
+                                                            palette_cache* cache = nullptr);
   /** 在原设备推进，空表示等待，终态取一次。错误设备不消费请求。 */
   [[nodiscard]] std::optional<caors::result<joint_palette>> try_take(const gpu::device&);
 };

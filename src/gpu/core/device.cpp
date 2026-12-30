@@ -1052,6 +1052,11 @@ caors::errc link::retain_sample(resource_id ref, request_stage kind, sampling_la
 bool link::contains(resource_id ref, request_stage kind) const noexcept {
   return lookup(ptr_, ref, kind) != nullptr;
 }
+bool link::group_idle(bind_group_ref ref) const noexcept {
+  auto group = lookup(ptr_, ref.id_, request_stage::bind_group);
+  // 仅表项和本次查询持有。录制中的命令、未提交命令及在途提交都会额外保活绑定组。
+  return group && group.use_count() == 2;
+}
 link link::map(resource_id id, map_access access, std::uint64_t offset,
                std::uint64_t size) const noexcept {
   using caors::errc;
