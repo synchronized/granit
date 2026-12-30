@@ -22,6 +22,7 @@
 [v0.91.0](versions/v0.91.0.md) 为查看器接入逐槽采样、后台 mip 生成和单图失败回退。
 [v0.93.0](versions/v0.93.0.md) 接入标准材质逐像素遮罩、双面光照和多 UV。
 [v0.94.0](versions/v0.94.0.md) 统一标准材质更新，支持逐实例 GPU 蒙皮，并改进画布和查看器运行效率。
+[v0.95.0](versions/v0.95.0.md) 支持复用几何属性子集和批量上传紧凑仿射姿态。
 待办见[实施计划](plans/implementation.md)，按编号查询[任务与前置](plans/task-catalog.md)。
 
 ## 后续方向

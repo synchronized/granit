@@ -8,6 +8,10 @@
 
 ## Unreleased
 
+## 0.95.0 - 2026-12-30
+
+- Web 查看器根据 SDL 移动事件间隔调整拖动等待窗口。Forward 合并场景、天空和阴影实例上传。
+
 - `geometry::select_attributes` 复用原缓冲和索引，保留已验证的蒙皮信息。
 - `palette_batch_request` 支持整批上传和按序取得不可变姿态。单姿态也按实际关节数传输，
   每个关节保留 12 个 FP32 分量，共 48 字节。
