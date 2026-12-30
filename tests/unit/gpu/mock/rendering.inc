@@ -13,6 +13,7 @@ TEST_CASE("几何上传校验输入、一次交付并按提交状态退休", "[r
   auto peer = open_ready(root);
   auto opening = root.request_device({.submission_capacity = 1});
   latest->ready = latest->quiet = true;
+  latest->max_buffer_size = 16384;
   root.poll();
   auto d = std::move(*opening.try_take()).value();
   {
@@ -26,6 +27,69 @@ TEST_CASE("几何上传校验输入、一次交付并按提交状态退休", "[r
         3, streams, attrs,
         rd::index_data{std::as_bytes(std::span(indices)), rd::index_format::uint16}};
     auto start = [&] { return rd::geometry_upload_request::begin(d, desc); };
+    SECTION("蒙皮输入在设备请求前校验") {
+      rd::skin_vertex skin[3]{};
+      for (auto& vertex : skin)
+        vertex = {{0, 1, 0, 0}, {.5f, .5f, 0, 0}};
+      desc.skin = std::span(skin).first(2);
+      CHECK(start().failed());
+      desc.skin = skin;
+      skin[2].joints[3] = 256;
+      CHECK(start().failed());
+      skin[2].joints[3] = 1;
+      for (float w : {-1.f, .4f, std::numeric_limits<float>::quiet_NaN()}) {
+        skin[1].weights[0] = w;
+        CHECK(start().failed());
+      }
+      skin[1].weights[0] = .5f;
+      attrs[1].location = 5;
+      CHECK(start().failed());
+      attrs[1].location = 1;
+      auto upload = start().value();
+      root.poll();
+      REQUIRE_FALSE(upload.try_take(d));
+      impl::latest_commands->safe = true;
+      root.poll();
+      auto geo = upload.try_take(d);
+      REQUIRE(geo);
+      REQUIRE(geo->ok());
+      CHECK(geo->value().required_joints() == 2);
+      CHECK(geo->value().streams().back().stride == 32);
+      CHECK(geo->value().indices()->offset == 168);
+    }
+    SECTION("姿态矩阵必须仿射且有限，错误设备不消费请求") {
+      using matrix = caors::math::mat4_t<float>;
+      matrix joints[]{matrix{1.f}, matrix{1.f}};
+      CHECK(rd::palette_request::begin(d, {}).failed());
+      joints[1][0][3] = 1;
+      CHECK(rd::palette_request::begin(d, joints).failed());
+      joints[1][0][3] = 0;
+      joints[1][3][0] = std::numeric_limits<float>::infinity();
+      CHECK(rd::palette_request::begin(d, joints).failed());
+      joints[1][3][0] = 1;
+      auto limited = rd::palette_request::begin(peer, joints).value();
+      root.poll();
+      auto rejected = limited.try_take(peer);
+      REQUIRE(rejected);
+      REQUIRE(rejected->failed());
+      REQUIRE(rejected->error().code() == caors::make_error_code(caors::errc::unsupported));
+      auto request = rd::palette_request::begin(d, joints).value();
+      REQUIRE(request.try_take(peer)->failed());
+      for (unsigned i = 0; i < 10 && !latest->submits; ++i) {
+        root.poll();
+        REQUIRE_FALSE(request.try_take(d));
+      }
+      REQUIRE(latest->submits == 1);
+      impl::latest_commands->safe = true;
+      root.poll();
+      auto ready = request.try_take(d);
+      REQUIRE(ready);
+      REQUIRE(ready->ok());
+      CHECK(ready->value().size() == 2);
+      CHECK(d.contains(ready->value().group()));
+      CHECK_FALSE(peer.contains(ready->value().group()));
+      CHECK(request.try_take(d)->failed());
+    }
     SECTION("错误布局和越界索引在申请前失败") {
       streams[0].stride = 10;
       CHECK(start().failed());

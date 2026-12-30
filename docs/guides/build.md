@@ -406,11 +406,12 @@ granit_shader_compiler standard --features canvas --target webgpu include out/ui
 | `canvas` | 二维纯色与图像绘制，含 ImGui 使用的程序 |
 | `debug` | 屏幕和世界调试绘制，包含 Canvas |
 | `picking` | 拾取程序，可独立使用 |
+| `skinning` | 为选中的前向、投影和拾取路径增加 [GPU 蒙皮](../reference/standard.md#gpu-蒙皮)程序 |
 | `post` | 色调映射、FXAA 和 sRGB 编码 |
 
 使用 `forward_renderer` 时先选 `forward-renderer`，再按材质和输出需要添加贴图与后处理。
 它只打包协调器实际使用的组合光照路径。若还要独立调用直接光、阴影或 IBL Pass，
-显式追加对应功能。每条光照路径保留透明与不透明程序。只选择 `pbr` 不包含
+显式追加对应功能。静态光照路径保留透明与不透明程序，蒙皮使用片元专用常量切换。只选择 `pbr` 不包含
 仅基色贴图的无切线路径，混合场景还需选择 `base-color`。
 含投影的配置自动包含 `textured_mesh_masked_cast`，`picking` 自动包含
 `masked_pick_vertex_masked_pick`。主路径的贴图遮罩沿用对应贴图程序。

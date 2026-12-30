@@ -4,6 +4,7 @@
 #include "../gpu/device_borrow.h"
 #include <caors/containers/vector.h>
 #include <caors/core/byte_buffer.h>
+#include <cmath>
 #include <cstring>
 #include <granit/rendering/geometry_upload.h>
 
@@ -44,6 +45,7 @@ struct geometry_upload_request::state {
   caors::vector<vertex_attribute> fields;
   std::optional<index_stream> indices;
   geometry candidate;
+  std::uint32_t joints{};
   gpu::command_buffer commands;
   std::optional<gpu::submission> observer;
 };
@@ -85,6 +87,16 @@ caors::result<geometry_upload_request> geometry_upload_request::begin(const gpu:
       return fail();
     size += static_cast<std::size_t>(required);
   }
+  constexpr std::uint32_t stride = 8 * sizeof(float);
+  if (!desc.skin.empty()) {
+    if (desc.skin.size() != desc.vertex_count || desc.skin.size() > (SIZE_MAX - size) / stride ||
+        desc.streams.size() == ends.size() || desc.attributes.size() > 14)
+      return fail();
+    for (auto a : desc.attributes)
+      if (a.location == 5 || a.location == 6)
+        return fail();
+    size += desc.skin.size() * stride;
+  }
   auto usage = gpu::buffer_usage::vertex | gpu::buffer_usage::copy_dst;
   if (desc.indices) {
     auto length = desc.indices->bytes.size();
@@ -111,6 +123,26 @@ caors::result<geometry_upload_request> geometry_upload_request::begin(const gpu:
       auto length = std::size_t(desc.vertex_count - 1) * stream.stride + ends[i];
       s->streams.push_back({{}, s->bytes.size(), stream.stride});
       s->bytes.append(stream.bytes.first(length));
+    }
+    if (!desc.skin.empty()) {
+      auto slot = static_cast<std::uint32_t>(s->streams.size());
+      s->streams.push_back({{}, s->bytes.size(), stride});
+      s->fields.push_back({5, slot, 0, vertex_format::float4});
+      s->fields.push_back({6, slot, 16, vertex_format::float4});
+      for (auto& v : desc.skin) {
+        float sum = 0;
+        float values[8]{};
+        for (unsigned i = 0; i < 4; ++i) {
+          if (v.joints[i] >= 256 || !std::isfinite(v.weights[i]) || v.weights[i] < 0)
+            return fail();
+          s->joints = std::max(s->joints, v.joints[i] + 1);
+          values[i] = static_cast<float>(v.joints[i]);
+          sum += values[i + 4] = v.weights[i];
+        }
+        if (std::abs(sum - 1.f) > 1e-4f)
+          return fail();
+        s->bytes.append(std::as_bytes(std::span(values)));
+      }
     }
     if (desc.indices) {
       auto [bytes, format] = *desc.indices;
@@ -162,6 +194,7 @@ caors::result<void> geometry_upload_request::record(const gpu::device& d, gpu::b
     if (!cmd)
       return caors::unexpected{cmd.error()};
     s.commands = std::move(*cmd);
+    geo->joints_ = s.joints;
     s.candidate = std::move(*geo);
     return {};
   } catch (const std::bad_alloc&) {

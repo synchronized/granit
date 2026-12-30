@@ -20,6 +20,9 @@ scene_result<draw_list> draw_list::collect(const gpu::device& device, const visi
     auto& row = source->objects()[hit.index];
     auto& model = *row.value.levels[*hit.resident].resident;
     for (auto& part : model.primitives()) {
+      auto pose = part.source.required_joints() ? row.value.pose : joint_palette{};
+      if (pose.size() && !device.contains(pose.group()))
+        return caors::unexpected{scene_issue::invalid_object};
       auto& binding = row.value.materials[part.material_slot];
       if (!part.source.valid_for(device) || !device.contains(binding.group()))
         return caors::unexpected{scene_issue::invalid_object};
@@ -30,7 +33,7 @@ scene_result<draw_list> draw_list::collect(const gpu::device& device, const visi
       auto center = s ? s->center
                       : std::get<caors::math::aabb>(bounds).min * 0.5f +
                             std::get<caors::math::aabb>(bounds).max * 0.5f;
-      result.packets_.push_back({row.id, row.value.world, part, binding, center});
+      result.packets_.push_back({row.id, row.value.world, part, binding, center, pose});
     }
   }
   return result;
@@ -64,8 +67,9 @@ scene_result<caors::vector<draw_batch>> draw_list::batches(std::uint32_t max_ins
     if (!result.empty() && result.back().count < max_instances) {
       auto& a = packets_[result.back().first];
       auto& b = packets_[i];
-      if (a.binding.group() == b.binding.group() && a.part.source == b.part.source &&
-          a.part.first == b.part.first && a.part.count == b.part.count &&
+      if (a.pose == b.pose && a.binding.group() == b.binding.group() &&
+          a.part.source == b.part.source && a.part.first == b.part.first &&
+          a.part.count == b.part.count &&
           detail::surface_raster(a.binding.sidedness(), a.world) ==
               detail::surface_raster(b.binding.sidedness(), b.world)) {
         ++result.back().count;

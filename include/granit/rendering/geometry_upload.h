@@ -15,11 +15,18 @@ struct index_data {
   std::span<const std::byte> bytes;
   index_format format;
 };
+/** 每顶点四个影响。权重非负、有限且总和为一，零权重也需合法索引。 */
+struct skin_vertex {
+  std::array<std::uint32_t, 4> joints;
+  std::array<float, 4> weights;
+};
 struct geometry_upload_desc {
   std::uint32_t vertex_count;
   std::span<const vertex_data> streams;
   std::span<const vertex_attribute> attributes;
   std::optional<index_data> indices{};
+  /** 可选，逐顶点追加位置 5、6 的索引与权重。 */
+  std::span<const skin_vertex> skin{};
 };
 
 /** 设备线程独占。移动转移请求，销毁放弃交付，不撤回已接纳的工作。 */

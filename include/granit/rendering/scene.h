@@ -11,6 +11,7 @@
 #include <functional>
 #include <granit/rendering/geometry.h>
 #include <granit/rendering/material.h>
+#include <granit/rendering/skin.h>
 #include <string_view>
 #include <type_traits>
 
@@ -38,6 +39,7 @@ struct object {
   std::variant<caors::math::sphere, caors::math::aabb> bounds{};
   caors::vector<lod_level> levels;
   caors::vector<material> materials;
+  joint_palette pose{};
 };
 enum class operation { create, update, remove };
 struct change {

@@ -2,7 +2,14 @@
 // Copyright (c) 2026 Granit contributors
 
 // 位置和法线由几何提供。实例流以列主序保存世界矩阵与裁剪矩阵。
+#ifdef GRANIT_SKIN_GROUP
+#include "skin.slangh"
+#endif
 struct Vertex {
+#ifdef GRANIT_SKIN_GROUP
+  [[vk::location(5)]] float4 joints;
+  [[vk::location(6)]] float4 weights;
+#endif
 #ifdef GRANIT_MAPPED
   [[vk::location(2)]] float2 uv;
   [[vk::location(4)]] float2 uv1;
@@ -35,6 +42,17 @@ struct Output {
 Output main(Vertex v) {
   Output o;
   float3 p = v.position;
+#ifdef GRANIT_SKIN_GROUP
+  Skin s = blend_skin(v.joints, v.weights);
+  p = skin_position(s,p);
+  float3 n = v.normal;
+  float3 a0 = cross(s.y,s.z);
+  float parity = sign(dot(s.x,a0));
+  v.normal = (a0*n.x + cross(s.z,s.x)*n.y + cross(s.x,s.y)*n.z)*parity;
+#if defined(GRANIT_MAPPED) && !defined(GRANIT_BASE_ONLY)
+  v.tangent = float4(skin_vector(s,v.tangent.xyz),v.tangent.w*parity);
+#endif
+#endif
   o.clip = v.c0*p.x + v.c1*p.y + v.c2*p.z + v.c3;
   o.world = v.w0.xyz*p.x + v.w1.xyz*p.y + v.w2.xyz*p.z + v.w3.xyz;
   // 余子式变换后保留行列式符号，支持非均匀缩放和镜像。

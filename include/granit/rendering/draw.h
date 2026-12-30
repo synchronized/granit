@@ -16,6 +16,7 @@ struct draw_packet {
   primitive part;
   material binding;
   caors::vec3 center{};
+  joint_palette pose{};
 };
 struct draw_batch {
   std::size_t first;

@@ -890,6 +890,32 @@ class scenario {
 
   std::optional<rd::shadow_maps> feature_;
   bool reuse_{};
+  // 保留静态基线，额外绘制同一几何的新姿态和跨帧旧快照。
+  enum class pose_frame { fixed, moved, previous };
+  pose_frame pose_frame_{};
+  rd::scene skin_world_{2};
+  std::optional<rd::snapshot> previous_;
+  std::optional<rd::palette_request> palette_;
+  rd::joint_palette rest_, moved_;
+  std::vector<std::pair<rd::pick_request, std::optional<rd::object_id>>> skin_picks_;
+  bool prepare_pose(gpu::device& device, rd::joint_palette& result, float x) {
+    if (result.size())
+      return true;
+    if (!palette_) {
+      using matrix = caors::math::mat4_t<float>;
+      matrix joints[]{matrix{1.f}, matrix{1.f}};
+      joints[1][3][0] = x;
+      joints[1][3][2] = -x * .5f;
+      palette_.emplace(rd::palette_request::begin(device, joints).value());
+    }
+    auto ready = palette_->try_take(device);
+    if (!ready)
+      return false;
+    UNLIT_CHECK(ready->ok());
+    result = std::move(*ready).value();
+    palette_.reset();
+    return true;
+  }
   bool mask_pass_{};
   bool back_lighting_{};
   std::optional<rd::shadow_plan> plan_;
@@ -1008,7 +1034,10 @@ class scenario {
       if (!mapped_->advance(device, textured, scene_case == 22, mask_pass_, back_lighting_))
         return false;
     }
-    if (!mesh_request_) {
+    bool skin = scene_case == 19 && pose_frame_ != pose_frame::fixed;
+    if (skin && (!prepare_pose(device, rest_, 0) || !prepare_pose(device, moved_, -1)))
+      return false;
+    if (!mesh_request_ && !previous_) {
       // 两条流及索引都在本轮退出时释放，下一轮才创建实际几何。
       const float positions[] = {-0.28f, -0.35f, 0, 0.28f, -0.35f, 0, 0, 0.35f, 0};
       const float normals[] = {0, 0, 1, 0, 0, 1, 0, 0, 1};
@@ -1037,22 +1066,32 @@ class scenario {
         indices = rd::index_data{std::as_bytes(std::span(short_indices)), rd::index_format::uint16};
       if (scene_case >= 18)
         indices = rd::index_data{std::as_bytes(std::span(long_indices)), rd::index_format::uint32};
+      rd::skin_vertex influences[3];
+      for (auto& v : influences)
+        v = {{0, 1, 0, 1}, {.125f, .25f, .375f, .25f}};
       auto request = rd::geometry_upload_request::begin(
           device, {3, std::span(streams).first(mapped_ ? 3u : 2u),
                    std::span(fields).first(textured  ? (mask_pass_ ? 4u : 3u)
                                            : mapped_ ? 4u
                                                      : 2u),
-                   indices});
+                   indices,
+                   skin ? std::span<const rd::skin_vertex>{influences}
+                        : std::span<const rd::skin_vertex>{}});
       UNLIT_CHECK(request.ok());
       mesh_request_.emplace(std::move(request).value());
       return false;
     }
-    auto ready = mesh_request_->try_take(device);
-    if (!ready)
-      return false;
-    UNLIT_CHECK(ready->ok());
-    auto geo = std::move(*ready).value();
-    mesh_request_.reset();
+    rd::geometry geo;
+    if (previous_) {
+      geo = previous_->objects()[0].value.levels[0].resident->primitives()[0].source;
+    } else {
+      auto ready = mesh_request_->try_take(device);
+      if (!ready)
+        return false;
+      UNLIT_CHECK(ready->ok());
+      geo = std::move(*ready).value();
+      mesh_request_.reset();
+    }
     auto* indices = geo.indices();
     rd::vertex_attribute attrs[] = {{0, 0, 0, rd::vertex_format::float3},
                                     {8, 0, 12, rd::vertex_format::float3}};
@@ -1180,11 +1219,33 @@ class scenario {
       }
       objects = std::move(stack);
     }
+    if (skin) {
+      UNLIT_CHECK(rd::snapshot::create(objects).failed());
+      for (auto& obj : objects)
+        obj.pose = rest_;
+      // 两个接收面只更新左侧实例。投影物同样必须由顶点着色器移到左侧。
+      objects[0].world[3][0] = objects[2].world[3][0] = 0;
+      objects[0].world[3][2] = .25f;
+      objects[2].world[3][2] = 1.75f;
+      objects[2].pose = moved_;
+      objects[0].bounds = caors::math::sphere{{-.25f, 0, .375f}, .75f};
+    }
     auto source = rd::snapshot::create(objects);
     UNLIT_CHECK(source.ok());
     rd::visibility camera;
     caors::math::frustum clip = {{{1, 0, 0}, 1},  {{-1, 0, 0}, 1}, {{0, 1, 0}, 1},
                                  {{0, -1, 0}, 1}, {{0, 0, 1}, 1},  {{0, 0, -1}, 1}};
+    if (skin) {
+      if (pose_frame_ == pose_frame::moved) {
+        auto ids = skin_world_.replace({1, 0}, objects).value();
+        previous_ = skin_world_.publish().value();
+        objects[0].pose = moved_;
+        rd::change change{rd::operation::update, ids[0], objects[0]};
+        UNLIT_CHECK(skin_world_.apply({1, 1}, {&change, 1}).ok());
+        source = skin_world_.publish();
+      } else
+        source = *previous_;
+    }
     if (mask_pass_ && scene_case == 18) {
       auto ids = mask_world_.replace({1, 0}, objects).value();
       rd::visibility view;
@@ -1210,6 +1271,25 @@ class scenario {
     }
     UNLIT_CHECK(camera.consume(source.value(), clip, {0, 0, 100}).ok());
     auto list = rd::draw_list::collect(device, camera).value();
+    if (skin) {
+      auto rows = source.value().objects();
+      auto pick = [&](unsigned x, std::optional<rd::object_id> id, float near_plane = 0) {
+        caors::math::mat4_t<float> projection{1.f};
+        projection[3][2] = -near_plane;
+        auto request = rd::pick_request::begin(device, portable::standard(), list, projection,
+                                               {32, 16}, {x, 8});
+        UNLIT_CHECK(request.ok());
+        skin_picks_.emplace_back(std::move(request).value(), id);
+      };
+      bool moved = pose_frame_ == pose_frame::moved;
+      pick(moved ? 8 : 16, rows[0].id);
+      pick(moved ? 16 : 8, std::nullopt);
+      pick(24, rows[1].id);
+      // 两侧夹逼裁剪深度，旧版本为 0.25，新版本为 0.5。
+      float z = moved ? .5f : .25f;
+      pick(moved ? 8 : 16, rows[0].id, z - .001f);
+      pick(moved ? 8 : 16, std::nullopt, z + .001f);
+    }
     if (scene_case >= 26) {
       UNLIT_CHECK(list.packets().size() == 4);
       auto dark = rd::forward_lighting::pack({0, 0, 3}, {}).value();
@@ -1225,13 +1305,15 @@ class scenario {
               .value();
       return true;
     }
-    UNLIT_CHECK(list.batches(2).value().size() == (mask_pass_ && scene_case == 18 ? 7u
-                                                   : scene_case == 25 || textured ? 2u
-                                                                                  : 1u));
+    UNLIT_CHECK(list.batches(2).value().size() ==
+                (mask_pass_ && scene_case == 18 ? 7u
+                 : scene_case == 25 || textured || (skin && pose_frame_ == pose_frame::moved)
+                     ? 2u
+                     : 1u));
     if (scene_case >= 19 && scene_case < 25) {
       UNLIT_CHECK(list.packets().size() == 2);
       receivers_ = std::move(list);
-      shaders_ = textured ? portable::standard() : library();
+      shaders_ = textured || skin ? portable::standard() : library();
       rd::shadow_camera cam;
       cam.eye = {0, 0, 3};
       cam.orthographic_height = 2.f;
@@ -1315,6 +1397,14 @@ class scenario {
 
 public:
   bool advance(gpu::device& device) {
+    while (!skin_picks_.empty()) {
+      auto& [job, expected] = skin_picks_.back();
+      auto hit = job.try_take(device, skin_world_);
+      if (!hit)
+        return false;
+      UNLIT_CHECK(hit->ok() && hit->value() == expected);
+      skin_picks_.pop_back();
+    }
     while (!mask_picks_.empty()) {
       auto& [request, id] = mask_picks_.back();
       auto hit = request.try_take(device, mask_world_);
@@ -1389,6 +1479,21 @@ public:
           std::puts("alpha-transition-ok");
           ++round_;
         }
+        return false;
+      }
+      if (round_ == 19 && pose_frame_ == pose_frame::previous) {
+        auto channel = [&](unsigned x, unsigned c) {
+          return std::to_integer<int>(data[(32 * 8 + x) * 4 + c]);
+        };
+        UNLIT_CHECK(channel(8, 3) == 0 && channel(16, 0) > 100 && channel(24, 0) > 100);
+        result_.reset();
+        previous_.reset();
+        shadows_.invalidate();
+        plan_.reset();
+        shaders_.reset();
+        receivers_ = {};
+        std::puts("gpu-skinning-ok");
+        ++round_;
         return false;
       }
       for (std::size_t i = 0; i < std::size(regression::baselines); ++i) {
@@ -1609,10 +1714,14 @@ public:
           return false;
         }
         reuse_ = false;
-        shadows_.invalidate();
+        // 从新姿态回看旧版本时，只有矩阵绑定变化，缓存必须自行识别。
+        if (pose_frame_ == pose_frame::fixed)
+          shadows_.invalidate();
         plan_.reset();
         shaders_.reset();
         receivers_ = {};
+        pose_frame_ = pose_frame_ == pose_frame::fixed ? pose_frame::moved : pose_frame::previous;
+        return false;
       }
       // 保留原有全图基线，另绘制一次遮罩场景，独立核对孔洞和覆盖区。
       if (!mask_pass_ && (round_ == 18 || round_ == 22)) {
