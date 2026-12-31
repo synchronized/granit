@@ -12,6 +12,7 @@ template <shader_format> struct shader_format_model;
 class module_source {
 public:
   shader_code view() const noexcept { return storage_ ? code_ : shader_code{}; }
+  bool matches(shader_code other) const noexcept;
   std::size_t hash;
   bool operator==(const module_source&) const noexcept;
 

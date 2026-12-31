@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include "../../../shared/cpu_profile.h"
 #include "device.h"
 
 namespace granit::gpu::detail {
@@ -115,11 +116,14 @@ struct image_allocation final : native_resource {
   VkDeviceMemory memory{};
   explicit image_allocation(native_task& owner) : task(owner) {}
   ~image_allocation() override {
+    GRANIT_PROFILE_DETAIL("gpu.vk.destroy_image");
     auto& f = task.functions;
     if (handle && !borrowed)
       f.vkDestroyImage(task.device, handle, nullptr);
-    if (memory)
+    if (memory) {
+      GRANIT_PROFILE_DETAIL("gpu.vk.free_image_memory");
       f.vkFreeMemory(task.device, memory, nullptr);
+    }
   }
   VkResult init(texture_desc, memory_account&) noexcept;
 };
@@ -140,6 +144,7 @@ struct allocation final : native_resource {
   caors::errc begin_map(std::byte*& ptr) noexcept override;
   caors::errc end_map(bool flush) noexcept override;
   ~allocation() override {
+    GRANIT_PROFILE_DETAIL("gpu.vk.destroy_buffer");
     auto& f = task.functions;
     if (handle)
       f.vkDestroyBuffer(task.device, handle, nullptr);

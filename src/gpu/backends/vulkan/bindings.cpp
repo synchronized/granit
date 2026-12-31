@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Granit contributors
 
+#include "../../../shared/cpu_profile.h"
 #include "pipeline.h"
 #include <caors/containers/vector.h>
 
@@ -93,6 +94,7 @@ VkResult binding_allocation::init_pipeline(const binding_data& data) {
   return result;
 }
 VkResult binding_allocation::init_group(const resource_record& record) {
+  GRANIT_PROFILE_DETAIL("gpu.vk.create_group");
   auto& fields = record.parent->bindings->fields;
   auto& data = *record.bindings;
   caors::vector<VkDescriptorPoolSize> sizes;

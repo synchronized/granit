@@ -4,6 +4,7 @@
 #include "../../gpu/device_borrow.h"
 #include "../../rendering/draw_access.h"
 #include "../../rendering/draw_list_access.h"
+#include "../../shared/cpu_profile.h"
 #include "../mask.h"
 #include "../skin_instance.h"
 #include <algorithm>
@@ -176,6 +177,7 @@ struct opaque_request::lighting_job {
       env_offset = append(sizeof(environment_rows));
   }
   void request_buffers(const gpu::device& d, std::uint64_t instances = 0) {
+    GRANIT_PROFILE_DETAIL("forward.request_buffers");
     using enum gpu::buffer_usage;
     // 常量区以 vec4 结束，尾部可直接作为实例流。单缓冲超限时保留独立分配。
     const auto limit = d.limits().max_buffer_size;
@@ -595,6 +597,7 @@ material_result<bool> opaque_request::prepare_buffers() {
 
 material_result<bool> opaque_request::prepare_upload(const gpu::device& d, opaque_request* sky,
                                                      opaque_request* shadow) {
+  GRANIT_PROFILE_DETAIL("forward.prepare_upload");
   if (!lighting_ || lighting_->upload)
     return true;
   auto ready = prepare_buffers();
@@ -657,6 +660,7 @@ material_result<bool> opaque_request::prepare_lighting(const gpu::device& d) {
     return ready;
   auto& job = *lighting_;
   if (!job.bindings_started) {
+    GRANIT_PROFILE_DETAIL("forward.bindings");
     job.bindings_started = true;
     // 各绘制共享同一份光照上传，已发布材质不因相机或灯光变化重新打包。
     if (job.lights || data_->sky) {
@@ -673,9 +677,13 @@ material_result<bool> opaque_request::prepare_lighting(const gpu::device& d) {
         entries.emplace_back(7, job.buffer.ref(), job.env_offset, sizeof(job.environment_rows));
         entries.emplace_back(8, data_->environment->map.view_->ref());
       }
-      job.view_group = d.request_bind_group(job.layout.ref(), entries);
+      {
+        GRANIT_PROFILE_DETAIL("forward.request_group");
+        job.view_group = d.request_bind_group(job.layout.ref(), entries);
+      }
     }
     for (std::size_t i = 0; i < job.vertices.size(); ++i) {
+      GRANIT_PROFILE_DETAIL("forward.request_pipeline");
       std::optional<material> m;
       if (!data_->sky)
         m = data_->materials[i];

@@ -237,6 +237,21 @@ bool equivalent(const resource_record& left, const resource_record& right) {
 }
 }
 
+retained pipeline_cache::find_module(shader_code code) const noexcept {
+  for (const auto& weak : recent_) {
+    auto module = weak.lock();
+    if (module && module->native && !module->native->lost &&
+        module->native->code == errc::success && module->source->matches(code))
+      return module;
+  }
+  return {};
+}
+
+void pipeline_cache::remember_module(const retained& module) noexcept {
+  recent_[next_] = module;
+  next_ = (next_ + 1) % recent_.size();
+}
+
 bool pipeline_cache::reuse_or_track(std::uint64_t hash, retained& candidate) {
   // 仅在索引增长时清理冷桶，避免每次请求遍历设备的所有记录。
   if (buckets_.size() >= next_sweep_) {

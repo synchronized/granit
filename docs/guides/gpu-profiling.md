@@ -32,6 +32,22 @@ cmake --build build/trace --target granit_profile_benchmark
 `BUILD_SHARED_LIBS=OFF` 和 `TRACY_STATIC=ON`。关闭 CPU 采集使用
 `CAORS_PROFILING_BACKEND=NONE`。无需将 Tracy 类型传给 Granit。
 
+### 设备轮询与线程调度
+
+启用 Tracy 和 `CAORS_PROFILING_LEVEL=DETAILED` 后，沿 `gpu.poll` 查看原生推进、
+资源请求、录制清理、提交检查、退休和通知。各区间为包含子区间的墙钟时间，不要重复相加。
+Vulkan 的 `gpu.vk.check_fence` 使用零超时。区分 `gpu.vk.reset_commands`、
+`gpu.vk.destroy_commands` 和 `gpu.vk.release_uses`，后者可能触发图像或缓冲销毁。
+`forward.try_take` 下可比较上传、阴影、天空和不透明准备。管线请求次数不等于
+`gpu.vk.create_pipeline` 次数。请求模块时可比较 `gpu.shader.lookup` 与 `gpu.shader.copy`。
+
+要区分线程实际执行与离开 CPU 的时间，宿主统一构建 Tracy Client 时显式设置
+`TRACY_NO_SYSTEM_TRACING=OFF` 和 `TRACY_NO_CONTEXT_SWITCH=OFF`。需要等待栈时还应
+设置 `TRACY_NO_CALLSTACK=OFF` 和 `TRACY_NO_WAIT_STACKS=OFF`，保留符号。检查客户端实际编译定义，预装 Client 需要相同配置。
+Windows 内核事件采集通常需要给被测进程管理员权限。在时间线检查线程运行区间、
+切换原因和就绪后等待调度的时间。缺少调度事件时，不能仅凭长区间推断驱动阻塞。
+详见 [Tracy 手册](https://github.com/wolfpld/tracy/blob/v0.15.0/manual/tracy.tex)。
+
 ## 录制与消费
 
 ```cpp

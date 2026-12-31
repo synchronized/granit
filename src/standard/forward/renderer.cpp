@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Granit contributors
 
 #include "../../gpu/device_borrow.h"
+#include "../../shared/cpu_profile.h"
 #include "../shadow/caster_list.h"
 #include <cmath>
 #include <granit/standard/forward/forward.h>
@@ -171,6 +172,7 @@ material_result<void> forward_renderer::begin(const gpu::device& d, forward_view
 }
 
 std::optional<material_result<forward_recipe>> forward_view_state::try_take(const gpu::device& d) {
+  GRANIT_PROFILE_DETAIL("forward.try_take");
   if (!data_ || !data_->pending)
     return material_result<forward_recipe>{caors::unexpected{material_issue::stale}};
   if (data_->waiter)
@@ -188,6 +190,7 @@ std::optional<material_result<forward_recipe>> forward_view_state::advance(state
     return caors::unexpected{issue};
   };
   if (!w.scene) {
+    GRANIT_PROFILE_DETAIL("forward.scene");
     // 常量只依赖投影计划。首次构造场景绑定时仍须等全部阴影视图就绪。
     auto maps = s.cache.pending_maps();
     auto scene = opaque_request::scene_impl(
@@ -207,6 +210,7 @@ std::optional<material_result<forward_recipe>> forward_view_state::advance(state
     w.uploaded = true;
   }
   if (!w.shadows_ready) {
+    GRANIT_PROFILE_DETAIL("forward.shadow");
     if (auto ready = s.cache.poll(d)) {
       if (ready->failed())
         return fail(ready->error());
@@ -214,6 +218,7 @@ std::optional<material_result<forward_recipe>> forward_view_state::advance(state
     }
   }
   if (!w.background) {
+    GRANIT_PROFILE_DETAIL("forward.sky");
     if (auto sky = w.sky.try_take(d)) {
       if (sky->failed())
         return fail(sky->error());
@@ -221,6 +226,7 @@ std::optional<material_result<forward_recipe>> forward_view_state::advance(state
     }
   }
   if (!w.foreground && s.cache.views_ready()) {
+    GRANIT_PROFILE_DETAIL("forward.opaque");
     if (auto scene = w.scene->try_take(d)) {
       if (scene->failed())
         return fail(scene->error());

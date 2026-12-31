@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Granit contributors
 
 #include "command/timeline.h"
+#include "../../shared/cpu_profile.h"
 #include <new>
 
 namespace granit::gpu::detail {
@@ -154,11 +155,15 @@ receipt timeline::admit(native_task& task, batch& command, operation_id operatio
 }
 
 bool timeline::poll(bool failed) noexcept {
+  GRANIT_PROFILE_DETAIL("gpu.poll.submissions");
   // 先收齐本轮证据，避免槽位遍历顺序决定同轮丢失时哪些提交被误报成功。
   for (auto& entry : entries) {
     if (!entry.work)
       continue;
-    entry.current = (*entry.work)->inspect();
+    {
+      GRANIT_PROFILE_DETAIL("gpu.submission.inspect");
+      entry.current = (*entry.work)->inspect();
+    }
     lost |= entry.current.lost;
   }
   failed |= lost;
@@ -190,6 +195,7 @@ bool timeline::poll(bool failed) noexcept {
         notification::send(record->downloads);
     }
     if (progress.safe && !entry.retired) {
+      GRANIT_PROFILE_DETAIL("gpu.submission.retire");
       std::optional<completion_point> point;
       if (!failed && record && record->code == caors::errc::success)
         point = entry.result->point();
@@ -202,36 +208,40 @@ bool timeline::poll(bool failed) noexcept {
       awaiting_safety = true;
     if ((entry.retired || (record && record->code)) && !progress.quiet)
       awaiting_callback = true;
-    if (entry.retired && progress.quiet && (!record || record->code))
+    if (entry.retired && progress.quiet && (!record || record->code)) {
+      GRANIT_PROFILE_DETAIL("gpu.submission.release");
       entry.work.reset();
-    else
+    } else
       pending = true;
   }
   // 单项可以乱序返回。只合并从前缀末尾起连续成功的记录。
-  bool changed;
-  do {
-    changed = false;
-    for (auto& entry : entries) {
-      if (!entry.result)
-        continue;
-      auto& record = *entry.result->record_;
-      if (record.serial > prefix && record.serial - 1 == prefix &&
-          record.code == caors::errc::success) {
-        ++prefix;
-        changed = true;
-      }
-      // 连续成功与单项终态、载荷安全退休彼此独立。失败缺口也须立即唤醒后续点。
-      if (record.serial <= prefix || (gap && record.serial >= gap)) {
-        notification::send(entry.points);
-        if (entry.work)
+  {
+    GRANIT_PROFILE_DETAIL("gpu.submission.prefix");
+    bool changed;
+    do {
+      changed = false;
+      for (auto& entry : entries) {
+        if (!entry.result)
           continue;
-        if (!record.published)
-          record.published = record.serial <= prefix;
-        notification::send(record.downloads);
-        entry.result.reset();
+        auto& record = *entry.result->record_;
+        if (record.serial > prefix && record.serial - 1 == prefix &&
+            record.code == caors::errc::success) {
+          ++prefix;
+          changed = true;
+        }
+        // 连续成功与单项终态、载荷安全退休彼此独立。失败缺口也须立即唤醒后续点。
+        if (record.serial <= prefix || (gap && record.serial >= gap)) {
+          notification::send(entry.points);
+          if (entry.work)
+            continue;
+          if (!record.published)
+            record.published = record.serial <= prefix;
+          notification::send(record.downloads);
+          entry.result.reset();
+        }
       }
-    }
-  } while (changed);
+    } while (changed);
+  }
   return pending;
 }
 

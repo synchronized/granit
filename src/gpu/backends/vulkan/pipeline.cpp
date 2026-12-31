@@ -4,6 +4,7 @@
 #include "pipeline.h"
 #include "../../../formats/shader/spirv_sampling.h"
 #include "../../../formats/shader/spirv_storage.h"
+#include "../../../shared/cpu_profile.h"
 #include "shader.h"
 #include <algorithm>
 #include <caors/containers/string.h>
@@ -268,6 +269,7 @@ VkResult graphics(native_task& task, vertex_layout input, depth_state depth, ble
 }
 native_resource* create_pipeline(native_task& task, const resource_record& record,
                                  const resource_params& params) {
+  GRANIT_PROFILE_DETAIL("gpu.vk.create_pipeline");
   auto out = std::make_unique<pipeline_allocation>(task);
   const auto& deps = record.bindings->dependencies;
   auto layout = static_cast<binding_allocation&>(*deps[0]->native).pipeline;

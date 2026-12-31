@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Granit contributors
 
+#include "../../shared/cpu_profile.h"
 #include "../../shared/resource_shape.h"
 #include "command/recording.h"
 #include "command/timeline.h"
@@ -243,6 +244,7 @@ bool valid_config(swapchain_desc desc) noexcept {
 
 // 交换链由设备子队列推进，同时占用 Surface 到最后一个原生操作退出。
 bool pump_chain(state& device, state& item) noexcept {
+  GRANIT_PROFILE_DETAIL("gpu.poll.swapchain");
   if (device.closing)
     item.stop();
   if (item.generation && !item.generation->complete())
@@ -313,6 +315,7 @@ bool pump_chain(state& device, state& item) noexcept {
 
 // 设备保留未交付请求，已交付的 Owner 只弱引用设备资源表。
 void pump_resources(state& device) noexcept {
+  GRANIT_PROFILE_DETAIL("gpu.poll.resources");
   auto* last = device.tail;
   for (unsigned i = 0; i < 32 && device.head; ++i) {
     auto* op = device.head;
@@ -448,8 +451,12 @@ bool step(state& item) noexcept {
   if (item.cancelled_target())
     item.stop();
   // 推进原生通知，但在最后一项释放前不得销毁设备。
-  auto info = advance(*item.task, item.closing && !item.line && !item.head && !item.table,
-                      item.root->initializing);
+  progress info;
+  {
+    GRANIT_PROFILE_DETAIL("gpu.poll.advance");
+    info = advance(*item.task, item.closing && !item.line && !item.head && !item.table,
+                   item.root->initializing);
+  }
   item.blocker = info.waiting;
   if (info.code != caors::errc::success) {
     if (item.taken || item.closing) {
@@ -475,9 +482,12 @@ bool step(state& item) noexcept {
   }
   if (item.head)
     pump_resources(item);
-  std::erase_if(item.recordings, [](const auto& op) {
-    return op->returned.load() && (!op->work || op->commands().quiet());
-  });
+  {
+    GRANIT_PROFILE_DETAIL("gpu.poll.recordings");
+    std::erase_if(item.recordings, [](const auto& op) {
+      return op->returned.load() && (!op->work || op->commands().quiet());
+    });
+  }
   if (item.line) {
     // 接纳不明只隔离后续工作。已接纳的独立提交仍按自身证据结算。
     bool pending = item.line->poll(item.lost);
@@ -851,6 +861,7 @@ caors::errc validate_texture(native_task& task, device_limits caps, texture_desc
 
 link link::allocate(request_stage kind, const resource_params& params,
                     std::string_view label) const noexcept {
+  GRANIT_PROFILE_DETAIL("gpu.resource.request");
   auto desc = params.buffer;
   auto image = params.image;
   auto id = params.parent;
@@ -890,11 +901,23 @@ link link::allocate(request_stage kind, const resource_params& params,
     }
     op->warmup = true;
   }
+  auto enqueue = [&] {
+    ++op->references;
+    ptr_->append(op.get());
+    return link(op.release());
+  };
   if (kind == request_stage::shader_module) {
     const auto& ops = target_shader_ops();
     if (shader.format() != ops.format) {
       op->failure = {caors::errc::unsupported, kind, 0, 0, request_issue::wrong_shader_target};
       return link(op.release());
+    }
+    // 只复用与已验证快照逐字节相同的模块。仍经原设备队列交付独立身份。
+    GRANIT_PROFILE_DETAIL("gpu.shader.lookup");
+    if (ptr_->pipelines) {
+      op->creating = ptr_->pipelines->find_module(shader);
+      if (op->creating)
+        return enqueue();
     }
     if (!ops.validate(shader)) {
       op->failure = {caors::errc::invalid_argument, kind, 0, 0, request_issue::invalid_shader};
@@ -963,6 +986,7 @@ link link::allocate(request_stage kind, const resource_params& params,
     try {
 #endif
       if (kind == request_stage::shader_module) {
+        GRANIT_PROFILE_DETAIL("gpu.shader.copy");
         auto source = target_shader_ops().copy(shader);
         if (source.failed())
           return out;
@@ -971,6 +995,7 @@ link link::allocate(request_stage kind, const resource_params& params,
           ptr_->pipelines = std::make_unique<pipeline_cache>();
         if (!ptr_->pipelines->reuse_or_track(record.source->hash, op->creating))
           record.native.reset(create_shader(*ptr_->task, record.source->view()));
+        ptr_->pipelines->remember_module(op->creating);
       } else
         code = prepare_bindings(*ptr_->task, *ptr_->table, ptr_->pipelines, params, op->creating);
 #if defined(__cpp_exceptions)
@@ -1007,9 +1032,7 @@ link link::allocate(request_stage kind, const resource_params& params,
 #else
   (void)label;
 #endif
-  ++op->references;
-  ptr_->append(op.get());
-  return link(op.release());
+  return enqueue();
 }
 resource_id link::identity() const noexcept {
   return ptr_ && !ptr_->owned.empty() ? std::bit_cast<resource_id>(ptr_->owned.ref())
@@ -1198,6 +1221,7 @@ bool link::pending_wakeup() const noexcept {
 }
 
 void link::poll() noexcept {
+  GRANIT_PROFILE_DETAIL("gpu.poll");
   if (!ptr_ || !ptr_->is_root)
     return;
   auto& root = *ptr_;
@@ -1212,8 +1236,11 @@ void link::poll() noexcept {
     item->next = nullptr;
     const bool done = step(*item);
     // 仅唤醒本轮实际推进过的设备，避免根队列轮转时提前重试。
-    notification::send(item->progress);
-    item->notify();
+    {
+      GRANIT_PROFILE_DETAIL("gpu.poll.notify");
+      notification::send(item->progress);
+      item->notify();
+    }
     if (done)
       drop(item);
     else

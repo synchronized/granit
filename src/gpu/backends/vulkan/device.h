@@ -28,6 +28,7 @@ static_assert(caors::config::has_background_threads && caors::config::has_dynami
 #include <string>
 #include <volk.h>
 
+#include <array>
 #include <atomic>
 #include <cstring>
 #include <memory>
@@ -70,10 +71,19 @@ struct native_task {
   bool draw_parameters{};
   bool maintenance{}, khr_release{}, waiting_queue{};
   VolkDeviceTable functions{};
+  // 仅设备线程借出和归还。每个池独占一个主命令缓冲，限制空闲池数量。
+  struct command_slot {
+    VkCommandPool pool{};
+    VkCommandBuffer commands{};
+  };
+  std::array<command_slot, 8> idle_commands{};
+  std::size_t idle_count{};
   std::thread worker;
   std::atomic<bool> done{};
   progress result{};
   ~native_task() {
+    while (idle_count)
+      functions.vkDestroyCommandPool(device, idle_commands[--idle_count].pool, nullptr);
     if (cache)
       functions.vkDestroyPipelineCache(device, cache, nullptr);
     if (device)

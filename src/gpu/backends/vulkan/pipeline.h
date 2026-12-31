@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include "../../../shared/cpu_profile.h"
 #include "pipeline/bindings.h"
 #include "resources.h"
 
@@ -16,6 +17,7 @@ struct binding_allocation final : native_resource {
   VkDescriptorSet set{};
   explicit binding_allocation(native_task& t) : task(t) {}
   ~binding_allocation() override {
+    GRANIT_PROFILE_DETAIL("gpu.vk.destroy_binding");
     auto& f = task.functions;
     if (pool)
       f.vkDestroyDescriptorPool(task.device, pool, nullptr);

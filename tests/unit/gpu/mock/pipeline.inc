@@ -172,6 +172,42 @@ TEST_CASE("离线反射与制品深复制输入，错误候选不影响当前版
   CHECK(info->bindings.front().min_size == 16);
 }
 
+TEST_CASE("重复模块核对借用内容且不保活已退休版本", "[pipeline]") {
+  auto root = create_instance().value();
+  auto d = open_ready(root);
+  const auto code = portable::program("sample")->vertex->code;
+  REQUIRE(code.format() == shader_format::spirv);
+  auto* input = static_cast<const std::uint32_t*>(code.data());
+  caors::vector<std::uint32_t> words(input, input + code.count());
+  const auto borrowed = shader_code::from_native<shader_format::spirv>(words);
+  auto before = impl::module_creations;
+  auto first = d.request_shader_module(borrowed);
+  auto second = d.request_shader_module(code);
+  REQUIRE(impl::module_creations == before + 1);
+  CHECK_FALSE(second.try_take());
+  // 同一地址和长度，修改末尾指令后不能命中旧模块，也不能影响已接纳请求。
+  words.back() = 0;
+  auto invalid = d.request_shader_module(borrowed).try_take();
+  REQUIRE(invalid);
+  REQUIRE(invalid->failed());
+  CHECK(invalid->error().issue == request_issue::invalid_shader);
+  root.poll();
+  auto a = std::move(*first.try_take()).value();
+  auto b = std::move(*second.try_take()).value();
+  CHECK(a.ref() != b.ref());
+  a.reset();
+  b.reset();
+  root.poll();
+  auto again = d.request_shader_module(code);
+  CHECK(impl::module_creations == before + 2);
+  root.poll();
+  REQUIRE(again.try_take()->ok());
+  root.request_close();
+  for (int i = 0; i < 6; ++i)
+    root.poll();
+  CHECK(root.close_status().drained());
+}
+
 TEST_CASE("同设备合并模块请求，跨设备隔离且候选失败可重试", "[pipeline]") {
   // 同一逻辑名称的两个片元制品，分别代表依赖更新前后的库快照。
   // 模拟设备固定接收 SPIR-V，不能按宿主平台选择 WGSL。

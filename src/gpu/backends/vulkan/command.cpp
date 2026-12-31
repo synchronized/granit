@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Granit contributors
 
+#include "../../../shared/cpu_profile.h"
 #include "command/recording.h"
 #include "pipeline.h"
 #include "swapchain.h"
@@ -21,6 +22,7 @@ struct command_execution final : recorded_work {
   VkDeviceMemory download_memory{};
   VkCommandPool pool{};
   VkCommandBuffer commands{};
+  bool named{};
   bool stage(command_use&, const std::byte*) noexcept override;
   bool pass(pass_action, const command_use*, std::uint32_t, std::uint32_t,
             std::uint32_t) noexcept override;
@@ -32,6 +34,7 @@ struct command_execution final : recorded_work {
     char text[256]{};
     std::copy(label.begin(), label.end(), text);
     debug_object(*owner, commands, VK_OBJECT_TYPE_COMMAND_BUFFER, text);
+    named = true;
   }
   void group(std::string_view label, bool entering) noexcept override {
     auto& api = owner->selected->functions;
@@ -82,6 +85,7 @@ struct command_execution final : recorded_work {
                                          queries, (id - 1) * 2 + (start_point ? 0 : 1));
   }
   void read_times() noexcept {
+    GRANIT_PROFILE_DETAIL("gpu.vk.timestamps");
     if (!queries || samples.settled)
       return;
     std::uint64_t values[profile_state::per_block * 2]{};
@@ -135,24 +139,30 @@ struct command_execution final : recorded_work {
     auto& api = task.functions;
     VkFenceCreateInfo sync{};
     sync.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
-    VkCommandPoolCreateInfo desc{};
-    desc.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
-    desc.queueFamilyIndex = task.selected->family;
-    if (api.vkCreateFence(task.device, &sync, nullptr, &fence) != VK_SUCCESS ||
-        api.vkCreateCommandPool(task.device, &desc, nullptr, &pool) != VK_SUCCESS)
+    if (api.vkCreateFence(task.device, &sync, nullptr, &fence) != VK_SUCCESS)
       return false;
-    VkCommandBufferAllocateInfo allocate{};
-    allocate.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
-    allocate.commandPool = pool;
-    allocate.commandBufferCount = 1;
-
+    if (task.idle_count) {
+      auto slot = task.idle_commands[--task.idle_count];
+      pool = slot.pool;
+      commands = slot.commands;
+    } else {
+      GRANIT_PROFILE_DETAIL("gpu.vk.create_commands");
+      VkCommandPoolCreateInfo desc{};
+      desc.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
+      desc.queueFamilyIndex = task.selected->family;
+      if (api.vkCreateCommandPool(task.device, &desc, nullptr, &pool) != VK_SUCCESS)
+        return false;
+      VkCommandBufferAllocateInfo allocate{};
+      allocate.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
+      allocate.commandPool = pool;
+      allocate.commandBufferCount = 1;
+      if (api.vkAllocateCommandBuffers(task.device, &allocate, &commands) != VK_SUCCESS)
+        return false;
+    }
     VkCommandBufferBeginInfo begin{};
     begin.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
     begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-    if (api.vkAllocateCommandBuffers(task.device, &allocate, &commands) != VK_SUCCESS ||
-        api.vkBeginCommandBuffer(commands, &begin) != VK_SUCCESS)
-      return false;
-    return true;
+    return api.vkBeginCommandBuffer(commands, &begin) == VK_SUCCESS;
   }
   submission_evidence start(native_task& task) noexcept override {
     if (!owner && (!begin(task) || !finish()))
@@ -179,7 +189,11 @@ struct command_execution final : recorded_work {
   }
   evidence inspect() noexcept override {
     // 仅该次 fence 等待覆盖的使用在丢失时可解除。提交返回丢失本身没有此保证。
-    auto result = owner->functions.vkWaitForFences(owner->device, 1, &fence, VK_TRUE, 0);
+    VkResult result;
+    {
+      GRANIT_PROFILE_DETAIL("gpu.vk.check_fence");
+      result = owner->functions.vkWaitForFences(owner->device, 1, &fence, VK_TRUE, 0);
+    }
     if (result == VK_ERROR_DEVICE_LOST)
       return {caors::errc::backend_failure, true, true};
     if (result == VK_TIMEOUT)
@@ -189,6 +203,7 @@ struct command_execution final : recorded_work {
       read_times();
 #endif
       if (download_memory && !output->abandoned) {
+        GRANIT_PROFILE_DETAIL("gpu.vk.readback");
         auto& api = owner->functions;
         void* data{};
         auto status = api.vkMapMemory(owner->device, download_memory, 0, VK_WHOLE_SIZE, 0, &data);
@@ -209,16 +224,35 @@ struct command_execution final : recorded_work {
     }
     return {caors::errc::backend_failure, false};
   }
+  void settle(std::optional<completion_point> point) noexcept override {
+    recorded_work::settle(point);
+    // 只有已确认成功且可安全退休的提交才归还池。取消、丢失及重置失败沿用销毁路径。
+    if (!point || !pool || owner->idle_count == owner->idle_commands.size())
+      return;
+    GRANIT_PROFILE_DETAIL("gpu.vk.reset_commands");
+    if (owner->functions.vkResetCommandPool(owner->device, pool, 0) != VK_SUCCESS)
+      return;
+    if (named)
+      debug_object(*owner, commands, VK_OBJECT_TYPE_COMMAND_BUFFER, nullptr);
+    owner->idle_commands[owner->idle_count++] = {pool, commands};
+    pool = {};
+    commands = {};
+  }
   void retire() noexcept override {
-    if (pool)
+    if (pool) {
+      GRANIT_PROFILE_DETAIL("gpu.vk.destroy_commands");
       owner->functions.vkDestroyCommandPool(owner->device, std::exchange(pool, VkCommandPool{}),
                                             nullptr);
+    }
 #if GRANIT_ENABLE_GPU_PROFILING
     if (queries)
       owner->functions.vkDestroyQueryPool(owner->device, std::exchange(queries, VkQueryPool{}),
                                           nullptr);
 #endif
-    uses.clear();
+    if (!uses.empty()) {
+      GRANIT_PROFILE_DETAIL("gpu.vk.release_uses");
+      uses.clear();
+    }
     if (fence)
       owner->functions.vkDestroyFence(owner->device, std::exchange(fence, VkFence{}), nullptr);
   }

@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Granit contributors
 
 #include "resources.h"
+#include "../../../shared/cpu_profile.h"
 
 namespace granit::gpu::detail {
 
@@ -136,6 +137,7 @@ texture_format_caps format_caps(native_task& task, texture_format format) noexce
 }
 
 VkResult image_allocation::init(texture_desc d, memory_account& account) noexcept {
+  GRANIT_PROFILE_DETAIL("gpu.vk.create_image");
   auto& f = task.functions;
   const auto info = image_info(d);
   format = info.format;
@@ -189,6 +191,7 @@ caors::errc allocation::end_map(bool flush) noexcept {
 }
 VkResult allocation::init(buffer_desc desc, memory_account& account, VkMemoryPropertyFlags required,
                           bool page) noexcept {
+  GRANIT_PROFILE_DETAIL("gpu.vk.create_buffer");
   auto& f = task.functions;
   VkBufferCreateInfo info{};
   info.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;

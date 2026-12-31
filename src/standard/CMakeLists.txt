@@ -19,6 +19,9 @@ add_library(granit_standard STATIC
 add_library(granit::standard ALIAS granit_standard)
 set_target_properties(granit_standard PROPERTIES EXPORT_NAME standard POSITION_INDEPENDENT_CODE ON)
 target_link_libraries(granit_standard PUBLIC granit::rendering)
+if(granit_cpu_trace)
+  target_link_libraries(granit_standard PRIVATE caors::profiling)
+endif()
 caors_target_warnings(granit_standard LEVEL STRICT WARNINGS_AS_ERRORS ON)
 target_sources(granit_standard PUBLIC FILE_SET HEADERS BASE_DIRS "${root}/include"
   FILES
