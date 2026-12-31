@@ -253,7 +253,10 @@ TEST_CASE("几何上传校验输入、一次交付并按提交状态退休", "[r
       borrowed_texture_upload_source level{0, 0, {}, bytes.first(4)};
       auto tex = run(texture_upload_request::begin_borrowed(d, image, {&level, 1}).value());
       CHECK(d.contains(tex.ref()));
-      CHECK(latest->submits == 5);
+      auto mesh = rd::mesh::create(d, geo).value();
+      auto baked = run(rd::vertex_animation_request::begin(d, mesh, 1, frame).value());
+      CHECK(baked.primitives().front().source.animation_frames() == 1);
+      CHECK(latest->submits == 6);
       CHECK(runtime.drained());
       render.close();
     }
@@ -400,7 +403,52 @@ TEST_CASE("几何上传校验输入、一次交付并按提交状态退休", "[r
         desc.skin = joints;
         auto bone_request = start().value();
         auto bone = finish(bone_request);
-        CHECK(upload::begin(d, bone, 2, data).failed());
+        auto fields = bone.attributes();
+        REQUIRE(fields.size() == 4);
+        CHECK(bone.select_attributes(d, fields.first(2)).failed());
+        auto empty = bone.select_attributes(d, fields.last(2)).value();
+        CHECK(upload::begin(d, empty, 2, data).failed());
+        auto single = upload::begin(d, bone, 2, data).value();
+        auto converted = finish(single);
+        CHECK(converted.required_joints() == 0);
+        CHECK(converted.animation_frames() == 2);
+        CHECK(std::ranges::equal(converted.attributes(), fields.first(2)));
+        CHECK(converted.streams().size() == 2);
+        auto subset =
+            bone.select_attributes(d, std::array{fields[3], fields[1], fields[2]}).value();
+        rd::primitive parts[] = {
+            {bone, 1, 2, 1}, {subset, 0, 3, 0}, {bone, 0, 1, 2}, {subset, 1, 1, 1}};
+        auto mesh = rd::mesh::create(d, parts, 4).value();
+        CHECK(upload::begin(d, rd::mesh{}, 2, data).failed());
+        CHECK(upload::begin(peer, mesh, 2, data).failed());
+        parts[1].source = source;
+        CHECK(upload::begin(d, rd::mesh::create(d, parts, 4).value(), 2, data).failed());
+        auto multi = upload::begin(d, mesh, 2, data).value();
+        CHECK(multi.try_take_queued(peer)->failed());
+        auto baked = finish(multi);
+        CHECK(multi.try_take_queued(d)->failed());
+        CHECK(upload::begin(d, baked, 2, data).failed());
+        CHECK(baked.material_slots() == 4);
+        auto result = baked.primitives();
+        REQUIRE(result.size() == 4);
+        CHECK(result[0].source == result[2].source);
+        CHECK(result[1].source == result[3].source);
+        for (std::size_t i = 0; i < result.size(); ++i) {
+          CHECK(result[i].first == parts[i].first);
+          CHECK(result[i].count == parts[i].count);
+          CHECK(result[i].material_slot == parts[i].material_slot);
+          CHECK(result[i].source.animation_frames() == 2);
+          CHECK(result[i].source.required_joints() == 0);
+          CHECK(result[i].source.indices()->buffer.ref() == bone.indices()->buffer.ref());
+          CHECK(mesh.primitives()[i].source.required_joints() == 1);
+        }
+        auto& reduced = result[1].source;
+        REQUIRE(reduced.attributes().size() == 1);
+        CHECK(reduced.attributes()[0].location == 1);
+        CHECK(reduced.attributes()[0].stream == 0);
+        REQUIRE(reduced.streams().size() == 1);
+        CHECK(reduced.streams()[0].offset == bone.streams()[1].offset);
+        CHECK(reduced.streams()[0].buffer.ref() == bone.streams()[1].buffer.ref());
         obj.levels = {{0, rd::mesh::create(d, bone).value()},
                       {5, {}},
                       {10, rd::mesh::create(d, view).value()}};

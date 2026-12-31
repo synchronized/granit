@@ -362,7 +362,8 @@ caors::result<vertex_animation_request>
 vertex_animation_request::begin(const gpu::device& d, const geometry& source, std::uint32_t frames,
                                 std::span<const animated_vertex> vertices) {
   auto count = source.vertex_count();
-  if (!frames || !count || source.animation_frames() || source.required_joints() ||
+  if (!frames || !count || source.animation_frames() ||
+      (source.required_joints() && source.attributes().size() <= 2) ||
       std::uint64_t(frames) * count != vertices.size() || !source.valid_for(d))
     return invalid();
   auto caps = d.binding_limits();
@@ -397,22 +398,59 @@ vertex_animation_request::begin(const gpu::device& d, const geometry& source, st
     return caors::unexpected{caors::error{caors::errc::out_of_memory}};
   }
 }
-std::optional<caors::result<geometry>> vertex_animation_request::try_take(const gpu::device& d) {
-  auto ready = batch_.try_take(d);
+caors::result<mesh_animation_request>
+vertex_animation_request::begin(const gpu::device& d, const mesh& source, std::uint32_t frames,
+                                std::span<const animated_vertex> vertices) {
+  if (!detail::animation_access::compatible(source))
+    return invalid();
+  auto upload = begin(d, source.primitives().front().source, frames, vertices);
+  if (!upload)
+    return caors::unexpected{upload.error()};
+  try {
+    auto result = detail::animation_access::attach(source, upload->result_);
+    return mesh_animation_request{std::move(upload).value(), std::move(result)};
+  } catch (const std::bad_alloc&) {
+    return caors::unexpected{caors::error{caors::errc::out_of_memory}};
+  }
+}
+namespace {
+template <class T, class U>
+std::optional<caors::result<T>> deliver(T& result, std::optional<caors::result<U>> ready) {
   if (!ready)
     return {};
   if (!*ready)
     return caors::unexpected{ready->error()};
-  return std::move(result_);
+  return std::move(result);
+}
+template <class T, class U>
+std::optional<caors::result<gpu::queued<T>>>
+deliver_queued(T& result, std::optional<caors::result<gpu::queued<U>>> ready) {
+  if (!ready)
+    return {};
+  if (!*ready)
+    return caors::unexpected{ready->error()};
+  return gpu::queued<T>{std::move(result), ready->value().upload};
+}
+}
+std::optional<caors::result<mesh>> mesh_animation_request::try_take(const gpu::device& d) {
+  return deliver(result_, upload_.try_take(d));
+}
+std::optional<caors::result<gpu::queued<mesh>>>
+mesh_animation_request::try_take_queued(const gpu::device& d) {
+  return deliver_queued(result_, upload_.try_take_queued(d));
+}
+std::optional<caors::result<mesh>> mesh_animation_request::advance_async() {
+  return deliver(result_, upload_.advance_async());
+}
+std::optional<caors::result<gpu::queued<mesh>>> mesh_animation_request::advance_queued_async() {
+  return deliver_queued(result_, upload_.advance_queued_async());
+}
+std::optional<caors::result<geometry>> vertex_animation_request::try_take(const gpu::device& d) {
+  return deliver(result_, batch_.try_take(d));
 }
 std::optional<caors::result<gpu::queued<geometry>>>
 vertex_animation_request::try_take_queued(const gpu::device& d) {
-  auto ready = batch_.try_take_queued(d);
-  if (!ready)
-    return {};
-  if (!*ready)
-    return caors::unexpected{ready->error()};
-  return gpu::queued<geometry>{std::move(result_), ready->value().upload};
+  return deliver_queued(result_, batch_.try_take_queued(d));
 }
 std::optional<caors::result<geometry>> vertex_animation_request::advance_async() {
   gpu::detail::device_borrow borrow(batch_.data_ ? batch_.data_->queue : gpu::queue{});

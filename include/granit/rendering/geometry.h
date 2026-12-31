@@ -83,6 +83,7 @@ struct primitive {
 };
 /** 多个绘制范围和材质槽，副本共享几何和绑定描述。 */
 class mesh {
+  friend struct detail::animation_access;
   struct data;
   std::shared_ptr<const data> data_;
 

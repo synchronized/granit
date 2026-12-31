@@ -67,9 +67,12 @@ struct animated_vertex {
   std::array<float, 4> tangent{};
 };
 
+class mesh_animation_request;
+
 /** 设备线程独占。结果几何共享原缓冲，独立拥有不可变动画版本。
  * 移动转移请求，销毁放弃交付，不撤回已接纳的工作。 */
 class vertex_animation_request {
+  friend class mesh_animation_request;
   friend struct gpu::detail::compound_async;
   palette_batch_request batch_;
   geometry result_;
@@ -80,15 +83,39 @@ class vertex_animation_request {
   void watch(gpu::detail::notification&, bool) noexcept;
 
 public:
-  /** 立即复制按帧排列的完整顶点表，顶点顺序须与静态源一致，帧数非零。
-   * 拒绝无效方向、跨设备、已有动画或蒙皮，超出单个存储绑定上限时返回不支持。 */
+  /** 立即复制按帧排列的完整顶点表，顶点顺序须与源几何一致，帧数非零。
+   * 蒙皮源自动去除关节索引与权重。拒绝无效方向、跨设备或已有顶点动画，
+   * 超出单个存储绑定上限时返回不支持。 */
   [[nodiscard]] static caors::result<vertex_animation_request>
   begin(const gpu::device&, const geometry&, std::uint32_t frames,
+        std::span<const animated_vertex> vertices);
+  /** 同一源几何及其属性视图共享一张表，保留图元顺序、范围和材质槽。 */
+  [[nodiscard]] static caors::result<mesh_animation_request>
+  begin(const gpu::device&, const mesh&, std::uint32_t frames,
         std::span<const animated_vertex> vertices);
   /** 等待上传成功。两个入口共用一次交付，空表示待推进，错误设备不消费。 */
   [[nodiscard]] std::optional<caors::result<geometry>> try_take(const gpu::device&);
   /** 提交接纳后提前交付，仅限同一默认队列，退休时检查连续成功。 */
   [[nodiscard]] std::optional<caors::result<gpu::queued<geometry>>>
   try_take_queued(const gpu::device&);
+};
+
+/** 设备线程独占的网格上传。销毁放弃交付，不撤回已接纳的工作。 */
+class mesh_animation_request {
+  friend class vertex_animation_request;
+  friend struct gpu::detail::compound_async;
+  vertex_animation_request upload_;
+  mesh result_;
+  mesh_animation_request(vertex_animation_request upload, mesh result)
+      : upload_(std::move(upload)), result_(std::move(result)) {}
+  std::optional<caors::result<mesh>> advance_async();
+  std::optional<caors::result<gpu::queued<mesh>>> advance_queued_async();
+  void watch(gpu::detail::notification& node, bool attach) noexcept { upload_.watch(node, attach); }
+
+public:
+  /** 等待上传成功。两个入口共用一次交付，空表示待推进，错误设备不消费。 */
+  [[nodiscard]] std::optional<caors::result<mesh>> try_take(const gpu::device&);
+  /** 提交接纳后提前交付，仅限同一默认队列，退休时检查连续成功。 */
+  [[nodiscard]] std::optional<caors::result<gpu::queued<mesh>>> try_take_queued(const gpu::device&);
 };
 } // namespace granit::rendering

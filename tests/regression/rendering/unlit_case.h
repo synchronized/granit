@@ -950,7 +950,7 @@ class scenario {
   }
   bool mask_pass_{};
   bool skin_mask_{}, vat_{};
-  std::optional<rd::vertex_animation_request> animated_;
+  std::optional<rd::mesh_animation_request> animated_;
   // 两端点插值后与关节基线相同。第三帧是单帧实例的静止位置。
   static constexpr unsigned last_frame = 21846;
   void bake_vertices(gpu::device& device, const rd::geometry& source, unsigned frames) {
@@ -973,7 +973,9 @@ class scenario {
         last.tangent = {.8f, 0, -.6f, 1};
       }
     }
-    animated_.emplace(rd::vertex_animation_request::begin(device, source, frames, data).value());
+    rd::primitive parts[] = {{source, source.indices() ? 1u : 0u, 3, 0}};
+    auto mesh = rd::mesh::create(device, parts, 1).value();
+    animated_.emplace(rd::vertex_animation_request::begin(device, mesh, frames, data).value());
   }
   bool back_lighting_{};
   std::optional<rd::shadow_plan> plan_;
@@ -1137,13 +1139,14 @@ class scenario {
                                            : mapped_  ? 4u
                                                       : 2u),
                    indices,
-                   (!vat_ && (skin || skin_mask_)) ? std::span<const rd::skin_vertex>{influences}
-                                                   : std::span<const rd::skin_vertex>{}});
+                   (skin || skin_mask_) ? std::span<const rd::skin_vertex>{influences}
+                                        : std::span<const rd::skin_vertex>{}});
       UNLIT_CHECK(request.ok());
       mesh_request_.emplace(std::move(request).value());
       return false;
     }
     rd::geometry geo;
+    std::optional<rd::mesh> baked;
     if (previous_) {
       geo = previous_->objects()[0].value.levels[0].resident->primitives()[0].source;
     } else if (animated_) {
@@ -1152,10 +1155,9 @@ class scenario {
         return false;
       UNLIT_CHECK(ready->ok());
       pose_upload_ = ready->value().upload;
-      geo = std::move(ready->value().value);
+      baked = std::move(ready->value().value);
+      geo = baked->primitives().front().source;
       animated_.reset();
-      if (skin)
-        geo = geo.select_attributes(device, geo.attributes().first(3)).value();
       UNLIT_CHECK(geo.animation_frames() == (skin ? last_frame + 1 : 3) && !geo.required_joints());
     } else {
       auto ready = mesh_request_->try_take(device);
@@ -1164,10 +1166,6 @@ class scenario {
       UNLIT_CHECK(ready->ok());
       geo = std::move(*ready).value();
       mesh_request_.reset();
-      if (vat_) {
-        bake_vertices(device, geo, skin ? last_frame + 1 : 3);
-        return false;
-      }
       if (skin) {
         // 模拟按图元去掉切线，保留原始缓冲和上传校验过的关节流。
         auto fields = geo.attributes();
@@ -1176,6 +1174,10 @@ class scenario {
                      device, std::array{fields[0], fields[1], fields[2], fields[4], fields[5]})
                   .value();
         UNLIT_CHECK(geo.required_joints() == 2);
+      }
+      if (vat_) {
+        bake_vertices(device, geo, skin ? last_frame + 1 : 3);
+        return false;
       }
     }
     auto* indices = geo.indices();
@@ -1186,8 +1188,10 @@ class scenario {
                     gpu::vertex_layout{std::array{gpu::vertex_stream_layout{24}}, attrs}) ==
                 rd::forward_layout_issue::reserved_location);
     rd::primitive parts[] = {{geo, indices ? 1u : 0u, 3, 0}};
-    auto mesh =
-        (indices ? rd::mesh::create(device, parts, 1) : rd::mesh::create(device, geo)).value();
+    auto mesh = baked
+                    ? *baked
+                    : (indices ? rd::mesh::create(device, parts, 1) : rd::mesh::create(device, geo))
+                          .value();
     std::vector<rd::object> objects(2);
     for (unsigned i = 0; i < 2; ++i) {
       auto& obj = objects[i];

@@ -6,6 +6,8 @@
 
 namespace granit::rendering::detail {
 struct animation_access {
+  static bool compatible(const mesh&) noexcept;
+  static mesh attach(const mesh&, const geometry&);
   static geometry attach(const geometry&, std::uint32_t frames, joint_palette, bool tangents);
   static const joint_palette& binding(const geometry&) noexcept;
   static bool tangents(const geometry&) noexcept;

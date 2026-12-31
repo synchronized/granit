@@ -18,10 +18,33 @@ struct geometry::data {
   std::optional<index_stream> indices;
   joint_palette animation;
   bool tangents{};
+  // 用控制块标识原始顶点顺序。属性视图不延长已剔除缓冲区的寿命。
+  std::weak_ptr<const data> origin;
+  void collect_streams(const geometry& source) {
+    // 独立属性流可能被整个裁掉。按源流编号递增遍历，重编号只会向前移动。
+    for (std::size_t i = 0; i < source.streams().size(); ++i) {
+      auto slot = static_cast<std::uint32_t>(streams.size());
+      for (auto& field : attributes) {
+        if (field.stream != i)
+          continue;
+        if (streams.size() == slot)
+          streams.push_back(source.streams()[i]);
+        field.stream = slot;
+      }
+    }
+  }
 };
 geometry detail::animation_access::attach(const geometry& source, std::uint32_t frames,
                                           joint_palette binding, bool tangents) {
   auto data = std::make_shared<geometry::data>(*source.data_);
+  if (source.required_joints()) {
+    // 只有经过蒙皮上传校验的流才能按关节语义剔除，视图允许重排属性。
+    auto removed = std::ranges::remove_if(
+        data->attributes, [](const auto& a) { return a.location == 5 || a.location == 6; });
+    data->attributes.erase(removed.begin(), removed.end());
+    data->streams.clear();
+    data->collect_streams(source);
+  }
   data->animation = std::move(binding);
   data->tangents = tangents;
   geometry result;
@@ -39,6 +62,45 @@ struct mesh::data {
   caors::vector<primitive> parts;
   std::uint32_t slots{};
 };
+bool detail::animation_access::compatible(const mesh& source) noexcept {
+  auto parts = source.primitives();
+  if (parts.empty())
+    return false;
+  const auto& origin = parts.front().source.data_->origin;
+  for (const auto& part : parts) {
+    const auto& other = part.source.data_->origin;
+    if (part.source.animation_frames() || origin.owner_before(other) ||
+        other.owner_before(origin) ||
+        (part.source.required_joints() && part.source.attributes().size() <= 2))
+      return false;
+  }
+  return true;
+}
+mesh detail::animation_access::attach(const mesh& source, const geometry& animated) {
+  // 复用已验证的范围和槽位。上传尚未提交，绑定此时还不能用于设备校验。
+  auto state = std::make_shared<mesh::data>();
+  auto parts = source.primitives();
+  state->slots = source.material_slots();
+  state->parts.reserve(parts.size());
+  for (const auto& part : parts) {
+    auto& result = state->parts.emplace_back(part);
+    if (part.source == parts.front().source) {
+      result.source = animated;
+      continue;
+    }
+    auto prefix = parts.first(state->parts.size() - 1);
+    auto previous = std::ranges::find(prefix, part.source, &primitive::source);
+    if (previous != prefix.end()) {
+      result.source = state->parts[static_cast<std::size_t>(previous - prefix.begin())].source;
+      continue;
+    }
+    result.source =
+        attach(part.source, animated.animation_frames(), binding(animated), tangents(animated));
+  }
+  mesh result;
+  result.data_ = std::move(state);
+  return result;
+}
 caors::result<geometry_buffer> geometry_buffer::adopt(const gpu::device& device,
                                                       gpu::buffer&& owner) {
   auto desc = device.describe(owner.ref());
@@ -89,6 +151,7 @@ caors::result<geometry> geometry::create(const gpu::device& device, std::uint32_
       return invalid();
   }
   auto state = std::make_shared<data>();
+  state->origin = state;
   state->vertices = vertices;
   state->streams.assign(streams.begin(), streams.end());
   state->attributes.assign(attrs.begin(), attrs.end());
@@ -109,6 +172,7 @@ geometry::select_attributes(const gpu::device& device,
     return invalid();
   try {
     auto state = std::make_shared<data>();
+    state->origin = data_->origin;
     state->vertices = vertex_count();
     state->indices = data_->indices;
     state->animation = data_->animation;
@@ -119,17 +183,7 @@ geometry::select_attributes(const gpu::device& device,
         return invalid();
       state->attributes.push_back(field);
     }
-    // 独立属性流可能被整个裁掉。按源流编号递增遍历，重编号只会向前移动。
-    for (std::size_t i = 0; i < streams().size(); ++i) {
-      auto slot = static_cast<std::uint32_t>(state->streams.size());
-      for (auto& field : state->attributes) {
-        if (field.stream != i)
-          continue;
-        if (state->streams.size() == slot)
-          state->streams.push_back(streams()[i]);
-        field.stream = slot;
-      }
-    }
+    state->collect_streams(*this);
     geometry out;
     out.data_ = std::move(state);
     out.joints_ = joints_;
