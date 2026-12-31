@@ -271,10 +271,11 @@ public:
       UNLIT_CHECK(debug.append_screen_to(list, rd::canvas_rect{18, 28, 4, 8}).ok());
       debug.clear();
       UNLIT_CHECK(rd::canvas_request::begin(d, library(), format, {}, list).failed());
-      UNLIT_CHECK(rd::canvas_request::begin(d, library(), format, viewport, list, 0).error() ==
-                  rd::material_issue::allocation_failed);
-      request_ = rd::canvas_request::begin(d, library(), format, viewport, list, SIZE_MAX, nullptr,
-                                           gpu::upload_policy::queued)
+      UNLIT_CHECK(
+          rd::canvas_request::begin(d, library(), format, viewport, list, {.budget = 0}).error() ==
+          rd::material_issue::allocation_failed);
+      request_ = rd::canvas_request::begin(d, library(), format, viewport, list,
+                                           {.uploads = gpu::upload_policy::queued})
                      .value();
       list.clear();
     }
@@ -821,11 +822,13 @@ class scenario {
           rd::world_line{{{-1, -.8125f, -1}, {1, 0, 0, 1}}, {{1, -.8125f, 1}, {0, 0, 1, 1}}, 1}};
       UNLIT_CHECK(list.append(primitives).ok());
       caors::math::mat4_t<float> vp{1.f};
-      UNLIT_CHECK(rd::debug_request::begin(d, library(), list, vp, {32, 16}, format, 479).error() ==
-                  rd::material_issue::allocation_failed);
-      pending_debug_ = rd::debug_request::begin(d, library(), list, vp, {32, 16}, format, 480,
-                                                gpu::upload_policy::queued)
-                           .value();
+      UNLIT_CHECK(
+          rd::debug_request::begin(d, library(), list, vp, {32, 16}, format, {.budget = 479})
+              .error() == rd::material_issue::allocation_failed);
+      pending_debug_ =
+          rd::debug_request::begin(d, library(), list, vp, {32, 16}, format,
+                                   {.budget = 480, .uploads = gpu::upload_policy::queued})
+              .value();
       list.clear();
     }
     auto ready = pending_debug_->try_take(d);
@@ -1020,8 +1023,8 @@ class scenario {
       if (!maps)
         return false;
       UNLIT_CHECK(maps->ok());
-      UNLIT_CHECK(shadows_.begin(device, *plan_, *shaders_, gpu::upload_policy::queued).value() ==
-                  reuse_);
+      UNLIT_CHECK(shadows_.begin(device, *plan_, *shaders_, {.uploads = gpu::upload_policy::queued})
+                      .value() == reuse_);
       feature_ = maps->value();
       auto light = rd::forward_lighting::pack({0, 0, 3}, sources).value();
       caors::math::mat4_t<float> vp{1.f};
@@ -1032,13 +1035,13 @@ class scenario {
                       .failed());
       if (env_)
         opaque_ = rd::opaque_request::begin_environment_scene(
-                      device, receivers_, scene_format, light, vp, *shaders_, *env_, &maps->value(),
-                      0, SIZE_MAX, gpu::upload_policy::queued)
+                      device, receivers_, scene_format, light, vp, *shaders_, *env_,
+                      {.shadows = &maps->value(), .uploads = gpu::upload_policy::queued})
                       .value();
       else
         opaque_ = rd::opaque_request::begin_shadowed_scene(device, receivers_, scene_format, light,
                                                            vp, *shaders_, maps->value(), 0,
-                                                           SIZE_MAX, gpu::upload_policy::queued)
+                                                           {.uploads = gpu::upload_policy::queued})
                       .value();
       if (scene_case == 20) {
         auto& source = *plan_->layers().front().casters.source();
@@ -1326,8 +1329,9 @@ class scenario {
       auto pick = [&](unsigned x, std::optional<rd::object_id> id, float near_plane = 0) {
         caors::math::mat4_t<float> projection{1.f};
         projection[3][2] = -near_plane;
-        auto request = rd::pick_request::begin(device, portable::standard(), list, projection,
-                                               {32, 16}, {x, 8}, gpu::upload_policy::queued);
+        auto request =
+            rd::pick_request::begin(device, portable::standard(), list, projection, {32, 16},
+                                    {x, 8}, {.uploads = gpu::upload_policy::queued});
         UNLIT_CHECK(request.ok());
         skin_picks_.emplace_back(std::move(request).value(), id);
       };
@@ -1350,10 +1354,9 @@ class scenario {
         projection[2][3] = 1;
         projection[3][3] = .5f;
       }
-      opaque_ =
-          rd::opaque_request::begin_scene(device, list, scene_format, dark, projection, library(),
-                                          "mesh", "forward", SIZE_MAX, gpu::upload_policy::queued)
-              .value();
+      opaque_ = rd::opaque_request::begin_scene(device, list, scene_format, dark, projection,
+                                                library(), {.uploads = gpu::upload_policy::queued})
+                    .value();
       return true;
     }
     UNLIT_CHECK(list.batches(2).value().size() == (mask_pass_ && scene_case == 18 ? 7u
@@ -1405,19 +1408,23 @@ class scenario {
         plan_ = rd::shadow_plan::spot(source, cam.eye, lamp, settings).value();
       else
         plan_ = rd::shadow_plan::directional(source, cam, {}, settings).value();
-      UNLIT_CHECK(!shadows_.begin(device, *plan_, *shaders_, gpu::upload_policy::queued).value());
+      UNLIT_CHECK(
+          !shadows_.begin(device, *plan_, *shaders_, {.uploads = gpu::upload_policy::queued})
+               .value());
       if (mask_pass_) {
         auto missing = shadows_.begin(device, *plan_, library());
         UNLIT_CHECK(missing.failed() && missing.error() == rd::material_issue::incompatible);
       }
-      UNLIT_CHECK(!shadows_.begin(device, *plan_, *shaders_, gpu::upload_policy::queued).value());
+      UNLIT_CHECK(
+          !shadows_.begin(device, *plan_, *shaders_, {.uploads = gpu::upload_policy::queued})
+               .value());
       return false;
     }
     auto lights = rd::forward_lighting::pack({0, 0, 100}, illumination(5).lights).value();
     caors::math::mat4_t<float> vp{1.f};
     auto programs = textured ? portable::standard() : library();
-    UNLIT_CHECK(rd::opaque_request::begin_scene(device, list, format, lights, vp, programs, "mesh",
-                                                "forward", 255)
+    UNLIT_CHECK(rd::opaque_request::begin_scene(device, list, format, lights, vp, programs,
+                                                {.instance_budget = 255})
                     .failed());
     if (scene_case == 25)
       opaque_ = rd::opaque_request::begin_environment_scene(device, list, format, lights, vp,
@@ -1438,9 +1445,8 @@ class scenario {
         UNLIT_CHECK(rejected.failed() && rejected.error() == rd::material_issue::incompatible);
         programs = gpu::shader_library::load(subset).value();
       }
-      auto request =
-          rd::opaque_request::begin_scene(device, list, format, lights, vp, programs, "mesh",
-                                          "forward", SIZE_MAX, gpu::upload_policy::queued);
+      auto request = rd::opaque_request::begin_scene(device, list, format, lights, vp, programs,
+                                                     {.uploads = gpu::upload_policy::queued});
       UNLIT_CHECK(request.ok());
       opaque_ = std::move(request).value();
     }
@@ -1773,7 +1779,9 @@ public:
         return false;
       }
       if (round_ == 19) {
-        UNLIT_CHECK(shadows_.begin(device, *plan_, *shaders_, gpu::upload_policy::queued).value());
+        UNLIT_CHECK(
+            shadows_.begin(device, *plan_, *shaders_, {.uploads = gpu::upload_policy::queued})
+                .value());
         if (!reuse_) {
           reuse_ = true;
           return false;
@@ -1957,8 +1965,8 @@ public:
         UNLIT_CHECK(reads == count);
         if (round_ == 19)
           UNLIT_CHECK(
-              shadows_.begin(device, *plan_, *shaders_, gpu::upload_policy::queued).value() ==
-              reuse_);
+              shadows_.begin(device, *plan_, *shaders_, {.uploads = gpu::upload_policy::queued})
+                  .value() == reuse_);
       }
       execution_.emplace(std::move(built.plan));
       if (round_ >= 31)

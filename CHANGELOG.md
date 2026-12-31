@@ -10,6 +10,7 @@
 
 - 姿态、几何和纹理支持 `try_take_queued` 与 `caors_as_queued_task`，统一交付 `gpu::queued<T>`。
 - Forward、阴影、拾取、Debug 和 Canvas 创建请求时可选同队列提前消费内部上传。
+- 独立绘制请求通过带默认值的配置结构指定上传策略、着色器、预算和缓存。
 - Caors 协程可用 `co_await queue.wait_until(point)` 等待队列连续成功。
   原有 `try_take` 与协程仍等待上传完成。
 - 同批关键帧可用 `joint_palette::interpolate` 在 GPU 上逐实例插值，支持循环播放、

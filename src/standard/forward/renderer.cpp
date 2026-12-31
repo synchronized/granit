@@ -138,13 +138,13 @@ material_result<void> forward_renderer::begin(const gpu::device& d, forward_view
     return caors::unexpected{material_issue::incompatible};
   auto sky = opaque_request::begin_sky(d, gpu::texture_format::rgba16_float,
                                        scene.inverse_view_projection(), data_->library,
-                                       data_->environment, input.uploads);
+                                       data_->environment, {.uploads = input.uploads});
   if (sky.failed())
     return caors::unexpected{sky.error()};
   if (!state.data_)
     state.data_ = std::make_unique<forward_view_state::state>();
   auto& s = *state.data_;
-  auto shadow = s.cache.begin(d, plan.value(), data_->library, input.uploads);
+  auto shadow = s.cache.begin(d, plan.value(), data_->library, {.uploads = input.uploads});
   if (shadow.failed()) {
     state.invalidate();
     return caors::unexpected{shadow.error()};
@@ -183,7 +183,7 @@ std::optional<material_result<forward_recipe>> forward_view_state::advance(state
     auto maps = s.cache.pending_maps();
     auto scene = opaque_request::begin_environment_scene(
         d, w.draws, gpu::texture_format::rgba16_float, w.lighting, w.vp, c.library, c.environment,
-        &maps, 0, SIZE_MAX, w.sky.uploads_);
+        {.shadows = &maps, .uploads = w.sky.uploads_});
     if (scene.failed())
       return fail(scene.error());
     w.scene.emplace(std::move(scene).value());

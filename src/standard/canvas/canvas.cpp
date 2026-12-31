@@ -148,8 +148,7 @@ canvas_request& canvas_request::operator=(canvas_request&&) noexcept = default;
 canvas_request::~canvas_request() = default;
 material_result<canvas_request>
 canvas_request::begin(const gpu::device& d, gpu::shader_library library, gpu::texture_format format,
-                      canvas_viewport viewport, const canvas_list& list, std::size_t budget,
-                      canvas_cache* cache, gpu::upload_policy uploads) {
+                      canvas_viewport viewport, const canvas_list& list, canvas_options options) {
   using enum material_issue;
   if (!detail::finite_components(viewport.origin) || !detail::finite_components(viewport.extent) ||
       viewport.extent[0] <= 0 || viewport.extent[1] <= 0 || !gpu::is_color_format(format))
@@ -158,7 +157,7 @@ canvas_request::begin(const gpu::device& d, gpu::shader_library library, gpu::te
     return caors::unexpected{device_mismatch};
   auto bytes = std::uint64_t(list.vertices_.size()) * sizeof(canvas_vertex) +
                std::uint64_t(list.indices_.size()) * 4;
-  if (bytes > budget)
+  if (bytes > options.budget)
     return caors::unexpected{allocation_failed};
   bool sampled = false, solid = false;
   for (auto& b : list.batches_) {
@@ -170,7 +169,7 @@ canvas_request::begin(const gpu::device& d, gpu::shader_library library, gpu::te
       solid = true;
   }
   auto s = std::make_unique<state>();
-  s->uploads = uploads;
+  s->uploads = options.uploads;
   s->result->queue = d.default_queue();
   s->result->format = format;
   s->result->viewport = viewport;
@@ -201,10 +200,10 @@ canvas_request::begin(const gpu::device& d, gpu::shader_library library, gpu::te
           b.min_size)
         return caors::unexpected{incompatible};
   }
-  if (cache && bytes) {
-    if (!cache->data_)
-      cache->data_ = std::make_shared<canvas_cache::data>();
-    s->cache = cache->data_;
+  if (options.cache && bytes) {
+    if (!options.cache->data_)
+      options.cache->data_ = std::make_shared<canvas_cache::data>();
+    s->cache = options.cache->data_;
     const auto& first = list.batches_.front().state;
     s->single_atlas = sampled && !solid && std::ranges::all_of(list.batches_, [&](auto& b) {
                         return first.image == b.state.image && first.sampler == b.state.sampler;

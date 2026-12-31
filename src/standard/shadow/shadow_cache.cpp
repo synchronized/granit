@@ -123,10 +123,11 @@ shadow_cache::shadow_cache(shadow_cache&&) noexcept = default;
 shadow_cache& shadow_cache::operator=(shadow_cache&&) noexcept = default;
 void shadow_cache::invalidate() noexcept { state_.reset(); }
 material_result<bool> shadow_cache::begin(const gpu::device& d, const shadow_plan& plan,
-                                          gpu::shader_library library, gpu::upload_policy uploads) {
+                                          gpu::shader_library library,
+                                          shadow_cache_options options) {
   auto next = std::make_unique<state>();
   next->queue = d.default_queue();
-  next->uploads = uploads;
+  next->uploads = options.uploads;
   if (next->queue.check(d, gpu::queue_operation::graphics).failed() || plan.layers().empty())
     return caors::unexpected{material_issue::incompatible};
   next->library = std::move(library);
@@ -174,7 +175,7 @@ material_result<bool> shadow_cache::begin(const gpu::device& d, const shadow_pla
     return before.vertex && before.fragment && before.vertex == after.vertex &&
            before.fragment == after.fragment;
   };
-  if (state_ && state_->uploads == uploads &&
+  if (state_ && state_->uploads == options.uploads &&
       state_->queue.check(d, gpu::queue_operation::graphics).ok() &&
       state_->images->rows == image.rows && state_->images->direction == image.direction &&
       state_->images->source == image.source && state_->images->cone == image.cone && matches() &&
@@ -187,7 +188,7 @@ material_result<bool> shadow_cache::begin(const gpu::device& d, const shadow_pla
   for (auto& layer : plan.layers()) {
     auto pass = opaque_request::scene_impl(d, next->lists[next->jobs.size()], format, nullptr,
                                            layer.view_projection, next->library, "mesh", "cast",
-                                           SIZE_MAX, nullptr, 0, nullptr, uploads);
+                                           SIZE_MAX, nullptr, 0, nullptr, options.uploads);
     if (pass.failed())
       return caors::unexpected{pass.error()};
     next->jobs.push_back({std::move(pass).value(), d.request_texture(next->desc), {}, {}, {}});

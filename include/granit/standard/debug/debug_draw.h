@@ -88,6 +88,12 @@ public:
   [[nodiscard]] readiness prepare(const feature_input&) const noexcept;
   [[nodiscard]] bool build(const feature_input&, blackboard&, render_graph::builder&) const;
 };
+/** 调试绘制的可选参数。预算以字节计。 */
+struct debug_options {
+  std::size_t budget{SIZE_MAX};
+  gpu::upload_policy uploads{gpu::upload_policy::completed};
+};
+
 /** 在设备线程创建和推进。放弃请求不撤销已接纳的传输。 */
 class debug_request {
   struct state;
@@ -102,7 +108,7 @@ public:
   [[nodiscard]] static material_result<debug_request>
   begin(const gpu::device&, gpu::shader_library, const debug_list&,
         const caors::math::mat4_t<float>& view_projection, gpu::pixel_extent, gpu::texture_format,
-        std::size_t budget = SIZE_MAX, gpu::upload_policy uploads = gpu::upload_policy::completed);
+        debug_options options = {});
   /** 空表示等待，终态仅可消费一次。 */
   [[nodiscard]] std::optional<material_result<debug_layer>> try_take(const gpu::device&);
 };

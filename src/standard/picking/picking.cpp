@@ -100,13 +100,13 @@ pick_request::~pick_request() = default;
 pick_result<pick_request> pick_request::begin(const gpu::device& d, gpu::shader_library library,
                                               const draw_list& list, const matrix& vp,
                                               gpu::pixel_extent extent, pick_point point,
-                                              gpu::upload_policy uploads) {
+                                              pick_options options) {
   // 单精度像素变换须能区分相邻的半像素中心。
   if (point.x >= extent.width || point.y >= extent.height || extent.width > (1u << 23) ||
       extent.height > (1u << 23) || !finite_matrix(vp))
     return caors::unexpected{invalid_parameter};
   auto s = std::make_unique<state>();
-  s->uploads = uploads;
+  s->uploads = options.uploads;
   s->queue = d.default_queue();
   if (s->queue.check(d, gpu::queue_operation::graphics).failed())
     return caors::unexpected{device_mismatch};

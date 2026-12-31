@@ -162,8 +162,8 @@ debug_request::~debug_request() = default;
 material_result<debug_request> debug_request::begin(const gpu::device& d, gpu::shader_library lib,
                                                     const debug_list& list, const matrix& m,
                                                     gpu::pixel_extent extent,
-                                                    gpu::texture_format format, std::size_t budget,
-                                                    gpu::upload_policy uploads) {
+                                                    gpu::texture_format format,
+                                                    debug_options options) {
   using enum material_issue;
   if (!extent.width || !extent.height || !gpu::is_color_format(format))
     return caors::unexpected{invalid_parameter};
@@ -174,8 +174,8 @@ material_result<debug_request> debug_request::begin(const gpu::device& d, gpu::s
   if (d.default_queue().check(d, gpu::queue_operation::graphics).failed())
     return caors::unexpected{device_mismatch};
   auto s = std::make_unique<state>();
-  s->uploads = uploads;
-  s->mesh.budget = budget;
+  s->uploads = options.uploads;
+  s->mesh.budget = options.budget;
   for (auto& cmd : list.world_) {
     auto r = s->mesh.emit(m, extent, cmd);
     if (r.failed())

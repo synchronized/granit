@@ -22,6 +22,11 @@ enum class pick_issue {
   consumed
 };
 template <class T> using pick_result = caors::result<T, pick_issue>;
+/** 拾取的可选参数。 */
+struct pick_options {
+  gpu::upload_policy uploads{gpu::upload_policy::completed};
+};
+
 /** 单个视图的一次异步拾取。设备线程串行使用。销毁放弃结果，在途提交仍需推进。 */
 class pick_request {
   struct state;
@@ -37,7 +42,7 @@ public:
   [[nodiscard]] static pick_result<pick_request>
   begin(const gpu::device&, gpu::shader_library, const draw_list&,
         const caors::math::mat4_t<float>& view_projection, gpu::pixel_extent, pick_point,
-        gpu::upload_policy uploads = gpu::upload_policy::completed);
+        pick_options options = {});
   /** 在可安全读取场景时轮询。外层空表示等待，成功值为空表示背景。命中对象失效返回
    * stale_object。消费一次后返回 consumed，不推进实例。 */
   [[nodiscard]] std::optional<pick_result<std::optional<object_id>>> try_take(const gpu::device&,

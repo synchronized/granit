@@ -73,6 +73,13 @@ class canvas_cache {
   struct data;
   std::shared_ptr<data> data_;
 };
+/** 画布绘制的可选参数。预算以字节计，缓存指针仅借用至创建函数返回。 */
+struct canvas_options {
+  std::size_t budget{SIZE_MAX};
+  canvas_cache* cache{nullptr};
+  gpu::upload_policy uploads{gpu::upload_policy::completed};
+};
+
 /** 设备线程异步请求。销毁可放弃结果，不撤销已接纳的上传。 */
 class canvas_request {
   struct state;
@@ -86,8 +93,7 @@ public:
   /** 返回前复制列表和视口，保活着色器库。预算只计算顶点和索引字节。 */
   [[nodiscard]] static material_result<canvas_request>
   begin(const gpu::device&, gpu::shader_library, gpu::texture_format, canvas_viewport,
-        const canvas_list&, std::size_t budget = SIZE_MAX, canvas_cache* cache = nullptr,
-        gpu::upload_policy uploads = gpu::upload_policy::completed);
+        const canvas_list&, canvas_options options = {});
   /** 空表示等待，终态只能消费一次。 */
   [[nodiscard]] std::optional<material_result<canvas_layer>> try_take(const gpu::device&);
 };

@@ -57,7 +57,7 @@ TEST_CASE("Canvas 交替图集复用绑定，区分采样器并保留裁剪批�
         state = {a.ref(), sampler.ref(), {}};
       REQUIRE(next.append(vertices, indices, state).ok());
       auto request = rd::canvas_request::begin(d, portable::standard(), texture_format::rgba8_unorm,
-                                               {{0, 0}, {4, 4}}, next, SIZE_MAX, &cache)
+                                               {{0, 0}, {4, 4}}, next, {.cache = &cache})
                          .value();
       for (int i = 0; i < 32; ++i) {
         root.poll();
@@ -129,7 +129,7 @@ TEST_CASE("Canvas 交替图集复用绑定，区分采样器并保留裁剪批�
       std::uint32_t indices[]{0, 1, 2};
       REQUIRE(changed.append(vertices, indices).ok());
       auto pending = rd::canvas_request::begin(d, portable::standard(), texture_format::rgba8_unorm,
-                                               {{0, 0}, {4, 4}}, changed, SIZE_MAX, &cache);
+                                               {{0, 0}, {4, 4}}, changed, {.cache = &cache});
       REQUIRE(pending.ok());
       root.poll();
       CHECK(latest->buffers == buffers + 1);

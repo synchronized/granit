@@ -81,6 +81,11 @@ public:
   [[nodiscard]] readiness prepare(const feature_input&) const noexcept;
   [[nodiscard]] bool build(const feature_input&, blackboard&, render_graph::builder&) const;
 };
+/** 阴影缓存准备的可选参数。 */
+struct shadow_cache_options {
+  gpu::upload_policy uploads{gpu::upload_policy::completed};
+};
+
 /** 每个投影光源和视图独占一个缓存。设备线程串行调用。 */
 class shadow_cache {
   friend class forward_view_state;
@@ -100,8 +105,7 @@ public:
   shadow_cache& operator=(shadow_cache&&) noexcept;
   /** 复制所需数据，替换在途等待。返回 true 表示命中已完成的结果。 */
   [[nodiscard]] material_result<bool> begin(const gpu::device&, const shadow_plan&,
-                                            gpu::shader_library,
-                                            gpu::upload_policy = gpu::upload_policy::completed);
+                                            gpu::shader_library, shadow_cache_options options = {});
   /** 空表示等待宿主推进。只准备绘制依赖，实际写入由主图执行。 */
   [[nodiscard]] std::optional<material_result<shadow_maps>> poll(const gpu::device&);
   /** 原地修改几何内容后须调用。不会撤销已提交的 GPU 工作。 */

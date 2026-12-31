@@ -42,6 +42,15 @@ TEST_CASE("Forward 按连续材质拆批，复用管线并区分镜像绕序", "
     for (const auto& batch : batches)
       CHECK(batch.count == (order == grouped ? 16u : 1u));
     const auto lights = rd::forward_lighting::pack({0, 0, 3}, {}).value();
+    auto prepare = [&](rd::scene_options options) {
+      return rd::opaque_request::begin_scene(d, list, texture_format::rgba8_unorm, lights,
+                                             caors::math::mat4_t<float>{1.f}, portable::standard(),
+                                             options);
+    };
+    CHECK(prepare({.vertex = "missing_vertex"}).failed());
+    CHECK(prepare({.fragment = "missing_fragment"}).failed());
+    CHECK(prepare({.instance_budget = 32 * 128 - 1}).error() ==
+          rd::material_issue::allocation_failed);
     const auto pipelines = impl::pipeline_creations;
     const auto modules = impl::module_creations;
     std::optional<rd::forward_opaque> previous;

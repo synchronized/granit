@@ -368,11 +368,19 @@ if (auto ready = request.try_take_queued(device)) {
 实例缓冲、天空和各阴影层。仍须等绑定、视图和管线可用。准备结果可能没有上传或包含多次
 上传，直接返回原绘制对象，统一检查帧的绘制点。默认策略为 `completed`。
 
-独立使用 `opaque_request`、`debug_request`、`canvas_request` 或 `pick_request` 时，
-与独立阴影缓存一样，在创建请求的 `begin` 或 `begin_*` 末尾传入
-`gpu::upload_policy::queued`。省略时默认等待上传完成。创建后策略固定。
-拾取内部检查绘制点，
-仍等待读回后才交付命中结果。Canvas 在上传成功前不复用该缓存页。
+独立绘制、阴影缓存、Debug、Canvas 和拾取的 `begin` 或 `begin_*` 在必需参数后接受
+可省略的配置结构。默认等待上传完成，创建后策略固定。只需提前消费时可单独指定
+`.uploads`，其他字段沿用默认值。
+
+```cpp
+auto request = opaque_request::begin_scene(
+    device, list, format, lights, vp, library, {.uploads = gpu::upload_policy::queued});
+```
+
+`scene_options` 默认使用 `mesh` 和 `forward`，可通过 `.vertex`、`.fragment` 覆盖。
+`.instance_budget` 限制实例字节数。环境光场景可指定 `.shadows` 和 `.light_index`。
+Debug 和 Canvas 用 `.budget` 指定字节预算。指定多个字段时遵循 C++20 的声明顺序。
+拾取仍等待读回并检查绘制点。Canvas 在上传成功前不复用该缓存页。
 
 持续更新时，可在设备线程保留 `palette_cache`，向单姿态或批量请求的 `begin` 传入
 第三个实参 `&cache`。缓存最多保留三页，每页含缓冲、布局和绑定组。仅在同设备、关节
@@ -472,7 +480,7 @@ Y 轴由上至下映射到纹理。视锥外按可见处理。
 ## 二维叠加与调试
 
 - [Canvas](../../include/granit/standard/canvas/canvas.h) 的图外纹理视图与采样器成对借用至请求就绪。
-  在设备线程给 `canvas_request::begin` 末尾传入可选 `canvas_cache*` 可跨请求复用资源。
+  在设备线程给 `canvas_request::begin` 末尾传入 `{.cache = &cache}` 可跨请求复用资源。
   ImGui 渲染器自动使用此缓存。单图集请求按视图和采样器身份复用绑定，裁剪矩形仍逐批设置。
   缓存最多保留三份几何及其 CPU 副本。顶点和索引数量相同时分别比较内容，完全相同可共享。
   局部更新要求旧图层和引用它的渲染图均已释放，且上次绘制提交已完成，否则另选空闲页或新建。

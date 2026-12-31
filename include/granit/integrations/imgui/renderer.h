@@ -403,7 +403,7 @@ public:
           return caors::unexpected{issue::invalid_data};
       }
       auto request = rendering::canvas_request::begin(d, library_, format_, f.viewport, list,
-                                                      SIZE_MAX, &canvas_cache_);
+                                                      {.cache = &canvas_cache_});
       if (request.failed())
         return caors::unexpected{issue::canvas_failed};
       f.canvas = std::move(request).value();
