@@ -39,6 +39,11 @@ struct image_binding {
 };
 using image_resolver = std::function<std::optional<image_binding>(ImTextureID)>;
 
+/** 仅控制 Canvas 几何上传。图集仍等上传成功后再发布。 */
+struct renderer_options {
+  gpu::upload_policy uploads{gpu::upload_policy::completed};
+};
+
 /** 每个设备与宿主纹理集合使用一个实例。串行交接，不允许并发或回调重入。
  * 宿主管理 Context 和后端标志。下一帧前完成 publish 或 cancel。
  * 关闭前先在 UI 线程 detach，随后在设备线程析构。
@@ -89,6 +94,7 @@ class renderer {
   };
   gpu::shader_library library_;
   gpu::texture_format format_;
+  gpu::upload_policy uploads_;
   std::optional<gpu::queue> queue_;
   gpu::sampler sampler_;
   rendering::canvas_cache canvas_cache_;
@@ -321,9 +327,11 @@ class renderer {
   }
 
 public:
-  /** 首次推进绑定设备。库须包含 Canvas 使用的顶点和片元着色器。 */
-  renderer(gpu::shader_library library, gpu::texture_format format)
-      : library_(std::move(library)), format_(format) {}
+  /** 首次推进绑定设备。库须包含 Canvas 使用的顶点和片元着色器。
+   * queued 要求同队列绘制，并在帧退休时检查绘制点连续成功。
+   */
+  renderer(gpu::shader_library library, gpu::texture_format format, renderer_options options = {})
+      : library_(std::move(library)), format_(format), uploads_(options.uploads) {}
   renderer(const renderer&) = delete;
   renderer& operator=(const renderer&) = delete;
 
@@ -402,8 +410,8 @@ public:
         if (list.append(item.vertices, item.indices, item.state).failed())
           return caors::unexpected{issue::invalid_data};
       }
-      auto request = rendering::canvas_request::begin(d, library_, format_, f.viewport, list,
-                                                      {.cache = &canvas_cache_});
+      auto request = rendering::canvas_request::begin(
+          d, library_, format_, f.viewport, list, {.cache = &canvas_cache_, .uploads = uploads_});
       if (request.failed())
         return caors::unexpected{issue::canvas_failed};
       f.canvas = std::move(request).value();

@@ -12,6 +12,7 @@ class imgui_case {
   std::optional<rd::canvas_layer> layers_[2];
   std::optional<rg::execution> execution_;
   std::optional<gpu::readback> result_;
+  std::optional<gpu::completion_point> point_;
   int step_{};
   bool started_{};
 
@@ -139,8 +140,13 @@ public:
     if (step_ < 4) {
       if (step_ == 1 && !prepare_business(d))
         return false;
-      if (!renderer_)
-        renderer_.emplace(unlit_test::library(), format);
+      if (!renderer_) {
+        if (input_ == ImTextureFormat_RGBA32)
+          renderer_.emplace(unlit_test::library(), format,
+                            ui::renderer_options{.uploads = gpu::upload_policy::queued});
+        else
+          renderer_.emplace(unlit_test::library(), format);
+      }
       if (!started_) {
         capture();
         started_ = true;
@@ -186,6 +192,11 @@ public:
     }
     // 销毁适配器后重放更新前后两个版本，检查混合顺序和物理裁剪。
     if (result_) {
+      CHECK_STEP(point_);
+      auto retired = d.default_queue().reached(*point_);
+      CHECK_STEP(retired.ok());
+      if (!retired.value())
+        return false;
       auto done = result_->status();
       if (!done)
         return false;
@@ -225,7 +236,8 @@ public:
     if (!ready.value())
       return false;
     auto sent = execution_->submit(d).value();
-    CHECK_STEP(sent.status == gpu::submit_status::accepted && sent.download);
+    CHECK_STEP(sent.status == gpu::submit_status::accepted && sent.download && sent.observer);
+    point_ = sent.observer->point();
     result_ = sent.download;
     execution_.reset();
     return false;

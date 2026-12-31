@@ -470,7 +470,8 @@ struct scene_key {
 
 struct overlay {
   ui::renderer renderer;
-  explicit overlay(gpu::shader_library lib) : renderer(lib, rgba) {}
+  explicit overlay(gpu::shader_library lib)
+      : renderer(lib, rgba, {.uploads = gpu::upload_policy::queued}) {}
   ~overlay() {
     renderer.cancel();
     auto done = renderer.detach(&ImGui::GetPlatformIO().Textures);
