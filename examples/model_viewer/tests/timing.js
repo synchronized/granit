@@ -155,6 +155,7 @@
         const move = () => {
           mark('move', index + 1);
           orbitDrag.move(index);
+          mark('dispatched', index + 1);
         };
         // 延后派发，覆盖相机已采样、当前帧尚在准备的情况。计时从实际派发开始。
         if (late) setTimeout(move, 4);

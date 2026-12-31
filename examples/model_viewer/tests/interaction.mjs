@@ -124,6 +124,7 @@ export function summarizeCpu(rows) {
 // 同帧合并的移动共享提交时间，每次移动都从各自的派发时刻计时。
 export function summarizeDrag(events) {
   const moves = [], camera = [], render = [], total = [], refresh = [];
+  const dispatch = [];
   const intervening = [];
   let canvases = 0;
   let sampled = 0, submitted = 0, merged = 0, snapshot;
@@ -137,6 +138,11 @@ export function summarizeDrag(events) {
       if (id !== moves.length + 1) throw Error('拖动编号不连续');
       moves.push(time);
       intervening.push(canvases);
+    }
+    if (kind === 'dispatched') {
+      if (id !== moves.length || id !== dispatch.length + 1 || time < moves[id - 1])
+        throw Error('派发结束标记无效');
+      dispatch.push(time - moves[id - 1]);
     }
     if (kind === 'orbit') {
       if (!Number.isSafeInteger(id) || id < 1 || id < sampled || id > moves.length)
@@ -157,8 +163,12 @@ export function summarizeDrag(events) {
     }
   }
   if (!submitted || submitted !== moves.length) throw Error('未提交最后一次拖动');
+  if (dispatch.length && (dispatch.length !== submitted || dispatch.some((d, i) => d > camera[i])))
+    throw Error('派发时序不完整或晚于相机采样');
   const distribution = times => stats(times.map(t => t * 1e6));
   const detail = i => ({move: i + 1, toCameraMs: camera[i], toSubmitMs: render[i],
+                        ...(dispatch.length ? {dispatchMs: dispatch[i],
+                          afterDispatchMs: camera[i] - dispatch[i]} : {}),
                         staleSubmits: intervening[i]});
   const maxMs = Math.max(...total);
   return {merged, firstMs: total[0], first: detail(0), worst: detail(total.indexOf(maxMs)),

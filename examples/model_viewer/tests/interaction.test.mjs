@@ -109,6 +109,17 @@ test('刷新耗时排除提交前的回调，合并输入分别计时，末尾�
   assert.deepEqual(result.nextRefresh, {count: 2, p50Ms: 8, p95Ms: 10});
 });
 
+test('首次按下和移动的同步派发耗时与后续等待分开，合并输入按各自编号归因', () => {
+  const events = [[0, 'move', 1], [3, 'dispatched', 1], [4, 'move', 2],
+                  [5, 'dispatched', 2], [6, 'orbit', 2], [8, 'canvas']];
+  const result = summarizeDrag(events);
+  assert.equal(result.first.dispatchMs, 3);
+  assert.equal(result.first.afterDispatchMs, 3);
+  assert.equal(result.firstMs, 8);
+  assert.throws(() => summarizeDrag(events.filter(e => e[0] !== 5)), /派发时序/);
+  assert.throws(() => summarizeDrag(events.filter(e => e[0] !== 3)), /标记无效/);
+});
+
 test('拒绝无法对应输入的相机编号和未提交的末次移动', () => {
   assert.throws(() => summarizeDrag([[0, 'orbit', 1]]), /编号无效/);
   assert.throws(() => summarizeDrag([[0, 'move', 2]]), /不连续/);
