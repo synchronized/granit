@@ -22,6 +22,12 @@ void extract_standard(const fs::path& root) {
         continue;
       auto entry = reader.find({p.shader, p.program, p.format, p.selection}, ref.execution);
       check(entry && entry->reflection.name == "main", "标准入口不匹配");
+      if (ref.alias == "sky_vertex") {
+        auto& reflection = entry->reflection;
+        check(reflection.constants.size() == 1 && reflection.constants.front().default_value == 0 &&
+                  reflection.specialize("granit_sky_far", 1).has_value(),
+              "天空需要可选的远平面特化，默认兼容先绘制天空的管线");
+      }
       if (ref.alias.ends_with("_blend")) {
         auto base = p.program.substr(0, p.program.size() - 6);
         auto solid = reader.find({p.shader, base, p.format, p.selection}, ref.execution);

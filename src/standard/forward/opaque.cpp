@@ -35,6 +35,7 @@ struct forward_opaque::data {
   std::optional<shadow_maps> shadows;
   std::optional<environment_light> environment;
   bool sky{};
+  bool far_sky{};
   std::shared_ptr<const data> foreground, background;
   caors::vector<material> materials;
   caors::vector<geometry> meshes;
@@ -821,6 +822,15 @@ material_result<bool> opaque_request::prepare_lighting(const gpu::device& d) {
         constants[count++] = *face;
       }
       gpu::graphics_specialization specialization{};
+      gpu::pipeline_constant far_depth{};
+      if (data_->sky && vertex) {
+        auto* info = vertex->reflection.find(vs.entry, gpu::shader_stage::vertex);
+        if (auto value = info ? info->specialize("granit_sky_far", 1) : std::nullopt) {
+          far_depth = *value;
+          specialization.vertex = {&far_depth, 1};
+          data_->far_sky = true;
+        }
+      }
       specialization.fragment = std::span(constants).first(count);
       if (m && vs.streams.empty() && m->sidedness() == surface_sidedness::single_sided)
         vs.raster.cull = gpu::cull_mode::back;
@@ -842,7 +852,9 @@ material_result<bool> opaque_request::prepare_lighting(const gpu::device& d) {
       recent[end % recent.size()] = key;
       data_->pipeline_indices.push_back(end);
       auto request = detail::draw_access::prepare(
-          d, m, vertex, vs.entry, data_->format, {gpu::compare_mode::less, !data_->sky && !blend},
+          d, m, vertex, vs.entry, data_->format,
+          {data_->far_sky ? gpu::compare_mode::equal : gpu::compare_mode::less,
+           !data_->sky && !blend},
           layout, *fragment, *entry, {vs.streams, vs.fields},
           blend ? gpu::blend_mode::source_over : gpu::blend_mode::replace,
           std::span(groups).first(group_count), specialization, vs.raster);
@@ -979,8 +991,15 @@ material_result<forward_opaque> forward_opaque::with_sky(const gpu::device& d,
   result->foreground = data_;
   result->background = sky.data_;
   result->shadows = data_->shadows;
-  result->draws = sky.data_->draws;
-  result->draws.insert(result->draws.end(), data_->draws.begin(), data_->draws.end());
+  // 旧归档仍先画天空。新归档只填充深度清除值，透明物体仍需在天空之后混合。
+  std::size_t split = 0;
+  if (sky.data_->far_sky) {
+    while (split < data_->materials.size() && data_->materials[split].alpha() != alpha_mode::blend)
+      ++split;
+  }
+  result->draws = data_->draws;
+  result->draws.insert(result->draws.begin() + split, sky.data_->draws.begin(),
+                       sky.data_->draws.end());
   return forward_opaque(std::move(result));
 }
 key<rg::version> forward_opaque::color() const noexcept { return data_->color; }
