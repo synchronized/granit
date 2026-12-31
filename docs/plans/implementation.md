@@ -5,6 +5,8 @@
 
 [路线图](../roadmap.md) · [任务与前置](task-catalog.md) · [阶段证据](../records/acceptance.md)
 
+[v0.97.0 场景快照与 Forward 准备](../versions/v0.97.0.md)已完成本地开发验收。
+
 [v0.95.0 几何属性子集与蒙皮批量上传](../versions/v0.95.0.md)已完成本地开发验收。
 
 [v0.94.0 标准材质更新与运行时效率](../versions/v0.94.0.md)已完成 P1–P7 本地开发验收，蒙皮和查看器专项见版本页。
