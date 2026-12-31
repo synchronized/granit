@@ -409,6 +409,34 @@ void skin(gpu::instance& root, gpu::device& device) {
     collect.report(n, "collect");
     begin.report(n, "begin");
     forward.report(n, "forward");
+
+    // 持久场景单独计时。复用输入数组，保留上一版直到下一次发布成功。
+    rd::scene world(2);
+    auto ids = world.replace({1, 0}, objects).value();
+    caors::vector<rd::change> changes;
+    changes.reserve(n);
+    for (unsigned j = 0; j < n; ++j)
+      changes.push_back({rd::operation::update, ids[j], std::move(objects[j])});
+    auto prior = world.publish().value();
+    phase_samples apply, publish;
+    for (unsigned i = 0; i < warmup + count; ++i) {
+      const float z = i % 2 ? -.01f : .01f;
+      for (unsigned j = 0; j < n; ++j) {
+        auto& o = changes[j].value;
+        o.world[3][2] = z;
+        std::get<caors::math::sphere>(o.bounds).center.z = z;
+        o.pose = poses[0].interpolate(poses[1], float((j + i + 1) % n) / float(n)).value();
+      }
+      VERIFY(apply.measure(i, [&] { return world.apply({1, i + 1}, changes).ok(); }));
+      auto next = publish.measure(i, [&] { return world.publish().value(); });
+      VERIFY(next.objects().size() == n && next.objects().back().id == ids.back());
+      VERIFY(next.objects().back().value.pose == changes.back().value.pose);
+      VERIFY(prior.objects().back().value.pose != next.objects().back().value.pose);
+      VERIFY(prior.objects().front().value.world[3][2] != z);
+      prior = std::move(next);
+    }
+    apply.report(n, "apply");
+    publish.report(n, "publish");
   }
 }
 

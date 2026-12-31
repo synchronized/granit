@@ -64,6 +64,23 @@ bool valid(const object& item) {
   }
   return true;
 }
+bool same_size(const object& a, const object& b) noexcept {
+  return a.levels.size() == b.levels.size() && a.materials.size() == b.materials.size();
+}
+// 已验证等长。optional 的复制只会调用 mesh 的复制构造或赋值，不更换数组分配器。
+void overwrite(object& target, const object& source) noexcept {
+  static_assert(std::is_nothrow_copy_constructible_v<mesh> &&
+                std::is_nothrow_copy_assignable_v<mesh> &&
+                std::is_nothrow_copy_assignable_v<material> &&
+                std::is_nothrow_copy_assignable_v<joint_palette> &&
+                std::is_nothrow_copy_assignable_v<decltype(object::world)> &&
+                std::is_nothrow_copy_assignable_v<decltype(object::bounds)>);
+  target.world = source.world;
+  target.bounds = source.bounds;
+  target.pose = source.pose;
+  std::ranges::copy(source.levels, target.levels.begin());
+  std::ranges::copy(source.materials, target.materials.begin());
+}
 template <class F> auto guarded(F fn) -> decltype(fn()) {
 #if defined(__cpp_exceptions)
   try {
@@ -86,7 +103,7 @@ struct scene::state {
 };
 struct snapshot::data {
   std::shared_ptr<accounting> budget;
-  // 一次性快照的嵌套数组共享存储。先析构所有对象，最后释放存储。
+  // 同一版本的嵌套数组共享存储。先析构所有对象，最后释放存储。
   std::optional<caors::arena_resource> storage;
   caors::vector<snapshot_object> objects;
   sync_point point{};
@@ -187,6 +204,7 @@ scene_result<caors::vector<object_id>> scene::apply(sync_point point,
     caors::vector<const change*> edits(data_->objects.size(), scratch);
     bool updates_only = true;
     std::size_t count = 0;
+    std::size_t resized = 0;
     for (auto& c : changes) {
       updates_only &= c.op == operation::update;
       if (c.op != operation::remove && !valid(c.value))
@@ -200,19 +218,32 @@ scene_result<caors::vector<object_id>> scene::apply(sync_point point,
         if ((c.op != operation::update && c.op != operation::remove) || !index || edits[*index])
           return caors::unexpected{invalid_id};
         edits[*index] = &c;
+        if (updates_only && !same_size(data_->objects[*index].value, c.value))
+          ++resized;
       }
     }
     if (updates_only) {
-      // 仅外层候选数组借用临时资源。成员容器复制到默认资源，全部复制成功后无抛提交。
+      // 只有变长对象需要候选副本。所有分配成功后才按输入顺序提交，重复身份已排除。
       static_assert(std::is_nothrow_move_constructible_v<object>);
       caors::vector<object> candidates(scratch);
-      candidates.reserve(changes.size());
-      for (auto& c : changes)
-        candidates.push_back(c.value);
-      for (std::size_t i = 0; i < changes.size(); ++i) {
-        auto* target = &data_->objects[*ids.get(changes[i].id.value_)].value;
-        std::destroy_at(target);
-        std::construct_at(target, std::move(candidates[i]));
+      auto target = [&](const change& c) -> object& {
+        return data_->objects[*ids.get(c.id.value_)].value;
+      };
+      if (resized) {
+        candidates.reserve(resized);
+        for (auto& c : changes)
+          if (!same_size(target(c), c.value))
+            candidates.push_back(c.value);
+      }
+      std::size_t candidate = 0;
+      for (auto& c : changes) {
+        auto& current = target(c);
+        if (!resized || same_size(current, c.value)) {
+          overwrite(current, c.value);
+        } else {
+          std::destroy_at(&current);
+          std::construct_at(&current, std::move(candidates[candidate++]));
+        }
       }
       data_->point = point;
       return caors::vector<object_id>{};
@@ -266,7 +297,8 @@ scene_result<snapshot> scene::publish() {
     return caors::unexpected{exhausted};
   return guarded([&]() -> scene_result<snapshot> {
     auto s = std::make_shared<snapshot::data>();
-    std::size_t bytes = data_->objects.size() * sizeof(snapshot_object);
+    const auto object_bytes = data_->objects.size() * sizeof(snapshot_object);
+    std::size_t bytes = object_bytes;
     for (auto& row : data_->objects) {
       auto charge = [&](std::size_t count, std::size_t size) {
         if (count > (SIZE_MAX - bytes) / size)
@@ -292,7 +324,16 @@ scene_result<snapshot> scene::publish() {
       stats.peak = std::max(stats.peak, stats.live);
       stats.peak_bytes = std::max(stats.peak_bytes, stats.bytes);
     }
-    s->objects = data_->objects;
+    if (!data_->objects.empty()) {
+      s->objects.reserve(data_->objects.size());
+      // 按已核算的嵌套数组字节数预留，限制大场景的首次块申请。
+      auto& storage = s->storage.emplace(std::min<std::size_t>(bytes - object_bytes, 1024 * 1024));
+      for (const auto& [id, item] : data_->objects)
+        s->objects.push_back(
+            {id,
+             {item.world, item.bounds, caors::vector<lod_level>(item.levels, &storage),
+              caors::vector<material>(item.materials, &storage), item.pose}});
+    }
     s->point = data_->point;
     s->revision = ++data_->revision;
     return snapshot(std::move(s));

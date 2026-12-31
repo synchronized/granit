@@ -66,7 +66,7 @@ def collect(binary, output, rounds, sdk, driver):
     (output / "environment.json").write_text(json.dumps(metadata, indent=2), encoding="utf-8")
     for index in range(1, rounds + 1):
         for module, expected in (("graph", 4), ("material", 11), ("scene", 4), ("transfer", 11),
-                                 ("forward", 6), ("skin", 10), ("batch", 8)):
+                                 ("forward", 6), ("skin", 14), ("batch", 8)):
             log = output / f"{index}-{module}.log"
             with log.open("wb") as stream:
                 command = [batch] if module == "batch" else [binary, module]

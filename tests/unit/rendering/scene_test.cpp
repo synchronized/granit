@@ -159,6 +159,43 @@ TEST_CASE("纯更新原子提交且新旧快照不借用线程临时存储", "[r
   CHECK(std::get<caors::math::sphere>(next.objects()[1].value.bounds).center.x == 1);
   CHECK(std::get<caors::math::sphere>(next.objects()[2].value.bounds).center.x == 12);
 }
+TEST_CASE("混合等长和变长更新在完整验证后提交，旧快照独立释放", "[rendering_scene]") {
+  scene world(2);
+  object items[] = {placeholder(0), placeholder(1), placeholder(2)};
+  auto ids = world.replace({1, 0}, items).value();
+  auto first = world.publish().value();
+  change edits[] = {{operation::update, ids[2], placeholder(12)},
+                    {operation::update, ids[0], placeholder(10)},
+                    {operation::update, ids[1], placeholder(11)}};
+  edits[0].value.levels.pop_back();
+  edits[1].value.world[3][0] = 10;
+  edits[1].value.bounds = caors::math::aabb{{9, 0, 0}, {11, 1, 1}};
+  edits[2].value.levels.push_back({5, {}});
+  REQUIRE(world.apply({1, 1}, edits).error() == scene_issue::invalid_object);
+  auto unchanged = world.publish().value();
+  CHECK(unchanged.applied().sequence == 0);
+  CHECK(unchanged.objects()[2].value.levels.size() == 2);
+  CHECK(unchanged.objects()[0].value.world[3][0] == 0);
+  edits[2].value.levels.back().distance = 30;
+  REQUIRE(world.apply({1, 1}, edits).ok());
+  REQUIRE(world.publish().error() == scene_issue::capacity);
+  release_reader(std::move(unchanged));
+  auto next = world.publish().value();
+  CHECK(next.applied().sequence == 1);
+  CHECK(next.objects()[0].value.world[3][0] == 10);
+  CHECK(std::get<caors::math::aabb>(next.objects()[0].value.bounds).min.x == 9);
+  CHECK(next.objects()[1].value.levels.size() == 3);
+  CHECK(next.objects()[2].value.levels.size() == 1);
+  CHECK(first.objects()[2].value.levels.size() == 2);
+  CHECK(first.objects()[0].value.world[3][0] == 0);
+  auto detached = next.objects()[1].value;
+  release_reader(std::move(next));
+  detached.levels.push_back({40, {}});
+  CHECK(detached.levels[2].distance == 30);
+  REQUIRE(world.apply({1, 2}, {edits, 1}).ok());
+  CHECK(world.publish().value().objects()[1].value.levels.back().distance == 30);
+}
+
 TEST_CASE("可见列表支持全部裁剪和超出初始容量的需求", "[rendering_scene]") {
   scene world(2);
   caors::vector<object> items(600, placeholder(20));

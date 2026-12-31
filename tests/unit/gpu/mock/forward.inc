@@ -94,24 +94,65 @@ TEST_CASE("Forward 按连续材质拆批，复用管线并区分镜像绕序", "
   CHECK(root.close_status().drained());
 }
 
+auto scene_progress(instance& root) {
+  return [&root](auto ready) {
+    auto submits = latest->submits;
+    for (int i = 0; i < 32; ++i) {
+      if (ready())
+        return;
+      if (latest->submits != submits) {
+        impl::latest_commands->safe = true;
+        submits = latest->submits;
+      }
+      root.poll();
+    }
+    FAIL("场景资源准备超时");
+  };
+}
+
+TEST_CASE("场景等长更新替换材质与驻留网格，保留旧绘制版本", "[rendering_device]") {
+  namespace rd = granit::rendering;
+  auto root = create_instance().value();
+  {
+    auto d = open_ready(root);
+    auto list =
+        granit_tests::forward_scene(d, granit_tests::arrangement::grouped, scene_progress(root));
+    auto& first = list.packets().front();
+    auto& last = list.packets().back();
+    REQUIRE(first.binding.group() != last.binding.group());
+    auto mesh = rd::mesh::create(d, first.part.source).value();
+    rd::object item;
+    item.levels = {{0, mesh}, {5, {}}};
+    item.materials = {first.binding};
+    rd::scene world(2);
+    auto id = world.replace({1, 0}, {&item, 1}).value().front();
+    auto old = world.publish().value();
+    item.levels = {{0, {}}, {5, mesh}};
+    item.materials = {last.binding};
+    rd::change edit{rd::operation::update, id, item};
+    REQUIRE(world.apply({1, 1}, {&edit, 1}).ok());
+    auto current = world.publish().value();
+    auto& before = old.objects().front().value;
+    auto& after = current.objects().front().value;
+    CHECK(before.levels.front().resident.has_value());
+    CHECK_FALSE(before.levels.back().resident.has_value());
+    CHECK(before.materials.front().group() == first.binding.group());
+    CHECK_FALSE(after.levels.front().resident.has_value());
+    CHECK(after.levels.back().resident.has_value());
+    CHECK(after.materials.front().group() == last.binding.group());
+  }
+  root.request_close();
+  for (int i = 0; i < 8 && !root.close_status().drained(); ++i)
+    root.poll();
+  CHECK(root.close_status().drained());
+}
+
 TEST_CASE("阴影只共享同一快照中顺序和驻留级匹配的不透明绘制包", "[standard_device]") {
   namespace rd = granit::rendering;
   auto root = create_instance().value();
   {
     auto d = open_ready(root);
-    auto advance = [&](auto ready) {
-      auto submits = latest->submits;
-      for (int i = 0; i < 32; ++i) {
-        if (ready())
-          return;
-        if (latest->submits != submits) {
-          impl::latest_commands->safe = true;
-          submits = latest->submits;
-        }
-        root.poll();
-      }
-      FAIL("场景资源准备超时");
-    };
+    auto advance = scene_progress(root);
     auto list = granit_tests::forward_scene(d, granit_tests::arrangement::grouped, advance);
     auto& packet = list.packets().front();
     auto mesh = rd::mesh::create(d, packet.part.source).value();
