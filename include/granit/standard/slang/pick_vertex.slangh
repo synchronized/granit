@@ -5,11 +5,13 @@
 #include "skin.slangh"
 #endif
 struct Input {
-#ifdef GRANIT_SKIN_GROUP
+#if defined(GRANIT_SKIN_GROUP) && !defined(GRANIT_VERTEX_ANIMATION)
   [[vk::location(9)]] float4 joints;
   [[vk::location(10)]] float4 weights;
 #endif
+#ifndef GRANIT_VERTEX_ANIMATION
   [[vk::location(0)]] float3 position;
+#endif
   [[vk::location(1)]] float4 c0;
   [[vk::location(2)]] float4 c1;
   [[vk::location(3)]] float4 c2;
@@ -28,13 +30,23 @@ struct Output {
   [[vk::location(1)]] float4 uv;
 #endif
 };
-Output main(Input v) {
+Output main(Input v
+#ifdef GRANIT_VERTEX_ANIMATION
+            , uint vertexId : SV_VertexID
+#endif
+) {
+#ifndef GRANIT_VERTEX_ANIMATION
   float3 p = v.position;
+#endif
 #ifdef GRANIT_SKIN_GROUP
+#ifdef GRANIT_VERTEX_ANIMATION
+  float3 p = animated_vertex(vertexId,float4(v.id.zw,v.pixel.xy)).x.xyz;
+#else
   Skin s = blend_skin(v.joints, v.weights, float4(v.id.zw, v.pixel.xy));
+  p = skin_position(s,p);
+#endif
   // 插值实例已将像素缩放乘入裁剪矩阵，平移仍在齐次空间执行。
   if (v.id.z < 0) v.pixel.xy = float2(1.0);
-  p = skin_position(s,p);
 #endif
   float4 clip = v.c0*p.x + v.c1*p.y + v.c2*p.z + v.c3;
   Output o;

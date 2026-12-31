@@ -9,7 +9,7 @@ struct Skin {
   float3 x, y, z, t;
 };
 // 单姿态沿用两个 16 位分量。负标记表示两个低 24 位及合并的两个高字节。
-Skin blend_skin(float4 joints, float4 weights, float4 sampleData) {
+uint2 sample_offsets(float4 sampleData) {
   bool pair = sampleData.x < 0;
   uint base, target = 0;
   if (pair) {
@@ -19,6 +19,38 @@ Skin blend_skin(float4 joints, float4 weights, float4 sampleData) {
   } else {
     base = uint(sampleData.x) | (uint(sampleData.y) << 16);
   }
+  return uint2(base,target);
+}
+#ifdef GRANIT_VERTEX_ANIMATION
+// SV_VertexID 已计入索引或首顶点。帧偏移以完整几何的顶点数计算。
+Joint animated_vertex(uint id, float4 sampleData) {
+  uint2 offsets = sample_offsets(sampleData);
+  Joint a = palette[offsets.x + id];
+  if (sampleData.x >= 0) return a;
+  Joint b = palette[offsets.y + id];
+  float t = sampleData.w;
+  a.x.xyz = lerp(a.x.xyz,b.x.xyz,t);
+  float3 n = lerp(a.y.xyz,b.y.xyz,t);
+  float3 tangent = lerp(a.z.xyz,b.z.xyz,t);
+  float n2 = dot(n,n);
+  n *= rsqrt(max(n2,1e-12));
+  tangent -= n*dot(n,tangent);
+  float t2 = dot(tangent,tangent);
+  if (n2 > 1e-12 && t2 > 1e-12) {
+    a.y.xyz = n;
+    a.z.xyz = tangent*rsqrt(t2);
+  } else if (t > 0.5) {
+    // 退化时回退到较近端点的完整切线空间，位置仍插值。
+    a.y = b.y;
+    a.z = b.z;
+  }
+  return a;
+}
+#else
+Skin blend_skin(float4 joints, float4 weights, float4 sampleData) {
+  uint2 offsets = sample_offsets(sampleData);
+  uint base = offsets.x, target = offsets.y;
+  bool pair = sampleData.x < 0;
   Skin s;
   s.x = s.y = s.z = s.t = float3(0);
   [unroll] for (int i = 0; i < 4; ++i) {
@@ -42,3 +74,4 @@ float3 skin_vector(Skin s, float3 p) {
 float3 skin_position(Skin s, float3 p) {
   return skin_vector(s,p) + s.t;
 }
+#endif

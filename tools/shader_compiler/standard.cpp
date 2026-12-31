@@ -21,6 +21,7 @@ unsigned select_features(std::string_view list) {
   };
   constexpr option options[] = {
       {"skinning", skinning},
+      {"vertex-animation", vertex_animation},
       {"unlit", unlit},
       {"forward", forward},
       {"base-color", base_color},

@@ -35,4 +35,13 @@ inline auto caors_as_queued_task(caors::scope& owner, geometry_upload_request re
   return gpu::detail::compound_async::run<gpu::queued<geometry>, caors::error, true>(
       owner, std::move(request));
 }
+/** 在设备执行器上等待顶点动画上传完成。 */
+inline auto caors_as_task(caors::scope& owner, vertex_animation_request request) {
+  return gpu::detail::compound_async::run<geometry, caors::error>(owner, std::move(request));
+}
+/** 在设备执行器上等待接纳，消费约束见 gpu::queued。 */
+inline auto caors_as_queued_task(caors::scope& owner, vertex_animation_request request) {
+  return gpu::detail::compound_async::run<gpu::queued<geometry>, caors::error, true>(
+      owner, std::move(request));
+}
 } // namespace granit::rendering

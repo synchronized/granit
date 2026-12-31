@@ -100,6 +100,14 @@ scene_result<draw_list> detail::draw_list_access::collect(const gpu::device& dev
                             std::get<caors::math::aabb>(bounds).max * 0.5f;
       result.packets_.push_back({row.id, row.value.world, part, binding, center,
                                  skinned ? row.value.pose : joint_palette{}});
+      if (part.source.animation_frames()) {
+        auto sample = *row.value.animation;
+        if (sample.weight == 1)
+          sample.first = sample.target;
+        if (sample.first == sample.target || sample.weight == 0)
+          sample = {sample.first, sample.first, 0};
+        result.packets_.back().animation = sample;
+      }
       if (ranges && binding.alpha() == alpha_mode::blend) {
         // 透明包依赖当前相机深度，保留原排序后分批路径。
         ranges->clear();

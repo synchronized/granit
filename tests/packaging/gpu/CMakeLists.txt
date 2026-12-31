@@ -180,7 +180,8 @@ if(NOT DEFINED GPU_SOURCE)
       maps.slangh mapped_direct.slangh textured_mesh.slang uv_forward.slang uv_ibl.slang
       uv_shadowed.slang uv_shadow_ibl.slang skin.slangh skin_mesh.slang skin_textured_mesh.slang
       skin_mapped_mesh.slang skin_cast.slang skin_masked_cast.slang skin_pick_vertex.slang
-      skin_masked_pick_vertex.slang)
+      skin_masked_pick_vertex.slang vat_mesh.slang vat_textured_mesh.slang vat_mapped_mesh.slang
+      vat_cast.slang vat_masked_cast.slang vat_pick_vertex.slang vat_masked_pick_vertex.slang)
     set(files "${headers}")
     list(FILTER files INCLUDE REGEX "granit/standard/slang/${shader}$")
     if(NOT files OR NOT EXISTS "${files}")

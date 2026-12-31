@@ -2,9 +2,10 @@
 // Copyright (c) 2026 Granit contributors
 
 #include "../gpu/device_borrow.h"
+#include "animation_access.h"
 #include <algorithm>
 #include <cmath>
-#include <granit/rendering/skin.h>
+#include <granit/rendering/geometry_upload.h>
 
 namespace granit::rendering {
 namespace {
@@ -99,6 +100,15 @@ struct palette_batch_request::state {
   gpu::bind_group_layout_request layout;
   gpu::command_buffer commands;
   std::optional<gpu::submission> upload;
+  void allocate(const gpu::device& d, std::size_t count) {
+    if (!storage) {
+      storage = std::make_shared<palette_storage>();
+      storage->count = count;
+      buffer = d.request_buffer(
+          {count * sizeof(columns), gpu::buffer_usage::storage | gpu::buffer_usage::copy_dst});
+      layout = d.request_bind_group_layout({&field, 1});
+    }
+  }
 };
 palette_batch_request::palette_batch_request(std::unique_ptr<state> s) : data_(std::move(s)) {}
 palette_batch_request::palette_batch_request(palette_batch_request&&) noexcept = default;
@@ -154,13 +164,7 @@ palette_batch_request::begin(const gpu::device& d, std::span<const palette_matri
       s->cache = cache->data_;
       s->storage = s->cache->take(d, count);
     }
-    if (!s->storage) {
-      s->storage = std::make_shared<palette_storage>();
-      s->storage->count = count;
-      s->buffer = d.request_buffer(
-          {count * sizeof(columns), gpu::buffer_usage::storage | gpu::buffer_usage::copy_dst});
-      s->layout = d.request_bind_group_layout({&field, 1});
-    }
+    s->allocate(d, count);
     std::uint32_t first = 0;
     for (auto matrices : poses) {
       auto pose = std::make_shared<joint_palette::data>();
@@ -322,5 +326,104 @@ void palette_request::watch(gpu::detail::notification& node, bool attach) noexce
 }
 std::optional<caors::result<joint_palette>> palette_request::try_take(const gpu::device& d) {
   return single(batch_.try_take(d));
+}
+
+namespace {
+// 先用双精度正交化，避免大分量的平方溢出。GPU 单帧和插值端点均可直接读取。
+bool pack_vertex(const animated_vertex& v, bool tangents, columns& value) {
+  using direction = caors::math::vec3_t<double>;
+  direction n{v.normal[0], v.normal[1], v.normal[2]};
+  direction t{v.tangent[0], v.tangent[1], v.tangent[2]};
+  for (int i = 0; i < 3; ++i)
+    if (!std::isfinite(v.position[i]) || !std::isfinite(n[i]) || !std::isfinite(t[i]))
+      return false;
+  if (!(glm::dot(n, n) > 0))
+    return false;
+  if (tangents) {
+    if (std::abs(v.tangent[3]) != 1)
+      return false;
+  } else {
+    if (v.tangent != std::array<float, 4>{})
+      return false;
+    t = std::abs(n.x) < std::abs(n.y) ? direction{1, 0, 0} : direction{0, 1, 0};
+  }
+  auto b = glm::cross(n, t);
+  if (!(glm::dot(b, b) > 0))
+    return false;
+  n = glm::normalize(n);
+  t = glm::normalize(glm::cross(b, n));
+  value = {v.position[0], v.position[1], v.position[2], tangents ? v.tangent[3] : 1.f,
+           float(n.x),    float(n.y),    float(n.z),    0,
+           float(t.x),    float(t.y),    float(t.z),    0};
+  return true;
+}
+}
+caors::result<vertex_animation_request>
+vertex_animation_request::begin(const gpu::device& d, const geometry& source, std::uint32_t frames,
+                                std::span<const animated_vertex> vertices) {
+  auto count = source.vertex_count();
+  if (!frames || !count || source.animation_frames() || source.required_joints() ||
+      std::uint64_t(frames) * count != vertices.size() || !source.valid_for(d))
+    return invalid();
+  auto caps = d.binding_limits();
+  auto limit = std::min(d.limits().max_buffer_size, caps.max_storage_binding_size);
+  if (!caps.storage_offset_alignment || vertices.size() > UINT32_MAX ||
+      vertices.size() > SIZE_MAX / sizeof(columns) || vertices.size() > limit / sizeof(columns))
+    return caors::unexpected{caors::error{caors::errc::unsupported}};
+  try {
+    // 与关节表共用 48 字节只读存储及上传推进，不创建逐帧姿态或限制顶点数。
+    auto s = std::make_unique<palette_batch_request::state>();
+    s->queue = d.default_queue();
+    if (s->queue.check(d, gpu::queue_operation::transfer).failed())
+      return invalid();
+    bool tangents = vertices.front().tangent != std::array<float, 4>{};
+    s->values.reserve(vertices.size());
+    for (std::size_t i = 0; i < vertices.size(); ++i) {
+      columns value;
+      if (!pack_vertex(vertices[i], tangents, value) ||
+          vertices[i].tangent[3] != vertices[i % count].tangent[3])
+        return invalid();
+      s->values.push_back(value);
+    }
+    s->allocate(d, vertices.size());
+    auto binding = std::make_shared<joint_palette::data>();
+    binding->storage = s->storage;
+    binding->count = count;
+    joint_palette table;
+    table.data_ = std::move(binding);
+    auto result = detail::animation_access::attach(source, frames, std::move(table), tangents);
+    return vertex_animation_request{palette_batch_request{std::move(s)}, std::move(result)};
+  } catch (const std::bad_alloc&) {
+    return caors::unexpected{caors::error{caors::errc::out_of_memory}};
+  }
+}
+std::optional<caors::result<geometry>> vertex_animation_request::try_take(const gpu::device& d) {
+  auto ready = batch_.try_take(d);
+  if (!ready)
+    return {};
+  if (!*ready)
+    return caors::unexpected{ready->error()};
+  return std::move(result_);
+}
+std::optional<caors::result<gpu::queued<geometry>>>
+vertex_animation_request::try_take_queued(const gpu::device& d) {
+  auto ready = batch_.try_take_queued(d);
+  if (!ready)
+    return {};
+  if (!*ready)
+    return caors::unexpected{ready->error()};
+  return gpu::queued<geometry>{std::move(result_), ready->value().upload};
+}
+std::optional<caors::result<geometry>> vertex_animation_request::advance_async() {
+  gpu::detail::device_borrow borrow(batch_.data_ ? batch_.data_->queue : gpu::queue{});
+  return try_take(borrow.get());
+}
+std::optional<caors::result<gpu::queued<geometry>>>
+vertex_animation_request::advance_queued_async() {
+  gpu::detail::device_borrow borrow(batch_.data_ ? batch_.data_->queue : gpu::queue{});
+  return try_take_queued(borrow.get());
+}
+void vertex_animation_request::watch(gpu::detail::notification& node, bool attach) noexcept {
+  batch_.watch(node, attach);
 }
 } // namespace granit::rendering

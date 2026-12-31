@@ -448,7 +448,9 @@ opaque_request::scene_impl(const gpu::device& d, const draw_list& list, gpu::tex
     const auto inputs = lights ? required_inputs(packet.binding.definition())
                         : detail::sampled_mask(packet.binding) ? forward_inputs::textured
                                                                : forward_inputs::basic;
-    if (check_forward_layout(mesh, inputs) != forward_layout_issue::none)
+    if ((mesh.animation_frames() && inputs == forward_inputs::mapped &&
+         !detail::animation_access::tangents(mesh)) ||
+        check_forward_layout(mesh, inputs) != forward_layout_issue::none)
       return caors::unexpected{material_issue::incompatible};
     if (inputs != forward_inputs::basic) {
       auto needed = detail::requires_uv1(packet.binding, !lights);
@@ -483,8 +485,8 @@ opaque_request::scene_impl(const gpu::device& d, const draw_list& list, gpu::tex
         job.transforms.push_back({v.x, v.y, v.z, v.w});
       }
     // 裁剪矩阵已独立保存，世界矩阵固定末行可携带逐实例采样参数。
-    if (packet.pose.size()) {
-      auto sample = detail::skin_instance(packet.pose);
+    if (packet.pose.size() || packet.animation) {
+      auto sample = detail::skin_instance(packet);
       for (unsigned i = 0; i < 4; ++i)
         job.transforms[job.transforms.size() - 8 + i].w = sample[i];
     }
@@ -497,7 +499,7 @@ opaque_request::scene_impl(const gpu::device& d, const draw_list& list, gpu::tex
     auto& draw = out.data_->draws[i];
     auto& vs = job.vertices[i];
     auto& first = packets[batch.first];
-    out.data_->poses.push_back(first.pose);
+    out.data_->poses.push_back(detail::vertex_binding(first));
     vs.raster = detail::surface_raster(first.binding.sidedness(), first.world);
     vs.fields.assign(mesh.attributes().begin(), mesh.attributes().end());
     if (lights ? required_inputs(first.binding.definition()) != forward_inputs::basic
@@ -727,6 +729,14 @@ material_result<bool> opaque_request::prepare_lighting(const gpu::device& d) {
             groups[group_count++] = layout;
           data_->draws[i].inputs = masked ? rg::draw_bindings{m->group(), pose.group()}
                                           : rg::draw_bindings{pose.group()};
+        }
+        if (data_->meshes[i].animation_frames()) {
+          if (!job.lights)
+            skin_vertex = masked ? "vat_masked_cast" : "vat_cast";
+          else
+            skin_vertex = inputs == forward_inputs::basic    ? "vat_mesh"
+                          : inputs == forward_inputs::mapped ? "vat_mapped_mesh"
+                                                             : "vat_textured_mesh";
         }
         auto pair = detail::standard_stages(job.library, skin_vertex, name);
         vertex = pair.vertex;

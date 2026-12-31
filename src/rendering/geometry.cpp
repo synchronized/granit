@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Granit contributors
 
+#include "animation_access.h"
 #include <algorithm>
 #include <caors/containers/vector.h>
 #include <granit/rendering/geometry.h>
@@ -15,7 +16,25 @@ struct geometry::data {
   caors::vector<vertex_stream> streams;
   caors::vector<vertex_attribute> attributes;
   std::optional<index_stream> indices;
+  joint_palette animation;
+  bool tangents{};
 };
+geometry detail::animation_access::attach(const geometry& source, std::uint32_t frames,
+                                          joint_palette binding, bool tangents) {
+  auto data = std::make_shared<geometry::data>(*source.data_);
+  data->animation = std::move(binding);
+  data->tangents = tangents;
+  geometry result;
+  result.data_ = std::move(data);
+  result.frames_ = frames;
+  return result;
+}
+const joint_palette& detail::animation_access::binding(const geometry& source) noexcept {
+  return source.data_->animation;
+}
+bool detail::animation_access::tangents(const geometry& source) noexcept {
+  return source.data_->tangents;
+}
 struct mesh::data {
   caors::vector<primitive> parts;
   std::uint32_t slots{};
@@ -92,6 +111,8 @@ geometry::select_attributes(const gpu::device& device,
     auto state = std::make_shared<data>();
     state->vertices = vertex_count();
     state->indices = data_->indices;
+    state->animation = data_->animation;
+    state->tangents = data_->tangents;
     for (auto& field : selected) {
       if (std::ranges::find(attributes(), field) == attributes().end() ||
           std::ranges::find(state->attributes, field) != state->attributes.end())
@@ -112,6 +133,7 @@ geometry::select_attributes(const gpu::device& device,
     geometry out;
     out.data_ = std::move(state);
     out.joints_ = joints_;
+    out.frames_ = frames_;
     return out;
   } catch (const std::bad_alloc&) {
     return caors::unexpected{caors::error{caors::errc::out_of_memory}};
@@ -128,7 +150,8 @@ const index_stream* geometry::indices() const noexcept {
   return data_ && data_->indices ? &*data_->indices : nullptr;
 }
 bool geometry::valid_for(const gpu::device& d) const noexcept {
-  if (!data_ || (indices() && !d.contains(indices()->buffer.ref())))
+  if (!data_ || (frames_ && !d.contains(data_->animation.group())) ||
+      (indices() && !d.contains(indices()->buffer.ref())))
     return false;
   return std::ranges::all_of(streams(), [&](auto& s) { return d.contains(s.buffer.ref()); });
 }

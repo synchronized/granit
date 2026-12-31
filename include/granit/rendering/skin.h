@@ -10,6 +10,7 @@ namespace granit::rendering {
 
 /** 不可变设备版本。副本共享绑定及其资源，空版本用于静态对象。 */
 class joint_palette {
+  friend class vertex_animation_request;
   friend class palette_batch_request;
   struct data;
   std::shared_ptr<const data> data_;
@@ -47,6 +48,7 @@ class palette_cache {
 
 /** 同一设备上的不可变姿态批次。独占请求，销毁不撤回已接纳的提交。 */
 class palette_batch_request {
+  friend class vertex_animation_request;
   friend class palette_request;
   friend struct gpu::detail::compound_async;
   std::optional<caors::result<caors::vector<joint_palette>>> advance_async();

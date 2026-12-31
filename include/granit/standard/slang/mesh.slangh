@@ -6,19 +6,21 @@
 #include "skin.slangh"
 #endif
 struct Vertex {
-#ifdef GRANIT_SKIN_GROUP
+#if defined(GRANIT_SKIN_GROUP) && !defined(GRANIT_VERTEX_ANIMATION)
   [[vk::location(5)]] float4 joints;
   [[vk::location(6)]] float4 weights;
 #endif
 #ifdef GRANIT_MAPPED
   [[vk::location(2)]] float2 uv;
   [[vk::location(4)]] float2 uv1;
-#ifndef GRANIT_BASE_ONLY
+#if !defined(GRANIT_BASE_ONLY) && !defined(GRANIT_VERTEX_ANIMATION)
   [[vk::location(3)]] float4 tangent;
 #endif
 #endif
+#ifndef GRANIT_VERTEX_ANIMATION
   [[vk::location(0)]] float3 position;
   [[vk::location(1)]] float3 normal;
+#endif
   [[vk::location(8)]] float4 w0;
   [[vk::location(9)]] float4 w1;
   [[vk::location(10)]] float4 w2;
@@ -39,8 +41,20 @@ struct Output {
   [[vk::location(0)]] float3 world;
   [[vk::location(1)]] float3 normal;
 };
-Output main(Vertex v) {
+Output main(Vertex v
+#ifdef GRANIT_VERTEX_ANIMATION
+            , uint vertexId : SV_VertexID
+#endif
+) {
   Output o;
+#ifdef GRANIT_VERTEX_ANIMATION
+  Joint sample = animated_vertex(vertexId,float4(v.w0.w,v.w1.w,v.w2.w,v.w3.w));
+  float3 p = sample.x.xyz;
+  float3 normal = sample.y.xyz;
+#if defined(GRANIT_MAPPED) && !defined(GRANIT_BASE_ONLY)
+  float4 tangent = float4(sample.z.xyz,sample.x.w);
+#endif
+#else
   float3 p = v.position;
 #ifdef GRANIT_SKIN_GROUP
   Skin s = blend_skin(v.joints, v.weights, float4(v.w0.w, v.w1.w, v.w2.w, v.w3.w));
@@ -53,18 +67,23 @@ Output main(Vertex v) {
   v.tangent = float4(skin_vector(s,v.tangent.xyz),v.tangent.w*parity);
 #endif
 #endif
+  float3 normal = v.normal;
+#if defined(GRANIT_MAPPED) && !defined(GRANIT_BASE_ONLY)
+  float4 tangent = v.tangent;
+#endif
+#endif
   o.clip = v.c0*p.x + v.c1*p.y + v.c2*p.z + v.c3;
   o.world = v.w0.xyz*p.x + v.w1.xyz*p.y + v.w2.xyz*p.z + v.w3.xyz;
   // 余子式变换后保留行列式符号，支持非均匀缩放和镜像。
   float3 a = cross(v.w1.xyz, v.w2.xyz);
   float3 b = cross(v.w2.xyz, v.w0.xyz);
   float3 c = cross(v.w0.xyz, v.w1.xyz);
-  o.normal = (a*v.normal.x + b*v.normal.y + c*v.normal.z) * sign(dot(v.w0.xyz,a));
+  o.normal = (a*normal.x + b*normal.y + c*normal.z) * sign(dot(v.w0.xyz,a));
 #ifdef GRANIT_MAPPED
   o.uv = float4(v.uv, v.uv1);
 #ifndef GRANIT_BASE_ONLY
-  float3 t = v.w0.xyz*v.tangent.x + v.w1.xyz*v.tangent.y + v.w2.xyz*v.tangent.z;
-  o.tangent = float4(t,v.tangent.w*sign(dot(v.w0.xyz,a)));
+  float3 t = v.w0.xyz*tangent.x + v.w1.xyz*tangent.y + v.w2.xyz*tangent.z;
+  o.tangent = float4(t,tangent.w*sign(dot(v.w0.xyz,a)));
 #endif
 #endif
   return o;

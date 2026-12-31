@@ -21,7 +21,8 @@ enum feature : unsigned {
   cast = 1u << 11,
   combined = 1u << 12,
   tone = 1u << 13,
-  skinning = 1u << 14
+  skinning = 1u << 14,
+  vertex_animation = 1u << 15
 };
 struct combination {
   std::string_view vertex, fragment;
@@ -92,6 +93,26 @@ inline constexpr combination programs[] = {
     {"skin_masked_cast", "masked_cast", cast | skinning},
     {"skin_masked_pick_vertex", "masked_pick", picking | skinning},
     {"skin_pick_vertex", "canvas_solid", picking | skinning},
+    {"vat_mesh", "forward", forward | vertex_animation},
+    {"vat_textured_mesh", "textured_forward", forward | base_color | vertex_animation},
+    {"vat_textured_mesh", "textured_ibl", ibl | base_color | vertex_animation},
+    {"vat_textured_mesh", "textured_shadow_ibl", combined | base_color | vertex_animation},
+    {"vat_textured_mesh", "textured_shadowed", shadow | base_color | vertex_animation},
+    {"vat_textured_mesh", "uv_ibl", ibl | pbr | vertex_animation},
+    {"vat_textured_mesh", "uv_forward", forward | pbr | vertex_animation},
+    {"vat_textured_mesh", "uv_shadowed", shadow | pbr | vertex_animation},
+    {"vat_textured_mesh", "uv_shadow_ibl", combined | pbr | vertex_animation},
+    {"vat_mapped_mesh", "mapped_ibl", ibl | pbr | vertex_animation},
+    {"vat_mapped_mesh", "mapped_forward", forward | pbr | vertex_animation},
+    {"vat_mapped_mesh", "mapped_shadowed", shadow | pbr | vertex_animation},
+    {"vat_mapped_mesh", "mapped_shadow_ibl", combined | pbr | vertex_animation},
+    {"vat_mesh", "shadowed", shadow | vertex_animation},
+    {"vat_mesh", "ibl", ibl | vertex_animation},
+    {"vat_mesh", "shadow_ibl", combined | vertex_animation},
+    {"vat_cast", "cast", cast | vertex_animation},
+    {"vat_masked_cast", "masked_cast", cast | vertex_animation},
+    {"vat_masked_pick_vertex", "masked_pick", picking | vertex_animation},
+    {"vat_pick_vertex", "canvas_solid", picking | vertex_animation},
 };
 inline constexpr std::string_view headers[] = {
     "skin",    "mask_pass",   "cast",          "pick_vertex", "mapped_direct", "maps",     "mesh",

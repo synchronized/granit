@@ -275,6 +275,46 @@ auto issue = rd::check_forward_layout(gpu::vertex_layout{streams, fields});
 链接 `granit::standard` 并包含 `opaque.h` 后可直接调用 `check_forward_layout(geo)`。
 该调用不保活资源。设备归属、缓冲区用途、容量及索引范围见[几何与绘制](rendering.md#几何与绘制)。
 
+### 预烘焙顶点动画
+
+固定拓扑的远景模型可以共享一个动画几何版本。宿主负责烘焙、播放时间、各级驻留和
+覆盖动画的世界包围体。使用 [geometry_upload.h](../../include/granit/rendering/geometry_upload.h)
+中的 `animated_vertex`，每帧按静态源几何的最终顶点顺序填写模型空间绝对位置、法线和
+切线。索引重排或去重后须同步更新帧表。手动创建索引时仍由宿主保证索引值合法。
+
+```cpp
+auto upload = rd::vertex_animation_request::begin(device, source, 64, vertices);
+```
+
+设备线程调用，立即复制输入。源几何必须有效且没有关节或顶点动画。元素数量为非零
+帧数乘顶点数。方向须非零，切线与法线不平行，手性为 ±1 且同一顶点各帧一致。
+没有法线贴图时可以将整个片段的切线留为全零。每帧每顶点占 48 字节 GPU 存储，
+受缓冲区和单次只读存储绑定上限约束。超限时宿主可拆分片段并重复边界帧。
+
+在原设备上用 `try_take(device)` 等待成功，或用 `try_take_queued(device)` 在提交接纳后
+取得 `gpu::queued<geometry>`。后者只用于同一默认队列上的后续提交，帧退休时检查
+连续成功。两个入口共享一次交付，返回空表示仍需推进。对应协程入口是
+`caors_as_task` 与 `caors_as_queued_task`。放弃请求不会撤回已接纳的提交。
+
+取得几何后创建一次网格。以下示例假定已检查结果，材质和包围体已设置。
+
+```cpp
+auto far_mesh = rd::mesh::create(device, animated_geometry).value();
+actor.levels = {{0.f, near_mesh}, {140.f, far_mesh}};
+actor.pose = near_pose;
+actor.animation = rd::vertex_sample{63, 0, .25f};
+```
+
+`geometry::animation_frames()` 返回帧数，属性子集保留版本。快照校验全部驻留级：
+骨骼图元仍需有效姿态，顶点动画图元需要同一组合法帧号和有限的 [0,1] 权重，
+包括端点处未参与插值的帧号。纯顶点动画对象可省略 `pose`。只更新采样值不会重新
+上传帧表或拆分兼容批次。各通道使用实际驻留级的几何，位置线性插值，法线和切线
+重新正交化，方向退化时采用较近端点。切换片段时从原静态源派生新版本。
+
+裁剪标准库时按需加入 `vertex-animation`，例如
+`--features forward-renderer,base-color,pbr,picking,skinning,vertex-animation`。
+缺少所需程序或法线贴图需要的切线时准备失败。升级后同步重编使用者和着色器归档。
+
 ### GPU 蒙皮
 
 使用 [geometry_upload.h](../../include/granit/rendering/geometry_upload.h) 的

@@ -17,6 +17,7 @@ struct draw_packet {
   material binding;
   caors::vec3 center{};
   joint_palette pose{};
+  std::optional<vertex_sample> animation{};
 };
 struct draw_batch {
   std::size_t first;

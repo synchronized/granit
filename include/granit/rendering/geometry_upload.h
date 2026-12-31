@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Granit contributors
 
 #pragma once
-#include <granit/rendering/geometry.h>
+#include <granit/rendering/skin.h>
 
 namespace granit::rendering {
 /** 一条逐顶点流。数据从首顶点起算，步长以字节计。 */
@@ -59,5 +59,36 @@ public:
   try_take_queued(const gpu::device&);
   /** 幂等，放弃未取结果。 */
   void cancel() noexcept;
+};
+
+/** 模型空间绝对顶点。整个片段均可省略切线，显式切线 w 为固定手性 ±1。 */
+struct animated_vertex {
+  std::array<float, 3> position{}, normal{};
+  std::array<float, 4> tangent{};
+};
+
+/** 设备线程独占。结果几何共享原缓冲，独立拥有不可变动画版本。
+ * 移动转移请求，销毁放弃交付，不撤回已接纳的工作。 */
+class vertex_animation_request {
+  friend struct gpu::detail::compound_async;
+  palette_batch_request batch_;
+  geometry result_;
+  vertex_animation_request(palette_batch_request batch, geometry result)
+      : batch_(std::move(batch)), result_(std::move(result)) {}
+  std::optional<caors::result<geometry>> advance_async();
+  std::optional<caors::result<gpu::queued<geometry>>> advance_queued_async();
+  void watch(gpu::detail::notification&, bool) noexcept;
+
+public:
+  /** 立即复制按帧排列的完整顶点表，顶点顺序须与静态源一致，帧数非零。
+   * 拒绝无效方向、跨设备、已有动画或蒙皮，超出单个存储绑定上限时返回不支持。 */
+  [[nodiscard]] static caors::result<vertex_animation_request>
+  begin(const gpu::device&, const geometry&, std::uint32_t frames,
+        std::span<const animated_vertex> vertices);
+  /** 等待上传成功。两个入口共用一次交付，空表示待推进，错误设备不消费。 */
+  [[nodiscard]] std::optional<caors::result<geometry>> try_take(const gpu::device&);
+  /** 提交接纳后提前交付，仅限同一默认队列，退休时检查连续成功。 */
+  [[nodiscard]] std::optional<caors::result<gpu::queued<geometry>>>
+  try_take_queued(const gpu::device&);
 };
 } // namespace granit::rendering

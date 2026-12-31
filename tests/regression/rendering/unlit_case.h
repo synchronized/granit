@@ -949,7 +949,32 @@ class scenario {
     return true;
   }
   bool mask_pass_{};
-  bool skin_mask_{};
+  bool skin_mask_{}, vat_{};
+  std::optional<rd::vertex_animation_request> animated_;
+  // 两端点插值后与关节基线相同。第三帧是单帧实例的静止位置。
+  static constexpr unsigned last_frame = 21846;
+  void bake_vertices(gpu::device& device, const rd::geometry& source, unsigned frames) {
+    constexpr float xy[][2] = {{-.28f, -.35f}, {.28f, -.35f}, {0, .35f}};
+    std::vector<rd::animated_vertex> data(frames * 3);
+    for (unsigned f = 0; f < frames; ++f) {
+      float x = f == 0 ? .5f : f == frames - 1 ? -1.5f : 0.f;
+      for (unsigned i = 0; i < 3; ++i)
+        data[3 * f + i] = {{xy[i][0] + x, xy[i][1], -.5f * x}, {0, 0, 1}, {1, 0, 0, 1}};
+    }
+    if (round_ == 25) {
+      // 两端反向旋转，插值后还原基线切线空间。中心图元还会经过镜像与非均匀缩放。
+      for (unsigned i = 0; i < 3; ++i) {
+        auto& first = data[i];
+        auto& last = data[6 + i];
+        first.position = last.position = data[3 + i].position;
+        first.normal = {-.6f, 0, .8f};
+        last.normal = {.6f, 0, .8f};
+        first.tangent = {.8f, 0, .6f, 1};
+        last.tangent = {.8f, 0, -.6f, 1};
+      }
+    }
+    animated_.emplace(rd::vertex_animation_request::begin(device, source, frames, data).value());
+  }
   bool back_lighting_{};
   std::optional<rd::shadow_plan> plan_;
   std::optional<gpu::shader_library> shaders_;
@@ -1071,9 +1096,9 @@ class scenario {
         return false;
     }
     bool skin = scene_case == 19 && pose_frame_ != pose_frame::fixed;
-    if ((skin || skin_mask_) && !prepare_poses(device))
+    if (!vat_ && (skin || skin_mask_) && !prepare_poses(device))
       return false;
-    if (!mesh_request_ && !previous_) {
+    if (!mesh_request_ && !previous_ && !animated_) {
       // 两条流及索引都在本轮退出时释放，下一轮才创建实际几何。
       const float positions[] = {-0.28f, -0.35f, 0, 0.28f, -0.35f, 0, 0, 0.35f, 0};
       const float normals[] = {0, 0, 1, 0, 0, 1, 0, 0, 1};
@@ -1095,12 +1120,12 @@ class scenario {
                                        {3, 2, 8, rd::vertex_format::float4}};
       if (mask_pass_ && textured)
         fields[3] = {4, 2, 8, rd::vertex_format::float2};
-      const std::uint16_t short_indices[] = {0, 0, 1, 2};
-      const std::uint32_t long_indices[] = {0, 0, 1, 2};
+      const std::uint16_t short_indices[] = {0, 2, 0, 1};
+      const std::uint32_t long_indices[] = {0, 1, 2, 0};
       std::optional<rd::index_data> indices;
-      if (scene_case == 17)
+      if (scene_case == 17 || (vat_ && skin_mask_))
         indices = rd::index_data{std::as_bytes(std::span(short_indices)), rd::index_format::uint16};
-      if (scene_case >= 18)
+      else if (scene_case >= 18 && !(vat_ && scene_case == 25))
         indices = rd::index_data{std::as_bytes(std::span(long_indices)), rd::index_format::uint32};
       rd::skin_vertex influences[3];
       for (auto& v : influences)
@@ -1112,8 +1137,8 @@ class scenario {
                                            : mapped_  ? 4u
                                                       : 2u),
                    indices,
-                   (skin || skin_mask_) ? std::span<const rd::skin_vertex>{influences}
-                                        : std::span<const rd::skin_vertex>{}});
+                   (!vat_ && (skin || skin_mask_)) ? std::span<const rd::skin_vertex>{influences}
+                                                   : std::span<const rd::skin_vertex>{}});
       UNLIT_CHECK(request.ok());
       mesh_request_.emplace(std::move(request).value());
       return false;
@@ -1121,6 +1146,17 @@ class scenario {
     rd::geometry geo;
     if (previous_) {
       geo = previous_->objects()[0].value.levels[0].resident->primitives()[0].source;
+    } else if (animated_) {
+      auto ready = animated_->try_take_queued(device);
+      if (!ready)
+        return false;
+      UNLIT_CHECK(ready->ok());
+      pose_upload_ = ready->value().upload;
+      geo = std::move(ready->value().value);
+      animated_.reset();
+      if (skin)
+        geo = geo.select_attributes(device, geo.attributes().first(3)).value();
+      UNLIT_CHECK(geo.animation_frames() == (skin ? last_frame + 1 : 3) && !geo.required_joints());
     } else {
       auto ready = mesh_request_->try_take(device);
       if (!ready)
@@ -1128,6 +1164,10 @@ class scenario {
       UNLIT_CHECK(ready->ok());
       geo = std::move(*ready).value();
       mesh_request_.reset();
+      if (vat_) {
+        bake_vertices(device, geo, skin ? last_frame + 1 : 3);
+        return false;
+      }
       if (skin) {
         // 模拟按图元去掉切线，保留原始缓冲和上传校验过的关节流。
         auto fields = geo.attributes();
@@ -1156,8 +1196,14 @@ class scenario {
       obj.bounds = caors::math::sphere{{obj.world[3][0], 0, 0.5f}, 0.5f};
       obj.materials.push_back(surfaces_.front());
       obj.levels = {{0, mesh}};
-      if (skin_mask_)
-        obj.pose = rest_;
+      if (vat_ && scene_case == 25)
+        obj.animation = rd::vertex_sample{2, 0, .5f};
+      if (skin_mask_) {
+        if (vat_)
+          obj.animation = rd::vertex_sample{0, 2, .25f};
+        else
+          obj.pose = rest_;
+      }
     }
     if (textured) {
       UNLIT_CHECK(rd::check_forward_layout(geo, rd::forward_inputs::textured) ==
@@ -1269,14 +1315,23 @@ class scenario {
     }
     if (skin) {
       UNLIT_CHECK(rd::snapshot::create(objects).failed());
-      for (auto& obj : objects)
-        obj.pose = rest_;
+      for (auto& obj : objects) {
+        if (vat_)
+          obj.animation = rd::vertex_sample{0, last_frame, .25f};
+        else
+          obj.pose = rest_;
+      }
       // 两个接收面只更新左侧实例。投影物同样必须由顶点着色器移到左侧。
       objects[0].world[3][0] = objects[2].world[3][0] = 0;
       objects[0].world[3][2] = .25f;
       objects[2].world[3][2] = 1.75f;
-      objects[1].pose = single_;
-      objects[2].pose = moved_;
+      if (vat_) {
+        objects[1].animation = rd::vertex_sample{1, 1, 0};
+        objects[2].animation = rd::vertex_sample{0, last_frame, .5f};
+      } else {
+        objects[1].pose = single_;
+        objects[2].pose = moved_;
+      }
       objects[0].bounds = caors::math::sphere{{-.25f, 0, .375f}, .75f};
     }
     auto source = rd::snapshot::create(objects);
@@ -1286,17 +1341,20 @@ class scenario {
                                  {{0, -1, 0}, 1}, {{0, 0, 1}, 1},  {{0, 0, -1}, 1}};
     if (skin) {
       if (pose_frame_ == pose_frame::moved) {
-        auto ids = skin_world_.replace({1, 0}, objects).value();
+        auto ids = skin_world_.replace({vat_ ? 2u : 1u, 0}, objects).value();
         previous_ = skin_world_.publish().value();
-        objects[0].pose = moved_;
+        if (vat_)
+          objects[0].animation = objects[2].animation;
+        else
+          objects[0].pose = moved_;
         rd::change change{rd::operation::update, ids[0], objects[0]};
-        UNLIT_CHECK(skin_world_.apply({1, 1}, {&change, 1}).ok());
+        UNLIT_CHECK(skin_world_.apply({vat_ ? 2u : 1u, 1}, {&change, 1}).ok());
         source = skin_world_.publish();
       } else
         source = *previous_;
     }
     if (mask_pass_ && scene_case == 18) {
-      auto ids = mask_world_.replace({skin_mask_ ? 2u : 1u, 0}, objects).value();
+      auto ids = mask_world_.replace({vat_ ? 3u : skin_mask_ ? 2u : 1u, 0}, objects).value();
       rd::visibility view;
       UNLIT_CHECK(view.consume(mask_world_.publish().value(), clip, {0, 0, 100}).ok());
       auto picking = rd::draw_list::collect(device, view).value();
@@ -1325,7 +1383,13 @@ class scenario {
       // 单姿态和插值实例在排序后仍须合批，并保留各自的采样参数与拾取身份。
       std::optional<std::uint64_t> order[]{1, 0};
       UNLIT_CHECK(list.sort(order).ok());
-      UNLIT_CHECK(list.packets()[0].pose == single_ && list.packets()[1].id == rows[0].id);
+      UNLIT_CHECK(list.packets()[1].id == rows[0].id);
+      if (vat_) {
+        UNLIT_CHECK(list.packets()[0].animation && list.packets()[0].animation->first == 1);
+        UNLIT_CHECK(list.batches(UINT32_MAX).value().size() == 1);
+      } else {
+        UNLIT_CHECK(list.packets()[0].pose == single_);
+      }
       auto pick = [&](unsigned x, std::optional<rd::object_id> id, float near_plane = 0) {
         caors::math::mat4_t<float> projection{1.f};
         projection[3][2] = -near_plane;
@@ -1518,7 +1582,7 @@ public:
         auto uploaded = pose_upload_->status();
         UNLIT_CHECK(uploaded && uploaded->ok());
         pose_upload_.reset();
-        std::puts("queued-palette-ok");
+        std::puts(vat_ ? "queued-vertex-animation-ok" : "queued-palette-ok");
       }
       if (round_ == 29) {
         UNLIT_CHECK(data.size() == 32 * 16 * 8);
@@ -1563,7 +1627,14 @@ public:
         plan_.reset();
         shaders_.reset();
         receivers_ = {};
-        std::puts("gpu-skinning-ok");
+        if (!vat_) {
+          std::puts("gpu-skinning-ok");
+          vat_ = true;
+          pose_frame_ = pose_frame::moved;
+          return false;
+        }
+        vat_ = false;
+        std::puts("gpu-vertex-animation-ok");
         ++round_;
         return false;
       }
@@ -1806,8 +1877,19 @@ public:
         skin_mask_ = true;
         return false;
       }
-      if (skin_mask_)
+      if (skin_mask_ && !vat_) {
         rest_ = {};
+        vat_ = true;
+        return false;
+      }
+      if (round_ == 25 && back_lighting_) {
+        if (!vat_) {
+          vat_ = true;
+          return false;
+        }
+        std::puts("vertex-animation-mapped-ok");
+      }
+      vat_ = false;
       skin_mask_ = false;
       mask_pass_ = false;
       if (round_ == 25 && !back_lighting_) {

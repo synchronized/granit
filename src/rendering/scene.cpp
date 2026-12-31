@@ -49,15 +49,22 @@ bool valid(const object& item) {
         a.min.z > a.max.z)
       return false;
   }
+  if (item.animation && !(item.animation->weight >= 0 && item.animation->weight <= 1))
+    return false;
   float previous = -1;
   for (auto& level : item.levels) {
     if (!std::isfinite(level.distance) || level.distance <= previous)
       return false;
     previous = level.distance;
     if (level.resident)
-      for (auto& part : level.resident->primitives())
+      for (auto& part : level.resident->primitives()) {
         if (part.source.required_joints() > item.pose.size())
           return false;
+        if (auto frames = part.source.animation_frames();
+            frames && (!item.animation || item.animation->first >= frames ||
+                       item.animation->target >= frames))
+          return false;
+      }
     if (level.resident && (level.resident->primitives().empty() ||
                            level.resident->material_slots() > item.materials.size()))
       return false;
@@ -78,6 +85,7 @@ void overwrite(object& target, const object& source) noexcept {
   target.world = source.world;
   target.bounds = source.bounds;
   target.pose = source.pose;
+  target.animation = source.animation;
   std::ranges::copy(source.levels, target.levels.begin());
   std::ranges::copy(source.materials, target.materials.begin());
 }
@@ -142,7 +150,7 @@ scene_result<snapshot> snapshot::create(std::span<const object> items) {
       s->objects.push_back(
           {id,
            {item.world, item.bounds, caors::vector<lod_level>(item.levels, &storage),
-            caors::vector<material>(item.materials, &storage), item.pose}});
+            caors::vector<material>(item.materials, &storage), item.pose, item.animation}});
     }
     return snapshot(std::move(s));
   });
@@ -332,7 +340,7 @@ scene_result<snapshot> scene::publish() {
         s->objects.push_back(
             {id,
              {item.world, item.bounds, caors::vector<lod_level>(item.levels, &storage),
-              caors::vector<material>(item.materials, &storage), item.pose}});
+              caors::vector<material>(item.materials, &storage), item.pose, item.animation}});
     }
     s->point = data_->point;
     s->revision = ++data_->revision;

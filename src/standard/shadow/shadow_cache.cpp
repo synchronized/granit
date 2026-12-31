@@ -16,9 +16,10 @@ constexpr auto failed = caors::unexpected{material_issue::invalid_resource};
 bool same(const draw_list& a, const draw_list& b) {
   return std::ranges::equal(
       a.packets(), b.packets(), [](const draw_packet& x, const draw_packet& y) {
-        return x.id == y.id && x.pose == y.pose && x.world == y.world &&
-               x.part.source == y.part.source && x.part.first == y.part.first &&
-               x.part.count == y.part.count && x.binding.sidedness() == y.binding.sidedness() &&
+        return x.id == y.id && x.pose == y.pose && x.animation == y.animation &&
+               x.world == y.world && x.part.source == y.part.source &&
+               x.part.first == y.part.first && x.part.count == y.part.count &&
+               x.binding.sidedness() == y.binding.sidedness() &&
                x.binding.alpha() == y.binding.alpha() && x.binding.group() == y.binding.group();
       });
 }
@@ -169,8 +170,8 @@ material_result<bool> shadow_cache::begin_impl(const gpu::device& d, const shado
   }
   // 比较完整绘制条件和不可变制品身份，不以场景局部序号或哈希判等。
   auto matches = [&] {
-    for (auto name : {"skin_cast", "skin_masked_cast"}) {
-      auto fragment = std::string_view{name} == "skin_cast" ? "cast" : "masked_cast";
+    for (auto name : {"skin_cast", "skin_masked_cast", "vat_cast", "vat_masked_cast"}) {
+      auto fragment = std::string_view{name}.ends_with("masked_cast") ? "masked_cast" : "cast";
       auto old_skin = detail::standard_stages(state_->library, name, fragment);
       auto new_skin = detail::standard_stages(next->library, name, fragment);
       if (old_skin.vertex != new_skin.vertex || old_skin.fragment != new_skin.fragment)

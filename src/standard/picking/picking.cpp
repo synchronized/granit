@@ -131,13 +131,17 @@ pick_result<pick_request> pick_request::begin(const gpu::device& d, gpu::shader_
     auto fields = mesh.attributes();
     auto pos = std::ranges::find(fields, 0u, &vertex_attribute::location);
     bool mask = detail::sampled_mask(packet.binding);
-    auto pose = packet.pose;
+    auto pose = detail::vertex_binding(packet);
+    bool vat = packet.animation.has_value();
     auto stages = mask ? masked_pair : pair;
     if (pose.size()) {
       if (!d.contains(pose.group()))
         return caors::unexpected{device_mismatch};
-      stages = mask ? detail::standard_stages(library, "skin_masked_pick_vertex", "masked_pick")
-                    : detail::standard_stages(library, "skin_pick_vertex", "canvas_solid");
+      stages = mask ? detail::standard_stages(
+                          library, vat ? "vat_masked_pick_vertex" : "skin_masked_pick_vertex",
+                          "masked_pick")
+                    : detail::standard_stages(library, vat ? "vat_pick_vertex" : "skin_pick_vertex",
+                                              "canvas_solid");
     }
     auto* fs = stages.fragment;
     auto* entry = mask ? detail::mask_entry(stages)
@@ -177,7 +181,7 @@ pick_result<pick_request> pick_request::begin(const gpu::device& d, gpu::shader_
     }
     if (pose.size()) {
       auto found = std::ranges::find(material_layouts, pose.layout());
-      key[9] = std::size_t(found - material_layouts.begin()) + 1;
+      key[9] = 2 * std::size_t(found - material_layouts.begin()) + (vat ? 2 : 1);
       if (found == material_layouts.end())
         material_layouts.push_back(pose.layout());
     }
@@ -201,9 +205,11 @@ pick_result<pick_request> pick_request::begin(const gpu::device& d, gpu::shader_
         if (mask)
           layouts[ng++] = layout;
         layouts[ng++] = pose.layout();
-        attrs[na++] = {9, ns, 0, vertex_format::float4};
-        attrs[na++] = {10, ns, 16, vertex_format::float4};
-        streams[ns++] = {32, false};
+        if (!vat) {
+          attrs[na++] = {9, ns, 0, vertex_format::float4};
+          attrs[na++] = {10, ns, 16, vertex_format::float4};
+          streams[ns++] = {32, false};
+        }
       }
       auto req = detail::draw_access::prepare(
           d, surface, stages.vertex, "main", format, {gpu::compare_mode::less, true}, layout, *fs,
@@ -230,8 +236,10 @@ pick_result<pick_request> pick_request::begin(const gpu::device& d, gpu::shader_
       draw.inputs = rg::draw_bindings{surface->group()};
     }
     if (pose.size()) {
-      auto& skin = mesh.streams().back();
-      draw.streams.push_back({skin.buffer.ref(), skin.offset});
+      if (!vat) {
+        auto& skin = mesh.streams().back();
+        draw.streams.push_back({skin.buffer.ref(), skin.offset});
+      }
       draw.inputs = mask ? rg::draw_bindings{surface->group(), pose.group()}
                          : rg::draw_bindings{pose.group()};
     }
@@ -251,9 +259,9 @@ pick_result<pick_request> pick_request::begin(const gpu::device& d, gpu::shader_
         row.columns[i] = {c.x, c.y, c.z, c.w};
       }
       if (pose.size()) {
-        auto sample = detail::skin_instance(item.pose);
+        auto sample = detail::skin_instance(item);
         row.id = {float(id & 0xffffu), float(id >> 16), sample.x, sample.y};
-        if (item.pose.weight() != 0) {
+        if (sample.x < 0) {
           // 把像素缩放提前乘入裁剪矩阵，为双帧采样腾出两个分量。
           for (auto& c : row.columns) {
             c.x *= pixel.x;

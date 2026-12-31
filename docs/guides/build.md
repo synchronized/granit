@@ -407,6 +407,7 @@ granit_shader_compiler standard --features canvas --target webgpu include out/ui
 | `debug` | 屏幕和世界调试绘制，包含 Canvas |
 | `picking` | 拾取程序，可独立使用 |
 | `skinning` | 为选中的前向、投影和拾取路径增加 [GPU 蒙皮](../reference/standard.md#gpu-蒙皮)程序 |
+| `vertex-animation` | 为前向、投影和拾取增加[预烘焙顶点动画](../reference/standard.md#预烘焙顶点动画)程序 |
 | `post` | 色调映射、FXAA 和 sRGB 编码 |
 
 使用 `forward_renderer` 时先选 `forward-renderer`，再按材质和输出需要添加贴图与后处理。

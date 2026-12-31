@@ -6,6 +6,9 @@
 #include <memory>
 
 namespace granit::rendering {
+namespace detail {
+struct animation_access;
+}
 /** 设备线程移交唯一缓冲区所有者。副本共享其寿命，失败保留输入。 */
 class geometry_buffer {
   std::shared_ptr<const gpu::buffer> owner_;
@@ -42,22 +45,26 @@ class geometry {
 
 public:
   geometry() = default;
-  /** 返回经上传校验的关节数量下限，零表示静态几何。 */
+  /** 返回经上传校验的关节数量下限，零表示无需关节。 */
   [[nodiscard]] std::uint32_t required_joints() const noexcept { return joints_; }
 
 private:
   friend class geometry_upload_request;
+  friend struct detail::animation_access;
+  std::uint32_t frames_{};
   std::uint32_t joints_{};
 
 public:
   /** 仅同一份不可变几何的副本相等。 */
   friend bool operator==(const geometry&, const geometry&) noexcept = default;
+  /** 预烘焙顶点帧数。零表示不使用顶点动画。 */
+  [[nodiscard]] std::uint32_t animation_frames() const noexcept { return frames_; }
   /** 设备线程检查归属、用途、布局和容量，复制输入。索引值由上传方保证。 */
   [[nodiscard]] static caors::result<geometry> create(const gpu::device&, std::uint32_t vertices,
                                                       std::span<const vertex_stream>,
                                                       std::span<const vertex_attribute>,
                                                       std::optional<index_stream> indices = {});
-  /** 设备线程从原属性中选择非空子集。保留索引和蒙皮，按原顺序压紧仍使用的流。
+  /** 设备线程从原属性中选择非空子集。保留索引、动画和蒙皮，按原顺序压紧仍使用的流。
    * 属性须与原描述完全一致且不重复，蒙皮必须保留位置 5、6。结果共享缓冲所有权。
    */
   [[nodiscard]] caors::result<geometry> select_attributes(const gpu::device&,

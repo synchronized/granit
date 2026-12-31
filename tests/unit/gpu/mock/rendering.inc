@@ -187,6 +187,7 @@ TEST_CASE("几何上传校验输入、一次交付并按提交状态退休", "[r
   namespace rd = granit::rendering;
   auto root = create_instance().value();
   auto peer = open_ready(root);
+  bool injected_failure = false;
   auto opening = root.request_device({.submission_capacity = 1});
   latest->ready = latest->quiet = true;
   latest->max_buffer_size = 16384;
@@ -242,13 +243,193 @@ TEST_CASE("几何上传校验输入、一次交付并按提交状态退休", "[r
       CHECK(d.contains(batch.front().group()));
       auto geo = run(start().value());
       CHECK(rd::mesh::create(d, geo).ok());
+      std::array<rd::animated_vertex, 3> frame{};
+      for (auto& v : frame)
+        v.normal = {0, 0, 1};
+      auto animated = run(rd::vertex_animation_request::begin(d, geo, 1, frame).value());
+      CHECK(animated.animation_frames() == 1);
+      CHECK(animated.indices()->buffer.ref() == geo.indices()->buffer.ref());
       texture_desc image{1, 1, 1, 1, texture_format::rgba8_unorm, texture_usage::copy_dst};
       borrowed_texture_upload_source level{0, 0, {}, bytes.first(4)};
       auto tex = run(texture_upload_request::begin_borrowed(d, image, {&level, 1}).value());
       CHECK(d.contains(tex.ref()));
-      CHECK(latest->submits == 4);
+      CHECK(latest->submits == 5);
       CHECK(runtime.drained());
       render.close();
+    }
+    SECTION("预烘焙顶点版本按完整几何验证、换版和退休") {
+      auto base = start().value();
+      root.poll();
+      REQUIRE_FALSE(base.try_take(d));
+      impl::latest_commands->safe = true;
+      root.poll();
+      auto source = base.try_take(d)->value();
+      std::array<rd::animated_vertex, 6> data{};
+      for (auto& v : data) {
+        v.normal = {0, 0, 2};
+        v.tangent = {1, 0, 1, 1};
+      }
+      using upload = rd::vertex_animation_request;
+      auto bake = [&] { return upload::begin(d, source, 2, data); };
+      CHECK(upload::begin(peer, source, 2, data).failed());
+      CHECK(upload::begin(d, source, 0, data).failed());
+      CHECK(upload::begin(d, source, UINT32_MAX, data).failed());
+      CHECK(upload::begin(d, source, 2, std::span(data).first(5)).failed());
+      auto original = data.back();
+      data.back().position[1] = std::numeric_limits<float>::infinity();
+      CHECK(bake().failed());
+      data.back() = original;
+      data.back().normal = {};
+      CHECK(bake().failed());
+      data.back() = original;
+      for (auto bad : {std::array<float, 4>{}, std::array<float, 4>{0, 0, 1, 1},
+                       std::array<float, 4>{1, 0, 0, -1}}) {
+        data.back().tangent = bad;
+        CHECK(bake().failed());
+      }
+      data.back() = original;
+      auto request = bake().value();
+      CHECK(request.try_take_queued(peer)->failed());
+      data.back().normal = {};
+      SECTION("提交被拒绝时不交付") {
+        latest->admission = impl::submission_evidence::rejected_consumed;
+        for (int i = 0; i < 12; ++i) {
+          root.poll();
+          if (auto result = request.try_take_queued(d)) {
+            CHECK(result->failed());
+            CHECK(request.try_take(d)->failed());
+            break;
+          }
+          REQUIRE(i != 11);
+        }
+      }
+      SECTION("完成前提前交付并传递异步失败") {
+        bool lost = GENERATE(false, true);
+        injected_failure = true;
+        for (int i = 0; i < 12; ++i) {
+          root.poll();
+          if (auto result = request.try_take_queued(d)) {
+            REQUIRE(result->ok());
+            auto& queued = result->value();
+            CHECK(queued.value.animation_frames() == 2);
+            CHECK_FALSE(queued.upload.status());
+            auto* commands = impl::latest_commands;
+            if (lost)
+              commands->mapping = commands->lost = true;
+            else
+              commands->invalid = true;
+            root.poll();
+            REQUIRE(queued.upload.status());
+            CHECK(queued.upload.status()->failed());
+            CHECK(d.default_queue().reached(queued.upload.point()).failed());
+            if (lost) {
+              CHECK(d.close_status().device_lost());
+              commands->mapping = false;
+              commands->safe = true;
+              root.poll();
+            }
+            break;
+          }
+          REQUIRE(i != 11);
+        }
+      }
+      SECTION("等待完成后交付并保留跨级旧快照") {
+        auto finish = [&](auto& job) {
+          auto before = latest->submits;
+          for (int i = 0; i < 12 && latest->submits == before; ++i) {
+            root.poll();
+            REQUIRE_FALSE(job.try_take(d));
+          }
+          REQUIRE(latest->submits == before + 1);
+          impl::latest_commands->safe = true;
+          root.poll();
+          return job.try_take(d)->value();
+        };
+        auto animated = finish(request);
+        CHECK(request.try_take_queued(d)->failed());
+        CHECK(animated.animation_frames() == 2);
+        CHECK(source.animation_frames() == 0);
+        CHECK_FALSE(animated.valid_for(peer));
+        data.back() = original;
+        CHECK(upload::begin(d, animated, 2, data).failed());
+        auto view = animated.select_attributes(d, source.attributes()).value();
+        CHECK(view.animation_frames() == 2);
+        rd::object obj;
+        auto schema =
+            rd::standard_surface::create(portable::standard(), rd::forward_inputs::basic).value();
+        rd::material_instance surface(schema);
+        rd::standard_surface::apply_full(surface, {}, {}).value();
+        auto candidate = surface.prepare(d).value();
+        auto before = latest->submits;
+        for (unsigned i = 0; !candidate.poll(d).value(); ++i) {
+          REQUIRE(i < 24);
+          if (before != latest->submits) {
+            impl::latest_commands->safe = true;
+            before = latest->submits;
+          }
+          root.poll();
+        }
+        surface.publish(d, std::move(candidate)).value();
+        obj.materials = {surface.current(d).value()};
+        obj.levels = {{0, rd::mesh::create(d, source).value()},
+                      {10, rd::mesh::create(d, view).value()}};
+        auto snap = [&] { return rd::snapshot::create(std::span{&obj, 1u}); };
+        CHECK(snap().failed());
+        for (float weight : {-1.f, 1.1f, std::numeric_limits<float>::quiet_NaN()}) {
+          obj.animation = rd::vertex_sample{0, 1, weight};
+          CHECK(snap().failed());
+        }
+        obj.animation = rd::vertex_sample{0, 2, 0};
+        CHECK(snap().failed());
+        obj.animation = rd::vertex_sample{1, 0, .5f};
+        auto previous = snap().value();
+        auto next = bake().value();
+        auto replacement = finish(next);
+        CHECK(replacement != animated);
+        obj.animation = rd::vertex_sample{0, 1, 1};
+        obj.levels.back().resident = rd::mesh::create(d, replacement).value();
+        CHECK(snap().ok());
+        auto& old = previous.objects().front().value;
+        REQUIRE(old.animation);
+        CHECK(old.animation->first == 1);
+        CHECK(old.levels.back().resident->primitives().front().source == view);
+        // 同一对象可由不同视图选择骨骼、缺级回退或顶点动画，绘制包只保留实际采样。
+        rd::skin_vertex joints[3]{};
+        for (auto& joint : joints)
+          joint.weights[0] = 1;
+        desc.skin = joints;
+        auto bone_request = start().value();
+        auto bone = finish(bone_request);
+        CHECK(upload::begin(d, bone, 2, data).failed());
+        obj.levels = {{0, rd::mesh::create(d, bone).value()},
+                      {5, {}},
+                      {10, rd::mesh::create(d, view).value()}};
+        CHECK(snap().failed());
+        caors::math::mat4_t<float> identity{1.f};
+        auto pose_request = rd::palette_request::begin(d, {&identity, 1}).value();
+        obj.pose = finish(pose_request);
+        auto mixed = snap().value();
+        caors::math::frustum clip = {{{1, 0, 0}, 1},  {{-1, 0, 0}, 1}, {{0, 1, 0}, 1},
+                                     {{0, -1, 0}, 1}, {{0, 0, 1}, 1},  {{0, 0, -1}, 1}};
+        for (float eye : {1.f, 6.f, 11.f}) {
+          rd::visibility camera;
+          REQUIRE(camera.consume(mixed, clip, {0, 0, eye}).ok());
+          auto list = rd::draw_list::collect(d, camera).value();
+          REQUIRE(list.packets().size() == 1);
+          const auto& packet = list.packets().front();
+          CHECK(camera.demands().size() == (eye == 6 ? 1u : 0u));
+          if (eye == 1) {
+            CHECK(packet.pose == obj.pose);
+            CHECK_FALSE(packet.animation);
+          } else {
+            CHECK(packet.pose.size() == 0);
+            REQUIRE(packet.animation);
+            CHECK(packet.animation->first == 1);
+            CHECK(packet.animation->target == 1);
+            CHECK(packet.animation->weight == 0);
+          }
+        }
+      }
     }
     SECTION("蒙皮输入在设备请求前校验") {
       rd::skin_vertex skin[3]{};
@@ -737,7 +918,11 @@ TEST_CASE("几何上传校验输入、一次交付并按提交状态退休", "[r
     }
   }
   root.poll();
-  CHECK(d.memory_usage().value().resources.backing == 0);
+  // 注入异步终止后设备不再接受查询，下面仍须检查关闭排空。
+  if (injected_failure)
+    CHECK(d.memory_usage().failed());
+  else
+    CHECK(d.memory_usage().value().resources.backing == 0);
   root.request_close();
   for (int i = 0; i < 8; ++i)
     root.poll();

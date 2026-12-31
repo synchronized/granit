@@ -61,7 +61,7 @@ GAF、GRO 等编号表达目标约束，不能据此推断所有路径都已实�
 | [标准材质覆盖率、面向与坐标](rendering/standard-materials.md) | v0.94.0 统一更新 |
 | [无设备材质布局](rendering/material-layout.md) | v0.85.0 阶段 3 |
 | [预烘焙 GPU 动画采样](rendering/baked-animation.md) | 可选蒙皮路径 |
-| [预烘焙顶点动画](rendering/vertex-animation.md) | 候选，远景实例合批 |
+| [预烘焙顶点动画](rendering/vertex-animation.md) | 可选远景实例合批 |
 | [场景同步与快照](rendering/render-scene.md) | GSC |
 | [渲染管线与视图](rendering/render-pipeline.md) | GRP |
 | [宿主窗口与平台适配](integration/window-platform.md) | GWP |

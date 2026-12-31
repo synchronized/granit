@@ -34,6 +34,12 @@ struct lod_level {
   float distance{};
   std::optional<mesh> resident;
 };
+/** 使用同一对象各驻留动画级的帧号，权重须有限且在 [0,1]。 */
+struct vertex_sample {
+  std::uint32_t first{}, target{};
+  float weight{};
+  friend bool operator==(vertex_sample, vertex_sample) noexcept = default;
+};
 /** 世界空间包围体由提取方提供，副本共享固定版本的几何与材质。 */
 struct object {
   caors::math::mat4_t<float> world{1.0f};
@@ -41,6 +47,7 @@ struct object {
   caors::vector<lod_level> levels;
   caors::vector<material> materials;
   joint_palette pose{};
+  std::optional<vertex_sample> animation{};
 };
 enum class operation { create, update, remove };
 struct change {
