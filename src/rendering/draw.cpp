@@ -9,7 +9,51 @@
 #include <numeric>
 
 namespace granit::rendering {
+namespace {
+// 仅在本次收集期间保留首包的分批条件。跨帧的范围不保留旧绑定和对象身份。
+struct batch_key {
+  gpu::raster_state raster;
+  gpu::bind_group_ref pose, material;
+
+  bool matches(const primitive& a, const primitive& b, const batch_key& next) const noexcept {
+    return pose == next.pose && material == next.material && a.source == b.source &&
+           a.first == b.first && a.count == b.count && raster == next.raster;
+  }
+};
+
+// 同时检查批内兼容与边界处不可合并。失配后停止验证，收集结束时按当前数据重新分批。
+struct batch_check {
+  std::span<const draw_batch> remaining;
+  batch_key key{};
+
+  bool accept(std::span<const draw_packet> packets, const batch_key& next) {
+    auto i = packets.size() - 1;
+    auto range = remaining.front();
+    if (i == 0) {
+      key = next;
+      return true;
+    }
+    const bool boundary = i - range.first == range.count;
+    const bool merge = i - range.first < UINT32_MAX &&
+                       key.matches(packets[range.first].part, packets.back().part, next);
+    if (!boundary)
+      return merge;
+    if (merge || remaining.size() == 1)
+      return false;
+    remaining = remaining.subspan(1);
+    key = next;
+    return true;
+  }
+};
+} // namespace
+
 scene_result<draw_list> draw_list::collect(const gpu::device& device, const visibility& objects) {
+  return detail::draw_list_access::collect(device, objects, nullptr);
+}
+scene_result<draw_list> detail::draw_list_access::collect(const gpu::device& device,
+                                                          const visibility& objects,
+                                                          caors::vector<draw_batch>* ranges) {
+  batch_check check{ranges ? std::span<const draw_batch>(*ranges) : std::span<const draw_batch>{}};
   auto* source = objects.source();
   if (!source)
     return caors::unexpected{scene_issue::invalid_view};
@@ -39,8 +83,9 @@ scene_result<draw_list> draw_list::collect(const gpu::device& device, const visi
       }
       const bool skinned = part.source.required_joints() != 0;
       auto& binding = row.value.materials[part.material_slot];
-      if ((skinned && !valid_group(pose_group, row.value.pose.group())) ||
-          !valid_group(material_group, binding.group()))
+      const auto joints = skinned ? row.value.pose.group() : gpu::bind_group_ref{};
+      const auto group = binding.group();
+      if ((skinned && !valid_group(pose_group, joints)) || !valid_group(material_group, group))
         return caors::unexpected{scene_issue::invalid_object};
       if (binding.discarded())
         continue;
@@ -55,8 +100,21 @@ scene_result<draw_list> draw_list::collect(const gpu::device& device, const visi
                             std::get<caors::math::aabb>(bounds).max * 0.5f;
       result.packets_.push_back({row.id, row.value.world, part, binding, center,
                                  skinned ? row.value.pose : joint_palette{}});
+      if (ranges && binding.alpha() == alpha_mode::blend) {
+        // 透明包依赖当前相机深度，保留原排序后分批路径。
+        ranges->clear();
+        ranges = nullptr;
+        check.remaining = {};
+      }
+      if (!check.remaining.empty() &&
+          !check.accept(result.packets(),
+                        {surface_raster(binding.sidedness(), row.value.world), joints, group}))
+        check.remaining = {};
     }
   }
+  if (ranges && (check.remaining.size() != 1 ||
+                 ranges->back().first + ranges->back().count != result.packets_.size()))
+    *ranges = result.batches(UINT32_MAX).value();
   return result;
 }
 scene_result<void> draw_list::sort(std::span<const std::optional<std::uint64_t>> keys) {
@@ -84,25 +142,18 @@ scene_result<caors::vector<draw_batch>> draw_list::batches(std::uint32_t max_ins
   if (!max_instances)
     return caors::unexpected{scene_issue::capacity};
   caors::vector<draw_batch> result;
-  gpu::raster_state raster{};
-  gpu::bind_group_ref pose, material;
+  batch_key key{};
   for (std::size_t i = 0; i < packets_.size(); ++i) {
-    auto& b = packets_[i];
-    auto current = detail::surface_raster(b.binding.sidedness(), b.world);
-    auto joints = b.pose.group();
-    auto group = b.binding.group();
-    if (!result.empty() && result.back().count < max_instances) {
-      auto& a = packets_[result.back().first];
-      if (pose == joints && material == group && a.part.source == b.part.source &&
-          a.part.first == b.part.first && a.part.count == b.part.count && raster == current) {
-        ++result.back().count;
-        continue;
-      }
+    auto& p = packets_[i];
+    batch_key next{detail::surface_raster(p.binding.sidedness(), p.world), p.pose.group(),
+                   p.binding.group()};
+    if (!result.empty() && result.back().count < max_instances &&
+        key.matches(packets_[result.back().first].part, p.part, next)) {
+      ++result.back().count;
+    } else {
+      key = next;
+      result.push_back({i, 1});
     }
-    raster = current;
-    pose = joints;
-    material = group;
-    result.push_back({i, 1});
   }
   return result;
 }

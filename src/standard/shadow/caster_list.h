@@ -23,14 +23,11 @@ inline bool blended(const draw_packet& packet) {
 struct shadow_draw_source {
   const visibility& view;
   std::shared_ptr<const draw_list> draws;
-  std::optional<bool> opaque{};
+  std::span<const draw_batch> batches;
 
-  bool reusable(const visibility& casters) {
-    if (!same_selection(view, casters))
-      return false;
-    if (!opaque)
-      opaque = std::ranges::none_of(draws->packets(), blended);
-    return *opaque;
+  bool reusable(const visibility& casters) const noexcept {
+    // 含混合透明包时不提供预分批结果。
+    return (!batches.empty() || draws->packets().empty()) && same_selection(view, casters);
   }
 };
 } // namespace granit::rendering::detail

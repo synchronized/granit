@@ -196,9 +196,12 @@ material_result<bool> shadow_cache::begin_impl(const gpu::device& d, const shado
   image.passes = std::make_shared<shadow_maps::prepared>();
   image.passes->desc = next->desc;
   for (auto& layer : plan.layers()) {
-    auto pass = opaque_request::scene_impl(d, *next->lists[next->jobs.size()], format, nullptr,
-                                           layer.view_projection, next->library, "mesh", "cast",
-                                           SIZE_MAX, nullptr, 0, nullptr, options.uploads);
+    auto& list = next->lists[next->jobs.size()];
+    auto batches =
+        source && source->draws == list ? source->batches : std::span<const draw_batch>{};
+    auto pass = opaque_request::scene_impl(d, *list, format, nullptr, layer.view_projection,
+                                           next->library, "mesh", "cast", SIZE_MAX, nullptr, 0,
+                                           nullptr, options.uploads, batches);
     if (pass.failed())
       return caors::unexpected{pass.error()};
     next->jobs.push_back({std::move(pass).value(), d.request_texture(next->desc), {}, {}, {}});

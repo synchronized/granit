@@ -107,7 +107,8 @@ class opaque_request {
   scene_impl(const gpu::device&, const draw_list&, gpu::texture_format, const forward_lighting*,
              const caors::math::mat4_t<float>&, gpu::shader_library, std::string_view,
              std::string_view, std::size_t, const shadow_maps*, std::uint32_t,
-             const environment_light*, gpu::upload_policy);
+             const environment_light*, gpu::upload_policy,
+             std::span<const draw_batch> batches = {});
 
 public:
   [[nodiscard]] static material_result<opaque_request> begin(const gpu::device&,

@@ -409,7 +409,7 @@ opaque_request::scene_impl(const gpu::device& d, const draw_list& list, gpu::tex
                            gpu::shader_library library, std::string_view vertex,
                            std::string_view fragment, std::size_t budget, const shadow_maps* images,
                            std::uint32_t index, const environment_light* env,
-                           gpu::upload_policy uploads) {
+                           gpu::upload_policy uploads, std::span<const draw_batch> batches) {
   constexpr std::uint32_t stride = 128;
   auto packets = list.packets();
   if (packets.size() > budget / stride)
@@ -417,7 +417,7 @@ opaque_request::scene_impl(const gpu::device& d, const draw_list& list, gpu::tex
   // 保留不透明包的原顺序，只对混合部分进行稳定的从远到近排序。
   std::optional<draw_list> ordered;
   auto transparent = [](const draw_packet& p) { return p.binding.alpha() == alpha_mode::blend; };
-  if (lights && std::ranges::any_of(packets, transparent)) {
+  if (batches.empty() && lights && std::ranges::any_of(packets, transparent)) {
     ordered = list;
     auto& all = detail::draw_list_access::packets(*ordered);
     auto first =
@@ -432,12 +432,15 @@ opaque_request::scene_impl(const gpu::device& d, const draw_list& list, gpu::tex
     std::stable_sort(first, all.end(), [&](auto& a, auto& b) { return depth(a) > depth(b); });
     packets = ordered->packets();
   }
-  auto batches = (ordered ? *ordered : list).batches(UINT32_MAX);
-  if (batches.failed())
-    return caors::unexpected{material_issue::incompatible};
+  // 预分批范围只在当前请求构造期间借用，不随异步上传保留。
+  caors::vector<draw_batch> local;
+  if (batches.empty() && !packets.empty()) {
+    local = (ordered ? *ordered : list).batches(UINT32_MAX).value();
+    batches = local;
+  }
   caors::vector<opaque_item> items;
-  items.reserve(batches.value().size());
-  for (auto batch : batches.value()) {
+  items.reserve(batches.size());
+  for (auto batch : batches) {
     auto& packet = packets[batch.first];
     auto& mesh = packet.part.source;
     if (!mesh.valid_for(d))
@@ -487,7 +490,7 @@ opaque_request::scene_impl(const gpu::device& d, const draw_list& list, gpu::tex
     }
   }
   for (std::size_t i = 0; i < items.size(); ++i) {
-    auto batch = batches.value()[i];
+    auto batch = batches[i];
     auto& part = packets[batch.first].part;
     auto& mesh = part.source;
     out.data_->meshes.push_back(mesh);

@@ -27,6 +27,7 @@ struct forward_view_state::state {
   };
   std::shared_ptr<const forward_renderer::config> owner;
   shadow_cache cache;
+  caors::vector<draw_batch> batches;
   std::optional<work> pending;
   request::slot* waiter{};
   ~state();
@@ -134,7 +135,10 @@ material_result<void> forward_renderer::begin(const gpu::device& d, forward_view
   auto plan = shadow_plan::directional(*visible.source(), coverage, input.sun, input.shadows);
   if (lighting.failed() || plan.failed())
     return caors::unexpected{material_issue::invalid_parameter};
-  auto list = draw_list::collect(d, visible);
+  caors::vector<draw_batch> batches;
+  if (state.data_)
+    batches.swap(state.data_->batches);
+  auto list = detail::draw_list_access::collect(d, visible, &batches);
   if (list.failed())
     return caors::unexpected{material_issue::incompatible};
   auto sky = opaque_request::begin_sky(d, gpu::texture_format::rgba16_float,
@@ -145,8 +149,8 @@ material_result<void> forward_renderer::begin(const gpu::device& d, forward_view
   if (!state.data_)
     state.data_ = std::make_unique<forward_view_state::state>();
   auto& s = *state.data_;
-  detail::shadow_draw_source source{visible,
-                                    std::make_shared<const draw_list>(std::move(list).value())};
+  detail::shadow_draw_source source{
+      visible, std::make_shared<const draw_list>(std::move(list).value()), batches};
   auto shadow =
       s.cache.begin_impl(d, plan.value(), data_->library, {.uploads = input.uploads}, &source);
   if (shadow.failed()) {
@@ -154,6 +158,7 @@ material_result<void> forward_renderer::begin(const gpu::device& d, forward_view
     return caors::unexpected{shadow.error()};
   }
   s.owner = data_;
+  s.batches.swap(batches);
   s.pending.emplace(forward_view_state::state::work{std::move(source.draws),
                                                     lighting.value(),
                                                     scene.view_projection(),
@@ -185,9 +190,9 @@ std::optional<material_result<forward_recipe>> forward_view_state::advance(state
   if (!w.scene) {
     // 常量只依赖投影计划。首次构造场景绑定时仍须等全部阴影视图就绪。
     auto maps = s.cache.pending_maps();
-    auto scene = opaque_request::begin_environment_scene(
-        d, *w.draws, gpu::texture_format::rgba16_float, w.lighting, w.vp, c.library, c.environment,
-        {.shadows = &maps, .uploads = w.sky.uploads_});
+    auto scene = opaque_request::scene_impl(
+        d, *w.draws, gpu::texture_format::rgba16_float, &w.lighting, w.vp, c.library, "mesh",
+        "shadow_ibl", SIZE_MAX, &maps, 0, &c.environment, w.sky.uploads_, s.batches);
     if (scene.failed())
       return fail(scene.error());
     w.scene.emplace(std::move(scene).value());

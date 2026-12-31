@@ -147,6 +147,109 @@ TEST_CASE("场景等长更新替换材质与驻留网格，保留旧绘制版本
   CHECK(root.close_status().drained());
 }
 
+TEST_CASE("跨帧分批跟随当前几何、绑定、绕序和可见对象，旧包独立", "[standard_device]") {
+  namespace rd = granit::rendering;
+  auto root = create_instance().value();
+  {
+    auto d = open_ready(root);
+    auto list =
+        granit_tests::forward_scene(d, granit_tests::arrangement::grouped, scene_progress(root));
+    auto& first = list.packets().front();
+    auto mesh = rd::mesh::create(d, first.part.source).value();
+    std::array<rd::object, 4> items;
+    for (auto& item : items) {
+      item.levels = {{0, mesh}};
+      item.bounds = caors::math::sphere{{0, 0, 0}, .1f};
+      item.materials = {first.binding};
+    }
+    caors::math::frustum clip = {{{1, 0, 0}, 1},  {{-1, 0, 0}, 1}, {{0, 1, 0}, 1},
+                                 {{0, -1, 0}, 1}, {{0, 0, 1}, 1},  {{0, 0, -1}, 1}};
+    caors::vector<rd::draw_batch> batches;
+    auto frame = [&](std::size_t count) {
+      rd::visibility camera;
+      REQUIRE(camera.consume(rd::snapshot::create(items).value(), clip, {}).ok());
+      auto draws = rd::detail::draw_list_access::collect(d, camera, &batches).value();
+      auto expected = draws.batches(UINT32_MAX).value();
+      REQUIRE(batches.size() == count);
+      REQUIRE(expected.size() == batches.size());
+      for (std::size_t i = 0; i < batches.size(); ++i) {
+        CHECK(batches[i].first == expected[i].first);
+        CHECK(batches[i].count == expected[i].count);
+      }
+      return draws;
+    };
+    auto old = frame(1);
+    auto storage = batches.data();
+    items[1].world[3][0] = .25f;
+    auto moved = frame(1);
+    CHECK(batches.data() == storage);
+    CHECK(moved.packets()[1].id != old.packets()[1].id);
+    CHECK(moved.packets()[1].world[3][0] == .25f);
+    CHECK(old.packets()[1].world[3][0] == 0);
+    items[1].materials[0] = list.packets().back().binding;
+    frame(3);
+    frame(3);
+    items[1].materials[0] = first.binding;
+    frame(1);
+    items[2].world[0][0] = -1;
+    frame(3);
+    items[2].world[0][0] = 1;
+    items[0].bounds = caors::math::sphere{{5, 0, 0}, .1f};
+    auto reduced = frame(1);
+    REQUIRE(reduced.packets().size() == 3);
+    CHECK(reduced.packets()[0].world[3][0] == .25f);
+    items[0].bounds = items[1].bounds;
+    frame(1);
+    auto other =
+        granit_tests::forward_scene(d, granit_tests::arrangement::grouped, scene_progress(root));
+    items[3].levels[0].resident = rd::mesh::create(d, other.packets().front().part.source).value();
+    frame(2);
+    for (auto& item : items)
+      item.levels[0].resident.reset();
+    frame(0);
+
+    // 同一绑定下的姿态变化只改实例采样。换到不同绑定时必须拆批。
+    auto wait = [&](auto request) {
+      using result = typename decltype(request.try_take(d))::value_type;
+      std::optional<result> ready;
+      scene_progress(root)([&] {
+        ready = request.try_take(d);
+        return ready.has_value();
+      });
+      REQUIRE(ready->ok());
+      return std::move(*ready).value();
+    };
+    float vertices[9]{};
+    rd::vertex_data streams[] = {{std::as_bytes(std::span(vertices)), 12}};
+    rd::vertex_attribute fields[] = {{0, 0, 0, vertex_format::float3}};
+    rd::skin_vertex skin[3]{};
+    for (auto& v : skin)
+      v = {{0, 0, 0, 0}, {1, 0, 0, 0}};
+    auto geo = wait(rd::geometry_upload_request::begin(d, {3, streams, fields, {}, skin}).value());
+    auto skinned = rd::mesh::create(d, geo).value();
+    caors::mat4 joint{1.f};
+    rd::palette_matrices views[] = {{&joint, 1}, {&joint, 1}};
+    auto poses = wait(rd::palette_batch_request::begin(d, views).value());
+    for (auto& item : items) {
+      item.levels[0].resident = skinned;
+      item.pose = poses[0];
+    }
+    auto rest = frame(1);
+    items[1].pose = poses[0].interpolate(poses[1], .5f).value();
+    auto animated = frame(1);
+    CHECK(rest.packets()[1].pose == poses[0]);
+    CHECK(animated.packets()[1].pose == items[1].pose);
+    items[1].pose = wait(rd::palette_request::begin(d, views[0]).value());
+    frame(3);
+    items[1].pose = poses[1];
+    frame(1);
+  }
+  root.request_close();
+  for (int i = 0; i < 8 && !root.close_status().drained(); ++i)
+    root.poll();
+  CHECK(root.close_status().drained());
+}
+
 TEST_CASE("阴影只共享同一快照中顺序和驻留级匹配的不透明绘制包", "[standard_device]") {
   namespace rd = granit::rendering;
   auto root = create_instance().value();
@@ -169,10 +272,12 @@ TEST_CASE("阴影只共享同一快照中顺序和驻留级匹配的不透明绘
     rd::visibility camera, layer;
     REQUIRE(camera.consume(source, clip, {}).ok());
     REQUIRE(camera.visible().size() == 1);
+    caors::vector<rd::draw_batch> batches;
     auto collect = [&] {
-      return std::make_shared<const rd::draw_list>(rd::draw_list::collect(d, camera).value());
+      auto draws = rd::detail::draw_list_access::collect(d, camera, &batches).value();
+      return std::make_shared<const rd::draw_list>(std::move(draws));
     };
-    rd::detail::shadow_draw_source shared{camera, collect()};
+    rd::detail::shadow_draw_source shared{camera, collect(), batches};
     REQUIRE(shared.draws->packets().size() == 1);
     REQUIRE(layer.consume(source, clip, {}).ok());
     CHECK(shared.reusable(layer));
@@ -200,7 +305,8 @@ TEST_CASE("阴影只共享同一快照中顺序和驻留级匹配的不透明绘
     transparent.publish(d, std::move(candidate)).value();
     items[1].materials = {transparent.current(d).value()};
     REQUIRE(camera.consume(rd::snapshot::create(items).value(), clip, {}).ok());
-    rd::detail::shadow_draw_source mixed{camera, collect()};
+    rd::detail::shadow_draw_source mixed{camera, collect(), batches};
+    CHECK(batches.empty());
     REQUIRE(mixed.draws->packets().size() == 2);
     CHECK_FALSE(mixed.reusable(camera));
     CHECK(mixed.draws->packets().back().binding.alpha() == rd::alpha_mode::blend);

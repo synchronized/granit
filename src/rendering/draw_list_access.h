@@ -20,6 +20,9 @@ inline gpu::raster_state surface_raster(surface_sidedness mode,
 
 // 标准效果只能重排或裁剪自有的列表副本。
 struct draw_list_access {
+  // 仅无混合透明包时输出可供原顺序使用的批次。跨帧只保留范围，不持有资源。
+  static scene_result<draw_list> collect(const gpu::device&, const visibility&,
+                                         caors::vector<draw_batch>*);
   static caors::vector<draw_packet>& packets(draw_list& list) { return list.packets_; }
 };
 } // namespace granit::rendering::detail
