@@ -273,8 +273,9 @@ public:
       UNLIT_CHECK(rd::canvas_request::begin(d, library(), format, {}, list).failed());
       UNLIT_CHECK(rd::canvas_request::begin(d, library(), format, viewport, list, 0).error() ==
                   rd::material_issue::allocation_failed);
-      request_ = rd::canvas_request::begin(d, library(), format, viewport, list).value();
-      request_->set_upload_policy(gpu::upload_policy::queued);
+      request_ = rd::canvas_request::begin(d, library(), format, viewport, list, SIZE_MAX, nullptr,
+                                           gpu::upload_policy::queued)
+                     .value();
       list.clear();
     }
     if (!layer_) {
@@ -822,11 +823,11 @@ class scenario {
       caors::math::mat4_t<float> vp{1.f};
       UNLIT_CHECK(rd::debug_request::begin(d, library(), list, vp, {32, 16}, format, 479).error() ==
                   rd::material_issue::allocation_failed);
-      pending_debug_ =
-          rd::debug_request::begin(d, library(), list, vp, {32, 16}, format, 480).value();
+      pending_debug_ = rd::debug_request::begin(d, library(), list, vp, {32, 16}, format, 480,
+                                                gpu::upload_policy::queued)
+                           .value();
       list.clear();
     }
-    pending_debug_->set_upload_policy(gpu::upload_policy::queued);
     auto ready = pending_debug_->try_take(d);
     if (!ready)
       return false;
@@ -1031,11 +1032,13 @@ class scenario {
                       .failed());
       if (env_)
         opaque_ = rd::opaque_request::begin_environment_scene(
-                      device, receivers_, scene_format, light, vp, *shaders_, *env_, &maps->value())
+                      device, receivers_, scene_format, light, vp, *shaders_, *env_, &maps->value(),
+                      0, SIZE_MAX, gpu::upload_policy::queued)
                       .value();
       else
         opaque_ = rd::opaque_request::begin_shadowed_scene(device, receivers_, scene_format, light,
-                                                           vp, *shaders_, maps->value(), 0)
+                                                           vp, *shaders_, maps->value(), 0,
+                                                           SIZE_MAX, gpu::upload_policy::queued)
                       .value();
       if (scene_case == 20) {
         auto& source = *plan_->layers().front().casters.source();
@@ -1324,9 +1327,8 @@ class scenario {
         caors::math::mat4_t<float> projection{1.f};
         projection[3][2] = -near_plane;
         auto request = rd::pick_request::begin(device, portable::standard(), list, projection,
-                                               {32, 16}, {x, 8});
+                                               {32, 16}, {x, 8}, gpu::upload_policy::queued);
         UNLIT_CHECK(request.ok());
-        request.value().set_upload_policy(gpu::upload_policy::queued);
         skin_picks_.emplace_back(std::move(request).value(), id);
       };
       bool moved = pose_frame_ == pose_frame::moved;
@@ -1349,7 +1351,8 @@ class scenario {
         projection[3][3] = .5f;
       }
       opaque_ =
-          rd::opaque_request::begin_scene(device, list, scene_format, dark, projection, library())
+          rd::opaque_request::begin_scene(device, list, scene_format, dark, projection, library(),
+                                          "mesh", "forward", SIZE_MAX, gpu::upload_policy::queued)
               .value();
       return true;
     }
@@ -1435,7 +1438,9 @@ class scenario {
         UNLIT_CHECK(rejected.failed() && rejected.error() == rd::material_issue::incompatible);
         programs = gpu::shader_library::load(subset).value();
       }
-      auto request = rd::opaque_request::begin_scene(device, list, format, lights, vp, programs);
+      auto request =
+          rd::opaque_request::begin_scene(device, list, format, lights, vp, programs, "mesh",
+                                          "forward", SIZE_MAX, gpu::upload_policy::queued);
       UNLIT_CHECK(request.ok());
       opaque_ = std::move(request).value();
     }
@@ -1984,8 +1989,6 @@ public:
                   .value();
         }
       }
-      if (pose_upload_)
-        opaque_->set_upload_policy(gpu::upload_policy::queued);
       auto done = opaque_->try_take(device);
       if (!done)
         return false;
@@ -2015,8 +2018,6 @@ public:
         }
         opaque_ = rd::opaque_request::begin(device, items, format).value();
       }
-      if (pose_upload_)
-        opaque_->set_upload_policy(gpu::upload_policy::queued);
       auto done = opaque_->try_take(device);
       if (!done)
         return false;

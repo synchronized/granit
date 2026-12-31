@@ -187,10 +187,9 @@ material_result<bool> shadow_cache::begin(const gpu::device& d, const shadow_pla
   for (auto& layer : plan.layers()) {
     auto pass = opaque_request::scene_impl(d, next->lists[next->jobs.size()], format, nullptr,
                                            layer.view_projection, next->library, "mesh", "cast",
-                                           SIZE_MAX, nullptr, 0);
+                                           SIZE_MAX, nullptr, 0, nullptr, uploads);
     if (pass.failed())
       return caors::unexpected{pass.error()};
-    pass.value().set_upload_policy(uploads);
     next->jobs.push_back({std::move(pass).value(), d.request_texture(next->desc), {}, {}, {}});
   }
   state_ = std::move(next);

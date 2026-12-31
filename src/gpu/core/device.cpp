@@ -1232,6 +1232,16 @@ void link::cancel() noexcept {
     ptr_->stop();
 }
 
+void link::watch_point(completion_point point, notification& node, bool attach) const noexcept {
+  // 设备线程串行检查和登记。恢复或取消时槽位可能已退休并被复用。
+  if (!ptr_ || !ptr_->line)
+    return;
+  for (auto& entry : ptr_->line->entries)
+    if (entry.result && entry.result->point() == point) {
+      node.watch(entry.points, attach);
+      return;
+    }
+}
 void link::watch_progress(notification& node, bool attach) const noexcept {
   node.watch(ptr_->progress, attach);
 }

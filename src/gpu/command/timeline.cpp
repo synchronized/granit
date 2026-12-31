@@ -220,7 +220,11 @@ bool timeline::poll(bool failed) noexcept {
         ++prefix;
         changed = true;
       }
-      if (!entry.work && (record.serial <= prefix || (gap && record.serial >= gap))) {
+      // 连续成功与单项终态、载荷安全退休彼此独立。失败缺口也须立即唤醒后续点。
+      if (record.serial <= prefix || (gap && record.serial >= gap)) {
+        notification::send(entry.points);
+        if (entry.work)
+          continue;
         if (!record.published)
           record.published = record.serial <= prefix;
         notification::send(record.downloads);

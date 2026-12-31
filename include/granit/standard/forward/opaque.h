@@ -64,46 +64,50 @@ class opaque_request {
                                                gpu::texture_format, const forward_lighting*,
                                                gpu::shader_library, std::string_view,
                                                std::string_view, const shadow_maps*, std::uint32_t,
-                                               const environment_light* = nullptr);
+                                               const environment_light*, gpu::upload_policy);
   static material_result<opaque_request>
   scene_impl(const gpu::device&, const draw_list&, gpu::texture_format, const forward_lighting*,
              const caors::math::mat4_t<float>&, gpu::shader_library, std::string_view,
              std::string_view, std::size_t, const shadow_maps*, std::uint32_t,
-             const environment_light* = nullptr);
+             const environment_light*, gpu::upload_policy);
 
 public:
-  /** 在首次推进前选择内部上传交付时机。提前消费仅限默认队列，见 gpu::queued。 */
-  void set_upload_policy(gpu::upload_policy policy) noexcept { uploads_ = policy; }
   [[nodiscard]] static material_result<opaque_request>
-  begin(const gpu::device&, std::span<const opaque_item>, gpu::texture_format);
+  begin(const gpu::device&, std::span<const opaque_item>, gpu::texture_format,
+        gpu::upload_policy uploads = gpu::upload_policy::completed);
   /** 复用标准材质参数，使用指定片元入口和独立视图光照。复制所有借用至返回。 */
   [[nodiscard]] static material_result<opaque_request>
   begin_lit(const gpu::device&, std::span<const opaque_item>, gpu::texture_format,
             const forward_lighting&, gpu::shader_library, std::string_view fragment,
-            std::string_view entry = "main");
+            std::string_view entry = "main",
+            gpu::upload_policy uploads = gpu::upload_policy::completed);
   /** 按连续兼容包分批。复制矩阵并保活几何和材质，预算只计算实例字节。 */
   [[nodiscard]] static material_result<opaque_request>
   begin_scene(const gpu::device&, const draw_list&, gpu::texture_format, const forward_lighting&,
               const caors::math::mat4_t<float>& view_projection, gpu::shader_library,
               std::string_view vertex = "mesh", std::string_view fragment = "forward",
-              std::size_t instance_budget = SIZE_MAX);
+              std::size_t instance_budget = SIZE_MAX,
+              gpu::upload_policy uploads = gpu::upload_policy::completed);
   /** 仅衰减指定光源，拒绝不匹配的投影或设备。请求保活贴图。 */
   [[nodiscard]] static material_result<opaque_request>
   begin_shadowed_scene(const gpu::device&, const draw_list&, gpu::texture_format,
                        const forward_lighting&, const caors::math::mat4_t<float>&,
                        gpu::shader_library, const shadow_maps&, std::uint32_t light_index,
-                       std::size_t instance_budget = SIZE_MAX);
+                       std::size_t instance_budget = SIZE_MAX,
+                       gpu::upload_policy uploads = gpu::upload_policy::completed);
   /** 使用同一线性环境照明各批次，可同时指定投影光源。 */
   [[nodiscard]] static material_result<opaque_request>
   begin_environment_scene(const gpu::device&, const draw_list&, gpu::texture_format,
                           const forward_lighting&, const caors::math::mat4_t<float>&,
                           gpu::shader_library, const environment_light&,
                           const shadow_maps* shadows = nullptr, std::uint32_t light_index = 0,
-                          std::size_t instance_budget = SIZE_MAX);
+                          std::size_t instance_budget = SIZE_MAX,
+                          gpu::upload_policy uploads = gpu::upload_policy::completed);
   /** 按零到一正向深度的视图投影矩阵还原天空方向，忽略相机平移。 */
   [[nodiscard]] static material_result<opaque_request>
   begin_sky(const gpu::device&, gpu::texture_format, const caors::math::mat4_t<float>&,
-            gpu::shader_library, const environment_light&);
+            gpu::shader_library, const environment_light&,
+            gpu::upload_policy uploads = gpu::upload_policy::completed);
   /** 空表示等待。终态后仅可销毁或重新赋值。 */
   [[nodiscard]] std::optional<material_result<forward_opaque>> try_take(const gpu::device&);
 };

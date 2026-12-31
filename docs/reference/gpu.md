@@ -225,9 +225,25 @@ shader_module_request submit(device& gpu, std::span<const std::uint32_t> words,
 ## 协程等待
 
 [Caors 适配](../../include/granit/integrations/caors/gpu_async.h)支持直接等待独占请求、
-提交观察者和回读。具名独占请求需移动交出。`await_result` 的错误区分 GPU 领域错误、
+提交观察者、队列完成点和回读。具名独占请求需移动交出。`await_result` 的错误区分 GPU 领域错误、
 `caors::submit_error` 和 `caors::operation_failure`。等待被取消不能证明 GPU 已停止。
 宿主仍需[推进实例和执行器](../guides/async.md#在-caors-协程中等待-gpu)。
+
+设备执行器上的帧退休协程可以直接等待后续绘制的完成点。以下假定 `draw` 是已接纳的
+绘制提交观察者，`queue` 为同一队列。
+
+```cpp
+auto retired = co_await queue.wait_until(draw.point());
+if (!retired) {
+  // 区分 GPU 错误、等待登记失败和取消，不能把本帧当作成功。
+}
+```
+
+返回 `await_result<void>`。成功条件与 `queue.reached(point)` 返回真相同，包含目标点及
+此前所有提交。单项乱序完成不会提前恢复。失效或跨队列的点、前序失败都沿用
+`reached` 的错误。已登记的等待者在通知时保留结果，即使随后队列排空也能取得原始错误。
+可同时等待同一点，取消仅解除本次等待。等待请求按值保存队列和点，
+无须保留原观察者。完成点只证明连续成功，资源的安全回收仍由设备推进。
 
 ## 提交回执
 

@@ -43,6 +43,7 @@ struct group {
 };
 }
 struct pick_request::state {
+  gpu::upload_policy uploads;
   gpu::queue queue;
   caors::vector<object_id> ids;
   caors::vector<instance> records;
@@ -98,12 +99,14 @@ pick_request& pick_request::operator=(pick_request&&) noexcept = default;
 pick_request::~pick_request() = default;
 pick_result<pick_request> pick_request::begin(const gpu::device& d, gpu::shader_library library,
                                               const draw_list& list, const matrix& vp,
-                                              gpu::pixel_extent extent, pick_point point) {
+                                              gpu::pixel_extent extent, pick_point point,
+                                              gpu::upload_policy uploads) {
   // 单精度像素变换须能区分相邻的半像素中心。
   if (point.x >= extent.width || point.y >= extent.height || extent.width > (1u << 23) ||
       extent.height > (1u << 23) || !finite_matrix(vp))
     return caors::unexpected{invalid_parameter};
   auto s = std::make_unique<state>();
+  s->uploads = uploads;
   s->queue = d.default_queue();
   if (s->queue.check(d, gpu::queue_operation::graphics).failed())
     return caors::unexpected{device_mismatch};
@@ -327,7 +330,7 @@ std::optional<pick_result<std::optional<object_id>>> pick_request::try_take(cons
       layout.request.reset();
     }
     auto done = s.upload->status();
-    if (!done && uploads_ == gpu::upload_policy::completed)
+    if (!done && s.uploads == gpu::upload_policy::completed)
       return std::nullopt;
     if (done && done->failed())
       return fail(upload_failed);
@@ -355,7 +358,7 @@ std::optional<pick_result<std::optional<object_id>>> pick_request::try_take(cons
     return std::nullopt;
   if (ready->failed())
     return fail(readback_failed);
-  if (uploads_ == gpu::upload_policy::queued) {
+  if (s.uploads == gpu::upload_policy::queued) {
     auto complete = s.queue.reached(s.draw->point());
     if (!complete)
       return fail(upload_failed);

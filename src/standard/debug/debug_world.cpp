@@ -148,6 +148,7 @@ struct debug_layer::data {
   caors::vector<rg::opaque_draw> draws;
 };
 struct debug_request::state {
+  gpu::upload_policy uploads;
   std::shared_ptr<debug_layer::data> output = std::make_shared<debug_layer::data>();
   debug_geometry mesh{};
   std::optional<gpu::buffer_request> buffer;
@@ -161,8 +162,8 @@ debug_request::~debug_request() = default;
 material_result<debug_request> debug_request::begin(const gpu::device& d, gpu::shader_library lib,
                                                     const debug_list& list, const matrix& m,
                                                     gpu::pixel_extent extent,
-                                                    gpu::texture_format format,
-                                                    std::size_t budget) {
+                                                    gpu::texture_format format, std::size_t budget,
+                                                    gpu::upload_policy uploads) {
   using enum material_issue;
   if (!extent.width || !extent.height || !gpu::is_color_format(format))
     return caors::unexpected{invalid_parameter};
@@ -173,6 +174,7 @@ material_result<debug_request> debug_request::begin(const gpu::device& d, gpu::s
   if (d.default_queue().check(d, gpu::queue_operation::graphics).failed())
     return caors::unexpected{device_mismatch};
   auto s = std::make_unique<state>();
+  s->uploads = uploads;
   s->mesh.budget = budget;
   for (auto& cmd : list.world_) {
     auto r = s->mesh.emit(m, extent, cmd);
@@ -261,7 +263,7 @@ std::optional<material_result<debug_layer>> debug_request::try_take(const gpu::d
     }
   if (s.upload) {
     auto done = s.upload->status();
-    if (!done && uploads_ == gpu::upload_policy::completed)
+    if (!done && s.uploads == gpu::upload_policy::completed)
       return std::nullopt;
     if (done && done->failed())
       return fail(upload_failed);

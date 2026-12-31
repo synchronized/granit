@@ -355,7 +355,8 @@ if (auto ready = request.try_take_queued(device)) {
 }
 ```
 
-在帧退休时检查 `device.default_queue().reached(draw.point())`，其中 `draw` 是后续绘制的
+帧退休协程可用 [`co_await queue.wait_until(draw.point())`](gpu.md#协程等待)。
+手动推进时检查 `device.default_queue().reached(draw.point())`，其中 `draw` 是后续绘制的
 提交观察者。返回假时继续推进，成功为真才可确认此前上传和绘制连续成功。返回错误时丢弃
 相关姿态和依赖它的帧结果，按设备状态处理失败并推进排空。该检查也包含更早的无关提交。
 只查绘制自身的 `status()` 不能排除前序上传失败。若没有后续绘制，可检查
@@ -368,8 +369,9 @@ if (auto ready = request.try_take_queued(device)) {
 上传，直接返回原绘制对象，统一检查帧的绘制点。默认策略为 `completed`。
 
 独立使用 `opaque_request`、`debug_request`、`canvas_request` 或 `pick_request` 时，
-首次推进前调用 `request.set_upload_policy(gpu::upload_policy::queued)`。
-独立阴影缓存把策略作为 `shadow_cache::begin` 的第四个参数。拾取内部检查绘制点，
+与独立阴影缓存一样，在创建请求的 `begin` 或 `begin_*` 末尾传入
+`gpu::upload_policy::queued`。省略时默认等待上传完成。创建后策略固定。
+拾取内部检查绘制点，
 仍等待读回后才交付命中结果。Canvas 在上传成功前不复用该缓存页。
 
 持续更新时，可在设备线程保留 `palette_cache`，向单姿态或批量请求的 `begin` 传入

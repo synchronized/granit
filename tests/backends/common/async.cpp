@@ -149,7 +149,11 @@ struct probe {
         check(encoder.read_texture(view->ref()).ok());
         auto commands = std::move(encoder).finish().value();
         auto receipt = small->default_queue().submit(commands);
-        check(receipt.accepted() && receipt.download);
+        check(receipt.accepted() && receipt.observer && receipt.download);
+        auto point = receipt.observer->point();
+        receipt.observer.reset();
+        auto retired = co_await small->default_queue().wait_until(point);
+        check(retired.ok() && small->default_queue().reached(point).value());
         auto result = co_await std::move(*receipt.download);
         check(result.ok());
         auto bytes = result->bytes.view();

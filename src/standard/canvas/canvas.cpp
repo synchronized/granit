@@ -128,6 +128,7 @@ struct canvas_layer::data {
   caors::vector<std::optional<canvas_rect>> clips;
 };
 struct canvas_request::state {
+  gpu::upload_policy uploads;
   std::shared_ptr<canvas_layer::data> result = std::make_shared<canvas_layer::data>();
   gpu::shader_library library;
   canvas_list list;
@@ -148,7 +149,7 @@ canvas_request::~canvas_request() = default;
 material_result<canvas_request>
 canvas_request::begin(const gpu::device& d, gpu::shader_library library, gpu::texture_format format,
                       canvas_viewport viewport, const canvas_list& list, std::size_t budget,
-                      canvas_cache* cache) {
+                      canvas_cache* cache, gpu::upload_policy uploads) {
   using enum material_issue;
   if (!detail::finite_components(viewport.origin) || !detail::finite_components(viewport.extent) ||
       viewport.extent[0] <= 0 || viewport.extent[1] <= 0 || !gpu::is_color_format(format))
@@ -169,6 +170,7 @@ canvas_request::begin(const gpu::device& d, gpu::shader_library library, gpu::te
       solid = true;
   }
   auto s = std::make_unique<state>();
+  s->uploads = uploads;
   s->result->queue = d.default_queue();
   s->result->format = format;
   s->result->viewport = viewport;
@@ -373,7 +375,7 @@ std::optional<material_result<canvas_layer>> canvas_request::try_take(const gpu:
   }
   if (s.upload) {
     auto done = s.upload->status();
-    if (!done && uploads_ == gpu::upload_policy::completed)
+    if (!done && s.uploads == gpu::upload_policy::completed)
       return std::nullopt;
     if (done && done->failed())
       return fail(upload_failed);

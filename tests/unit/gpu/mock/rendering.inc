@@ -80,6 +80,76 @@ TEST_CASE("同队列姿态在接纳后交付，上传和绘制独立退休", "[r
       impl::latest_commands->safe = true;
       root.poll();
     }
+    SECTION("协程只在连续成功或失败缺口时恢复，取消独立解绑") {
+      enum outcome { success, failure, loss };
+      auto path = GENERATE(success, failure, loss);
+      auto first = start().value();
+      auto a = impl::latest_commands;
+      auto later = start().value();
+      auto b = impl::latest_commands;
+      auto point = later.upload.point();
+      caors::async_runtime runtime;
+      caors::manual_executor render{8, 8};
+      auto wait = [&](queue target) {
+        return runtime.root_scope()
+            .spawn(await_compound(target.wait_until(point)), caors::executor_ref{render})
+            .value();
+      };
+      auto foreign = wait(peer.default_queue());
+      auto one = wait(d.default_queue());
+      auto cancelled = wait(d.default_queue());
+      auto two = wait(d.default_queue());
+      render.poll();
+      REQUIRE(foreign.ready());
+      CHECK(std::get<caors::error>(std::move(foreign).try_get().value().error()).code() ==
+            peer.default_queue().reached(point).error().code());
+      REQUIRE(cancelled.request_cancel());
+      render.poll();
+      REQUIRE(cancelled.ready());
+      CHECK(
+          std::get<caors::operation_failure>(std::move(cancelled).try_get().value().error()).code ==
+          caors::operation_errc::cancelled);
+      b->safe = true;
+      root.poll();
+      REQUIRE(later.upload.status());
+      REQUIRE(later.upload.status()->ok());
+      CHECK(render.poll() == 0);
+      CHECK_FALSE(one.ready());
+      CHECK_FALSE(two.ready());
+      if (path == loss)
+        a->lost = a->mapping = true;
+      else if (path == failure)
+        a->invalid = true;
+      else
+        a->safe = true;
+      root.poll();
+      auto expected = d.default_queue().reached(point);
+      CHECK(expected.ok() == (path == success));
+      auto immediate = wait(d.default_queue());
+      render.poll();
+      // 已登记的等待者在失败时取证。同轮排空后才登记的请求只能看到失效点。
+      for (auto* task : {&one, &two}) {
+        REQUIRE(task->ready());
+        auto result = std::move(*task).try_get().value();
+        REQUIRE(result.ok() == (path == success));
+        if (!result)
+          CHECK(std::get<caors::error>(result.error()).code() ==
+                caors::make_error_code(caors::errc::backend_failure));
+      }
+      REQUIRE(immediate.ready());
+      auto current = std::move(immediate).try_get().value();
+      REQUIRE(current.ok() == expected.ok());
+      if (!current)
+        CHECK(std::get<caors::error>(current.error()).code() == expected.error().code());
+      if (path == loss) {
+        CHECK_FALSE(d.close_status().drained());
+        a->mapping = false;
+        a->safe = true;
+        root.poll();
+      }
+      CHECK(runtime.drained());
+      render.close();
+    }
     SECTION("拒绝不发布版本") {
       latest->admission = impl::submission_evidence::rejected_consumed;
       CHECK(start().failed());
@@ -138,8 +208,10 @@ TEST_CASE("几何上传校验输入、一次交付并按提交状态退休", "[r
       caors::manual_executor render{4, 4};
       auto run = [&](auto request) {
         auto& owner = runtime.root_scope();
-        auto task = owner.spawn(caors_as_queued_task(owner, std::move(request)),
-                                caors::executor_ref{render}).value();
+        auto task =
+            owner
+                .spawn(caors_as_queued_task(owner, std::move(request)), caors::executor_ref{render})
+                .value();
         latest->busy = true;
         for (int i = 0; i < 8; ++i) {
           render.poll();

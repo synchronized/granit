@@ -68,6 +68,7 @@ struct timeline {
     bool streaming{};
     evidence current{};
     std::optional<submission> result;
+    notification* points{};
   };
   static constexpr std::uint32_t maximum_capacity = 32;
   std::array<slot, maximum_capacity> entries{};

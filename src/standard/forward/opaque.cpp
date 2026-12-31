@@ -195,8 +195,9 @@ material_result<opaque_request>
 opaque_request::begin_lit(const gpu::device& d, std::span<const opaque_item> items,
                           gpu::texture_format format, const forward_lighting& lights,
                           gpu::shader_library library, std::string_view fragment,
-                          std::string_view entry) {
-  auto result = start(d, items, format, &lights, std::move(library), fragment, entry, nullptr, 0);
+                          std::string_view entry, gpu::upload_policy uploads) {
+  auto result = start(d, items, format, &lights, std::move(library), fragment, entry, nullptr, 0,
+                      nullptr, uploads);
   if (result.ok() && result.value().lighting_)
     result.value().lighting_->request_buffers(d);
   return result;
@@ -206,7 +207,7 @@ opaque_request::start(const gpu::device& d, std::span<const opaque_item> items,
                       gpu::texture_format format, const forward_lighting* lights,
                       gpu::shader_library library, std::string_view fragment,
                       std::string_view entry, const shadow_maps* images, std::uint32_t index,
-                      const environment_light* env) {
+                      const environment_light* env, gpu::upload_policy uploads) {
   if (images) {
     if (!images->data_ || !lights || index >= forward_lighting::capacity ||
         float(index) >= lights->values()[0][3])
@@ -266,7 +267,7 @@ opaque_request::start(const gpu::device& d, std::span<const opaque_item> items,
                        d.binding_limits().max_uniform_binding_size < light_bytes)
                     : (!info->bindings.empty() || !info->members.empty()))
     return caors::unexpected{material_issue::incompatible};
-  auto result = begin(d, {}, format);
+  auto result = begin(d, {}, format, uploads);
   if (result.failed() || (items.empty() && !sky))
     return result;
   auto& out = result.value();
@@ -361,34 +362,36 @@ material_result<opaque_request>
 opaque_request::begin_scene(const gpu::device& d, const draw_list& list, gpu::texture_format format,
                             const forward_lighting& lights, const caors::math::mat4_t<float>& vp,
                             gpu::shader_library library, std::string_view vertex,
-                            std::string_view fragment, std::size_t budget) {
+                            std::string_view fragment, std::size_t budget,
+                            gpu::upload_policy uploads) {
   return scene_impl(d, list, format, &lights, vp, std::move(library), vertex, fragment, budget,
-                    nullptr, 0);
+                    nullptr, 0, nullptr, uploads);
 }
 material_result<opaque_request> opaque_request::begin_shadowed_scene(
     const gpu::device& d, const draw_list& list, gpu::texture_format format,
     const forward_lighting& lights, const caors::math::mat4_t<float>& vp,
-    gpu::shader_library library, const shadow_maps& maps, std::uint32_t index, std::size_t budget) {
+    gpu::shader_library library, const shadow_maps& maps, std::uint32_t index, std::size_t budget,
+    gpu::upload_policy uploads) {
   return scene_impl(d, list, format, &lights, vp, std::move(library), "mesh", "shadowed", budget,
-                    &maps, index);
+                    &maps, index, nullptr, uploads);
 }
 material_result<opaque_request> opaque_request::begin_environment_scene(
     const gpu::device& d, const draw_list& list, gpu::texture_format format,
     const forward_lighting& lights, const caors::math::mat4_t<float>& vp,
     gpu::shader_library library, const environment_light& env, const shadow_maps* images,
-    std::uint32_t index, std::size_t budget) {
+    std::uint32_t index, std::size_t budget, gpu::upload_policy uploads) {
   return scene_impl(d, list, format, &lights, vp, std::move(library), "mesh",
-                    images ? "shadow_ibl" : "ibl", budget, images, index, &env);
+                    images ? "shadow_ibl" : "ibl", budget, images, index, &env, uploads);
 }
-material_result<opaque_request> opaque_request::begin_sky(const gpu::device& d,
-                                                          gpu::texture_format format,
-                                                          const caors::math::mat4_t<float>& vp,
-                                                          gpu::shader_library library,
-                                                          const environment_light& env) {
+material_result<opaque_request>
+opaque_request::begin_sky(const gpu::device& d, gpu::texture_format format,
+                          const caors::math::mat4_t<float>& vp, gpu::shader_library library,
+                          const environment_light& env, gpu::upload_policy uploads) {
   caors::math::mat4_t<float> inv{0.f};
   if (!caors::math::try_inverse(vp, inv))
     return caors::unexpected{material_issue::invalid_parameter};
-  auto result = start(d, {}, format, nullptr, std::move(library), "sky", "main", nullptr, 0, &env);
+  auto result =
+      start(d, {}, format, nullptr, std::move(library), "sky", "main", nullptr, 0, &env, uploads);
   if (result.ok()) {
     result.value().lighting_->request_buffers(d);
     for (int c = 0; c < 4; ++c) {
@@ -405,7 +408,8 @@ opaque_request::scene_impl(const gpu::device& d, const draw_list& list, gpu::tex
                            const forward_lighting* lights, const caors::math::mat4_t<float>& vp,
                            gpu::shader_library library, std::string_view vertex,
                            std::string_view fragment, std::size_t budget, const shadow_maps* images,
-                           std::uint32_t index, const environment_light* env) {
+                           std::uint32_t index, const environment_light* env,
+                           gpu::upload_policy uploads) {
   constexpr std::uint32_t stride = 128;
   auto packets = list.packets();
   if (packets.size() > budget / stride)
@@ -452,7 +456,8 @@ opaque_request::scene_impl(const gpu::device& d, const draw_list& list, gpu::tex
     }
     items.push_back({packet.binding, library, vertex, "main", packet.part.count});
   }
-  auto result = start(d, items, format, lights, library, fragment, "main", images, index, env);
+  auto result =
+      start(d, items, format, lights, library, fragment, "main", images, index, env, uploads);
   if (result.failed() || packets.empty())
     return result;
   auto& out = result.value();
@@ -783,11 +788,13 @@ material_result<bool> opaque_request::prepare_lighting(const gpu::device& d) {
 }
 material_result<opaque_request> opaque_request::begin(const gpu::device& device,
                                                       std::span<const opaque_item> items,
-                                                      gpu::texture_format format) {
+                                                      gpu::texture_format format,
+                                                      gpu::upload_policy uploads) {
   if (!gpu::is_color_format(format) ||
       device.default_queue().check(device, gpu::queue_operation::graphics).failed())
     return caors::unexpected{material_issue::incompatible};
   opaque_request result;
+  result.uploads_ = uploads;
   result.data_ = std::make_shared<forward_opaque::data>();
   auto& data = *result.data_;
   data.format = format;

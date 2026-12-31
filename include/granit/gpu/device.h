@@ -475,6 +475,7 @@ class instance;
 class device;
 class adapter;
 class queue;
+struct point_wait;
 template <class T> class request;
 using device_request = request<device>;
 using adapter_request = request<adapter>;
@@ -792,6 +793,7 @@ public:
   void cancel() noexcept;
   void subscribe(notification*) noexcept;
   void watch_progress(notification&, bool) const noexcept;
+  void watch_point(completion_point, notification&, bool) const noexcept;
   bool take(link& output, request_error& error) noexcept;
   caors::result<texture_format_caps> query_format(texture_format) const noexcept;
   caors::result<void> check_texture(texture_desc) const noexcept;
@@ -1375,6 +1377,10 @@ public:
       return caors::unexpected{caors::error{code}};
     return done;
   }
+  /** 在设备执行器上等待与 reached 相同的连续成功。需要 Caors 的 gpu_async.h。
+   * 取消只解除本次等待。宿主仍须推进实例和执行器至排空。
+   */
+  [[nodiscard]] point_wait wait_until(completion_point) const noexcept;
   /** 瞬时检查设备归属和操作支持，不提交工作。 */
   [[nodiscard]] caors::error check(const device& owner, queue_operation op) const noexcept;
 
@@ -1384,6 +1390,15 @@ private:
   explicit queue(detail::link value) noexcept : link_(std::move(value)) {}
   detail::link link_;
 };
+
+/** 按值保留队列与目标点，不借用提交观察者。 */
+struct point_wait {
+  queue target;
+  completion_point point;
+};
+inline point_wait queue::wait_until(completion_point point) const noexcept {
+  return {*this, point};
+}
 
 /** 只移动的资源所有者。在设备的宿主线程操作，重置立即撤销借用。 */
 template <class Ref> class resource {
@@ -1800,6 +1815,9 @@ private:
 
 namespace detail {
 struct async_access {
+  static void watch_point(const point_wait& wait, notification& node, bool attach) noexcept {
+    wait.target.link_.watch_point(wait.point, node, attach);
+  }
   static void watch_upload(const queue& q, const std::optional<submission>& sent,
                            notification& node, bool attach) noexcept {
     if (!sent)

@@ -72,6 +72,41 @@ template <class T> auto caors_as_task(caors::scope& owner, request<T> op) {
 inline auto caors_as_task(caors::scope& owner, submission op) {
   return detail::await_gpu<void, caors::error>(owner, std::move(op));
 }
+/** 等待队列连续成功，不等待后端资源回收。失败保留 reached 的错误。 */
+inline caors::task<await_result<void>> caors_as_task(caors::scope& owner, point_wait wait) {
+  using error = await_result<void>::error_type;
+  auto token = co_await caors::this_coro::cancellation_token{};
+  if (token.stop_requested())
+    co_return caors::unexpected{error{caors::operation_failure{caors::operation_errc::cancelled}}};
+  auto ready = wait.target.reached(wait.point);
+  if (!ready)
+    co_return caors::unexpected{error{ready.error()}};
+  if (*ready)
+    co_return await_result<void>{};
+  auto pair = caors::make_unique_completion<caors::result<bool>>(owner);
+  if (!pair)
+    co_return caors::unexpected{error{pair.error()}};
+  struct subscription final : detail::notification {
+    const point_wait& wait;
+    caors::completion_source<caors::result<bool>>& source;
+    subscription(const point_wait& w, caors::completion_source<caors::result<bool>>& s)
+        : notification{nullptr, notify}, wait(w), source(s) {
+      detail::async_access::watch_point(wait, *this, true);
+    }
+    ~subscription() { detail::async_access::watch_point(wait, *this, false); }
+    static void notify(notification* node) noexcept {
+      // 本轮推进可能随即排空队列，须在通知时保存结果。
+      auto& self = *static_cast<subscription*>(node);
+      self.source.try_set_value(self.wait.target.reached(self.wait.point));
+    }
+  } guard(wait, pair->first);
+  auto observed = co_await std::move(pair->second).observe();
+  if (!observed)
+    co_return caors::unexpected{error{observed.error()}};
+  if (!*observed)
+    co_return caors::unexpected{error{observed->error()}};
+  co_return await_result<void>{};
+}
 /** 独立等待回读，返回的数据不借用设备。 */
 inline auto caors_as_task(caors::scope& owner, readback op) {
   return detail::await_gpu<readback_data, caors::error>(owner, std::move(op));
