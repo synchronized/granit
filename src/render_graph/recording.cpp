@@ -146,7 +146,8 @@ void recorder::draw_fullscreen(version src, version dst, gpu::graphics_pipeline_
   state_.commands.push_back(std::move(cmd));
 }
 void recorder::draw_to_surface(version src, gpu::graphics_pipeline_ref pipeline,
-                               gpu::bind_group_layout_ref layout, std::array<float, 4> constants) {
+                               gpu::bind_group_layout_ref layout, std::array<float, 4> constants,
+                               std::optional<gpu::pixel_extent> output) {
   gpu::texture_view_desc view{0, 1, 0, 1};
   if (!check(src, view, false, true))
     return;
@@ -162,6 +163,7 @@ void recorder::draw_to_surface(version src, gpu::graphics_pipeline_ref pipeline,
   cmd.layout = layout;
   cmd.constants = constants;
   cmd.surface = true;
+  cmd.surface_size = output;
   state_.commands.push_back(std::move(cmd));
 }
 void recorder::draw_opaque(version color, version depth, std::span<const opaque_draw> draws) {

@@ -499,7 +499,11 @@ TEST_CASE("图提交拒绝尺寸不匹配和已取消的窗口图像，拒绝后
     auto desc = caps.recommend({32, 16}).value();
     auto other = root.create_surface(surface_source::canvas("#other")).value();
     auto mismatch = take(d.request_swapchain(other.ref(), desc));
-    auto chain = take(d.request_swapchain(window.ref(), caps.recommend({64, 32}).value()));
+    std::optional<pixel_extent> output;
+    SECTION("默认目标与输入同尺寸") {}
+    SECTION("显式放大时校验目标尺寸") { output = pixel_extent{127, 63}; }
+    auto chain = take(d.request_swapchain(
+        window.ref(), caps.recommend(output.value_or(pixel_extent{64, 32})).value()));
     constexpr binding_layout fields[] = {
         {0, binding_kind::texture, shader_stage::fragment},
         {1, binding_kind::uniform_buffer, shader_stage::fragment, 16}};
@@ -529,12 +533,13 @@ TEST_CASE("图提交拒绝尺寸不匹配和已取消的窗口图像，拒绝后
     auto pass = graph.add_pass("present").value();
     REQUIRE(graph.read(pass, color).ok());
     REQUIRE(graph.side_effect(pass).ok());
-    REQUIRE(graph
-                .record(pass, color,
-                        [p = pipeline.ref(), g = group.ref()](const auto& v, rg::recorder& r) {
-                          r.draw_to_surface(v, p, g, {});
-                        })
-                .ok());
+    REQUIRE(
+        graph
+            .record(pass, color,
+                    [p = pipeline.ref(), g = group.ref(), output](const auto& v, rg::recorder& r) {
+                      r.draw_to_surface(v, p, g, {}, output);
+                    })
+            .ok());
     rg::execution exec(std::move(graph).finish().value().compile().value());
     REQUIRE(exec.begin(d).ok());
     bool ready = false;

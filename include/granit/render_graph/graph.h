@@ -182,9 +182,10 @@ public:
   void draw_fullscreen(version src, version dst, gpu::graphics_pipeline_ref pipeline,
                        gpu::bind_group_layout_ref layout, std::array<float, 4> constants);
   /** 在副作用通道中声明一次全屏输出。输入与 draw_fullscreen 相同。
-   * 每次执行只允许一个取得图像，目标由宿主在提交时提供。 */
+   * 目标由宿主在提交时提供。output 默认为输入大小，指定时着色器负责缩放。 */
   void draw_to_surface(version src, gpu::graphics_pipeline_ref pipeline,
-                       gpu::bind_group_layout_ref layout, std::array<float, 4> constants);
+                       gpu::bind_group_layout_ref layout, std::array<float, 4> constants,
+                       std::optional<gpu::pixel_extent> output = {});
   /** 回读单层单级颜色附件。 */
   void read_texture(version src, std::uint32_t mip = 0, std::uint32_t layer = 0);
   /** 主动放弃本次录制。 */

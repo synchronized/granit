@@ -22,6 +22,7 @@ caors::result<float> manual_exposure::linear_scale() const noexcept {
 }
 struct post_filter::data {
   post_effect effect{};
+  bool scalable{};
   std::string_view shader;
   std::string_view pass;
   gpu::bind_group_layout layout;
@@ -95,6 +96,7 @@ material_result<post_request> post_request::begin(const gpu::device& d, gpu::sha
     return caors::unexpected{material_issue::incompatible};
   auto s = std::make_unique<state>();
   s->queue = d.default_queue();
+  s->result->scalable = entry->specialize("granit_surface_scale", 1).has_value();
   s->library = std::move(library);
   s->pending = d.request_bind_group_layout(layout);
   s->result->format = format;
@@ -150,10 +152,13 @@ material_result<post_pass> post_filter::apply(key<rg::version> input,
     return caors::unexpected{material_issue::invalid_parameter};
   return post_pass(*this, std::move(input), scale.value());
 }
-material_result<surface_pass> post_filter::to_surface(key<rg::version> input) const {
-  if (!encodes_srgb())
+material_result<surface_pass>
+post_filter::to_surface(key<rg::version> input, std::optional<gpu::pixel_extent> output) const {
+  if (!encodes_srgb() || (output && (!output->width || !output->height)))
     return caors::unexpected{material_issue::invalid_parameter};
-  return surface_pass(*this, std::move(input));
+  if (output && !data_->scalable)
+    return caors::unexpected{material_issue::incompatible};
+  return surface_pass(*this, std::move(input), output);
 }
 readiness surface_pass::prepare(const feature_input& ctx) const noexcept {
   if (!ctx.inputs.get(input_))
@@ -168,10 +173,14 @@ bool surface_pass::build(const feature_input& ctx, blackboard&, rg::builder& gra
       graph.side_effect(pass.value()).failed())
     return false;
   std::array<float, 4> size{float(ctx.current.width), float(ctx.current.height), 0, 0};
+  if (output_) {
+    size[2] = size[0] / float(output_->width);
+    size[3] = size[1] / float(output_->height);
+  }
   return graph
       .record(pass.value(), *src,
-              [data = mapper_.data_, size](const auto& v, rg::recorder& r) {
-                r.draw_to_surface(v, data->pipeline.ref(), data->layout.ref(), size);
+              [data = mapper_.data_, size, output = output_](const auto& v, rg::recorder& r) {
+                r.draw_to_surface(v, data->pipeline.ref(), data->layout.ref(), size, output);
               })
       .ok();
 }

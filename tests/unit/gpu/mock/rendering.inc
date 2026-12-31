@@ -1317,6 +1317,8 @@ TEST_CASE("后处理协程按完成通知恢复并在退出时解绑所有分支
       if (path == success) {
         REQUIRE(result.ok());
         CHECK(result->to_surface(rd::key<granit::render_graph::version>{}).ok());
+        CHECK(result->to_surface(rd::key<granit::render_graph::version>{}, pixel_extent{0, 32})
+                  .failed());
       } else if (path == closed) {
         CHECK(std::get<caors::submit_error>(result.error()) == caors::submit_error::closed);
       } else if (path == mismatch || path == stop || path == vertex || path == fragment) {

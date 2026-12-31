@@ -71,6 +71,7 @@ struct command {
   gpu::bind_group_layout_ref layout{};
   std::array<float, 4> constants{};
   bool surface{};
+  std::optional<gpu::pixel_extent> surface_size{};
   std::string_view label{};
 };
 struct plan {

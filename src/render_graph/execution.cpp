@@ -367,7 +367,7 @@ caors::result<void, issue> execution::begin(const gpu::device& device,
       budget -= sizeof(op.constants);
       if (op.surface) {
         auto& src = std::get<gpu::texture_desc>(resources[op.target].desc);
-        batch->extent = gpu::pixel_extent{src.width, src.height};
+        batch->extent = op.surface_size.value_or(gpu::pixel_extent{src.width, src.height});
       }
     }
   batch->objects.resize(resources.size());

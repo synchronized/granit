@@ -32,16 +32,20 @@ public:
   /** 按值冻结输入键与曝光。仅 tone_map 需要曝光，缺少或多传均失败。 */
   [[nodiscard]] material_result<post_pass>
   apply(key<render_graph::version>, std::optional<manual_exposure> exposure = {}) const;
-  /** 仅供 encode_srgb 使用。直接写入取得的窗口图像，不发布可采样版本。 */
-  [[nodiscard]] material_result<surface_pass> to_surface(key<render_graph::version> input) const;
+  /** 仅供 encode_srgb 使用。指定窗口像素大小时按最近邻缩放，否则要求与输入同尺寸。
+   * 零尺寸返回 invalid_parameter，不支持缩放的旧归档返回 incompatible。 */
+  [[nodiscard]] material_result<surface_pass>
+  to_surface(key<render_graph::version> input, std::optional<gpu::pixel_extent> output = {}) const;
 };
 /** 只声明输出，提交与呈现由宿主驱动。 */
 class surface_pass {
   friend class post_filter;
   post_filter mapper_;
   key<render_graph::version> input_;
-  surface_pass(post_filter mapper, key<render_graph::version> input)
-      : mapper_(std::move(mapper)), input_(std::move(input)) {}
+  std::optional<gpu::pixel_extent> output_;
+  surface_pass(post_filter mapper, key<render_graph::version> input,
+               std::optional<gpu::pixel_extent> output)
+      : mapper_(std::move(mapper)), input_(std::move(input)), output_(output) {}
 
 public:
   [[nodiscard]] readiness prepare(const feature_input&) const noexcept;
