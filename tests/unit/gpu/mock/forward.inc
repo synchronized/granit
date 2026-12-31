@@ -1,6 +1,49 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Granit contributors
 
+TEST_CASE("Forward 存储有界且不会覆盖旧配方或命令引用的实例流", "[standard_device]") {
+  auto root = create_instance().value();
+  {
+    auto d = open_ready(root);
+    granit::rendering::detail::forward_pool pool;
+    auto first = pool.take(d);
+    auto second = pool.take(d);
+    REQUIRE(first);
+    REQUIRE(second);
+    CHECK_FALSE(pool.take(d));
+    constexpr auto usage = buffer_usage::copy_dst | buffer_usage::vertex;
+    first->desc = {256, usage};
+    auto request = d.request_buffer(first->desc);
+    root.poll();
+    first->buffer = std::move(*request.try_take()).value();
+    CHECK(first->fits({128, usage}));
+    CHECK_FALSE(first->fits({124, usage}));
+    CHECK_FALSE(first->fits({260, usage}));
+    CHECK_FALSE(first->fits({256, buffer_usage::copy_dst}));
+    auto ref = first->buffer.ref();
+    auto encoder = d.create_command_encoder().value();
+    std::array<std::byte, 128> bytes{};
+    REQUIRE(encoder.upload_buffer(ref, 0, bytes).ok());
+    first.reset();
+    CHECK_FALSE(pool.take(d));
+    auto commands = std::move(encoder).finish().value();
+    CHECK_FALSE(pool.take(d));
+    impl::latest_commands->safe = false;
+    REQUIRE(d.default_queue().submit(commands).accepted());
+    root.poll();
+    CHECK_FALSE(pool.take(d));
+    impl::latest_commands->safe = true;
+    root.poll();
+    auto recycled = pool.take(d);
+    REQUIRE(recycled);
+    CHECK(recycled->buffer.ref() == ref);
+  }
+  root.request_close();
+  for (int i = 0; i < 8 && !root.close_status().drained(); ++i)
+    root.poll();
+  CHECK(root.close_status().drained());
+}
+
 TEST_CASE("Forward 按连续材质拆批，复用管线并区分镜像绕序", "[standard_device]") {
   namespace rd = granit::rendering;
   using enum granit_tests::arrangement;
@@ -69,7 +112,9 @@ TEST_CASE("Forward 按连续材质拆批，复用管线并区分镜像绕序", "
           rd::opaque_request::begin_scene(d, list, texture_format::rgba8_unorm, lights,
                                           caors::math::mat4_t<float>{1.f}, portable::standard())
               .value();
+      unsigned attempts = 0;
       advance([&] {
+        ++attempts;
         auto ready = request.try_take(d);
         if (!ready)
           return false;
@@ -82,6 +127,8 @@ TEST_CASE("Forward 按连续材质拆批，复用管线并区分镜像绕序", "
       });
       CAPTURE(frame, order);
       CHECK_FALSE(scene_upload);
+      // 交替材质虽有 32 个批次，同布局只等待一组管线请求。
+      CHECK(attempts < 16);
       CHECK(impl::pipeline_creations - pipelines == (order == mirrored ? 2u : 1u));
       CHECK(impl::module_creations - modules == 2);
       CHECK(latest->back_ccw == 1);

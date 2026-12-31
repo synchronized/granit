@@ -14,6 +14,9 @@ public:
   explicit device_borrow(const queue& q) noexcept : view_(q.link_) {}
   device_borrow(const device_borrow&) = delete;
   ~device_borrow() { view_.link_ = link{}; }
+  static bool buffer_idle(const device& d, buffer_ref buffer) noexcept {
+    return d.link_.buffer_idle(buffer);
+  }
   static bool texture_idle(const device& d, texture_ref texture) noexcept {
     return d.link_.texture_idle(texture);
   }

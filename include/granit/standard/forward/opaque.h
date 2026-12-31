@@ -9,6 +9,9 @@
 #include <granit/standard/forward/layout.h>
 #include <granit/standard/shadow/shadow.h>
 namespace granit::rendering {
+namespace detail {
+struct forward_pool;
+}
 /** 仅检查几何布局，资源存活与设备归属仍须通过 geometry::valid_for 确认。 */
 [[nodiscard]] forward_layout_issue
 check_forward_layout(const geometry&, forward_inputs inputs = forward_inputs::basic) noexcept;
@@ -85,6 +88,7 @@ struct sky_options {
 class opaque_request {
   gpu::upload_policy uploads_{gpu::upload_policy::completed};
   friend class forward_view_state;
+  friend class forward_renderer;
   friend struct gpu::detail::compound_async;
   void watch(gpu::detail::notification&, bool) noexcept;
   std::optional<material_result<forward_opaque>> advance_async();
@@ -102,13 +106,18 @@ class opaque_request {
                                                gpu::texture_format, const forward_lighting*,
                                                gpu::shader_library, std::string_view,
                                                std::string_view, const shadow_maps*, std::uint32_t,
-                                               const environment_light*, gpu::upload_policy);
+                                               const environment_light*, gpu::upload_policy,
+                                               detail::forward_pool* = nullptr);
+  static material_result<opaque_request> sky_impl(const gpu::device&, gpu::texture_format,
+                                                  const caors::math::mat4_t<float>&,
+                                                  gpu::shader_library, const environment_light&,
+                                                  sky_options, detail::forward_pool*);
   static material_result<opaque_request>
   scene_impl(const gpu::device&, const draw_list&, gpu::texture_format, const forward_lighting*,
              const caors::math::mat4_t<float>&, gpu::shader_library, std::string_view,
              std::string_view, std::size_t, const shadow_maps*, std::uint32_t,
-             const environment_light*, gpu::upload_policy,
-             std::span<const draw_batch> batches = {});
+             const environment_light*, gpu::upload_policy, std::span<const draw_batch> batches = {},
+             detail::forward_pool* = nullptr);
 
 public:
   [[nodiscard]] static material_result<opaque_request> begin(const gpu::device&,

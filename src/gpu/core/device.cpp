@@ -1075,6 +1075,10 @@ caors::errc link::retain_sample(resource_id ref, request_stage kind, sampling_la
 bool link::contains(resource_id ref, request_stage kind) const noexcept {
   return lookup(ptr_, ref, kind) != nullptr;
 }
+bool link::buffer_idle(buffer_ref ref) const noexcept {
+  auto buffer = lookup(ptr_, ref.id_, request_stage::buffer);
+  return buffer && buffer.use_count() == 2;
+}
 bool link::texture_idle(texture_ref ref) const noexcept {
   auto image = lookup(ptr_, ref.id_, request_stage::texture);
   // 视图及命令都会保活父纹理。仅表项和本次查询持有时才允许重新写入。

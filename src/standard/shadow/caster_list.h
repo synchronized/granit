@@ -3,6 +3,7 @@
 
 #pragma once
 #include "../../rendering/draw_list_access.h"
+#include "../forward/storage.h"
 #include <algorithm>
 
 namespace granit::rendering::detail {
@@ -24,6 +25,7 @@ struct shadow_draw_source {
   const visibility& view;
   std::shared_ptr<const draw_list> draws;
   std::span<const draw_batch> batches;
+  std::span<forward_pool> storage{};
 
   bool reusable(const visibility& casters) const noexcept {
     // 含混合透明包时不提供预分批结果。

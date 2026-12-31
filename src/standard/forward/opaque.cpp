@@ -7,6 +7,7 @@
 #include "../../shared/cpu_profile.h"
 #include "../mask.h"
 #include "../skin_instance.h"
+#include "storage.h"
 #include <algorithm>
 #include <bit>
 #include <caors/containers/string.h>
@@ -38,9 +39,11 @@ struct forward_opaque::data {
   caors::vector<material> materials;
   caors::vector<geometry> meshes;
   caors::vector<joint_palette> poses;
+  std::shared_ptr<detail::forward_storage> storage;
   gpu::buffer instances;
   gpu::bind_group view_group;
   caors::vector<gpu::graphics_pipeline> pipelines;
+  caors::vector<std::size_t> pipeline_indices;
   caors::vector<rg::opaque_draw> draws;
 };
 namespace {
@@ -114,6 +117,7 @@ struct opaque_request::lighting_job {
   };
   caors::vector<vertex_source> vertices;
   caors::vector<caors::vec4> transforms;
+  std::shared_ptr<detail::forward_storage> storage;
   std::optional<gpu::buffer_request> instance_request;
   std::optional<forward_lighting> lights;
   std::optional<shadow_maps> maps;
@@ -147,12 +151,15 @@ struct opaque_request::lighting_job {
   bool bindings_started{};
   bool uploaded{};
   gpu::bind_group_request view_group;
+  gpu::bind_group cached_sky;
   lighting_job(const gpu::device& d, const forward_lighting* l, gpu::shader_library lib,
                const gpu::shader_artifact* fs, const gpu::reflected_entry* info,
                std::span<const gpu::binding_layout> bindings, const shadow_maps* images,
-               std::uint32_t index, bool environment)
-      : library(std::move(lib)), shader(fs), entry(info) {
-    if (!bindings.empty())
+               std::uint32_t index, bool environment, detail::forward_pool* pool)
+      : storage(pool ? pool->take(d) : nullptr), library(std::move(lib)), shader(fs), entry(info) {
+    if (storage)
+      layout = std::move(storage->layout);
+    if (!bindings.empty() && layout.empty())
       layout_request = d.request_bind_group_layout(bindings);
     if (bindings.empty())
       return;
@@ -178,18 +185,33 @@ struct opaque_request::lighting_job {
   }
   void request_buffers(const gpu::device& d, std::uint64_t instances = 0) {
     GRANIT_PROFILE_DETAIL("forward.request_buffers");
-    using enum gpu::buffer_usage;
     // 常量区以 vec4 结束，尾部可直接作为实例流。单缓冲超限时保留独立分配。
+    auto acquire = [&](gpu::buffer_desc desc) {
+      if (storage) {
+        if (storage->fits(desc)) {
+          buffer = std::move(storage->buffer);
+          cached_sky = std::move(storage->sky);
+          storage->upload.reset();
+          return;
+        }
+        storage->buffer.reset();
+        storage->desc = desc;
+      }
+      buffer_request = d.request_buffer(desc);
+    };
+    using enum gpu::buffer_usage;
     const auto limit = d.limits().max_buffer_size;
     if (instances && uniform_bytes && uniform_bytes <= limit &&
         instances <= limit - uniform_bytes) {
       instance_offset = uniform_bytes;
-      buffer_request = d.request_buffer({uniform_bytes + instances, uniform | vertex | copy_dst});
+      acquire({uniform_bytes + instances, uniform | vertex | copy_dst});
       return;
     }
     if (uniform_bytes)
-      buffer_request = d.request_buffer({uniform_bytes, uniform | copy_dst});
-    if (instances)
+      acquire({uniform_bytes, uniform | copy_dst});
+    if (instances && !uniform_bytes)
+      acquire({instances, vertex | copy_dst});
+    else if (instances)
       instance_request = d.request_buffer({instances, vertex | copy_dst});
   }
 };
@@ -204,12 +226,11 @@ opaque_request::begin_lit(const gpu::device& d, std::span<const opaque_item> ite
     result.value().lighting_->request_buffers(d);
   return result;
 }
-material_result<opaque_request>
-opaque_request::start(const gpu::device& d, std::span<const opaque_item> items,
-                      gpu::texture_format format, const forward_lighting* lights,
-                      gpu::shader_library library, std::string_view fragment,
-                      std::string_view entry, const shadow_maps* images, std::uint32_t index,
-                      const environment_light* env, gpu::upload_policy uploads) {
+material_result<opaque_request> opaque_request::start(
+    const gpu::device& d, std::span<const opaque_item> items, gpu::texture_format format,
+    const forward_lighting* lights, gpu::shader_library library, std::string_view fragment,
+    std::string_view entry, const shadow_maps* images, std::uint32_t index,
+    const environment_light* env, gpu::upload_policy uploads, detail::forward_pool* pool) {
   if (images) {
     if (!images->data_ || !lights || index >= forward_lighting::capacity ||
         float(index) >= lights->values()[0][3])
@@ -284,7 +305,7 @@ opaque_request::start(const gpu::device& d, std::span<const opaque_item> items,
       return caors::unexpected{material_issue::incompatible};
   }
   out.lighting_ = std::make_shared<lighting_job>(d, lights, std::move(library), shader, info,
-                                                 bindings, images, index, env != nullptr);
+                                                 bindings, images, index, env != nullptr, pool);
   if (env) {
     data.environment = *env;
     data.sky = sky;
@@ -389,11 +410,18 @@ material_result<opaque_request>
 opaque_request::begin_sky(const gpu::device& d, gpu::texture_format format,
                           const caors::math::mat4_t<float>& vp, gpu::shader_library library,
                           const environment_light& env, sky_options options) {
+  return sky_impl(d, format, vp, std::move(library), env, options, nullptr);
+}
+material_result<opaque_request>
+opaque_request::sky_impl(const gpu::device& d, gpu::texture_format format,
+                         const caors::math::mat4_t<float>& vp, gpu::shader_library library,
+                         const environment_light& env, sky_options options,
+                         detail::forward_pool* pool) {
   caors::math::mat4_t<float> inv{0.f};
   if (!caors::math::try_inverse(vp, inv))
     return caors::unexpected{material_issue::invalid_parameter};
   auto result = start(d, {}, format, nullptr, std::move(library), "sky", "main", nullptr, 0, &env,
-                      options.uploads);
+                      options.uploads, pool);
   if (result.ok()) {
     result.value().lighting_->request_buffers(d);
     for (int c = 0; c < 4; ++c) {
@@ -411,7 +439,8 @@ opaque_request::scene_impl(const gpu::device& d, const draw_list& list, gpu::tex
                            gpu::shader_library library, std::string_view vertex,
                            std::string_view fragment, std::size_t budget, const shadow_maps* images,
                            std::uint32_t index, const environment_light* env,
-                           gpu::upload_policy uploads, std::span<const draw_batch> batches) {
+                           gpu::upload_policy uploads, std::span<const draw_batch> batches,
+                           detail::forward_pool* pool) {
   constexpr std::uint32_t stride = 128;
   auto packets = list.packets();
   if (packets.size() > budget / stride)
@@ -465,7 +494,7 @@ opaque_request::scene_impl(const gpu::device& d, const draw_list& list, gpu::tex
     items.push_back({packet.binding, library, vertex, "main", packet.part.count});
   }
   auto result =
-      start(d, items, format, lights, library, fragment, "main", images, index, env, uploads);
+      start(d, items, format, lights, library, fragment, "main", images, index, env, uploads, pool);
   if (result.failed() || packets.empty())
     return result;
   auto& out = result.value();
@@ -525,7 +554,7 @@ opaque_request::scene_impl(const gpu::device& d, const draw_list& list, gpu::tex
     vs.streams.push_back({stride, true});
     for (unsigned col = 0; col < 8; ++col)
       vs.fields.push_back({8 + col, slot, 16 * col, vertex_format::float4});
-    draw.streams.push_back({{}, job.instance_offset + batch.first * stride});
+    draw.streams.push_back({job.buffer.ref(), job.instance_offset + batch.first * stride});
     if (auto* idx = mesh.indices())
       draw.indices = gpu::index_source{idx->buffer.ref(), idx->offset, idx->format};
     draw.vertices = mesh.vertex_count();
@@ -550,7 +579,7 @@ void opaque_request::watch(gpu::detail::notification& node, bool attach) noexcep
   using gpu::detail::async_access;
   if ((job.lights || data_->sky) && job.layout.empty())
     async_access::attach(job.layout_request, waiter);
-  else if ((job.lights || data_->sky) && job.buffer.empty())
+  else if (job.buffer.empty())
     async_access::attach(job.buffer_request, waiter);
   else if (job.instance_request)
     async_access::attach(*job.instance_request, waiter);
@@ -570,14 +599,14 @@ material_result<bool> opaque_request::prepare_buffers() {
       return caors::unexpected{material_issue::allocation_failed};
     job.layout = std::move(*result).value();
   }
-  if ((job.lights || data_->sky) && job.buffer.empty()) {
+  if (job.buffer.empty()) {
     auto result = job.buffer_request.try_take();
     if (!result)
       return false;
     if (result->failed())
       return caors::unexpected{material_issue::allocation_failed};
     job.buffer = std::move(*result).value();
-    if (job.instance_offset)
+    if (job.instance_offset || !job.uniform_bytes)
       for (auto& draw : data_->draws)
         draw.streams.back().buffer = job.buffer.ref();
   }
@@ -632,7 +661,8 @@ material_result<bool> opaque_request::prepare_upload(const gpu::device& d, opaqu
         (part->data_->environment && !upload(job.env_offset, std::span(job.environment_rows))))
       return caors::unexpected{material_issue::upload_failed};
     if (!job.transforms.empty()) {
-      auto target = job.instance_offset ? job.buffer.ref() : part->data_->instances.ref();
+      auto target = job.instance_offset || !job.uniform_bytes ? job.buffer.ref()
+                                                              : part->data_->instances.ref();
       if (commands
               .upload_buffer(target, job.instance_offset, std::as_bytes(std::span(job.transforms)))
               .failed())
@@ -663,7 +693,10 @@ material_result<bool> opaque_request::prepare_lighting(const gpu::device& d) {
     GRANIT_PROFILE_DETAIL("forward.bindings");
     job.bindings_started = true;
     // 各绘制共享同一份光照上传，已发布材质不因相机或灯光变化重新打包。
-    if (job.lights || data_->sky) {
+    if (!job.cached_sky.empty()) {
+      data_->view_group = std::move(job.cached_sky);
+      data_->draws.front().inputs = rg::draw_bindings{data_->view_group.ref()};
+    } else if (job.lights || data_->sky) {
       caors::vector<gpu::binding> entries;
       if (job.lights)
         entries.emplace_back(1, job.buffer.ref(), 0, light_bytes);
@@ -682,8 +715,26 @@ material_result<bool> opaque_request::prepare_lighting(const gpu::device& d) {
         job.view_group = d.request_bind_group(job.layout.ref(), entries);
       }
     }
+    // 只在本次准备内借用程序与顶点布局。格式、天空和深度策略在同一请求内固定。
+    struct pipeline_key {
+      const gpu::shader_artifact *vertex, *fragment;
+      const gpu::reflected_entry* entry;
+      const lighting_job::vertex_source* source;
+      std::array<gpu::bind_group_layout_ref, 3> groups;
+      std::array<gpu::pipeline_constant, 2> constants;
+      std::size_t group_count, count;
+      bool blend;
+      bool operator==(const pipeline_key& b) const {
+        return vertex == b.vertex && fragment == b.fragment && entry == b.entry &&
+               groups == b.groups && group_count == b.group_count && count == b.count &&
+               constants == b.constants && blend == b.blend && source->raster == b.source->raster &&
+               source->entry == b.source->entry && source->streams == b.source->streams &&
+               source->fields == b.source->fields;
+      }
+    };
+    std::array<pipeline_key, 8> recent{};
+    data_->pipeline_indices.reserve(job.vertices.size());
     for (std::size_t i = 0; i < job.vertices.size(); ++i) {
-      GRANIT_PROFILE_DETAIL("forward.request_pipeline");
       std::optional<material> m;
       if (!data_->sky)
         m = data_->materials[i];
@@ -711,7 +762,7 @@ material_result<bool> opaque_request::prepare_lighting(const gpu::device& d) {
         data_->draws[i].inputs = rg::draw_bindings{m->group()};
       }
       auto pose = data_->poses.empty() ? joint_palette{} : data_->poses[i];
-      gpu::bind_group_layout_ref groups[3]{};
+      std::array<gpu::bind_group_layout_ref, 3> groups{};
       std::size_t group_count = 0;
       if (job.lights) {
         groups[group_count++] = layouts[0];
@@ -773,6 +824,23 @@ material_result<bool> opaque_request::prepare_lighting(const gpu::device& d) {
       specialization.fragment = std::span(constants).first(count);
       if (m && vs.streams.empty() && m->sidedness() == surface_sidedness::single_sided)
         vs.raster.cull = gpu::cull_mode::back;
+      if (!group_count && !entry->bindings.empty())
+        groups[0] = layout;
+      pipeline_key key{vertex, fragment, entry, &vs, groups, constants, group_count, count, blend};
+      auto end = requests_.size();
+      auto match = end;
+      for (auto j = end; j && end - j < recent.size(); --j)
+        if (recent[(j - 1) % recent.size()] == key) {
+          match = j - 1;
+          break;
+        }
+      if (match != end) {
+        data_->pipeline_indices.push_back(match);
+        continue;
+      }
+      GRANIT_PROFILE_DETAIL("forward.request_pipeline");
+      recent[end % recent.size()] = key;
+      data_->pipeline_indices.push_back(end);
       auto request = detail::draw_access::prepare(
           d, m, vertex, vs.entry, data_->format, {gpu::compare_mode::less, !data_->sky && !blend},
           layout, *fragment, *entry, {vs.streams, vs.fields},
@@ -859,7 +927,15 @@ std::optional<material_result<forward_opaque>> opaque_request::try_take(const gp
     if (!ready.value())
       return std::nullopt;
     // 绑定组只保活原生资源，实例流还需要可用于后续录制的公开身份。
-    if (lighting_->instance_offset)
+    if (auto& slot = lighting_->storage) {
+      slot->layout = std::move(lighting_->layout);
+      slot->buffer = std::move(lighting_->buffer);
+      if (data_->sky) {
+        slot->sky = std::move(data_->view_group);
+        slot->upload = lighting_->upload;
+      }
+      data_->storage = std::move(slot);
+    } else if (lighting_->instance_offset || !lighting_->uniform_bytes)
       data_->instances = std::move(lighting_->buffer);
     lighting_.reset();
   }
@@ -873,8 +949,11 @@ std::optional<material_result<forward_opaque>> opaque_request::try_take(const gp
       data_.reset();
       return caors::unexpected{pipeline->error()};
     }
-    data_->draws[i].pipeline = pipeline->value().ref();
     data_->pipelines.push_back(std::move(*pipeline).value());
+  }
+  for (std::size_t i = 0; i < data_->draws.size(); ++i) {
+    auto index = data_->pipeline_indices.empty() ? i : data_->pipeline_indices[i];
+    data_->draws[i].pipeline = data_->pipelines[index].ref();
   }
   requests_.clear();
   return forward_opaque(std::move(data_));

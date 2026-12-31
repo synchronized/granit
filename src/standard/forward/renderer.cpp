@@ -28,6 +28,8 @@ struct forward_view_state::state {
   };
   std::shared_ptr<const forward_renderer::config> owner;
   shadow_cache cache;
+  detail::forward_pool sky_pool, scene_pool;
+  std::array<detail::forward_pool, 4> shadow_pools;
   caors::vector<draw_batch> batches;
   std::optional<work> pending;
   request::slot* waiter{};
@@ -142,16 +144,21 @@ material_result<void> forward_renderer::begin(const gpu::device& d, forward_view
   auto list = detail::draw_list_access::collect(d, visible, &batches);
   if (list.failed())
     return caors::unexpected{material_issue::incompatible};
-  auto sky = opaque_request::begin_sky(d, gpu::texture_format::rgba16_float,
-                                       scene.inverse_view_projection(), data_->library,
-                                       data_->environment, {.uploads = input.uploads});
+  std::unique_ptr<forward_view_state::state> fresh;
+  if (!state.data_)
+    fresh = std::make_unique<forward_view_state::state>();
+  auto& s = fresh ? *fresh : *state.data_;
+  auto sky = opaque_request::sky_impl(d, gpu::texture_format::rgba16_float,
+                                      scene.inverse_view_projection(), data_->library,
+                                      data_->environment, {.uploads = input.uploads}, &s.sky_pool);
   if (sky.failed())
     return caors::unexpected{sky.error()};
-  if (!state.data_)
-    state.data_ = std::make_unique<forward_view_state::state>();
-  auto& s = *state.data_;
+  if (fresh)
+    state.data_ = std::move(fresh);
+  for (auto i = plan.value().layers().size(); i < s.shadow_pools.size(); ++i)
+    s.shadow_pools[i] = {};
   detail::shadow_draw_source source{
-      visible, std::make_shared<const draw_list>(std::move(list).value()), batches};
+      visible, std::make_shared<const draw_list>(std::move(list).value()), batches, s.shadow_pools};
   auto shadow =
       s.cache.begin_impl(d, plan.value(), data_->library, {.uploads = input.uploads}, &source);
   if (shadow.failed()) {
@@ -195,7 +202,7 @@ std::optional<material_result<forward_recipe>> forward_view_state::advance(state
     auto maps = s.cache.pending_maps();
     auto scene = opaque_request::scene_impl(
         d, *w.draws, gpu::texture_format::rgba16_float, &w.lighting, w.vp, c.library, "mesh",
-        "shadow_ibl", SIZE_MAX, &maps, 0, &c.environment, w.sky.uploads_, s.batches);
+        "shadow_ibl", SIZE_MAX, &maps, 0, &c.environment, w.sky.uploads_, s.batches, &s.scene_pool);
     if (scene.failed())
       return fail(scene.error());
     w.scene.emplace(std::move(scene).value());
