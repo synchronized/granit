@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Granit contributors
 
-#include "../../rendering/draw_list_access.h"
 #include "../mask.h"
+#include "caster_list.h"
 #include <algorithm>
 #include <caors/containers/vector.h>
 #include <granit/standard/forward/opaque.h>
@@ -106,7 +106,7 @@ struct shadow_cache::state {
   gpu::shader_library library;
   gpu::texture_desc desc;
   std::shared_ptr<shadow_maps::data> images = std::make_shared<shadow_maps::data>();
-  caors::vector<draw_list> lists;
+  caors::vector<std::shared_ptr<const draw_list>> lists;
   struct job {
     opaque_request request;
     gpu::texture_request texture;
@@ -125,6 +125,12 @@ void shadow_cache::invalidate() noexcept { state_.reset(); }
 material_result<bool> shadow_cache::begin(const gpu::device& d, const shadow_plan& plan,
                                           gpu::shader_library library,
                                           shadow_cache_options options) {
+  return begin_impl(d, plan, std::move(library), options, nullptr);
+}
+material_result<bool> shadow_cache::begin_impl(const gpu::device& d, const shadow_plan& plan,
+                                               gpu::shader_library library,
+                                               shadow_cache_options options,
+                                               detail::shadow_draw_source* source) {
   auto next = std::make_unique<state>();
   next->queue = d.default_queue();
   next->uploads = options.uploads;
@@ -141,13 +147,17 @@ material_result<bool> shadow_cache::begin(const gpu::device& d, const shadow_pla
   image.rows[16] = plan.axis_;
   image.rows[19] = {0, float(plan.layers().size()), plan.layers()[0].near_distance, float(size)};
   for (auto& layer : plan.layers()) {
-    auto list = draw_list::collect(d, layer.casters);
-    if (list.failed())
-      return caors::unexpected{material_issue::device_mismatch};
-    std::erase_if(detail::draw_list_access::packets(list.value()),
-                  [](auto& p) { return p.binding.alpha() == alpha_mode::blend; });
     auto i = next->lists.size();
-    next->lists.push_back(std::move(list).value());
+    // 独立裁剪后才能复用主视图。混合透明包只从阴影副本中移除。
+    if (source && source->reusable(layer.casters)) {
+      next->lists.push_back(source->draws);
+    } else {
+      auto list = draw_list::collect(d, layer.casters);
+      if (list.failed())
+        return caors::unexpected{material_issue::device_mismatch};
+      std::erase_if(detail::draw_list_access::packets(list.value()), detail::blended);
+      next->lists.push_back(std::make_shared<const draw_list>(std::move(list).value()));
+    }
     // 阴影计划最多包含四层，每层对应一个向量分量。
     const auto component = static_cast<int>(i);
     image.rows[17][component] = layer.far_distance;
@@ -179,14 +189,14 @@ material_result<bool> shadow_cache::begin(const gpu::device& d, const shadow_pla
       state_->queue.check(d, gpu::queue_operation::graphics).ok() &&
       state_->images->rows == image.rows && state_->images->direction == image.direction &&
       state_->images->source == image.source && state_->images->cone == image.cone && matches() &&
-      std::ranges::equal(state_->lists, next->lists, same))
+      std::ranges::equal(state_->lists, next->lists, [](auto& a, auto& b) { return same(*a, *b); }))
     return state_->jobs.empty() &&
            std::ranges::all_of(state_->images->passes->layers,
                                [&](auto& layer) { return layer.complete(state_->queue); });
   image.passes = std::make_shared<shadow_maps::prepared>();
   image.passes->desc = next->desc;
   for (auto& layer : plan.layers()) {
-    auto pass = opaque_request::scene_impl(d, next->lists[next->jobs.size()], format, nullptr,
+    auto pass = opaque_request::scene_impl(d, *next->lists[next->jobs.size()], format, nullptr,
                                            layer.view_projection, next->library, "mesh", "cast",
                                            SIZE_MAX, nullptr, 0, nullptr, options.uploads);
     if (pass.failed())

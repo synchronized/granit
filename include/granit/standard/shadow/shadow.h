@@ -9,6 +9,9 @@
 
 namespace granit::rendering {
 class opaque_request;
+namespace detail {
+struct shadow_draw_source;
+}
 /** 距离以米计。指定正交全高时忽略透视垂直视场角（弧度）。 */
 struct shadow_camera {
   caors::vec3 eye{}, forward{0, 0, -1}, up{0, 1, 0};
@@ -89,6 +92,9 @@ struct shadow_cache_options {
 /** 每个投影光源和视图独占一个缓存。设备线程串行调用。 */
 class shadow_cache {
   friend class forward_view_state;
+  friend class forward_renderer;
+  material_result<bool> begin_impl(const gpu::device&, const shadow_plan&, gpu::shader_library,
+                                   shadow_cache_options, detail::shadow_draw_source*);
   void watch(gpu::detail::notification&, bool) noexcept;
   struct state;
   std::unique_ptr<state> state_;

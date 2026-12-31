@@ -93,3 +93,79 @@ TEST_CASE("Forward 按连续材质拆批，复用管线并区分镜像绕序", "
     root.poll();
   CHECK(root.close_status().drained());
 }
+
+TEST_CASE("阴影只共享同一快照中顺序和驻留级匹配的不透明绘制包", "[standard_device]") {
+  namespace rd = granit::rendering;
+  auto root = create_instance().value();
+  {
+    auto d = open_ready(root);
+    auto advance = [&](auto ready) {
+      auto submits = latest->submits;
+      for (int i = 0; i < 32; ++i) {
+        if (ready())
+          return;
+        if (latest->submits != submits) {
+          impl::latest_commands->safe = true;
+          submits = latest->submits;
+        }
+        root.poll();
+      }
+      FAIL("场景资源准备超时");
+    };
+    auto list = granit_tests::forward_scene(d, granit_tests::arrangement::grouped, advance);
+    auto& packet = list.packets().front();
+    auto mesh = rd::mesh::create(d, packet.part.source).value();
+    rd::object items[2];
+    for (auto& item : items) {
+      item.levels = {{0, mesh}, {5, mesh}};
+      item.materials = {packet.binding};
+    }
+    items[0].bounds = caors::math::sphere{{-.5f, 0, 0}, .1f};
+    items[1].bounds = caors::math::sphere{{.5f, 0, 0}, .1f};
+    caors::math::frustum clip = {{{1, 0, 0}, 1},  {{-1, 0, 0}, 0}, {{0, 1, 0}, 1},
+                                 {{0, -1, 0}, 1}, {{0, 0, 1}, 1},  {{0, 0, -1}, 1}};
+    auto source = rd::snapshot::create(items).value();
+    rd::visibility camera, layer;
+    REQUIRE(camera.consume(source, clip, {}).ok());
+    REQUIRE(camera.visible().size() == 1);
+    auto collect = [&] {
+      return std::make_shared<const rd::draw_list>(rd::draw_list::collect(d, camera).value());
+    };
+    rd::detail::shadow_draw_source shared{camera, collect()};
+    REQUIRE(shared.draws->packets().size() == 1);
+    REQUIRE(layer.consume(source, clip, {}).ok());
+    CHECK(shared.reusable(layer));
+    REQUIRE(layer.consume(source, clip, {0, 0, 10}).ok());
+    CHECK_FALSE(shared.reusable(layer));
+    REQUIRE(layer.consume(rd::snapshot::create(items).value(), clip, {}).ok());
+    CHECK_FALSE(shared.reusable(layer));
+    // 数量不变，但从左边的对象换成了右边的对象。
+    std::swap(clip.left.distance, clip.right.distance);
+    REQUIRE(layer.consume(source, clip, {}).ok());
+    REQUIRE(layer.visible().size() == 1);
+    CHECK_FALSE(shared.reusable(layer));
+    clip.left.distance = 1;
+    REQUIRE(layer.consume(source, clip, {}).ok());
+    REQUIRE(layer.visible().size() == 2);
+    CHECK_FALSE(shared.reusable(layer));
+
+    auto schema =
+        rd::standard_surface::create(portable::standard(), rd::forward_inputs::basic).value();
+    rd::material_instance transparent(schema);
+    REQUIRE(
+        rd::standard_surface::apply_full(transparent, {}, {.alpha = rd::alpha_mode::blend}).ok());
+    auto candidate = transparent.prepare(d).value();
+    advance([&] { return candidate.poll(d).value(); });
+    transparent.publish(d, std::move(candidate)).value();
+    items[1].materials = {transparent.current(d).value()};
+    REQUIRE(camera.consume(rd::snapshot::create(items).value(), clip, {}).ok());
+    rd::detail::shadow_draw_source mixed{camera, collect()};
+    REQUIRE(mixed.draws->packets().size() == 2);
+    CHECK_FALSE(mixed.reusable(camera));
+    CHECK(mixed.draws->packets().back().binding.alpha() == rd::alpha_mode::blend);
+  }
+  root.request_close();
+  for (int i = 0; i < 8 && !root.close_status().drained(); ++i)
+    root.poll();
+  CHECK(root.close_status().drained());
+}

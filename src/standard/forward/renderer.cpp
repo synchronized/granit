@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Granit contributors
 
 #include "../../gpu/device_borrow.h"
+#include "../shadow/caster_list.h"
 #include <cmath>
 #include <granit/standard/forward/forward.h>
 
@@ -15,7 +16,7 @@ struct forward_renderer::config {
 
 struct forward_view_state::state {
   struct work {
-    draw_list draws;
+    std::shared_ptr<const draw_list> draws;
     forward_lighting lighting;
     caors::math::mat4_t<float> vp;
     manual_exposure exposure;
@@ -144,13 +145,16 @@ material_result<void> forward_renderer::begin(const gpu::device& d, forward_view
   if (!state.data_)
     state.data_ = std::make_unique<forward_view_state::state>();
   auto& s = *state.data_;
-  auto shadow = s.cache.begin(d, plan.value(), data_->library, {.uploads = input.uploads});
+  detail::shadow_draw_source source{visible,
+                                    std::make_shared<const draw_list>(std::move(list).value())};
+  auto shadow =
+      s.cache.begin_impl(d, plan.value(), data_->library, {.uploads = input.uploads}, &source);
   if (shadow.failed()) {
     state.invalidate();
     return caors::unexpected{shadow.error()};
   }
   s.owner = data_;
-  s.pending.emplace(forward_view_state::state::work{std::move(list).value(),
+  s.pending.emplace(forward_view_state::state::work{std::move(source.draws),
                                                     lighting.value(),
                                                     scene.view_projection(),
                                                     input.exposure,
@@ -182,7 +186,7 @@ std::optional<material_result<forward_recipe>> forward_view_state::advance(state
     // 常量只依赖投影计划。首次构造场景绑定时仍须等全部阴影视图就绪。
     auto maps = s.cache.pending_maps();
     auto scene = opaque_request::begin_environment_scene(
-        d, w.draws, gpu::texture_format::rgba16_float, w.lighting, w.vp, c.library, c.environment,
+        d, *w.draws, gpu::texture_format::rgba16_float, w.lighting, w.vp, c.library, c.environment,
         {.shadows = &maps, .uploads = w.sky.uploads_});
     if (scene.failed())
       return fail(scene.error());

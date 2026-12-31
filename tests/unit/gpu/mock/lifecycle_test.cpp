@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Granit contributors
 
+#include "../../../../src/standard/shadow/caster_list.h"
 #include "../../../support/forward_scene.h"
 #include "../../../support/shaders/library.h"
 #include "command/recording.h"
