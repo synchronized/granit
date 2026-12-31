@@ -44,6 +44,7 @@ profile_capabilities timestamp_caps(native_task&) noexcept {
 struct native_task {
   std::shared_ptr<progress_channel> channel;
   unsigned reject_shader{};
+  submission_evidence admission{submission_evidence::accepted};
   std::uint64_t max_buffer_size{512};
   unsigned back_ccw{}, back_cw{}, bind_groups{}, buffers{};
   std::uint64_t buffer_upload_bytes{};
@@ -126,6 +127,7 @@ std::unique_ptr<recorded_work> begin_commands(native_task& task) noexcept {
   latest_commands = new (std::nothrow) simulated_commands;
   if (latest_commands) {
     latest_commands->owner = &task;
+    latest_commands->decision = task.admission;
     latest_commands->rendering = true;
     latest_commands->max_bind_groups = binding_limits{}.groups;
   }

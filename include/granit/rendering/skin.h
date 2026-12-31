@@ -45,6 +45,15 @@ class palette_cache {
   std::shared_ptr<data> data_;
 };
 
+/** 已获默认队列接纳的姿态。upload 是独立的上传终态观察者。
+ * 同队列后续绘制无需等待。用 queue::reached(绘制完成点) 核对含上传在内的连续成功。
+ * 上传失败时丢弃关联版本和帧结果，设备丢失或关闭后仍须推进排空。
+ */
+struct queued_palettes {
+  caors::vector<joint_palette> poses;
+  gpu::submission upload;
+};
+
 /** 同一设备上的不可变姿态批次。独占请求，销毁不撤回已接纳的提交。 */
 class palette_batch_request {
   friend class palette_request;
@@ -54,6 +63,7 @@ class palette_batch_request {
   struct state;
   std::unique_ptr<state> data_;
   explicit palette_batch_request(std::unique_ptr<state>);
+  std::optional<caors::result<queued_palettes>> advance(const gpu::device&, bool wait_for_upload);
 
 public:
   palette_batch_request(palette_batch_request&&) noexcept;
@@ -67,6 +77,10 @@ public:
   /** 在原设备线程推进，按输入顺序一次交付全部版本。空表示等待，错误设备不消费。 */
   [[nodiscard]] std::optional<caors::result<caors::vector<joint_palette>>>
   try_take(const gpu::device&);
+  /** 设备线程推进，上传被接纳即可交付，仅供同一默认队列后续提交使用。
+   * 空表示仍需推进，错误设备不消费。与 try_take 共享一次交付，接纳不保证完成。
+   */
+  [[nodiscard]] std::optional<caors::result<queued_palettes>> try_take_queued(const gpu::device&);
 };
 
 /** 设备线程独占，销毁放弃结果。 */

@@ -7,6 +7,112 @@ auto await_compound(Request request)
   co_return co_await std::move(request);
 }
 
+TEST_CASE("同队列姿态在接纳后交付，上传和绘制独立退休", "[rendering_device]") {
+  namespace rd = granit::rendering;
+  auto root = create_instance().value();
+  auto peer = open_ready(root);
+  auto d = open_ready(root);
+  {
+    rd::palette_cache cache;
+    caors::math::mat4_t<float> joint{1.f};
+    rd::palette_matrices batch[]{{&joint, 1}};
+    auto start = [&] {
+      auto request = rd::palette_batch_request::begin(d, batch, &cache).value();
+      CHECK(request.try_take_queued(peer)->failed());
+      for (unsigned i = 0; i < 10; ++i) {
+        root.poll();
+        if (auto result = request.try_take_queued(d)) {
+          CHECK(request.try_take(d)->failed());
+          return std::move(*result);
+        }
+      }
+      FAIL("未交付姿态");
+    };
+    SECTION("三个版本同时在途，旧快照及未完成上传均阻止复用") {
+      auto first = start().value();
+      auto a = impl::latest_commands;
+      auto group = first.poses.front().group();
+      CHECK_FALSE(first.upload.status());
+      first.poses.clear();
+      joint[3][0] = 2;
+      auto second = start().value();
+      auto b = impl::latest_commands;
+      CHECK(second.poses.front().group() != group);
+      auto third = start().value();
+      auto c = impl::latest_commands;
+      CHECK(third.poses.front().group() != second.poses.front().group());
+      CHECK(third.poses.front().group() != group);
+      REQUIRE(latest->submits == 3);
+      b->safe = c->safe = true;
+      root.poll();
+      REQUIRE(third.upload.status());
+      CHECK(third.upload.status()->ok());
+      CHECK_FALSE(d.default_queue().reached(third.upload.point()).value());
+      a->safe = true;
+      root.poll();
+      CHECK(d.default_queue().reached(third.upload.point()).value());
+      auto next = start().value();
+      CHECK(next.poses.front().group() == group);
+      impl::latest_commands->safe = true;
+      root.poll();
+      REQUIRE(next.upload.status());
+      CHECK(next.upload.status()->ok());
+    }
+    SECTION("从等待完成切换为提前交付不重复提交") {
+      latest->busy = true;
+      auto request = rd::palette_batch_request::begin(d, batch).value();
+      for (int i = 0; i < 10 && !latest->buffer_upload_bytes; ++i) {
+        root.poll();
+        REQUIRE_FALSE(request.try_take_queued(d));
+      }
+      REQUIRE(latest->buffer_upload_bytes == 48);
+      REQUIRE(latest->submits == 0);
+      latest->busy = false;
+      root.poll();
+      REQUIRE_FALSE(request.try_take(d));
+      REQUIRE(latest->submits == 1);
+      auto accepted = request.try_take_queued(d);
+      REQUIRE(accepted);
+      REQUIRE(accepted->ok());
+      CHECK_FALSE(accepted->value().upload.status());
+      CHECK(latest->submits == 1);
+      CHECK(latest->buffer_upload_bytes == 48);
+      impl::latest_commands->safe = true;
+      root.poll();
+    }
+    SECTION("拒绝不发布版本") {
+      latest->admission = impl::submission_evidence::rejected_consumed;
+      CHECK(start().failed());
+    }
+    SECTION("上传失败使后续完成点失败，丢失后仍等待安全退休") {
+      bool lost = GENERATE(false, true);
+      auto first = start().value();
+      auto a = impl::latest_commands;
+      auto next = start().value();
+      impl::latest_commands->safe = true;
+      if (lost)
+        a->mapping = a->lost = true;
+      else
+        a->invalid = true;
+      root.poll();
+      REQUIRE(first.upload.status());
+      CHECK(first.upload.status()->failed());
+      CHECK(d.default_queue().reached(next.upload.point()).failed());
+      if (lost) {
+        CHECK(d.close_status().device_lost());
+        CHECK_FALSE(d.close_status().drained());
+        a->mapping = false;
+        a->safe = true;
+        root.poll();
+      }
+    }
+  }
+  root.request_close();
+  for (int i = 0; i < 12; ++i)
+    root.poll();
+  CHECK(root.close_status().drained());
+}
+
 TEST_CASE("几何上传校验输入、一次交付并按提交状态退休", "[rendering_device]") {
   namespace rd = granit::rendering;
   auto root = create_instance().value();

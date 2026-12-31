@@ -21,11 +21,24 @@ struct palette_storage {
 auto invalid() { return caors::unexpected{caors::error{caors::errc::invalid_argument}}; }
 }
 struct palette_cache::data {
-  std::array<std::shared_ptr<palette_storage>, 3> pages;
+  struct slot {
+    std::shared_ptr<palette_storage> page;
+    std::optional<gpu::submission> pending;
+  };
+  std::array<slot, 3> pages;
   std::size_t next{};
 
   std::shared_ptr<palette_storage> take(const gpu::device& d, std::size_t count) {
-    for (auto& page : pages) {
+    for (auto& [page, pending] : pages) {
+      // 上传命令只持有缓冲，绑定组空闲不能证明上传已成功。
+      if (pending) {
+        auto done = pending->status();
+        if (!done)
+          continue;
+        pending.reset();
+        if (!*done)
+          page.reset();
+      }
       if (page && page->count == count && page.use_count() == 1 &&
           gpu::detail::device_borrow::group_idle(d, page->group.ref()))
         return std::move(page);
@@ -33,14 +46,14 @@ struct palette_cache::data {
     return {};
   }
 
-  void put(const std::shared_ptr<palette_storage>& page) {
-    for (auto& slot : pages) {
-      if (!slot) {
-        slot = page;
+  void put(slot entry) {
+    for (auto& current : pages) {
+      if (!current.page) {
+        current = std::move(entry);
         return;
       }
     }
-    pages[next] = page;
+    pages[next] = std::move(entry);
     next = (next + 1) % pages.size();
   }
 };
@@ -181,9 +194,22 @@ void palette_batch_request::watch(gpu::detail::notification& node, bool attach) 
 }
 std::optional<caors::result<caors::vector<joint_palette>>>
 palette_batch_request::try_take(const gpu::device& d) {
+  auto ready = advance(d, true);
+  if (!ready)
+    return {};
+  if (!*ready)
+    return caors::unexpected{ready->error()};
+  return std::move(ready->value().poses);
+}
+std::optional<caors::result<queued_palettes>>
+palette_batch_request::try_take_queued(const gpu::device& d) {
+  return advance(d, false);
+}
+std::optional<caors::result<queued_palettes>> palette_batch_request::advance(const gpu::device& d,
+                                                                             bool wait_for_upload) {
   if (!data_ || data_->queue.check(d, gpu::queue_operation::transfer).failed())
     return invalid();
-  auto stop = [&](caors::error error) -> caors::result<caors::vector<joint_palette>> {
+  auto stop = [&](caors::error error) -> caors::result<queued_palettes> {
     data_.reset();
     return caors::unexpected{error};
   };
@@ -236,14 +262,13 @@ palette_batch_request::try_take(const gpu::device& d) {
     s.upload = sent.observer;
   }
   auto done = s.upload->status();
-  if (!done)
+  if (!done && wait_for_upload)
     return {};
-  if (!*done)
+  if (done && !*done)
     return stop(done->error());
-  // 仅在上传完成后归还。失败或取消时让命令自行保活并退休，避免覆盖在途上传。
   if (s.cache)
-    s.cache->put(s.storage);
-  auto results = std::move(s.results);
+    s.cache->put({s.storage, done ? std::nullopt : s.upload});
+  queued_palettes results{std::move(s.results), *s.upload};
   data_.reset();
   return results;
 }

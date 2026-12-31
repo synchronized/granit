@@ -896,6 +896,7 @@ class scenario {
   rd::scene skin_world_{2};
   std::optional<rd::snapshot> previous_;
   std::optional<rd::palette_batch_request> palette_;
+  std::optional<gpu::submission> pose_upload_, pose_draw_;
   rd::joint_palette rest_, moved_, single_;
   std::vector<std::pair<rd::pick_request, std::optional<rd::object_id>>> skin_picks_;
   bool prepare_poses(gpu::device& device) {
@@ -916,13 +917,15 @@ class scenario {
       poses.emplace_back(moved);
       palette_.emplace(rd::palette_batch_request::begin(device, poses).value());
     }
-    auto ready = palette_->try_take(device);
+    auto ready = palette_->try_take_queued(device);
     if (!ready)
       return false;
-    UNLIT_CHECK(ready->ok() && ready->value().size() == 258);
-    const auto& first = ready->value().front();
-    const auto& last = ready->value().back();
-    single_ = ready->value()[1];
+    UNLIT_CHECK(ready->ok() && ready->value().poses.size() == 258);
+    pose_upload_ = ready->value().upload;
+    const auto& poses = ready->value().poses;
+    const auto& first = poses.front();
+    const auto& last = poses.back();
+    single_ = poses[1];
     rest_ = first.interpolate(last, .25f).value();
     moved_ = first.interpolate(last, .5f).value();
     UNLIT_CHECK(rest_.layout() == moved_.layout() && rest_.group() == moved_.group());
@@ -1479,6 +1482,18 @@ public:
         return false;
       UNLIT_CHECK(bytes->ok());
       auto data = bytes->value().bytes.view();
+      if (pose_upload_) {
+        UNLIT_CHECK(pose_draw_);
+        auto complete = device.default_queue().reached(pose_draw_->point());
+        UNLIT_CHECK(complete.ok());
+        if (!complete.value())
+          return false;
+        auto uploaded = pose_upload_->status();
+        UNLIT_CHECK(uploaded && uploaded->ok());
+        pose_upload_.reset();
+        pose_draw_.reset();
+        std::puts("queued-palette-ok");
+      }
       if (round_ == 29) {
         UNLIT_CHECK(data.size() == 32 * 16 * 8);
         std::uint16_t channels[4]{};
@@ -1763,6 +1778,8 @@ public:
         skin_mask_ = true;
         return false;
       }
+      if (skin_mask_)
+        rest_ = {};
       skin_mask_ = false;
       mask_pass_ = false;
       if (round_ == 25 && !back_lighting_) {
@@ -1780,6 +1797,8 @@ public:
         return false;
       auto receipt = execution_->submit(device).value();
       UNLIT_CHECK(receipt.status == gpu::submit_status::accepted && receipt.download);
+      if (pose_upload_)
+        pose_draw_ = receipt.observer;
       result_ = receipt.download;
       execution_.reset();
       return false;

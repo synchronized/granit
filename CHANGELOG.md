@@ -8,6 +8,8 @@
 
 ## Unreleased
 
+- `palette_batch_request::try_take_queued` 支持上传获接纳后立即供同队列绘制使用。
+  原有 `try_take` 与协程仍等待上传完成。
 - 同批关键帧可用 `joint_palette::interpolate` 在 GPU 上逐实例插值，支持循环播放、
   独立快照、投影和拾取。自定义绘制须读取两个关节起点及插值权重。
 - 方向光逐级剔除接收区下游的投影物，减少重复绘制，保留逆光遮挡。
