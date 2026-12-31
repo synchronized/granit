@@ -436,6 +436,7 @@ opaque_request::scene_impl(const gpu::device& d, const draw_list& list, gpu::tex
   if (batches.failed())
     return caors::unexpected{material_issue::incompatible};
   caors::vector<opaque_item> items;
+  items.reserve(batches.value().size());
   for (auto batch : batches.value()) {
     auto& packet = packets[batch.first];
     auto& mesh = packet.part.source;

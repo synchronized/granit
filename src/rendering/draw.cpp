@@ -14,26 +14,47 @@ scene_result<draw_list> draw_list::collect(const gpu::device& device, const visi
   if (!source)
     return caors::unexpected{scene_issue::invalid_view};
   draw_list result;
+  auto rows = source->objects();
+  // 仅在本次设备线程收集期间复用验证结果。不同姿态可以共享绑定，仍逐包保留采样参数。
+  const geometry* checked = nullptr;
+  std::optional<gpu::bind_group_ref> pose_group, material_group;
+  auto valid_group = [&](auto& previous, gpu::bind_group_ref group) {
+    if (previous == group)
+      return true;
+    if (!device.contains(group))
+      return false;
+    previous = group;
+    return true;
+  };
   for (auto& hit : objects.visible()) {
     if (!hit.resident)
       continue;
-    auto& row = source->objects()[hit.index];
+    auto& row = rows[hit.index];
     auto& model = *row.value.levels[*hit.resident].resident;
     for (auto& part : model.primitives()) {
-      auto pose = part.source.required_joints() ? row.value.pose : joint_palette{};
-      if (pose.size() && !device.contains(pose.group()))
-        return caors::unexpected{scene_issue::invalid_object};
+      if (!checked || *checked != part.source) {
+        if (!part.source.valid_for(device))
+          return caors::unexpected{scene_issue::invalid_object};
+        checked = &part.source;
+      }
+      const bool skinned = part.source.required_joints() != 0;
       auto& binding = row.value.materials[part.material_slot];
-      if (!part.source.valid_for(device) || !device.contains(binding.group()))
+      if ((skinned && !valid_group(pose_group, row.value.pose.group())) ||
+          !valid_group(material_group, binding.group()))
         return caors::unexpected{scene_issue::invalid_object};
       if (binding.discarded())
         continue;
+      if (result.packets_.empty()) {
+        // 缺失目标 LOD 的对象可能完全没有驻留级，不为全部需求预留绘制包。
+        result.packets_.reserve(objects.visible().size() - objects.demands().size());
+      }
       auto& bounds = row.value.bounds;
       auto* s = std::get_if<caors::math::sphere>(&bounds);
       auto center = s ? s->center
                       : std::get<caors::math::aabb>(bounds).min * 0.5f +
                             std::get<caors::math::aabb>(bounds).max * 0.5f;
-      result.packets_.push_back({row.id, row.value.world, part, binding, center, pose});
+      result.packets_.push_back({row.id, row.value.world, part, binding, center,
+                                 skinned ? row.value.pose : joint_palette{}});
     }
   }
   return result;
@@ -63,19 +84,24 @@ scene_result<caors::vector<draw_batch>> draw_list::batches(std::uint32_t max_ins
   if (!max_instances)
     return caors::unexpected{scene_issue::capacity};
   caors::vector<draw_batch> result;
+  gpu::raster_state raster{};
+  gpu::bind_group_ref pose, material;
   for (std::size_t i = 0; i < packets_.size(); ++i) {
+    auto& b = packets_[i];
+    auto current = detail::surface_raster(b.binding.sidedness(), b.world);
+    auto joints = b.pose.group();
+    auto group = b.binding.group();
     if (!result.empty() && result.back().count < max_instances) {
       auto& a = packets_[result.back().first];
-      auto& b = packets_[i];
-      if (a.pose.group() == b.pose.group() && a.binding.group() == b.binding.group() &&
-          a.part.source == b.part.source && a.part.first == b.part.first &&
-          a.part.count == b.part.count &&
-          detail::surface_raster(a.binding.sidedness(), a.world) ==
-              detail::surface_raster(b.binding.sidedness(), b.world)) {
+      if (pose == joints && material == group && a.part.source == b.part.source &&
+          a.part.first == b.part.first && a.part.count == b.part.count && raster == current) {
         ++result.back().count;
         continue;
       }
     }
+    raster = current;
+    pose = joints;
+    material = group;
     result.push_back({i, 1});
   }
   return result;

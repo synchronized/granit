@@ -41,6 +41,15 @@ TEST_CASE("Forward 按连续材质拆批，复用管线并区分镜像绕序", "
     REQUIRE(batches.size() == (order == grouped ? 2u : 32u));
     for (const auto& batch : batches)
       CHECK(batch.count == (order == grouped ? 16u : 1u));
+    if (order == grouped) {
+      auto split = list.batches(10).value();
+      REQUIRE(split.size() == 4);
+      CHECK(split[0].count == 10);
+      CHECK(split[1].count == 6);
+      CHECK(split[2].first == 16);
+      CHECK(split[2].count == 10);
+      CHECK(split[3].count == 6);
+    }
     const auto lights = rd::forward_lighting::pack({0, 0, 3}, {}).value();
     auto prepare = [&](rd::scene_options options) {
       return rd::opaque_request::begin_scene(d, list, texture_format::rgba8_unorm, lights,
