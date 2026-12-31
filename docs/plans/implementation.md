@@ -17,7 +17,7 @@
 
 ## 预烘焙 GPU 动画采样
 
-[v0.96.0 候选](../versions/v0.96.0.md)。[隔离原型](../records/acceptance.md#烘焙动画采样原型)
+[v0.96.0 大规模蒙皮与动画采样](../versions/v0.96.0.md)已完成本地开发验收。[隔离原型](../records/acceptance.md#烘焙动画采样原型)
 只验证了前向采样。正式实现按[目标契约](../design/rendering/baked-animation.md)完成本地验收，
 [专项结果与限制](../versions/v0.96.0.md#专项验收与限制)分列双端回归与隔离对照。
 
