@@ -126,6 +126,7 @@ struct display {
   gpu::swapchain chain;
   gpu::swapchain_desc config;
   rd::post_filter encode;
+  std::optional<gpu::completion_point> submitted{};
 
   caors::task<void> settle() {
     while (chain.state() == gpu::target_state::reconfiguring) {
@@ -153,6 +154,7 @@ struct display {
     }
     granit_examples::check_submit(sent);
     check(!sent.download);
+    submitted = sent.observer->point();
     // 队列接纳后只重试呈现，绝不重放同一批命令。
     for (;;) {
       auto result = chain.present(image, sent.observer->point());
@@ -458,6 +460,14 @@ struct model_stream {
   }
 };
 
+// 仅在模型完整发布后使用。每个视图独立保存，设备、环境和阴影配置在会话期间固定。
+struct scene_key {
+  rd::sync_point revision;
+  rd::viewport viewport;
+  float yaw, pitch, distance, radius, x, y, z, light, exposure;
+  bool operator==(const scene_key&) const = default;
+};
+
 struct overlay {
   ui::renderer renderer;
   explicit overlay(gpu::shader_library lib) : renderer(lib, rgba) {}
@@ -537,8 +547,16 @@ caors::task<void> render_scene(host& h, window_owner& window, caors::vector<view
   Uint64 last = SDL_GetTicks();
   std::optional<viewer::model_request> loading;
   bool baking = false;
-  // 设备只弱引用管线。保留最近一份完整绘制定义到下一帧准备完毕，每个视图复用图执行，交换链图像逐帧获取。
-  rd::pipeline_definition previous;
+  // 工厂只在 instantiate 时读取当帧图层和输出，图命令持有各自的快照。
+  std::optional<rd::canvas_layer> layer;
+  std::optional<rd::surface_pass> surface_output;
+  std::optional<rd::post_pass> encoded;
+  struct scene_cache {
+    std::optional<scene_key> key;
+    rd::forward_recipe recipe;
+  } scenes[2];
+  std::optional<gpu::completion_point> previous;
+  auto queue = d.default_queue();
   std::optional<rg::execution> executions[2];
   unsigned frame = 0, ready_frames = 0, profiled = 0;
   std::optional<gpu::completion_point> last_profile;
@@ -549,6 +567,8 @@ caors::task<void> render_scene(host& h, window_owner& window, caors::vector<view
     gpu::pixel_extent pixels = h.extent;
     if (direct) {
       auto& out = displays[index];
+      if (previous && get(queue.reached(*previous)))
+        previous.reset();
       co_await out.settle();
       if (!second && (SDL_GetWindowFlags(window.get()) & SDL_WINDOW_MINIMIZED)) {
         continue;
@@ -672,70 +692,94 @@ caors::task<void> render_scene(host& h, window_owner& window, caors::vector<view
               .capture(*ImGui::GetDrawData(), {},
                        ImGui::GetPlatformIO().DrawCallback_ResetRenderState)
               .ok());
-    rd::camera camera;
     auto viewpoint = orbit;
     // 对照宿主派发的拖动次数，区分本帧已采纳的移动和准备期间到达的新输入。
     if (h.timing.enabled && h.orbit_events)
       std::printf("cpu-orbit %u\n", h.orbit_events);
     if (index)
       viewpoint.yaw += .8f;
-    camera.forward = -viewpoint.direction();
-    camera.eye = orbit.target - camera.forward * orbit.distance;
-    camera.near_distance = orbit.radius * .05f;
-    camera.far_distance = orbit.distance + orbit.radius * 2.1f;
-    camera.vertical_fov = orbit.fov;
-    camera.horizontal_shift = .23f; // 给左侧面板留空。
-    rd::view view;
-    check(view.consume(*model.source, camera, pixels).ok());
+    auto& scene = scenes[index];
+    const scene_key key{model.source->applied(),
+                        {pixels.width, pixels.height},
+                        viewpoint.yaw,
+                        viewpoint.pitch,
+                        viewpoint.distance,
+                        viewpoint.radius,
+                        viewpoint.target[0],
+                        viewpoint.target[1],
+                        viewpoint.target[2],
+                        h.light,
+                        h.exposure};
     h.timing.enter(viewer::frame_timing::forward);
-    rd::forward_recipe recipe{};
-    if (lighting && model.objects.empty()) {
-      auto sky = get(
-          rd::opaque_request::begin_sky(d, hdr, view.inverse_view_projection(), lib, *lighting));
-      auto background = completed(co_await std::move(sky));
-      recipe = get(rd::forward_recipe::compose(background, tone, {0, h.exposure}));
-    } else if (forward) {
-      check(forward
-                ->begin(d, state,
-                        {.scene_view = view,
-                         .sun = {{.5f, -.8f, -1}, h.light},
-                         .shadows = {.resolution = 1024, .cascade_count = 1, .depth_bias = .004f},
-                         .exposure = {0, h.exposure}})
-                .ok());
-      // 图层和场景准备互不依赖。两边同时等待时，在同一轮推进，先完成的一边只取一次。
-      bool scene_ready = false;
-      while (!get(renderer.advance(d))) {
-        if (auto scene = state.try_take(d)) {
-          recipe = get(std::move(*scene));
-          scene_ready = true;
-          break;
+    if (!ready || scene.key != key) {
+      rd::camera camera;
+      camera.forward = -viewpoint.direction();
+      camera.eye = orbit.target - camera.forward * orbit.distance;
+      camera.near_distance = orbit.radius * .05f;
+      camera.far_distance = orbit.distance + orbit.radius * 2.1f;
+      camera.vertical_fov = orbit.fov;
+      camera.horizontal_shift = .23f; // 给左侧面板留空。
+      rd::view view;
+      check(view.consume(*model.source, camera, pixels).ok());
+      rd::forward_recipe recipe{};
+      if (lighting && model.objects.empty()) {
+        auto sky =
+            get(rd::opaque_request::begin_sky(d, hdr, view.inverse_view_projection(), lib,
+                                              *lighting, {.uploads = gpu::upload_policy::queued}));
+        auto background = completed(co_await std::move(sky));
+        recipe = get(rd::forward_recipe::compose(background, tone, {0, h.exposure}));
+      } else if (forward) {
+        check(forward
+                  ->begin(d, state,
+                          {.scene_view = view,
+                           .sun = {{.5f, -.8f, -1}, h.light},
+                           .shadows = {.resolution = 1024, .cascade_count = 1, .depth_bias = .004f},
+                           .exposure = {0, h.exposure},
+                           .uploads = gpu::upload_policy::queued})
+                  .ok());
+        // 图层和场景准备互不依赖。两边同时等待时，在同一轮推进，先完成的一边只取一次。
+        bool scene_ready = false;
+        while (!get(renderer.advance(d))) {
+          if (auto result = state.try_take(d)) {
+            recipe = get(std::move(*result));
+            scene_ready = true;
+            break;
+          }
+          co_await next_tick();
         }
-        co_await next_tick();
+        if (!scene_ready)
+          recipe = completed(co_await state.wait());
       }
-      if (!scene_ready)
-        recipe = completed(co_await state.wait());
+      auto add = [&](auto& feature) {
+        recipe.definition.add(rd::requirement::required,
+                              [&feature](const auto&) { return *feature; });
+      };
+      add(layer);
+      if (direct)
+        add(surface_output);
+      else {
+        add(encoded);
+        recipe.definition.add(rd::requirement::required,
+                              [&encoded](const auto&) { return download{encoded->color()}; });
+      }
+      scene.recipe = std::move(recipe);
+      scene.key = ready ? std::optional{key} : std::nullopt;
     }
     while (!get(renderer.advance(d)))
       co_await next_tick();
     h.timing.enter(viewer::frame_timing::graph);
     check(renderer.publish(ImGui::GetDrawData()->Textures).ok());
-    auto layer = get(renderer.take());
+    layer = get(renderer.take());
     if (lighting)
-      layer = layer.over(recipe.color);
-    auto add = [&](auto feature) {
-      recipe.definition.add(rd::requirement::required, [feature](const auto&) { return feature; });
-    };
-    add(layer);
-    if (direct) {
-      add(output.encode_surface(displays[index], tone, layer.color()));
-    } else {
-      auto encoded = get(encode->apply(layer.color()));
-      add(encoded);
-      add(download{encoded.color()});
-    }
-    auto runtime = get(recipe.definition.instantiate(d));
-    if (ready)
-      previous = std::move(recipe.definition);
+      layer = layer->over(scene.recipe.color);
+    if (direct)
+      surface_output = output.encode_surface(displays[index], tone, layer->color());
+    else
+      encoded = get(encode->apply(layer->color()));
+    auto runtime = get(scene.recipe.definition.instantiate(d));
+    layer.reset();
+    surface_output.reset();
+    encoded.reset();
     auto built =
         get(runtime.build(d, {frame, 1, 1, pixels.width, pixels.height, lighting ? hdr : rgba}));
     h.timing.enter(viewer::frame_timing::resources);
@@ -750,8 +794,18 @@ caors::task<void> render_scene(host& h, window_owner& window, caors::vector<view
       co_await next_tick();
     h.timing.enter(viewer::frame_timing::present);
     if (direct) {
-      if (!(co_await output.present(window, d, exec, displays, index, ready_frames)))
+      auto& submitted = displays[index].submitted;
+      submitted.reset();
+      const bool more = co_await output.present(window, d, exec, displays, index, ready_frames);
+      // 呈现仅确认接纳。先提交新帧，再检查前一绘制点及之前所有同队列上传。
+      if (previous && !get(queue.reached(*previous)))
+        completed(co_await queue.wait_until(*previous));
+      previous = submitted;
+      if (!more) {
+        if (previous)
+          completed(co_await queue.wait_until(*previous));
         co_return;
+      }
       if (ready)
         h.timing.finish();
       CAORS_PROFILE_FRAME_MARK();
@@ -761,6 +815,7 @@ caors::task<void> render_scene(host& h, window_owner& window, caors::vector<view
     granit_examples::check_submit(receipt);
     check(receipt.download.has_value());
     auto image = completed(co_await std::move(*receipt.download));
+    completed(co_await queue.wait_until(receipt.observer->point()));
     auto bytes = image.bytes.view();
     if (!output.readback(ready_frames, window.get(), bytes, orbit, model))
       co_return;

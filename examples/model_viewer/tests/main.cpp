@@ -208,7 +208,7 @@ struct regression {
       event.button.down = false;
       check(SDL_PushEvent(&event));
     };
-    if (frame > 1 || helmet || expected_alpha) {
+    if (frame > 2 || (frame == 1 && helmet) || expected_alpha) {
       size_t changed = 0;
       for (unsigned y = 80; y < height - 80; ++y)
         for (unsigned x = 260; x < width - 120; ++x) {
@@ -236,6 +236,13 @@ struct regression {
       std::puts("viewer-material-ok");
       return false;
     }
+    // 完整场景静止一帧，面板可以变化，右侧场景和阴影必须保持一致。
+    if (frame == 2) {
+      for (unsigned y = 0; y < height; ++y) {
+        const auto offset = (y * width + 260) * 4;
+        check(std::memcmp(bytes.data() + offset, previous.data() + offset, (width - 260) * 4) == 0);
+      }
+    }
     previous.assign(bytes.begin(), bytes.end());
     if (frame == 1) {
       if (helmet) {
@@ -248,8 +255,9 @@ struct regression {
           }
         check(brown > 1000);
       }
-      drag(SDL_BUTTON_LEFT, 0, 80);
     } else if (frame == 2) {
+      drag(SDL_BUTTON_LEFT, 0, 80);
+    } else if (frame == 3) {
       check(orbit.pitch > .45f && orbit.yaw == orbit.home_yaw);
 
       // 固定俯仰角下的头顶内部，粗糙反射不应沿环境面边界突然变亮。
@@ -261,16 +269,16 @@ struct regression {
                   8);
           }
       drag(SDL_BUTTON_RIGHT, 80, 0);
-    } else if (frame == 3) {
+    } else if (frame == 4) {
       check(orbit.yaw < 0);
       drag(SDL_BUTTON_MIDDLE, 45, 15);
-    } else if (frame == 4) {
+    } else if (frame == 5) {
       check(m::dot(orbit.target, orbit.target) > 0);
       SDL_Event wheel{};
       wheel.type = SDL_EVENT_MOUSE_WHEEL;
       wheel.wheel.y = 3;
       check(SDL_PushEvent(&wheel));
-    } else if (frame == 5) {
+    } else if (frame == 6) {
       check(orbit.distance < orbit.home_distance);
       SDL_Event key{};
       key.type = SDL_EVENT_KEY_DOWN;

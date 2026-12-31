@@ -78,7 +78,13 @@
       report('ERROR input profiling requires a visible page');
   });
   // 默认头盔完成加载后的缩放只改变相机。直接观察后端创建，避免用机器相关的帧率门槛。
+  let staticGroups = 0;
   if (!location.search) {
+    const createGroup = GPUDevice.prototype.createBindGroup;
+    GPUDevice.prototype.createBindGroup = function(...args) {
+      if (settled === 1) ++staticGroups;
+      return createGroup.apply(this, args);
+    };
     for (const method of ['createShaderModule', 'createRenderPipeline', 'createRenderPipelineAsync']) {
       const create = GPUDevice.prototype[method];
       GPUDevice.prototype[method] = function(...args) {
@@ -348,6 +354,11 @@
       if (input && injected && warm < 1000) return report('ERROR missing model after input');
       if (cancelProgress || warm < 1000 || !resumed) return;
       if (!previous) {
+        // 先观察一次完整静止帧。相机变化后的绘制仍可创建新的绑定组。
+        if (!location.search) {
+          if (++settled === 1) return;
+          if (staticGroups) return report('ERROR recreated bind groups in static frame');
+        }
         if (input && !drag && ++settled < 5) return;
         brown = warm;
         previous = pixels;
