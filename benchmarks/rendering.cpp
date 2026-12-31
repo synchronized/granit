@@ -6,11 +6,13 @@
 #include "samples.h"
 #include <algorithm>
 #include <array>
+#include <caors/memory/memory_tag.h>
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <granit/render_graph/graph.h>
+#include <granit/rendering/geometry_upload.h>
 #include <granit/rendering/scene.h>
 #include <granit/standard/forward/unlit.h>
 #include <granit/standard/material/surface.h>
@@ -303,6 +305,113 @@ void forward(gpu::instance& root, gpu::device& device) {
   run("forward.mirrored", mirrored);
 }
 
+// 只统计同一 Runtime 的 Caors 默认堆，排除驱动、标准库和自定义资源。
+struct phase_samples {
+  samples time;
+  std::array<std::uint64_t, count> allocations{};
+  template <class F> auto measure(unsigned i, F fn) {
+    auto before = caors::statistics(caors::memory_tag{}).allocation_count;
+    auto start = clock_type::now();
+    auto result = fn();
+    time.add(i, start, clock_type::now());
+    if (i >= warmup)
+      allocations[i - warmup] = caors::statistics(caors::memory_tag{}).allocation_count - before;
+    return result;
+  }
+  void report(unsigned instances, const char* phase) {
+    char name[64];
+    std::snprintf(name, sizeof(name), "skin.%u.%s", instances, phase);
+    time.report(name);
+    std::ranges::sort(allocations);
+    std::printf("%s caors_allocations_p50=%llu\n", name,
+                static_cast<unsigned long long>(allocations[count / 2]));
+  }
+};
+
+void skin(gpu::instance& root, gpu::device& device) {
+  using matrix = caors::math::mat4_t<float>;
+  auto wait = [&](auto request) {
+    using result = typename decltype(request.try_take(device))::value_type;
+    std::optional<result> ready;
+    advance(root, [&] {
+      ready = request.try_take(device);
+      return ready.has_value();
+    });
+    VERIFY(ready->ok());
+    return std::move(*ready).value();
+  };
+  float vertices[] = {-1, -1, 0, 0, 0, 1, 1, -1, 0, 0, 0, 1, 0, 1, 0, 0, 0, 1};
+  rd::vertex_data streams[] = {{std::as_bytes(std::span(vertices)), 24}};
+  rd::vertex_attribute attrs[] = {{0, 0, 0, rd::vertex_format::float3},
+                                  {1, 0, 12, rd::vertex_format::float3}};
+  rd::skin_vertex joints[3];
+  for (auto& v : joints)
+    v = {{0, 40, 0, 0}, {.5f, .5f, 0, 0}};
+  auto geo =
+      wait(rd::geometry_upload_request::begin(device, {3, streams, attrs, {}, joints}).value());
+  auto mesh = rd::mesh::create(device, geo).value();
+  auto library = portable::standard();
+  auto schema = rd::standard_surface::create(library, rd::forward_inputs::basic).value();
+  rd::material_instance surface(schema);
+  rd::standard_surface::apply_full(surface, {}, {}).value();
+  auto candidate = surface.prepare(device).value();
+  advance(root, [&] { return candidate.poll(device).value(); });
+  surface.publish(device, std::move(candidate)).value();
+  auto material = surface.current(device).value();
+  caors::vector<matrix> keys(82, matrix{1.f});
+  keys.back()[3][0] = .25f;
+  rd::palette_matrices views[] = {{keys.data(), 41}, {keys.data() + 41, 41}};
+  auto poses = wait(rd::palette_batch_request::begin(device, views).value());
+  auto lights = rd::forward_lighting::pack({0, 0, 3}, {}).value();
+  caors::math::frustum clip = {{{1, 0, 0}, 1},  {{-1, 0, 0}, 1}, {{0, 1, 0}, 1},
+                               {{0, -1, 0}, 1}, {{0, 0, 1}, 1},  {{0, 0, -1}, 1}};
+  for (unsigned n : {1000u, 10000u}) {
+    caors::vector<rd::object> objects(n);
+    for (unsigned j = 0; j < n; ++j) {
+      auto& o = objects[j];
+      o.levels = {{0, mesh}};
+      o.materials = {material};
+      o.world[3][0] = float(j % 100) * .02f - 1;
+      o.world[3][1] = float(j / 100) * .02f - 1;
+      o.bounds = caors::math::sphere{{o.world[3][0], o.world[3][1], 0}, .01f};
+      o.pose = poses[0].interpolate(poses[1], float(j) / float(n)).value();
+    }
+    phase_samples snapshot, visibility, collect, begin, forward;
+    std::optional<rd::forward_opaque> previous;
+    for (unsigned i = 0; i < warmup + count; ++i) {
+      auto source = snapshot.measure(i, [&] { return rd::snapshot::create(objects).value(); });
+      rd::visibility camera;
+      VERIFY(visibility.measure(i, [&] { return camera.consume(source, clip, {0, 0, 3}).ok(); }));
+      VERIFY(camera.visible().size() == n);
+      if (!i) {
+        auto list = rd::draw_list::collect(device, camera).value();
+        auto batches = list.batches(UINT32_MAX).value();
+        VERIFY(batches.size() == 1 && batches.front().count == n);
+        VERIFY(list.packets().back().pose == objects.back().pose);
+      }
+      auto pass = forward.measure(i, [&] {
+        auto list =
+            collect.measure(i, [&] { return rd::draw_list::collect(device, camera).value(); });
+        VERIFY(list.packets().size() == n);
+        auto request = begin.measure(i, [&] {
+          return rd::opaque_request::begin_scene(device, list, gpu::texture_format::rgba8_unorm,
+                                                 lights, matrix{1.f}, library,
+                                                 {.uploads = gpu::upload_policy::queued})
+              .value();
+        });
+        return wait(std::move(request));
+      });
+      previous.emplace(std::move(pass));
+    }
+    std::printf("skin instances=%u joints=41\n", n);
+    snapshot.report(n, "snapshot");
+    visibility.report(n, "visibility");
+    collect.report(n, "collect");
+    begin.report(n, "begin");
+    forward.report(n, "forward");
+  }
+}
+
 void scene() {
   rd::scene world(1);
   std::vector<rd::object> objects(1024);
@@ -449,8 +558,9 @@ int main(int argc, char** argv) {
     scene();
     return 0;
   }
-  if (module != "graph" && module != "material" && module != "transfer" && module != "forward") {
-    std::fprintf(stderr, "usage: granit_benchmarks graph|material|scene|transfer|forward\n");
+  if (module != "graph" && module != "material" && module != "transfer" && module != "forward" &&
+      module != "skin") {
+    std::fprintf(stderr, "usage: granit_benchmarks graph|material|scene|transfer|forward|skin\n");
     return 2;
   }
   auto root = gpu::create_instance().value();
@@ -464,6 +574,8 @@ int main(int argc, char** argv) {
     graph(root, device);
   else if (module == "material")
     material(root, device);
+  else if (module == "skin")
+    skin(root, device);
   else if (module == "forward")
     forward(root, device);
   else {

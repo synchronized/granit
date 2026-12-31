@@ -66,7 +66,7 @@ def collect(binary, output, rounds, sdk, driver):
     (output / "environment.json").write_text(json.dumps(metadata, indent=2), encoding="utf-8")
     for index in range(1, rounds + 1):
         for module, expected in (("graph", 4), ("material", 11), ("scene", 4), ("transfer", 11),
-                                 ("forward", 6), ("batch", 8)):
+                                 ("forward", 6), ("skin", 10), ("batch", 8)):
             log = output / f"{index}-{module}.log"
             with log.open("wb") as stream:
                 command = [batch] if module == "batch" else [binary, module]
@@ -78,6 +78,12 @@ def collect(binary, output, rounds, sdk, driver):
             if module == "batch":
                 verify_batch(lines)
             keys = [verify(line) for line in lines if " samples_ns=" in line]
+            if module == "skin":
+                for name, _ in keys:
+                    prefix = name + " caors_allocations_p50="
+                    counts = [line[len(prefix):] for line in lines if line.startswith(prefix)]
+                    if len(counts) != 1 or int(counts[0]) < 0:
+                        raise ValueError(f"{name} 缺少或重复分配统计")
             if len(keys) != expected or len(set(keys)) != expected:
                 raise ValueError(f"{log} 缺少或重复计时区间")
             print(f"{log} 通过，{len(keys)} 组")
