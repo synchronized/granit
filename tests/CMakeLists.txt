@@ -25,6 +25,9 @@ get_target_property(gpu_common_sources granit_gpu GRANIT_COMMON_SOURCES)
 get_target_property(gpu_binary granit_gpu BINARY_DIR)
 set(generated "${gpu_binary}/include")
 add_executable(granit_gpu_contract ${gpu_common_sources})
+# 生命周期测试集中实例化大量协程模板，MSVC 的普通 COFF 节数不足。
+set_property(SOURCE unit/gpu/mock/lifecycle_test.cpp APPEND PROPERTY
+  COMPILE_OPTIONS "$<$<CXX_COMPILER_ID:MSVC>:/bigobj>")
 caors_set_target_folder(granit_gpu_contract "Granit/Tests")
 foreach(layer IN ITEMS render_graph rendering standard)
   get_target_property(sources granit_${layer} SOURCES)

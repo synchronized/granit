@@ -65,7 +65,7 @@ TEST_CASE("方向光逐级剔除接收范围下游的物体，保留跨界和逆
   shadow_camera camera;
   camera.near_distance = 1;
   camera.far_distance = 5;
-  camera.orthographic_height = 8;
+  camera.orthographic_height = 8.f;
   auto plan = shadow_plan::directional(source, camera, {}, {512, 2}).value();
   auto near = plan.layers()[0].casters.visible();
   REQUIRE(near.size() == 2);
