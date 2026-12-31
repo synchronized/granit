@@ -500,6 +500,12 @@ float3 indirect = granit_indirect_light(material, irradiance, filtered, ab, occl
 `poll` 取得 `shadow_maps` 后，贴图按需由主图写入。原地修改几何内容前使缓存失效。
 使用 `forward_recipe::compose` 时，配方自动登记场景引用的阴影特性。
 
+内容变化时仍须重新绘制。同一设备、分辨率和层数下，缓存每层最多额外保留上一代的
+一张 RGBA8 贴图（1024×1024 时每层逻辑大小为 4 MiB）。只有最后一次写入已连续成功，
+旧 `shadow_maps`、导入图和设备依赖均已释放，才会复用存储并创建新视图。
+仍被占用时直接申请新贴图，受设备预算约束。`invalidate()` 同时放弃备用贴图，
+已交付的快照与在途命令仍按各自的生命周期保活资源。
+
 自定义接收端持有同一份 `shadow_maps`，在生产特性之后调用 `outputs(board)`，
 为空时报告缺失输入。对选用的级联调用 `graph.read(pass, versions[i])`。
 `sample(i)` 提供只借用的视图、视图投影矩阵、距离轴、区间、分辨率和偏移。

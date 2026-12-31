@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Granit contributors
 
+#include "../../gpu/device_borrow.h"
 #include "../mask.h"
 #include "caster_list.h"
 #include <algorithm>
@@ -23,20 +24,23 @@ bool same(const draw_list& a, const draw_list& b) {
                x.binding.alpha() == y.binding.alpha() && x.binding.group() == y.binding.group();
       });
 }
+struct shadow_target {
+  std::shared_ptr<gpu::texture> texture;
+  rg::pass_observer observer;
+  bool complete(const gpu::queue& queue) const {
+    auto last = observer.latest();
+    if (!last)
+      return false;
+    auto done = queue.reached(last->point());
+    return done && *done;
+  }
+};
 }
 struct shadow_maps::prepared {
   gpu::texture_desc desc;
   struct layer {
-    gpu::texture target;
+    shadow_target target;
     forward_opaque draw;
-    rg::pass_observer observer;
-    bool complete(const gpu::queue& queue) const {
-      auto last = observer.latest();
-      if (!last)
-        return false;
-      auto done = queue.reached(last->point());
-      return done && *done;
-    }
   };
   caors::vector<layer> layers;
 };
@@ -73,13 +77,13 @@ bool shadow_maps::build(const feature_input& ctx, blackboard& board, rg::builder
   caors::vector<rg::version> outputs;
   for (auto& layer : passes.layers) {
     auto suffix = std::to_string(outputs.size());
-    auto slot =
-        graph.import_texture("shadow.map." + suffix, passes.desc,
-                             std::shared_ptr<const gpu::texture>(data_->passes, &layer.target));
+    auto slot = graph.import_texture(
+        "shadow.map." + suffix, passes.desc,
+        std::shared_ptr<const gpu::texture>(data_->passes, layer.target.texture.get()));
     if (slot.failed())
       return false;
     auto initial = slot.value().initial();
-    if (layer.complete(ctx.device.default_queue())) {
+    if (layer.target.complete(ctx.device.default_queue())) {
       outputs.push_back(initial);
       continue;
     }
@@ -95,7 +99,7 @@ bool shadow_maps::build(const feature_input& ctx, blackboard& board, rg::builder
     };
     auto c = write(initial), z = write(depth.value());
     if (c.failed() || z.failed() || !layer.draw.record(graph, pass.value(), c.value(), z.value()) ||
-        graph.observe(pass.value(), layer.observer).failed())
+        graph.observe(pass.value(), layer.target.observer).failed())
       return false;
     outputs.push_back(c.value());
   }
@@ -108,10 +112,11 @@ struct shadow_cache::state {
   gpu::texture_desc desc;
   std::shared_ptr<shadow_maps::data> images = std::make_shared<shadow_maps::data>();
   caors::vector<std::shared_ptr<const draw_list>> lists;
+  caors::vector<shadow_target> previous;
   struct job {
     opaque_request request;
     gpu::texture_request texture;
-    gpu::texture target;
+    std::shared_ptr<gpu::texture> target;
     gpu::texture_view_request view;
     std::optional<forward_opaque> draw;
   };
@@ -193,9 +198,14 @@ material_result<bool> shadow_cache::begin_impl(const gpu::device& d, const shado
       std::ranges::equal(state_->lists, next->lists, [](auto& a, auto& b) { return same(*a, *b); }))
     return state_->jobs.empty() &&
            std::ranges::all_of(state_->images->passes->layers,
-                               [&](auto& layer) { return layer.complete(state_->queue); });
+                               [&](auto& layer) { return layer.target.complete(state_->queue); });
   image.passes = std::make_shared<shadow_maps::prepared>();
   image.passes->desc = next->desc;
+  const bool compatible = state_ && state_->jobs.empty() && state_->desc.width == size &&
+                          state_->lists.size() == plan.layers().size() &&
+                          state_->queue.check(d, gpu::queue_operation::graphics).ok();
+  if (compatible)
+    next->previous.reserve(plan.layers().size());
   for (auto& layer : plan.layers()) {
     auto& list = next->lists[next->jobs.size()];
     auto batches =
@@ -205,7 +215,24 @@ material_result<bool> shadow_cache::begin_impl(const gpu::device& d, const shado
                                            nullptr, options.uploads, batches);
     if (pass.failed())
       return caors::unexpected{pass.error()};
-    next->jobs.push_back({std::move(pass).value(), d.request_texture(next->desc), {}, {}, {}});
+    state::job job{std::move(pass).value(), {}, {}, {}, {}};
+    if (compatible) {
+      // 仅留上一代各层的存储，不保留绘制列表。旧快照和导入图持有整组层，
+      // 独立视图、绑定和命令则由设备记录保活。仍忙时直接新建，不等待。
+      auto index = next->jobs.size();
+      next->previous.push_back(state_->images->passes->layers[index].target);
+      if (!state_->previous.empty()) {
+        const auto& spare = state_->previous[index];
+        if (spare.texture.use_count() == 1 && spare.complete(next->queue) &&
+            gpu::detail::device_borrow::texture_idle(d, spare.texture->ref())) {
+          job.target = spare.texture;
+          job.view = d.request_texture_view(job.target->ref(), {0, 1, 0, 1});
+        }
+      }
+    }
+    if (!job.target)
+      job.texture = d.request_texture(next->desc);
+    next->jobs.push_back(std::move(job));
   }
   state_ = std::move(next);
   return false;
@@ -224,7 +251,7 @@ bool shadow_cache::views_ready() const noexcept {
 void shadow_cache::watch(gpu::detail::notification& node, bool attach) noexcept {
   auto& j = state_->jobs[state_->current];
   auto* waiter = attach ? &node : nullptr;
-  if (j.target.empty())
+  if (!j.target)
     gpu::detail::async_access::attach(j.texture, waiter);
   else if (state_->images->views.size() == state_->current)
     gpu::detail::async_access::attach(j.view, waiter);
@@ -240,14 +267,14 @@ material_result<bool> shadow_cache::advance(const gpu::device& d) {
     return true;
   while (s.current < s.jobs.size()) {
     auto& j = s.jobs[s.current];
-    if (j.target.empty()) {
+    if (!j.target) {
       auto target = j.texture.try_take();
       if (!target)
         return false;
       if (target->failed())
         return failed;
-      j.target = std::move(*target).value();
-      j.view = d.request_texture_view(j.target.ref(), {0, 1, 0, 1});
+      j.target = std::make_shared<gpu::texture>(std::move(*target).value());
+      j.view = d.request_texture_view(j.target->ref(), {0, 1, 0, 1});
     }
     if (!j.draw) {
       auto ready = j.request.try_take(d);
@@ -267,7 +294,7 @@ material_result<bool> shadow_cache::advance(const gpu::device& d) {
     }
     if (!j.draw)
       return false;
-    s.images->passes->layers.push_back({std::move(j.target), std::move(*j.draw), {}});
+    s.images->passes->layers.push_back({{std::move(j.target), {}}, std::move(*j.draw)});
     ++s.current;
   }
   s.jobs.clear();

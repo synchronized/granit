@@ -6,6 +6,7 @@
 #include "../../../support/shaders/library.h"
 #include "command/recording.h"
 #include "command/timeline.h"
+#include "device_borrow.h"
 #include "pipeline/pipeline_cache.h"
 #include "shader/formats/spirv.h"
 #include <caors/diagnostics/log_buffer.h>

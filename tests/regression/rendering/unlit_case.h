@@ -905,6 +905,9 @@ class scenario {
 
   std::optional<rd::shadow_maps> feature_;
   bool reuse_{};
+  std::optional<rd::shadow_maps> pinned_shadow_;
+  gpu::texture_view_ref first_shadow_view_{};
+  std::uint64_t first_shadow_id_{};
   // 保留静态基线，额外绘制同一几何的新姿态和跨帧旧快照。
   enum class pose_frame { fixed, moved, previous };
   pose_frame pose_frame_{};
@@ -1059,6 +1062,27 @@ class scenario {
       UNLIT_CHECK(maps->ok());
       UNLIT_CHECK(shadows_.begin(device, *plan_, *shaders_, {.uploads = gpu::upload_policy::queued})
                       .value() == reuse_);
+      if (round_ == 19 && !reuse_) {
+        // 固定、移动、回看三次绘制。第三次可重写第一张贴图，但必须发布新视图。
+        auto view = maps->value().sample(0)->view;
+        gpu::resource_info info[2]{};
+        UNLIT_CHECK(device.inspect(view, info).value().written == 2);
+        UNLIT_CHECK(info[1].kind == gpu::request_stage::texture);
+        if (vat_) {
+          // 保留回看的蒙皮阴影，接下来的两个 VAT 姿态都不能覆盖它。
+          UNLIT_CHECK(device.contains(pinned_shadow_->sample(0)->view));
+          UNLIT_CHECK(info[1].id != first_shadow_id_);
+        } else if (pose_frame_ == pose_frame::fixed) {
+          first_shadow_view_ = view;
+          first_shadow_id_ = info[1].id;
+        } else if (pose_frame_ == pose_frame::moved) {
+          UNLIT_CHECK(info[1].id != first_shadow_id_);
+        } else {
+          UNLIT_CHECK(!device.contains(first_shadow_view_));
+          UNLIT_CHECK(info[1].id == first_shadow_id_);
+          pinned_shadow_ = maps->value();
+        }
+      }
       feature_ = maps->value();
       auto light = rd::forward_lighting::pack({0, 0, 3}, sources).value();
       caors::math::mat4_t<float> vp{1.f};
@@ -1634,7 +1658,10 @@ public:
         UNLIT_CHECK(channel(8, 3) == 0 && channel(16, 0) > 100 && channel(24, 0) > 100);
         result_.reset();
         previous_.reset();
-        shadows_.invalidate();
+        if (vat_) {
+          pinned_shadow_.reset();
+          shadows_.invalidate();
+        }
         plan_.reset();
         shaders_.reset();
         receivers_ = {};
@@ -1872,8 +1899,6 @@ public:
         }
         reuse_ = false;
         // 从新姿态回看旧版本时，同一绑定内只有姿态版本变化，缓存必须自行识别。
-        if (pose_frame_ == pose_frame::fixed)
-          shadows_.invalidate();
         plan_.reset();
         shaders_.reset();
         receivers_ = {};

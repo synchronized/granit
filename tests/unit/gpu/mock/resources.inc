@@ -60,9 +60,13 @@ TEST_CASE("诊断只复制实际持有路径，完成不等于安全退休", "[d
   CHECK(saved.public_ids == 1);
   CHECK(saved.logical_bytes == 64);
   CHECK(saved.backing_bytes == 64);
+  auto idle = [&] { return granit::gpu::detail::device_borrow::texture_idle(gpu, id); };
+  CHECK(idle());
   auto request = gpu.request_texture_view(id);
+  CHECK_FALSE(idle());
   root.poll();
   auto view = std::move(*request.try_take()).value();
+  CHECK_FALSE(idle());
   auto short_read = gpu.inspect(view.ref(), std::span(rows).first(1)).value();
   CHECK(short_read.written == 1);
   CHECK(short_read.truncated);
@@ -73,8 +77,10 @@ TEST_CASE("诊断只复制实际持有路径，完成不等于安全退休", "[d
   REQUIRE(encoder.begin_render_pass(view.ref()).ok());
   REQUIRE(encoder.end_pass().ok());
   auto command = std::move(encoder).finish().value();
-  image.reset();
   view.reset();
+  CHECK_FALSE(idle());
+  image.reset();
+  CHECK_FALSE(idle());
   auto replacement = gpu.request_texture(desc);
   root.poll();
   auto next = std::move(*replacement.try_take()).value();
