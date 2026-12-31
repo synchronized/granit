@@ -86,6 +86,16 @@ struct canvas_page {
   caors::vector<canvas_vertex> vertices;
   caors::vector<std::uint32_t> indices;
   rg::pass_observer reader;
+  std::optional<gpu::submission> upload;
+  bool reusable() {
+    if (!upload)
+      return true;
+    auto done = upload->status();
+    if (!done || done->failed())
+      return false;
+    upload.reset();
+    return true;
+  }
   bool idle() const {
     auto last = reader.latest();
     if (!last)
@@ -206,7 +216,7 @@ canvas_request::begin(const gpu::device& d, gpu::shader_library library, gpu::te
     auto candidate = pages.end();
     for (auto it = pages.begin(); it != pages.end(); ++it) {
       auto& p = *it;
-      if (!p || p->vertices.size() != list.vertices_.size() ||
+      if (!p || !p->reusable() || p->vertices.size() != list.vertices_.size() ||
           p->indices.size() != list.indices_.size() || !d.contains(p->buffer.ref()))
         continue;
       bool v = std::memcmp(p->vertices.data(), s->list.vertices_.data(),
@@ -363,9 +373,9 @@ std::optional<material_result<canvas_layer>> canvas_request::try_take(const gpu:
   }
   if (s.upload) {
     auto done = s.upload->status();
-    if (!done)
+    if (!done && uploads_ == gpu::upload_policy::completed)
       return std::nullopt;
-    if (done->failed())
+    if (done && done->failed())
       return fail(upload_failed);
   }
   std::size_t group = 0;
@@ -386,6 +396,7 @@ std::optional<material_result<canvas_layer>> canvas_request::try_take(const gpu:
     if (out.atlas)
       s.cache->atlas = out.atlas;
     if (s.write_vertices || s.write_indices) {
+      out.page->upload = s.upload;
       out.page->vertices = std::move(s.list.vertices_);
       out.page->indices = std::move(s.list.indices_);
       auto& pages = s.cache->pages;

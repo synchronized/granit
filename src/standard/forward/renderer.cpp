@@ -144,11 +144,12 @@ material_result<void> forward_renderer::begin(const gpu::device& d, forward_view
   if (!state.data_)
     state.data_ = std::make_unique<forward_view_state::state>();
   auto& s = *state.data_;
-  auto shadow = s.cache.begin(d, plan.value(), data_->library);
+  auto shadow = s.cache.begin(d, plan.value(), data_->library, input.uploads);
   if (shadow.failed()) {
     state.invalidate();
     return caors::unexpected{shadow.error()};
   }
+  sky.value().set_upload_policy(input.uploads);
   s.owner = data_;
   s.pending.emplace(forward_view_state::state::work{std::move(list).value(),
                                                     lighting.value(),
@@ -187,6 +188,7 @@ std::optional<material_result<forward_recipe>> forward_view_state::advance(state
     if (scene.failed())
       return fail(scene.error());
     w.scene.emplace(std::move(scene).value());
+    w.scene->set_upload_policy(w.sky.uploads_);
   }
   // 先提交场景常量与已就绪的投影实例流，再推进阴影绘制，避免提前单独上传。
   if (!w.uploaded) {

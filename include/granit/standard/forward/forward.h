@@ -26,6 +26,8 @@ struct forward_input {
   directional_light sun{};
   shadow_settings shadows{};
   manual_exposure exposure{};
+  /** 统一控制场景、天空与各阴影层。提前消费时在帧退休检查绘制点连续成功。 */
+  gpu::upload_policy uploads{gpu::upload_policy::completed};
 };
 
 class forward_renderer;

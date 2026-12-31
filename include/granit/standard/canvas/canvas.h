@@ -75,11 +75,14 @@ class canvas_cache {
 };
 /** 设备线程异步请求。销毁可放弃结果，不撤销已接纳的上传。 */
 class canvas_request {
+  gpu::upload_policy uploads_{gpu::upload_policy::completed};
   struct state;
   std::unique_ptr<state> state_;
   explicit canvas_request(std::unique_ptr<state>);
 
 public:
+  /** 在首次推进前选择内部上传交付时机。提前消费仅限默认队列，见 gpu::queued。 */
+  void set_upload_policy(gpu::upload_policy policy) noexcept { uploads_ = policy; }
   canvas_request(canvas_request&&) noexcept;
   canvas_request& operator=(canvas_request&&) noexcept;
   ~canvas_request();

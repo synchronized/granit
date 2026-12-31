@@ -100,7 +100,8 @@ public:
   shadow_cache& operator=(shadow_cache&&) noexcept;
   /** 复制所需数据，替换在途等待。返回 true 表示命中已完成的结果。 */
   [[nodiscard]] material_result<bool> begin(const gpu::device&, const shadow_plan&,
-                                            gpu::shader_library);
+                                            gpu::shader_library,
+                                            gpu::upload_policy = gpu::upload_policy::completed);
   /** 空表示等待宿主推进。只准备绘制依赖，实际写入由主图执行。 */
   [[nodiscard]] std::optional<material_result<shadow_maps>> poll(const gpu::device&);
   /** 原地修改几何内容后须调用。不会撤销已提交的 GPU 工作。 */

@@ -261,9 +261,9 @@ std::optional<material_result<debug_layer>> debug_request::try_take(const gpu::d
     }
   if (s.upload) {
     auto done = s.upload->status();
-    if (!done)
+    if (!done && uploads_ == gpu::upload_policy::completed)
       return std::nullopt;
-    if (done->failed())
+    if (done && done->failed())
       return fail(upload_failed);
   }
   for (auto& b : s.mesh.batches)

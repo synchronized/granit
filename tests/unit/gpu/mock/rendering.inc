@@ -31,17 +31,17 @@ TEST_CASE("同队列姿态在接纳后交付，上传和绘制独立退休", "[r
     SECTION("三个版本同时在途，旧快照及未完成上传均阻止复用") {
       auto first = start().value();
       auto a = impl::latest_commands;
-      auto group = first.poses.front().group();
+      auto group = first.value.front().group();
       CHECK_FALSE(first.upload.status());
-      first.poses.clear();
+      first.value.clear();
       joint[3][0] = 2;
       auto second = start().value();
       auto b = impl::latest_commands;
-      CHECK(second.poses.front().group() != group);
+      CHECK(second.value.front().group() != group);
       auto third = start().value();
       auto c = impl::latest_commands;
-      CHECK(third.poses.front().group() != second.poses.front().group());
-      CHECK(third.poses.front().group() != group);
+      CHECK(third.value.front().group() != second.value.front().group());
+      CHECK(third.value.front().group() != group);
       REQUIRE(latest->submits == 3);
       b->safe = c->safe = true;
       root.poll();
@@ -52,7 +52,7 @@ TEST_CASE("同队列姿态在接纳后交付，上传和绘制独立退休", "[r
       root.poll();
       CHECK(d.default_queue().reached(third.upload.point()).value());
       auto next = start().value();
-      CHECK(next.poses.front().group() == group);
+      CHECK(next.value.front().group() == group);
       impl::latest_commands->safe = true;
       root.poll();
       REQUIRE(next.upload.status());
@@ -133,6 +133,51 @@ TEST_CASE("几何上传校验输入、一次交付并按提交状态退休", "[r
         3, streams, attrs,
         rd::index_data{std::as_bytes(std::span(indices)), rd::index_format::uint16}};
     auto start = [&] { return rd::geometry_upload_request::begin(d, desc); };
+    SECTION("协程在接纳时交付资源，不等待上传终态") {
+      caors::async_runtime runtime;
+      caors::manual_executor render{4, 4};
+      auto run = [&](auto request) {
+        auto& owner = runtime.root_scope();
+        auto task = owner.spawn(caors_as_queued_task(owner, std::move(request)),
+                                caors::executor_ref{render}).value();
+        latest->busy = true;
+        for (int i = 0; i < 8; ++i) {
+          render.poll();
+          root.poll();
+        }
+        REQUIRE_FALSE(task.ready());
+        latest->busy = false;
+        for (int i = 0; i < 8 && !task.ready(); ++i) {
+          root.poll();
+          render.poll();
+        }
+        REQUIRE(task.ready());
+        auto result = std::move(task).try_get().value();
+        REQUIRE(result.ok());
+        CHECK_FALSE(result->upload.status());
+        impl::latest_commands->safe = true;
+        root.poll();
+        REQUIRE(result->upload.status());
+        CHECK(result->upload.status()->ok());
+        return std::move(result->value);
+      };
+      caors::math::mat4_t<float> joint{1.f};
+      rd::palette_matrices pose{&joint, 1};
+      auto one = run(rd::palette_request::begin(d, pose).value());
+      CHECK(d.contains(one.group()));
+      auto batch = run(rd::palette_batch_request::begin(d, {&pose, 1}).value());
+      REQUIRE(batch.size() == 1);
+      CHECK(d.contains(batch.front().group()));
+      auto geo = run(start().value());
+      CHECK(rd::mesh::create(d, geo).ok());
+      texture_desc image{1, 1, 1, 1, texture_format::rgba8_unorm, texture_usage::copy_dst};
+      borrowed_texture_upload_source level{0, 0, {}, bytes.first(4)};
+      auto tex = run(texture_upload_request::begin_borrowed(d, image, {&level, 1}).value());
+      CHECK(d.contains(tex.ref()));
+      CHECK(latest->submits == 4);
+      CHECK(runtime.drained());
+      render.close();
+    }
     SECTION("蒙皮输入在设备请求前校验") {
       rd::skin_vertex skin[3]{};
       for (auto& vertex : skin)
@@ -1106,21 +1151,32 @@ TEST_CASE("Forward 等待随视图移动，取消归还等待权，失效隔离�
     REQUIRE(render.poll() == 1);
     REQUIRE_FALSE(second.ready());
     moved.invalidate();
-    REQUIRE(renderer.begin(d, moved, {view}).ok());
+    const bool queued_mode = GENERATE(false, true);
+    rd::forward_input input{view};
+    if (queued_mode)
+      input.uploads = upload_policy::queued;
+    REQUIRE(renderer.begin(d, moved, input).ok());
     REQUIRE(render.poll() == 1);
     CHECK(std::get<rd::material_issue>(std::move(second).try_get().value().error()) ==
           rd::material_issue::stale);
     CHECK_FALSE(moved.try_take(d));
     // 场景请求已建立，阴影视图仍在途。此时接管等待不能漏掉视图或天空上传的通知。
     auto resumed = start(moved);
+    auto initial = latest->submits;
     for (int i = 0; i < 32 && !resumed.ready(); ++i) {
       root.poll();
       auto before = latest->submits;
       render.poll();
-      if (latest->submits != before)
+      if (!queued_mode && latest->submits != before)
         impl::latest_commands->safe = true;
     }
     REQUIRE(resumed.ready());
+    REQUIRE(latest->submits == initial + 1);
+    if (queued_mode) {
+      CHECK_FALSE(impl::latest_commands->safe);
+      impl::latest_commands->safe = true;
+      root.poll();
+    }
     CHECK(std::move(resumed).try_get().value().ok());
     moved.invalidate();
     CHECK(runtime.drained());

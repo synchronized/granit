@@ -50,7 +50,7 @@ struct pick_request::state {
   caors::vector<group> groups;
   std::optional<gpu::buffer_request> pending;
   gpu::buffer buffer;
-  std::optional<gpu::submission> upload;
+  std::optional<gpu::submission> upload, draw;
   std::optional<rg::execution> execution;
   std::optional<gpu::readback> download;
   bool build(const gpu::device& d) {
@@ -327,9 +327,9 @@ std::optional<pick_result<std::optional<object_id>>> pick_request::try_take(cons
       layout.request.reset();
     }
     auto done = s.upload->status();
-    if (!done)
+    if (!done && uploads_ == gpu::upload_policy::completed)
       return std::nullopt;
-    if (done->failed())
+    if (done && done->failed())
       return fail(upload_failed);
     if (!s.build(d))
       return fail(execution_failed);
@@ -345,8 +345,9 @@ std::optional<pick_result<std::optional<object_id>>> pick_request::try_take(cons
       return fail(execution_failed);
     if (sent.value().retry_after_poll())
       return std::nullopt;
-    if (!sent.value().accepted() || !sent.value().download)
+    if (!sent.value().accepted() || !sent.value().download || !sent.value().observer)
       return fail(execution_failed);
+    s.draw = sent.value().observer;
     s.download = sent.value().download;
   }
   auto ready = s.download->status();
@@ -354,6 +355,13 @@ std::optional<pick_result<std::optional<object_id>>> pick_request::try_take(cons
     return std::nullopt;
   if (ready->failed())
     return fail(readback_failed);
+  if (uploads_ == gpu::upload_policy::queued) {
+    auto complete = s.queue.reached(s.draw->point());
+    if (!complete)
+      return fail(upload_failed);
+    if (!*complete)
+      return std::nullopt;
+  }
   auto& data = ready->value();
   auto bytes = data.bytes.view();
   if (data.width != 1 || data.height != 1 || bytes.size() != 4)

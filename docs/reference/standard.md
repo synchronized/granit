@@ -334,8 +334,12 @@ if (sample.ok())
 保留任一版本会保活该批缓冲区和布局，建议按更新频率和寿命分批。跨帧更新新建批次。
 
 **同队列提前取用。** 默认的 `try_take`、单姿态请求及协程等待上传完成。
-多帧重叠时，设备线程可改用 `palette_batch_request::try_take_queued`。成功表示默认队列
-已接纳上传，按输入顺序返回的 `poses` 可立即用于该队列后续提交，`upload` 单独观察上传终态。
+单姿态、批量姿态、几何和[纹理](gpu.md)上传请求都支持 `try_take_queued(device)`。
+成功返回 `gpu::queued<T>`，其中 `value` 是可供同一默认队列后续提交使用的资源，
+`upload` 单独观察最终上传。批量姿态按输入顺序交付。设备执行器上的 Caors 任务可用
+`co_await caors_as_queued_task(owner, std::move(request))` 等到接纳。姿态与几何使用
+`<granit/integrations/caors/geometry_async.h>`，纹理使用 `texture_async.h`。
+直接等待请求或调用 `try_take` 仍等待上传完成。
 两种取用方式共享一次交付。容量不足时保留命令，继续推进后重试。拒绝或接纳状态不明时不交付。
 
 ```cpp
@@ -343,7 +347,7 @@ if (sample.ok())
 if (auto ready = request.try_take_queued(device)) {
   if (ready->ok()) {
     auto& batch = ready->value();
-    actor.pose = batch.poses.front();
+    actor.pose = batch.value.front();
     // 如需单独追踪上传错误，保留 batch.upload 的副本。
   } else {
     // 处理 ready->error()，不要安装新姿态。
@@ -357,6 +361,16 @@ if (auto ready = request.try_take_queued(device)) {
 只查绘制自身的 `status()` 不能排除前序上传失败。若没有后续绘制，可检查
 `batch.upload.status()`。释放观察者不会撤销已接纳工作。设备丢失后仍须等待安全退休。
 不要在提交绘制之前同步等待上传终态，否则无法重叠。
+
+使用 Forward 时，在 `forward_renderer::begin` 前设置
+`input.uploads = gpu::upload_policy::queued`。视图轮询与协程共用该选择，自动处理场景常量、
+实例缓冲、天空和各阴影层。仍须等绑定、视图和管线可用。准备结果可能没有上传或包含多次
+上传，直接返回原绘制对象，统一检查帧的绘制点。默认策略为 `completed`。
+
+独立使用 `opaque_request`、`debug_request`、`canvas_request` 或 `pick_request` 时，
+首次推进前调用 `request.set_upload_policy(gpu::upload_policy::queued)`。
+独立阴影缓存把策略作为 `shadow_cache::begin` 的第四个参数。拾取内部检查绘制点，
+仍等待读回后才交付命中结果。Canvas 在上传成功前不复用该缓存页。
 
 持续更新时，可在设备线程保留 `palette_cache`，向单姿态或批量请求的 `begin` 传入
 第三个实参 `&cache`。缓存最多保留三页，每页含缓冲、布局和绑定组。仅在同设备、关节

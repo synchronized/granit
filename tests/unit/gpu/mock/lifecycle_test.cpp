@@ -16,6 +16,7 @@
 #include <granit/gpu/texture_upload.h>
 #include <granit/integrations/caors/geometry_async.h>
 #include <granit/integrations/caors/standard_async.h>
+#include <granit/integrations/caors/texture_async.h>
 #include <granit/render_graph/graph.h>
 #include <granit/rendering/geometry_upload.h>
 #include <granit/rendering/material.h>

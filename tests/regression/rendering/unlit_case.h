@@ -155,6 +155,7 @@ class canvas_case {
   std::optional<rd::canvas_layer> empty_, layer_;
   std::optional<rg::execution> execution_;
   std::optional<gpu::readback> result_;
+  std::optional<gpu::submission> frame_draw_;
   unsigned round_ = 0;
 
 public:
@@ -273,6 +274,7 @@ public:
       UNLIT_CHECK(rd::canvas_request::begin(d, library(), format, viewport, list, 0).error() ==
                   rd::material_issue::allocation_failed);
       request_ = rd::canvas_request::begin(d, library(), format, viewport, list).value();
+      request_->set_upload_policy(gpu::upload_policy::queued);
       list.clear();
     }
     if (!layer_) {
@@ -293,6 +295,11 @@ public:
       if (!done)
         return false;
       UNLIT_CHECK(done->ok());
+      UNLIT_CHECK(frame_draw_);
+      auto complete = d.default_queue().reached(frame_draw_->point());
+      UNLIT_CHECK(complete.ok());
+      if (!complete.value())
+        return false;
       auto bytes = done->value().bytes.view();
       UNLIT_CHECK(bytes.size() == size * size * 4);
       auto check = [&](unsigned x, unsigned y, int r, int g, int b, int a) {
@@ -357,6 +364,7 @@ public:
         return false;
       auto sent = execution_->submit(d).value();
       UNLIT_CHECK(sent.status == gpu::submit_status::accepted && sent.download);
+      frame_draw_ = sent.observer;
       result_ = sent.download;
       execution_.reset();
       return false;
@@ -818,6 +826,7 @@ class scenario {
           rd::debug_request::begin(d, library(), list, vp, {32, 16}, format, 480).value();
       list.clear();
     }
+    pending_debug_->set_upload_policy(gpu::upload_policy::queued);
     auto ready = pending_debug_->try_take(d);
     if (!ready)
       return false;
@@ -870,7 +879,9 @@ class scenario {
     auto encoder = d.create_command_encoder().value();
     UNLIT_CHECK(encoder.read_texture(view->value().ref()).ok());
     auto read = std::move(encoder).finish().value();
-    result_ = queue.submit(read).download;
+    auto sent = queue.submit(read);
+    frame_draw_ = sent.observer;
+    result_ = sent.download;
     UNLIT_CHECK(result_);
     return false;
   }
@@ -896,7 +907,7 @@ class scenario {
   rd::scene skin_world_{2};
   std::optional<rd::snapshot> previous_;
   std::optional<rd::palette_batch_request> palette_;
-  std::optional<gpu::submission> pose_upload_, pose_draw_;
+  std::optional<gpu::submission> pose_upload_, frame_draw_;
   rd::joint_palette rest_, moved_, single_;
   std::vector<std::pair<rd::pick_request, std::optional<rd::object_id>>> skin_picks_;
   bool prepare_poses(gpu::device& device) {
@@ -920,9 +931,9 @@ class scenario {
     auto ready = palette_->try_take_queued(device);
     if (!ready)
       return false;
-    UNLIT_CHECK(ready->ok() && ready->value().poses.size() == 258);
+    UNLIT_CHECK(ready->ok() && ready->value().value.size() == 258);
     pose_upload_ = ready->value().upload;
-    const auto& poses = ready->value().poses;
+    const auto& poses = ready->value().value;
     const auto& first = poses.front();
     const auto& last = poses.back();
     single_ = poses[1];
@@ -1008,7 +1019,8 @@ class scenario {
       if (!maps)
         return false;
       UNLIT_CHECK(maps->ok());
-      UNLIT_CHECK(shadows_.begin(device, *plan_, *shaders_).value() == reuse_);
+      UNLIT_CHECK(shadows_.begin(device, *plan_, *shaders_, gpu::upload_policy::queued).value() ==
+                  reuse_);
       feature_ = maps->value();
       auto light = rd::forward_lighting::pack({0, 0, 3}, sources).value();
       caors::math::mat4_t<float> vp{1.f};
@@ -1314,6 +1326,7 @@ class scenario {
         auto request = rd::pick_request::begin(device, portable::standard(), list, projection,
                                                {32, 16}, {x, 8});
         UNLIT_CHECK(request.ok());
+        request.value().set_upload_policy(gpu::upload_policy::queued);
         skin_picks_.emplace_back(std::move(request).value(), id);
       };
       bool moved = pose_frame_ == pose_frame::moved;
@@ -1374,6 +1387,7 @@ class scenario {
         UNLIT_CHECK(observed.objects().visible().size() == 2);
         UNLIT_CHECK(renderer.begin(device, first, input).ok());
         UNLIT_CHECK(renderer.begin(device, first, input).error() == rd::material_issue::not_ready);
+        input.uploads = gpu::upload_policy::queued;
         UNLIT_CHECK(renderer.begin(device, second, input).ok());
         // 后续观察不能覆盖已启动的投影，第二个状态仍须匹配手工路径。
         lens.horizontal_shift = 0;
@@ -1388,12 +1402,12 @@ class scenario {
         plan_ = rd::shadow_plan::spot(source, cam.eye, lamp, settings).value();
       else
         plan_ = rd::shadow_plan::directional(source, cam, {}, settings).value();
-      UNLIT_CHECK(!shadows_.begin(device, *plan_, *shaders_).value());
+      UNLIT_CHECK(!shadows_.begin(device, *plan_, *shaders_, gpu::upload_policy::queued).value());
       if (mask_pass_) {
         auto missing = shadows_.begin(device, *plan_, library());
         UNLIT_CHECK(missing.failed() && missing.error() == rd::material_issue::incompatible);
       }
-      UNLIT_CHECK(!shadows_.begin(device, *plan_, *shaders_).value());
+      UNLIT_CHECK(!shadows_.begin(device, *plan_, *shaders_, gpu::upload_policy::queued).value());
       return false;
     }
     auto lights = rd::forward_lighting::pack({0, 0, 100}, illumination(5).lights).value();
@@ -1482,16 +1496,17 @@ public:
         return false;
       UNLIT_CHECK(bytes->ok());
       auto data = bytes->value().bytes.view();
-      if (pose_upload_) {
-        UNLIT_CHECK(pose_draw_);
-        auto complete = device.default_queue().reached(pose_draw_->point());
+      {
+        UNLIT_CHECK(frame_draw_);
+        auto complete = device.default_queue().reached(frame_draw_->point());
         UNLIT_CHECK(complete.ok());
         if (!complete.value())
           return false;
+      }
+      if (pose_upload_) {
         auto uploaded = pose_upload_->status();
         UNLIT_CHECK(uploaded && uploaded->ok());
         pose_upload_.reset();
-        pose_draw_.reset();
         std::puts("queued-palette-ok");
       }
       if (round_ == 29) {
@@ -1753,7 +1768,7 @@ public:
         return false;
       }
       if (round_ == 19) {
-        UNLIT_CHECK(shadows_.begin(device, *plan_, *shaders_).value());
+        UNLIT_CHECK(shadows_.begin(device, *plan_, *shaders_, gpu::upload_policy::queued).value());
         if (!reuse_) {
           reuse_ = true;
           return false;
@@ -1797,8 +1812,7 @@ public:
         return false;
       auto receipt = execution_->submit(device).value();
       UNLIT_CHECK(receipt.status == gpu::submit_status::accepted && receipt.download);
-      if (pose_upload_)
-        pose_draw_ = receipt.observer;
+      frame_draw_ = receipt.observer;
       result_ = receipt.download;
       execution_.reset();
       return false;
@@ -1937,7 +1951,9 @@ public:
             ++reads;
         UNLIT_CHECK(reads == count);
         if (round_ == 19)
-          UNLIT_CHECK(shadows_.begin(device, *plan_, *shaders_).value() == reuse_);
+          UNLIT_CHECK(
+              shadows_.begin(device, *plan_, *shaders_, gpu::upload_policy::queued).value() ==
+              reuse_);
       }
       execution_.emplace(std::move(built.plan));
       if (round_ >= 31)
@@ -1968,6 +1984,8 @@ public:
                   .value();
         }
       }
+      if (pose_upload_)
+        opaque_->set_upload_policy(gpu::upload_policy::queued);
       auto done = opaque_->try_take(device);
       if (!done)
         return false;
@@ -1997,6 +2015,8 @@ public:
         }
         opaque_ = rd::opaque_request::begin(device, items, format).value();
       }
+      if (pose_upload_)
+        opaque_->set_upload_policy(gpu::upload_policy::queued);
       auto done = opaque_->try_take(device);
       if (!done)
         return false;

@@ -45,6 +45,7 @@ public:
 };
 /** 单设备线程串行推进。未完成时不发布部分管线。 */
 class opaque_request {
+  gpu::upload_policy uploads_{gpu::upload_policy::completed};
   friend class forward_view_state;
   friend struct gpu::detail::compound_async;
   void watch(gpu::detail::notification&, bool) noexcept;
@@ -71,6 +72,8 @@ class opaque_request {
              const environment_light* = nullptr);
 
 public:
+  /** 在首次推进前选择内部上传交付时机。提前消费仅限默认队列，见 gpu::queued。 */
+  void set_upload_policy(gpu::upload_policy policy) noexcept { uploads_ = policy; }
   [[nodiscard]] static material_result<opaque_request>
   begin(const gpu::device&, std::span<const opaque_item>, gpu::texture_format);
   /** 复用标准材质参数，使用指定片元入口和独立视图光照。复制所有借用至返回。 */

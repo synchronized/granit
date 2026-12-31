@@ -18,7 +18,7 @@ struct borrowed_texture_upload_source {
   std::span<const std::byte> bytes;
 };
 
-/** 设备线程串行推进。独占新纹理，全部提交完成后才交付。移动转移请求。 */
+/** 设备线程串行推进。独占新纹理，默认等待全部提交完成。移动转移请求。 */
 class texture_upload_request {
   struct state;
   std::unique_ptr<state> data_;
@@ -26,6 +26,8 @@ class texture_upload_request {
   friend struct detail::compound_async;
   GRANIT_GPU_API void watch(detail::notification&, bool) noexcept;
   GRANIT_GPU_API std::optional<caors::result<texture>> advance_async();
+  std::optional<caors::result<queued<texture>>> advance(const device&, bool wait_for_upload);
+  GRANIT_GPU_API std::optional<caors::result<queued<texture>>> advance_queued_async();
   caors::result<bool> record(const device&);
 
 public:
@@ -40,6 +42,9 @@ public:
   begin_borrowed(const device&, texture_desc, std::span<const borrowed_texture_upload_source>);
   /** 空表示等待宿主推进。传错设备不消费请求。终态只可领取一次。 */
   [[nodiscard]] GRANIT_GPU_API std::optional<caors::result<texture>> try_take(const device&);
+  /** 默认队列接纳最终上传后交付，与 try_take 共享一次消费权。见 gpu::queued。 */
+  [[nodiscard]] GRANIT_GPU_API std::optional<caors::result<queued<texture>>>
+  try_take_queued(const device&);
   /** 幂等。立即停止使用源，不撤回已接纳的工作。 */
   GRANIT_GPU_API void cancel() noexcept;
 };

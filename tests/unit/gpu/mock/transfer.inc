@@ -432,6 +432,22 @@ TEST_CASE("分批初始化只在最后一行完成后交付，取消与丢失均
     first->safe = true;
     root.poll();
   }
+  SECTION("提前消费只交付最后一批，前序条带仍须成功") {
+    REQUIRE_FALSE(op.try_take_queued(d));
+    first->safe = true;
+    root.poll();
+    auto result = op.try_take_queued(d);
+    REQUIRE(result);
+    REQUIRE(result->ok());
+    CHECK(d.contains(result->value().value.ref()));
+    CHECK_FALSE(result->value().upload.status());
+    CHECK(latest->submits == 2);
+    CHECK(op.try_take(d)->failed());
+    impl::latest_commands->safe = true;
+    root.poll();
+    REQUIRE(result->value().upload.status());
+    CHECK(result->value().upload.status()->ok());
+  }
   SECTION("尾行") {
     first->safe = true;
     root.poll();

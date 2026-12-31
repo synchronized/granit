@@ -32,6 +32,9 @@ struct geometry_upload_desc {
 /** 设备线程独占。移动转移请求，销毁放弃交付，不撤回已接纳的工作。 */
 class geometry_upload_request {
   std::optional<caors::result<geometry, caors::error>> advance_async();
+  std::optional<caors::result<gpu::queued<geometry>>> advance(const gpu::device&,
+                                                              bool wait_for_upload);
+  std::optional<caors::result<gpu::queued<geometry>>> advance_queued_async();
   friend struct gpu::detail::compound_async;
   void watch(gpu::detail::notification&, bool) noexcept;
   struct state;
@@ -51,6 +54,9 @@ public:
   /** 在原设备上推进录制和提交，外层空表示仍需宿主推进。终态只能取一次。
    * 传错设备不消费请求，原设备关闭后应放弃请求。 */
   [[nodiscard]] std::optional<caors::result<geometry>> try_take(const gpu::device&);
+  /** 默认队列接纳最终上传后交付，与 try_take 共享一次消费权。见 gpu::queued。 */
+  [[nodiscard]] std::optional<caors::result<gpu::queued<geometry>>>
+  try_take_queued(const gpu::device&);
   /** 幂等，放弃未取结果。 */
   void cancel() noexcept;
 };

@@ -757,9 +757,9 @@ material_result<bool> opaque_request::prepare_lighting(const gpu::device& d) {
     }
   }
   auto done = job.upload->status();
-  if (!done)
+  if (!done && uploads_ == gpu::upload_policy::completed)
     return false;
-  if (done->failed())
+  if (done && done->failed())
     return caors::unexpected{material_issue::upload_failed};
   job.uploaded = true;
   if ((job.lights || data_->sky) && data_->view_group.empty()) {

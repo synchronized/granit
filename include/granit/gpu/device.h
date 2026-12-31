@@ -1000,6 +1000,18 @@ private:
   detail::observation* record_;
 };
 
+/** 默认队列已接纳的资源版本。仅可直接用于同队列后续工作。
+ * upload 独立观察最后一批上传。帧退休时用 queue::reached 检查绘制点的连续成功，
+ * 失败则丢弃关联版本与结果。取消消费不会撤销提交，关闭时仍须推进排空。
+ */
+template <class T> struct queued {
+  T value;
+  submission upload;
+};
+
+/** 复合绘制准备的内部上传交付时机。提前交付须按 queued 的同队列约束使用。 */
+enum class upload_policy { completed, queued };
+
 /** 已结束的独占命令。重置或析构归还未提交的工作。 */
 class command_buffer {
 public:

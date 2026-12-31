@@ -105,6 +105,10 @@ texture_upload_request::begin_borrowed(const device& d, texture_desc desc,
   return state::start(d, desc, sources);
 }
 
+std::optional<caors::result<queued<texture>>> texture_upload_request::advance_queued_async() {
+  detail::device_borrow borrow(data_ ? data_->queue : queue{});
+  return try_take_queued(borrow.get());
+}
 void texture_upload_request::watch(detail::notification& node, bool attach) noexcept {
   if (data_->opening)
     detail::async_access::attach(*data_->opening, attach ? &node : nullptr);
@@ -177,10 +181,23 @@ caors::result<bool> texture_upload_request::record(const device& d) {
 }
 
 std::optional<caors::result<texture>> texture_upload_request::try_take(const device& d) {
+  auto ready = advance(d, true);
+  if (!ready)
+    return {};
+  if (!*ready)
+    return caors::unexpected{ready->error()};
+  return std::move(ready->value().value);
+}
+std::optional<caors::result<queued<texture>>>
+texture_upload_request::try_take_queued(const device& d) {
+  return advance(d, false);
+}
+std::optional<caors::result<queued<texture>>>
+texture_upload_request::advance(const device& d, bool wait_for_upload) {
   if (!data_)
     return fail();
   auto& s = *data_;
-  auto stop = [&](caors::error e) -> caors::result<texture> {
+  auto stop = [&](caors::error e) -> caors::result<queued<texture>> {
     cancel();
     return caors::unexpected{e};
   };
@@ -199,17 +216,19 @@ std::optional<caors::result<texture>> texture_upload_request::try_take(const dev
     s.candidate = std::move(*ready).value();
     s.opening.reset();
   }
+  auto deliver = [&]() -> caors::result<queued<texture>> {
+    auto finished = std::move(data_);
+    return queued<texture>{std::move(finished->candidate), *finished->observer};
+  };
   if (s.observer) {
     auto done = s.observer->status();
+    if (done && !*done)
+      return stop(done->error());
+    if ((done || !wait_for_upload) && s.accepted.index == s.levels.size())
+      return deliver();
     if (!done)
       return {};
-    if (!*done)
-      return stop(done->error());
     s.observer.reset();
-    if (s.accepted.index == s.levels.size()) {
-      auto finished = std::move(data_);
-      return std::move(finished->candidate);
-    }
   }
   if (s.commands.empty()) {
     auto ready = record(d);
@@ -226,6 +245,13 @@ std::optional<caors::result<texture>> texture_upload_request::try_take(const dev
                                         : caors::error{caors::errc::backend_failure});
   s.accepted = s.recorded;
   s.observer = std::move(receipt.observer);
+  // 前序条带已逐批确认成功，最后一批的观察者覆盖剩余工作。
+  if (!wait_for_upload && s.accepted.index == s.levels.size()) {
+    auto done = s.observer->status();
+    if (done && !*done)
+      return stop(done->error());
+    return deliver();
+  }
   return {};
 }
 } // namespace granit::gpu

@@ -29,12 +29,12 @@ struct shadow_maps::prepared {
     gpu::texture target;
     forward_opaque draw;
     rg::pass_observer observer;
-    bool complete() const {
+    bool complete(const gpu::queue& queue) const {
       auto last = observer.latest();
       if (!last)
         return false;
-      auto done = last->status();
-      return done && done->ok();
+      auto done = queue.reached(last->point());
+      return done && *done;
     }
   };
   caors::vector<layer> layers;
@@ -65,7 +65,7 @@ readiness shadow_maps::prepare(const feature_input& ctx) const noexcept {
       return readiness::unavailable;
   return readiness::ready;
 }
-bool shadow_maps::build(const feature_input&, blackboard& board, rg::builder& graph) const {
+bool shadow_maps::build(const feature_input& ctx, blackboard& board, rg::builder& graph) const {
   if (!data_)
     return false;
   auto& passes = *data_->passes;
@@ -78,7 +78,7 @@ bool shadow_maps::build(const feature_input&, blackboard& board, rg::builder& gr
     if (slot.failed())
       return false;
     auto initial = slot.value().initial();
-    if (layer.complete()) {
+    if (layer.complete(ctx.device.default_queue())) {
       outputs.push_back(initial);
       continue;
     }
@@ -102,6 +102,7 @@ bool shadow_maps::build(const feature_input&, blackboard& board, rg::builder& gr
 }
 struct shadow_cache::state {
   gpu::queue queue;
+  gpu::upload_policy uploads{};
   gpu::shader_library library;
   gpu::texture_desc desc;
   std::shared_ptr<shadow_maps::data> images = std::make_shared<shadow_maps::data>();
@@ -122,9 +123,10 @@ shadow_cache::shadow_cache(shadow_cache&&) noexcept = default;
 shadow_cache& shadow_cache::operator=(shadow_cache&&) noexcept = default;
 void shadow_cache::invalidate() noexcept { state_.reset(); }
 material_result<bool> shadow_cache::begin(const gpu::device& d, const shadow_plan& plan,
-                                          gpu::shader_library library) {
+                                          gpu::shader_library library, gpu::upload_policy uploads) {
   auto next = std::make_unique<state>();
   next->queue = d.default_queue();
+  next->uploads = uploads;
   if (next->queue.check(d, gpu::queue_operation::graphics).failed() || plan.layers().empty())
     return caors::unexpected{material_issue::incompatible};
   next->library = std::move(library);
@@ -172,13 +174,14 @@ material_result<bool> shadow_cache::begin(const gpu::device& d, const shadow_pla
     return before.vertex && before.fragment && before.vertex == after.vertex &&
            before.fragment == after.fragment;
   };
-  if (state_ && state_->queue.check(d, gpu::queue_operation::graphics).ok() &&
+  if (state_ && state_->uploads == uploads &&
+      state_->queue.check(d, gpu::queue_operation::graphics).ok() &&
       state_->images->rows == image.rows && state_->images->direction == image.direction &&
       state_->images->source == image.source && state_->images->cone == image.cone && matches() &&
       std::ranges::equal(state_->lists, next->lists, same))
     return state_->jobs.empty() &&
            std::ranges::all_of(state_->images->passes->layers,
-                               [](auto& layer) { return layer.complete(); });
+                               [&](auto& layer) { return layer.complete(state_->queue); });
   image.passes = std::make_shared<shadow_maps::prepared>();
   image.passes->desc = next->desc;
   for (auto& layer : plan.layers()) {
@@ -187,6 +190,7 @@ material_result<bool> shadow_cache::begin(const gpu::device& d, const shadow_pla
                                            SIZE_MAX, nullptr, 0);
     if (pass.failed())
       return caors::unexpected{pass.error()};
+    pass.value().set_upload_policy(uploads);
     next->jobs.push_back({std::move(pass).value(), d.request_texture(next->desc), {}, {}, {}});
   }
   state_ = std::move(next);

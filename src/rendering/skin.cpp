@@ -179,6 +179,11 @@ std::optional<caors::result<caors::vector<joint_palette>>> palette_batch_request
   gpu::detail::device_borrow borrow(data_ ? data_->queue : gpu::queue{});
   return try_take(borrow.get());
 }
+std::optional<caors::result<gpu::queued<caors::vector<joint_palette>>>>
+palette_batch_request::advance_queued_async() {
+  gpu::detail::device_borrow borrow(data_ ? data_->queue : gpu::queue{});
+  return try_take_queued(borrow.get());
+}
 void palette_batch_request::watch(gpu::detail::notification& node, bool attach) noexcept {
   auto& s = *data_;
   auto* waiter = attach ? &node : nullptr;
@@ -199,17 +204,17 @@ palette_batch_request::try_take(const gpu::device& d) {
     return {};
   if (!*ready)
     return caors::unexpected{ready->error()};
-  return std::move(ready->value().poses);
+  return std::move(ready->value().value);
 }
-std::optional<caors::result<queued_palettes>>
+std::optional<caors::result<gpu::queued<caors::vector<joint_palette>>>>
 palette_batch_request::try_take_queued(const gpu::device& d) {
   return advance(d, false);
 }
-std::optional<caors::result<queued_palettes>> palette_batch_request::advance(const gpu::device& d,
-                                                                             bool wait_for_upload) {
+std::optional<caors::result<gpu::queued<caors::vector<joint_palette>>>>
+palette_batch_request::advance(const gpu::device& d, bool wait_for_upload) {
   if (!data_ || data_->queue.check(d, gpu::queue_operation::transfer).failed())
     return invalid();
-  auto stop = [&](caors::error error) -> caors::result<queued_palettes> {
+  auto stop = [&](caors::error error) -> caors::result<gpu::queued<caors::vector<joint_palette>>> {
     data_.reset();
     return caors::unexpected{error};
   };
@@ -268,12 +273,21 @@ std::optional<caors::result<queued_palettes>> palette_batch_request::advance(con
     return stop(done->error());
   if (s.cache)
     s.cache->put({s.storage, done ? std::nullopt : s.upload});
-  queued_palettes results{std::move(s.results), *s.upload};
+  gpu::queued<caors::vector<joint_palette>> results{std::move(s.results), *s.upload};
   data_.reset();
   return results;
 }
 
 namespace {
+std::optional<caors::result<gpu::queued<joint_palette>>>
+single(std::optional<caors::result<gpu::queued<caors::vector<joint_palette>>>> result) {
+  if (!result)
+    return {};
+  if (!*result)
+    return caors::unexpected{result->error()};
+  return gpu::queued<joint_palette>{std::move(result->value().value.front()),
+                                    result->value().upload};
+}
 std::optional<caors::result<joint_palette>>
 single(std::optional<caors::result<caors::vector<joint_palette>>> result) {
   if (!result)
@@ -295,6 +309,13 @@ palette_request::begin(const gpu::device& d, palette_matrices matrices, palette_
 }
 std::optional<caors::result<joint_palette>> palette_request::advance_async() {
   return single(batch_.advance_async());
+}
+std::optional<caors::result<gpu::queued<joint_palette>>>
+palette_request::try_take_queued(const gpu::device& d) {
+  return single(batch_.try_take_queued(d));
+}
+std::optional<caors::result<gpu::queued<joint_palette>>> palette_request::advance_queued_async() {
+  return single(batch_.advance_queued_async());
 }
 void palette_request::watch(gpu::detail::notification& node, bool attach) noexcept {
   batch_.watch(node, attach);

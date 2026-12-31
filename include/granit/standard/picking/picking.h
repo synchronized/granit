@@ -24,11 +24,14 @@ enum class pick_issue {
 template <class T> using pick_result = caors::result<T, pick_issue>;
 /** 单个视图的一次异步拾取。设备线程串行使用。销毁放弃结果，在途提交仍需推进。 */
 class pick_request {
+  gpu::upload_policy uploads_{gpu::upload_policy::completed};
   struct state;
   std::unique_ptr<state> state_;
   explicit pick_request(std::unique_ptr<state>);
 
 public:
+  /** 在首次推进前选择内部上传交付时机。提前消费仅限默认队列，见 gpu::queued。 */
+  void set_upload_policy(gpu::upload_policy policy) noexcept { uploads_ = policy; }
   pick_request(pick_request&&) noexcept;
   pick_request& operator=(pick_request&&) noexcept;
   ~pick_request();

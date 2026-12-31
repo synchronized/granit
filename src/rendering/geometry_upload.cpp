@@ -59,6 +59,11 @@ std::optional<caors::result<geometry, caors::error>> geometry_upload_request::ad
   gpu::detail::device_borrow borrow(data_ ? data_->queue : gpu::queue{});
   return try_take(borrow.get());
 }
+std::optional<caors::result<gpu::queued<geometry>>>
+geometry_upload_request::advance_queued_async() {
+  gpu::detail::device_borrow borrow(data_ ? data_->queue : gpu::queue{});
+  return try_take_queued(borrow.get());
+}
 void geometry_upload_request::watch(gpu::detail::notification& node, bool attach) noexcept {
   if (auto* op = pending())
     gpu::detail::async_access::attach(*op, attach ? &node : nullptr);
@@ -202,9 +207,22 @@ caors::result<void> geometry_upload_request::record(const gpu::device& d, gpu::b
   }
 }
 std::optional<caors::result<geometry>> geometry_upload_request::try_take(const gpu::device& d) {
+  auto ready = advance(d, true);
+  if (!ready)
+    return {};
+  if (!*ready)
+    return caors::unexpected{ready->error()};
+  return std::move(ready->value().value);
+}
+std::optional<caors::result<gpu::queued<geometry>>>
+geometry_upload_request::try_take_queued(const gpu::device& d) {
+  return advance(d, false);
+}
+std::optional<caors::result<gpu::queued<geometry>>>
+geometry_upload_request::advance(const gpu::device& d, bool wait_for_upload) {
   if (!data_ || data_->queue.check(d, gpu::queue_operation::transfer).failed())
     return fail();
-  auto stop = [&](caors::error reason) -> caors::result<geometry> {
+  auto stop = [&](caors::error reason) -> caors::result<gpu::queued<geometry>> {
     cancel();
     return caors::unexpected{reason};
   };
@@ -228,11 +246,11 @@ std::optional<caors::result<geometry>> geometry_upload_request::try_take(const g
     data_->observer = receipt.observer;
   }
   auto done = submitted()->status();
-  if (!done)
+  if (!done && wait_for_upload)
     return {};
-  if (!*done)
+  if (done && !*done)
     return stop(done->error());
   auto completed = std::move(data_);
-  return std::move(completed->candidate);
+  return gpu::queued<geometry>{std::move(completed->candidate), *completed->observer};
 }
 } // namespace granit::rendering

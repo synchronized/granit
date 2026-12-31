@@ -20,4 +20,19 @@ inline auto caors_as_task(caors::scope& owner, palette_batch_request request) {
   return gpu::detail::compound_async::run<caors::vector<joint_palette>, caors::error>(
       owner, std::move(request));
 }
+/** 在设备执行器上等到上传接纳，消费约束见 gpu::queued。 */
+inline auto caors_as_queued_task(caors::scope& owner, palette_batch_request request) {
+  return gpu::detail::compound_async::run<gpu::queued<caors::vector<joint_palette>>, caors::error,
+                                          true>(owner, std::move(request));
+}
+/** 在设备执行器上等到上传接纳，消费约束见 gpu::queued。 */
+inline auto caors_as_queued_task(caors::scope& owner, palette_request request) {
+  return gpu::detail::compound_async::run<gpu::queued<joint_palette>, caors::error, true>(
+      owner, std::move(request));
+}
+/** 在设备执行器上等到上传接纳，消费约束见 gpu::queued。 */
+inline auto caors_as_queued_task(caors::scope& owner, geometry_upload_request request) {
+  return gpu::detail::compound_async::run<gpu::queued<geometry>, caors::error, true>(
+      owner, std::move(request));
+}
 } // namespace granit::rendering

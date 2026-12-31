@@ -90,11 +90,14 @@ public:
 };
 /** 在设备线程创建和推进。放弃请求不撤销已接纳的传输。 */
 class debug_request {
+  gpu::upload_policy uploads_{gpu::upload_policy::completed};
   struct state;
   std::unique_ptr<state> state_;
   explicit debug_request(std::unique_ptr<state>);
 
 public:
+  /** 在首次推进前选择内部上传交付时机。提前消费仅限默认队列，见 gpu::queued。 */
+  void set_upload_policy(gpu::upload_policy policy) noexcept { uploads_ = policy; }
   debug_request(debug_request&&) noexcept;
   debug_request& operator=(debug_request&&) noexcept;
   ~debug_request();

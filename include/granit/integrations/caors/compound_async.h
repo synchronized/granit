@@ -30,12 +30,17 @@ struct compound_async {
     }
   };
 
-  template <class T, class E, class Request>
+  template <class T, class E, bool Queued = false, class Request>
   static caors::task<gpu::await_result<T, E>> run(caors::scope& owner, Request request) {
     using error = typename gpu::await_result<T, E>::error_type;
     auto token = co_await caors::this_coro::cancellation_token{};
     while (!token.stop_requested()) {
-      auto ready = request.advance_async();
+      auto ready = [&] {
+        if constexpr (Queued)
+          return request.advance_queued_async();
+        else
+          return request.advance_async();
+      }();
       if (ready) {
         if (!*ready)
           co_return caors::unexpected{error{ready->error()}};
