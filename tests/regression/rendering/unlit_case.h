@@ -998,12 +998,19 @@ class scenario {
     const auto scene_format = round_ >= 31 ? gpu::texture_format::rgba16_float : format;
     if (scene_case >= 22 && scene_case < 26 && !env_) {
       if (!upload_env_) {
-        std::vector<caors::vec3> pixels(96, {0.5f, 0.5f, 0.5f});
+        // 半强度和法线贴图用最小两级图集，保留4×4的接缝与角点对照。
+        const unsigned edge = scene_case == 23 || scene_case == 25 ? 2u : 4u;
+        std::vector<caors::vec3> pixels(6 * edge * edge, {0.5f, 0.5f, 0.5f});
+        if (scene_case == 23) {
+          // 蓝色左右各半，跨 RGBE 指数。面中心解码后插值仍为半强度灰色。
+          for (std::size_t i = 0; i < pixels.size(); ++i)
+            pixels[i][2] = float(i % 2);
+        }
         if (scene_case == 24) {
           std::fill_n(pixels.begin(), 16, caors::vec3{0, 1, 1});
           std::fill_n(pixels.begin() + 16, 16, caors::vec3{1, 0, 0});
         }
-        auto baked = rd::environment_asset::bake(4, pixels, 64).value();
+        auto baked = rd::environment_asset::bake(edge, pixels, 64).value();
         upload_env_.emplace(device, rd::environment_asset::load(baked.bytes()).value());
       }
       auto ready = upload_env_->try_take(device);
@@ -1755,6 +1762,8 @@ public:
         int bg = std::to_integer<int>(data[0]);
         UNLIT_CHECK(std::abs(bg - (round_ == 24 ? 162 : round_ == 23 ? 41 : 81)) <= 2);
         UNLIT_CHECK(data[3] == std::byte{255});
+        if (round_ == 23)
+          UNLIT_CHECK(std::abs(std::to_integer<int>(data[2]) - 41) <= 2);
         if (round_ == 24) {
           UNLIT_CHECK(data[1] == std::byte{0});
           // 红面与灰面插值。交界为 3/4 红，角点为 2/3 红，两个后端均检查。

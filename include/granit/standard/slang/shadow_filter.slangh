@@ -12,11 +12,26 @@ struct GranitShadow {
 [[vk::binding(5, 0)]] Texture2D<float4> granit_map2;
 [[vk::binding(6, 0)]] Texture2D<float4> granit_map3;
 
-float4 granit_fetch(uint layer, int2 p) {
-  if (layer == 0) return granit_map0.Load(int3(p, 0));
-  if (layer == 1) return granit_map1.Load(int3(p, 0));
-  if (layer == 2) return granit_map2.Load(int3(p, 0));
-  return granit_map3.Load(int3(p, 0));
+float granit_pcf(Texture2D<float4> map, int2 center, int size, float receiver, float bias) {
+  float visibility = 0;
+  // 核完全落在当前级内时只检查一次边界，边缘仍将越界样本计为可见。
+  if (all(center > 0) && all(center < size-1)) {
+    [unroll] for (int y = -1; y <= 1; ++y)
+      [unroll] for (int x = -1; x <= 1; ++x) {
+        float4 depth = map.Load(int3(center + int2(x, y), 0));
+        visibility += granit_shadow_visibility(depth, receiver, bias);
+      }
+    return visibility / 9.0;
+  }
+  for (int y = -1; y <= 1; ++y) {
+    for (int x = -1; x <= 1; ++x) {
+      int2 tap = center + int2(x,y);
+      if (any(tap < 0) || any(tap >= size)) { visibility += 1; continue; }
+      float4 sample_depth = map.Load(int3(tap, 0));
+      visibility += granit_shadow_visibility(sample_depth, receiver, bias);
+    }
+  }
+  return visibility / 9.0;
 }
 float granit_shadow_factor(uint light, float3 world) {
   float4 settings = granit_shadow.rows[19];
@@ -34,15 +49,11 @@ float granit_shadow_factor(uint light, float3 world) {
   if (any(abs(p.xy) > 1.0) || p.z < 0.0 || p.z > 1.0) return 1.0;
   int size = (int)settings.w;
   int2 center = int2((p.xy * float2(0.5, -0.5) + 0.5) * settings.w);
-  float visibility = 0;
-  for (int y = -1; y <= 1; ++y) {
-    for (int x = -1; x <= 1; ++x) {
-      int2 tap = center + int2(x,y);
-      if (any(tap < 0) || any(tap >= size)) { visibility += 1; continue; }
-      float4 sample_depth = granit_fetch(layer, tap);
-      visibility += granit_shadow_visibility(sample_depth, p.z, granit_shadow.rows[18][layer]);
-    }
-  }
-  return visibility / 9.0;
+  // 每个片元只选择一次级联贴图。
+  float bias = granit_shadow.rows[18][layer];
+  if (layer == 0) return granit_pcf(granit_map0, center, size, p.z, bias);
+  if (layer == 1) return granit_pcf(granit_map1, center, size, p.z, bias);
+  if (layer == 2) return granit_pcf(granit_map2, center, size, p.z, bias);
+  return granit_pcf(granit_map3, center, size, p.z, bias);
 }
 #define GRANIT_SHADOWS

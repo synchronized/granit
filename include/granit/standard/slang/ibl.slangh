@@ -37,15 +37,26 @@ float4 main(bool front : SV_IsFrontFace,
   float rough=clamp(surface.surface_factors.x,0.045,1.0);
   GranitBrdf b = granit_brdf(base,metal,rough);
   int edge=(int)granit_env.rows[0].x;
-  float levels=granit_env.rows[1].x;
-  float lod=rough*levels;
-  float3 r=reflect(-v,n);
-  float3 filtered=lerp(granit_environment(r,(int)lod,false),
-      granit_environment(r,min((int)levels,(int)lod+1),false),frac(lod));
+  float3 r=granit_rotate_environment(reflect(-v,n));
+  float3 filtered, diffuse;
+  float3 direction=granit_rotate_environment(n);
+  // 最小图集仅有两级镜面和一级漫反射，固定尺寸和行偏移。
+  if (edge==2) {
+    filtered=granit_sample_environment(r,1,2);
+    if (rough<1.0) filtered=lerp(granit_sample_environment(r,2,0),filtered,rough);
+    diffuse=granit_sample_environment(direction,2,4);
+  } else {
+    diffuse=granit_sample_environment(direction,min(edge,16),2*edge);
+    float lod=rough*granit_env.rows[1].x;
+    int width=edge>>(int)lod;
+    filtered=granit_sample_environment(r,width,2*(edge-width));
+    if (width>1 && frac(lod)>0)
+      filtered=lerp(filtered,granit_sample_environment(r,width/2,2*edge-width),frac(lod));
+  }
   int2 cell=min(int2(float2(nv,rough)*32),31);
   cell.y+=2*edge+min(edge,16);
   float2 ab=granit_atlas.Load(int3(cell,0)).rg;
-  float3 indirect=granit_indirect_light(b,granit_environment(n,0,true),filtered,ab,
+  float3 indirect=granit_indirect_light(b,diffuse,filtered,ab,
                                         surface.surface_factors.y);
   return granit_output(direct+indirect,surface);
 }
