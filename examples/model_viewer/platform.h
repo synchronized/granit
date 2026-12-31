@@ -113,7 +113,8 @@ struct platform {
                 self.wake();
             }};
   }
-  void schedule(bool shown, const granit::gpu::instance& root, bool closing, bool rotating) {
+  void schedule(bool shown, const granit::gpu::instance& root, bool closing, bool rotating,
+                bool idle) {
     if (!shown)
       return;
     // 呈现后交还刷新回调。设备通知可能需要很多次很短的推进，按实际经过时间让出。
@@ -151,8 +152,8 @@ struct platform {
       spins = 0;
       return;
     }
-    // 有限快速推进，给并行准备留出机会。映射和其他工作仍可能需要主动轮询。
-    if (++spins < 8)
+    // 执行器空闲时更早让出主线程。通知未覆盖的操作仍由超时继续推进。
+    if (++spins < (idle ? 2u : 8u))
       return;
     pause(false);
   }
@@ -211,7 +212,7 @@ struct platform {
   void presented(bool) {}
   static constexpr bool defer_frame = false;
   granit::gpu::progress_callback progress_hook() { return {}; }
-  void schedule(bool, const granit::gpu::instance&, bool, bool) {}
+  void schedule(bool, const granit::gpu::instance&, bool, bool, bool) {}
   void report_wakeups() const {}
 };
 #endif
