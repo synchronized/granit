@@ -86,6 +86,8 @@ struct scene::state {
 };
 struct snapshot::data {
   std::shared_ptr<accounting> budget;
+  // 一次性快照的嵌套数组共享存储。先析构所有对象，最后释放存储。
+  std::optional<caors::arena_resource> storage;
   caors::vector<snapshot_object> objects;
   sync_point point{};
   std::uint64_t revision{};
@@ -105,11 +107,27 @@ struct snapshot::data {
 };
 scene_result<snapshot> snapshot::create(std::span<const object> items) {
   return guarded([&]() -> scene_result<snapshot> {
-    scene world(1);
-    auto ids = world.replace({1, 0}, items);
-    if (ids.failed())
-      return caors::unexpected{ids.error()};
-    return world.publish();
+    auto s = std::make_shared<data>();
+    s->point = {1, 0};
+    s->revision = 1;
+    if (items.empty())
+      return snapshot(std::move(s));
+    s->objects.reserve(items.size());
+    // 仍由独立槽表签发身份，避免不同快照或场景之间的身份碰撞。
+    table ids;
+    auto& storage = s->storage.emplace(std::min<std::size_t>(items.size(), 16384) *
+                                       (sizeof(lod_level) + sizeof(material)));
+    for (const auto& item : items) {
+      if (!valid(item))
+        return caors::unexpected{invalid_object};
+      object_id id;
+      id.value_ = ids.emplace(s->objects.size());
+      s->objects.push_back(
+          {id,
+           {item.world, item.bounds, caors::vector<lod_level>(item.levels, &storage),
+            caors::vector<material>(item.materials, &storage), item.pose}});
+    }
+    return snapshot(std::move(s));
   });
 }
 sync_point snapshot::applied() const noexcept { return data_->point; }
@@ -301,24 +319,27 @@ scene_result<void> visibility::consume(snapshot source, caors::math::frustum f, 
     caors::vector<lod_demand> demands;
     // 按需起步，限制稀疏大场景的首次分配，后续按真实可见数量增长。
     const auto initial = std::min<std::size_t>(source.objects().size(), 512);
-    for (std::size_t i = 0; i < source.objects().size(); ++i) {
-      auto& row = source.objects()[i];
+    auto rows = source.objects();
+    for (std::size_t i = 0; i < rows.size(); ++i) {
+      auto& row = rows[i];
       auto& item = row.value;
       if (!std::visit([&](auto& bounds) { return intersects(f, bounds); }, item.bounds))
         continue;
-      vec3_t<double> center{};
-      if (auto* s = std::get_if<sphere>(&item.bounds))
-        center = vec3_t<double>(s->center);
-      else {
-        auto& box = std::get<aabb>(item.bounds);
-        center = (vec3_t<double>(box.min) + vec3_t<double>(box.max)) * 0.5;
-      }
-      auto delta = center - vec3_t<double>(eye);
-      auto distance = std::hypot(delta.x, delta.y, delta.z);
       auto& levels = item.levels;
       std::size_t desired = 0;
-      while (desired + 1 < levels.size() && distance >= levels[desired + 1].distance)
-        ++desired;
+      if (levels.size() > 1) {
+        vec3_t<double> center{};
+        if (auto* s = std::get_if<sphere>(&item.bounds))
+          center = vec3_t<double>(s->center);
+        else {
+          auto& box = std::get<aabb>(item.bounds);
+          center = (vec3_t<double>(box.min) + vec3_t<double>(box.max)) * 0.5;
+        }
+        auto delta = center - vec3_t<double>(eye);
+        auto distance = std::hypot(delta.x, delta.y, delta.z);
+        while (desired + 1 < levels.size() && distance >= levels[desired + 1].distance)
+          ++desired;
+      }
       if (!levels[desired].resident) {
         if (demands.empty())
           demands.reserve(initial);

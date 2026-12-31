@@ -19,6 +19,7 @@ namespace granit::rendering {
 /** 仅在本次运行的所属场景基线中有效，不能用作快照下标。 */
 class object_id {
   friend class scene;
+  friend class snapshot;
   caors::slot_map<std::size_t>::handle value_;
 
 public:

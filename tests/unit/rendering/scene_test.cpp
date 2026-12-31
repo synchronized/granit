@@ -14,6 +14,13 @@
 #include <unordered_set>
 namespace granit::rendering {
 namespace {
+void release_reader(snapshot reader) {
+#if !CAORS_PLATFORM_WEB || defined(__EMSCRIPTEN_PTHREADS__)
+  std::thread([](snapshot) {}, std::move(reader)).join();
+#else
+  (void)reader;
+#endif
+}
 object placeholder(float x) {
   object item;
   item.bounds = caors::math::sphere{{x, 0, 0}, 1};
@@ -39,6 +46,25 @@ TEST_CASE("独立快照复制输入并隔离对象身份", "[rendering_scene]") 
   REQUIRE(camera.consume(source, box(), {}).ok());
   CHECK(camera.visible().size() == 1);
   CHECK(snapshot::create({}).value().objects().empty());
+}
+
+TEST_CASE("一次性快照冻结独立数组，跨线程释放不影响取出的对象副本", "[rendering_scene]") {
+  object items[] = {placeholder(0), placeholder(1)};
+  auto first = snapshot::create(items).value();
+  CHECK(first.revision() == 1);
+  REQUIRE(first.objects().size() == 2);
+  CHECK(first.objects()[0].id != first.objects()[1].id);
+  items[1].levels[1].distance = 20;
+  auto second = snapshot::create(items).value();
+  CHECK(first.objects()[1].id != second.objects()[1].id);
+  CHECK(first.objects()[1].value.levels[1].distance == 10);
+  CHECK(second.objects()[1].value.levels[1].distance == 20);
+  items[1].levels.clear();
+  CHECK(snapshot::create(items).error() == scene_issue::invalid_object);
+  auto copy = first.objects()[1].value;
+  release_reader(std::move(first));
+  copy.levels.push_back({30, {}});
+  CHECK(copy.levels[1].distance == 10);
 }
 
 TEST_CASE("可见对象按身份反查代理，旧快照与新代独立", "[rendering_scene]") {
@@ -161,9 +187,7 @@ TEST_CASE("最后读者释放后才复用快照数组，空闲存储不占发布
     CHECK(reader.objects().data() != first.objects().data());
     CHECK(world.publish().error() == scene_issue::capacity);
     CHECK(world.stats().bytes == 2 * bytes);
-#if !CAORS_PLATFORM_WEB || defined(__EMSCRIPTEN_PTHREADS__)
-    std::thread([](snapshot) {}, std::move(reader)).join();
-#endif
+    release_reader(std::move(reader));
   }
   REQUIRE(world.stats().live == 1);
   CHECK(world.stats().bytes == bytes);
