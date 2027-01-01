@@ -650,7 +650,6 @@ link link::configure(const link& source, swapchain_desc desc) const noexcept {
   ++op->references;
   return link(op);
 }
-acquire_error link::acquire(resource_id& id) const noexcept { return acquire(id, false); }
 acquire_error link::acquire(resource_id& id, bool overlap) const noexcept {
   using caors::errc;
   using enum acquire_issue;

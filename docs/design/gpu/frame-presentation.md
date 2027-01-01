@@ -98,7 +98,8 @@
 [Vulkan 实现](../../../src/gpu/backends/vulkan/swapchain.cpp)使用零超时取得和 Fence 轮询。已取得但 Fence
 尚未完成时保留内部索引，下次重试同一次取得。每个图像各有一个渲染完成信号量。
 默认 `swapchain::try_acquire()` 等待本窗口之前的视图解除录制和提交保活。
-Vulkan 即时模式可通过 `try_acquire_overlapped()` 在上一份已呈现视图仍被保活时取得下一份，
+`try_acquire()` 默认限制为一份，`max_presented_frames` 只接受 1 或 2。Vulkan 即时模式
+可用 `try_acquire({.max_presented_frames = 2})` 在上一份已呈现视图仍被保活时取得下一份，
 其他模式按默认限制处理。每个窗口最多保活两份视图，同时只能有一份未呈现的取得资格。
 槽满时返回 `not_ready`，切回默认取得须等待两个槽都释放。重配和关闭也等待全部保活解除，
 之后仍按原生图像逐一验证呈现同步。槽位释放不能代替呈现完成证明。

@@ -320,10 +320,13 @@ TEST_CASE("交换链交叠保活有上限，重配和关闭等待全部旧视图
   root.poll();
   auto chain = std::move(*opening.try_take()).value();
   auto submit = [&] {
-    auto next = chain.try_acquire_overlapped();
+    CHECK(chain.try_acquire({0}).error().issue == acquire_issue::failed);
+    CHECK(chain.try_acquire({3}).error().issue == acquire_issue::failed);
+    auto next = chain.try_acquire({.max_presented_frames = 2});
     REQUIRE(next.ok());
     auto image = std::move(next).value();
-    REQUIRE(chain.try_acquire_overlapped().error().issue == acquire_issue::not_ready);
+    REQUIRE(chain.try_acquire({.max_presented_frames = 2}).error().issue ==
+            acquire_issue::not_ready);
     auto record = [&] {
       auto encoder = d.create_command_encoder().value();
       REQUIRE(encoder.begin_render_pass(image.view()).ok());
@@ -343,7 +346,7 @@ TEST_CASE("交换链交叠保活有上限，重配和关闭等待全部旧视图
   CHECK(chain.try_acquire().error().issue == acquire_issue::not_ready);
   auto second = submit();
   root.poll();
-  CHECK(chain.try_acquire_overlapped().error().issue == acquire_issue::not_ready);
+  CHECK(chain.try_acquire({.max_presented_frames = 2}).error().issue == acquire_issue::not_ready);
   CHECK(d.default_queue().submit(second).issue == submit_issue::expired_image);
   CHECK(second.empty());
   root.poll();
@@ -422,7 +425,7 @@ TEST_CASE("取得资格绑定目标和一次提交，未释放录制阻止退休
   latest->busy = false;
   CHECK(first.present(img, point).disposition == present_disposition::queued);
   CHECK(img.configuration().failed());
-  CHECK(first.try_acquire_overlapped().error().issue == acquire_issue::not_ready);
+  CHECK(first.try_acquire({.max_presented_frames = 2}).error().issue == acquire_issue::not_ready);
   CHECK(d.default_queue().submit(duplicate).issue == submit_issue::expired_image);
   root.poll();
   img = second.try_acquire().value();
