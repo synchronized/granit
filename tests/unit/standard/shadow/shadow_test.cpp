@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Granit contributors
 
+#include "../../../../src/standard/shadow/caster_list.h"
 #include <catch2/catch_test_macros.hpp>
 #include <granit/standard/shadow/shadow.h>
 #include <limits>
@@ -21,6 +22,10 @@ TEST_CASE("方向光分级稳定并独立收集相机背后的遮挡物", "[stan
   auto a = shadow_plan::directional(source, camera, {}).value();
   REQUIRE(a.layers().size() == 4);
   CHECK(a.resolution() == 2048);
+  constexpr auto bytes = 4ull * 2048 * 2048 * 4;
+  CHECK(detail::shadow_history_bytes(a, bytes - 1) == 0);
+  CHECK(detail::shadow_history_bytes(a, bytes) == bytes);
+  CHECK(detail::shadow_history_bytes(a, 0) == 0);
   camera.eye.x = 0.0001f;
   auto b = shadow_plan::directional(source, camera, {}).value();
   auto edge = camera.near_distance;

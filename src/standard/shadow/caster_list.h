@@ -5,6 +5,7 @@
 #include "../../rendering/draw_list_access.h"
 #include "../forward/storage.h"
 #include <algorithm>
+#include <granit/standard/shadow/shadow.h>
 
 namespace granit::rendering::detail {
 // 只在同一次 Forward 准备中比较。快照存储仍被两个视图持有，不能用局部版本号代替。
@@ -18,6 +19,14 @@ inline bool same_selection(const visibility& main, const visibility& casters) no
 
 inline bool blended(const draw_packet& packet) {
   return packet.binding.alpha() == alpha_mode::blend;
+}
+
+inline std::uint64_t shadow_history_bytes(const shadow_plan& plan, std::uint64_t budget) {
+  const auto size = plan.resolution();
+  const auto count = plan.layers().size();
+  if (!size || !count || size > budget / 4 / size / count)
+    return 0;
+  return 4ull * size * size * count;
 }
 
 // 主视图仅借用到 begin 返回。跨异步阶段只保留不可变绘制包。

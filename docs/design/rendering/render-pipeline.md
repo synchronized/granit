@@ -228,8 +228,8 @@ GRP30、31、49 继承 RND51 的方向光级联阴影、聚光阴影与 PCF 过�
 黑板传递同一组逻辑版本，接收 Pass 逐级声明读取。没有接收者时允许裁剪阴影绘制。
 仅实际执行且提交成功完成的写入可命中。构建、录制、拒绝、裁剪都不能发布结果。
 主动失效隔离旧版本，不撤销已接纳的工作。原地修改几何内容时须失效并重新准备。
-排队上传时，若两份存储都忙，Forward 的天空、场景及每层阴影可各按需多缓存一个不超过
-64 KiB 的缓冲。边长不超过 1024 的阴影还可多保留一代纹理，每层额外图像数据最多 4 MiB。
+排队上传时，Forward 先为全部阴影层预留第三代 RGBA8 纹理的逻辑字节，容纳不下则不预留。
+剩余预算均分给天空、场景和每层阴影的第三个缓冲槽。具体见[缓存预算](../../reference/standard.md)。
 仅在提交完成、旧快照释放且设备确认资源空闲后重用阴影纹理，否则继续分配。
 标准接收入口 `opaque_request::begin_shadowed_scene` 指定打包光源下标，仅衰减该光源直接光。
 每次标准绘制绑定一组方向光级联或一张聚光图。使用独立纹理防止级联间串色。
@@ -243,7 +243,8 @@ GRP30、31、49 继承 RND51 的方向光级联阴影、聚光阴影与 PCF 过�
 宿主提供已经解码的线性 sRGB HDR 立方体。工具侧调用 `environment_asset::bake`，
 保存 `bytes()`。运行时 `load` 校验并复制制品，`environment_request` 在设备线程异步上传一次。
 `environment_light` 引用已就绪的环境资源，指定照度、艺术倍率和绕世界 +Y 轴的旋转角。
-`environment_light::ambient_cube` 默认关闭。开启时，物体的间接光使用漫反射层六个面中心
+`environment_light::sampling` 默认使用 `environment_sampling::prefiltered`。
+显式选择 `environment_sampling::ambient_cube` 时，物体的间接光使用漫反射层六个面中心
 的线性颜色，按旋转后的法线与反射向量分别以分量平方加权。镜面仍使用 BRDF 查找表，
 但会丢失预过滤层中的方向细节。天空继续使用原图，均匀环境仍走常量采样路径。
 `opaque_request::begin_environment_scene` 使用直接光与 IBL，可同时接收阴影。

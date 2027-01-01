@@ -192,7 +192,7 @@ struct opaque_request::lighting_job {
     // 常量区以 vec4 结束，尾部可直接作为实例流。单缓冲超限时保留独立分配。
     auto acquire = [&](gpu::buffer_desc desc) {
       // 第三槽只缓存小批次。超限时布局仍随本次任务使用，缓冲走临时分配。
-      if (storage && storage->overflow_slot && desc.size > 64 * 1024)
+      if (storage && desc.size > storage->limit)
         storage.reset();
       if (storage) {
         if (storage->fits(desc)) {
@@ -260,7 +260,8 @@ material_result<opaque_request> opaque_request::start(
   if (env) {
     if (!env->map.data_ || !d.contains(env->map.data_->view.ref()))
       return caors::unexpected{material_issue::device_mismatch};
-    if (!(env->lux >= 0 && env->multiplier >= 0) || !std::isfinite(env->rotation_radians) ||
+    if (env->sampling > environment_sampling::ambient_cube ||
+        !(env->lux >= 0 && env->multiplier >= 0) || !std::isfinite(env->rotation_radians) ||
         !std::isfinite(env->lux * env->multiplier) || env->lux * env->multiplier > 1e20f)
       return caors::unexpected{material_issue::invalid_parameter};
     layout.insert(layout.end(), std::begin(env_layout), std::end(env_layout));
@@ -327,7 +328,7 @@ material_result<opaque_request> opaque_request::start(
       job.environment_rows[1][0] *= -1.f;
     auto& rows = job.environment_rows;
     rows[1][1] = env->map.data_->uniform ? 1.f : 0.f;
-    if (env->ambient_cube && !sky && !env->map.data_->uniform) {
+    if (env->sampling == environment_sampling::ambient_cube && !sky && !env->map.data_->uniform) {
       // 天空独用逆投影矩阵。物体程序复用这些行及第 1 行末尾，保持原有绑定布局。
       const auto& a = env->map.data_->axes;
       rows[1][1] = 2.f;
@@ -853,7 +854,7 @@ material_result<bool> opaque_request::prepare_lighting(const gpu::device& d) {
         constants[count++] = *edge;
       }
       if (job.lights && data_->environment && data_->environment->map.data_->linear &&
-          !data_->environment->ambient_cube) {
+          data_->environment->sampling == environment_sampling::prefiltered) {
         const auto& rows = job.lights->values();
         if (rows[0][3] == 1.f && rows[1][3] == 0.f) {
           if (auto sun = entry->specialize("granit_sun_small_ibl", 1))
@@ -1052,7 +1053,10 @@ material_result<forward_recipe> forward_recipe::compose(const forward_opaque& sc
   auto mapped = tone.apply(scene.color(), exposure);
   if (mapped.failed())
     return caors::unexpected{mapped.error()};
-  forward_recipe recipe{{}, scene.color(), scene.depth(), mapped.value().color()};
+  forward_recipe recipe;
+  recipe.hdr = scene.color();
+  recipe.depth = scene.depth();
+  recipe.color = mapped.value().color();
   auto add = [&](const auto& feature) {
     recipe.definition.add(requirement::required, [feature](const gpu::device&) { return feature; });
   };
@@ -1061,7 +1065,7 @@ material_result<forward_recipe> forward_recipe::compose(const forward_opaque& sc
   add(scene);
   add(mapped.value());
   if (filters.empty())
-    recipe.mapping = mapped.value();
+    recipe.mapping_ = mapped.value();
   for (std::size_t i = 0; i < filters.size(); ++i) {
     if (filters[i].encodes_srgb() && i + 1 != filters.size())
       return caors::unexpected{material_issue::incompatible};

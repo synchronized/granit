@@ -11,6 +11,7 @@ struct manual_exposure {
   /** 非有限输入或无法表示的正倍率返回 invalid_argument。 */
   [[nodiscard]] caors::result<float> linear_scale() const noexcept;
 };
+enum class surface_filter { nearest, bilinear };
 enum class post_effect { tone_map, fxaa, encode_srgb };
 class post_pass;
 class post_request;
@@ -32,15 +33,17 @@ public:
   /** 按值冻结输入键与曝光。仅 tone_map 需要曝光，缺少或多传均失败。 */
   [[nodiscard]] material_result<post_pass>
   apply(key<render_graph::version>, std::optional<manual_exposure> exposure = {}) const;
-  /** 仅供 encode_srgb 使用。指定窗口像素大小时按最近邻缩放，否则要求与输入同尺寸。
+  /** 仅供 encode_srgb 使用。指定窗口像素大小时默认最近邻缩放，双线性在编码前过滤。
    * 零尺寸返回 invalid_parameter，不支持缩放的旧归档返回 incompatible。 */
   [[nodiscard]] material_result<surface_pass>
-  to_surface(key<render_graph::version> input, std::optional<gpu::pixel_extent> output = {}) const;
+  to_surface(key<render_graph::version> input, std::optional<gpu::pixel_extent> output = {},
+             surface_filter filter = surface_filter::nearest) const;
 };
 /** 只声明输出，提交与呈现由宿主驱动。 */
 class surface_pass {
   friend struct forward_recipe;
   float exposure_{};
+  surface_filter filter_{};
   friend class post_filter;
   post_filter mapper_;
   key<render_graph::version> input_;

@@ -13,8 +13,18 @@ float4 fetch_pixel(int2 p) {
   return source_image.Load(int3(clamp(p, int2(0,0), int2(settings[0].xy)-1),0));
 }
 
+[SpecializationConstant] const int granit_surface_bilinear = 1;
 float4 main(float4 position : SV_Position) : SV_Target0 {
   float2 pixel = position.xy;
+  // 负横向比例选择线性预乘颜色的双线性过滤，最后才做 sRGB 编码。
+  if (granit_surface_bilinear != 0 && settings[0].z < 0) {
+    float2 p = pixel * abs(settings[0].zw) - 0.5;
+    int2 i = int2(floor(p));
+    float2 t = frac(p);
+    float4 a = lerp(fetch_pixel(i), fetch_pixel(i + int2(1,0)), t.x);
+    float4 b = lerp(fetch_pixel(i + int2(0,1)), fetch_pixel(i + int2(1,1)), t.x);
+    return granit_encode_srgb(lerp(a,b,t.y));
+  }
   if (granit_surface_scale != 0 && settings[0].z > 0)
     pixel *= settings[0].zw;
   float4 c = fetch_pixel(int2(pixel));

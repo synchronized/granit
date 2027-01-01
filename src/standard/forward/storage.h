@@ -9,7 +9,7 @@
 namespace granit::rendering::detail {
 // 每个视图的天空、场景和各阴影层独占各自的池。布局和天空环境在视图换主前固定。
 struct forward_storage {
-  bool overflow_slot{};
+  std::uint64_t limit{UINT64_MAX};
   gpu::bind_group_layout layout;
   gpu::buffer_desc desc{};
   gpu::buffer buffer;
@@ -37,18 +37,27 @@ struct forward_storage {
 
 struct forward_pool {
   std::array<std::shared_ptr<forward_storage>, 3> slots{};
+  std::uint64_t extra_bytes{};
+
+  void set_budget(std::uint64_t bytes) {
+    extra_bytes = bytes;
+    // 仅撤回缓存持有，旧配方与命令继续独立保活。
+    if (slots[2] && (!bytes || slots[2]->desc.size > bytes))
+      slots[2].reset();
+  }
 
   std::shared_ptr<forward_storage> take(const gpu::device& d, gpu::upload_policy uploads) {
     // 排队上传时，上一轮的图和在途命令可能同时保活两个槽。只在此时按需启用第三槽。
-    const auto count = uploads == gpu::upload_policy::queued ? 3u : 2u;
+    const auto count = extra_bytes && uploads == gpu::upload_policy::queued ? 3u : 2u;
     for (unsigned i = 0; i < count; ++i) {
       auto& slot = slots[i];
-      if (!slot) {
+      if (!slot)
         slot = std::make_shared<forward_storage>();
-        slot->overflow_slot = i == 2;
-      }
-      if (slot.use_count() == 1 && slot->idle(d))
+      if (slot.use_count() == 1 && slot->idle(d)) {
+        if (i == 2)
+          slot->limit = extra_bytes;
         return slot;
+      }
     }
     return {};
   }

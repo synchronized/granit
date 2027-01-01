@@ -194,6 +194,11 @@ material_result<bool> shadow_cache::begin_impl(const gpu::device& d, const shado
     return before.vertex && before.fragment && before.vertex == after.vertex &&
            before.fragment == after.fragment;
   };
+  const bool keep_extra = options.uploads == gpu::upload_policy::queued &&
+                          detail::shadow_history_bytes(plan, options.extra_cache_bytes) != 0;
+  if (state_ && !keep_extra)
+    for (auto& old : state_->retired)
+      old.older.texture.reset();
   if (state_ && state_->uploads == options.uploads &&
       state_->queue.check(d, gpu::queue_operation::graphics).ok() &&
       state_->images->rows == image.rows && state_->images->direction == image.direction &&
@@ -235,8 +240,8 @@ material_result<bool> shadow_cache::begin_impl(const gpu::device& d, const shado
         };
         if (available(old.previous)) {
           job.target = old.previous.texture;
-        } else if (options.uploads == gpu::upload_policy::queued && size <= 1024) {
-          // 双帧交替时上一代可能仍被引用。多留一代，限制每层额外 RGBA8 数据为 4 MiB。
+        } else if (keep_extra) {
+          // 双帧交替时上一代可能仍被引用。仅在预算内多留一代。
           history.older = old.previous;
           if (available(old.older))
             job.target = old.older.texture;

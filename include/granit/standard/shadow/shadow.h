@@ -87,6 +87,8 @@ public:
 /** 阴影缓存准备的可选参数。 */
 struct shadow_cache_options {
   gpu::upload_policy uploads{gpu::upload_policy::completed};
+  /** 排队上传时第三代阴影图的总逻辑字节上限，零禁用。 */
+  std::uint64_t extra_cache_bytes{16ull << 20};
 };
 
 /** 每个投影光源和视图独占一个缓存。设备线程串行调用。 */

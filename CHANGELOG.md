@@ -8,6 +8,13 @@
 
 ## Unreleased
 
+- Forward 延后绘制天空，支持线性半精度环境图集硬件过滤、单方向光特化和级联选层优化。
+  默认保留预过滤环境，六方向近似需显式设置 `light.sampling = environment_sampling::ambient_cube`。
+- 排队上传可用 `extra_cache_bytes` 限制额外缓存。Vulkan 即时呈现可用
+  `try_acquire({.max_presented_frames = 2})` 允许双帧交叠，默认仍为单帧。
+- `recipe.to_surface(encode)` 可合并标准色调映射与 sRGB 编码。显式缩放支持最近邻或
+  `surface_filter::bilinear`。使用新版标准着色器时请重新生成归档并重新编译调用方。
+
 ## 0.99.0 - 2027-01-01
 
 - Forward 按视图复用场景常量、实例缓冲、绑定布局和天空绑定组。

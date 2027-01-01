@@ -1486,15 +1486,24 @@ TEST_CASE("Forward 等待随视图移动，取消归还等待权，失效隔离�
     }
     auto recipe = std::move(resumed).try_get().value();
     REQUIRE(recipe.ok());
-    REQUIRE(recipe->mapping.has_value());
     CHECK(recipe->to_surface(tone).failed());
     auto encode =
         finish(rd::post_request::begin(d, portable::standard(), rd::post_effect::encode_srgb,
                                        texture_format::rgba8_unorm)
                    .value());
-    CHECK(recipe->to_surface(encode).ok());
-    recipe->mapping.reset();
-    CHECK(recipe->to_surface(encode).ok());
+    rd::blackboard board;
+    const rd::frame frame{};
+    rd::feature_input ctx{d, frame, board, {}};
+    REQUIRE(board.put(recipe->hdr, granit::render_graph::version{}));
+    CHECK(recipe->to_surface(encode).value().prepare(ctx) == rd::readiness::ready);
+    CHECK(
+        encode.to_surface(recipe->color, pixel_extent{127, 79}, rd::surface_filter::bilinear).ok());
+    CHECK(encode.to_surface(recipe->color, {}, rd::surface_filter::bilinear).failed());
+    recipe->color = {};
+    auto separate = recipe->to_surface(encode).value();
+    CHECK(separate.prepare(ctx) == rd::readiness::missing_input);
+    REQUIRE(board.put(recipe->color, granit::render_graph::version{}));
+    CHECK(separate.prepare(ctx) == rd::readiness::ready);
     moved.invalidate();
     CHECK(runtime.drained());
     render.close();

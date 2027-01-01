@@ -52,12 +52,14 @@ class environment_map {
   std::shared_ptr<const storage> data_;
   explicit environment_map(storage data) : data_(std::make_shared<storage>(std::move(data))) {}
 };
+/** 完整预过滤环境或六方向近似。 */
+enum class environment_sampling { prefiltered, ambient_cube };
 /** 各朝向平均照度乘艺术倍率，角度为绕 +Y 轴的弧度。 */
 struct environment_light {
   environment_map map;
   float lux{1}, multiplier{1}, rotation_radians{};
   /** 以六个轴向的漫反射颜色近似间接光，镜面细节会变柔。天空仍按原图采样。 */
-  bool ambient_cube{};
+  environment_sampling sampling{environment_sampling::prefiltered};
 };
 /** 设备线程串行推进。请求保活制品至上传，销毁只撤回等待。 */
 class environment_request {

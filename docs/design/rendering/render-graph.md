@@ -295,10 +295,13 @@ GPU 编码时复核归属、有效期、布局和附件格式。绘制失败时�
 取得图像，图内不发布可供后续采样的版本。编译计划不持有窗口或取得资格。
 
 原尺寸窗口可将 `recipe.to_surface(encode)` 作为末尾特性。若 Forward 没有附加滤镜、
-色调映射目标为 RGBA8Unorm，且编码程序支持 `granit_surface_filmic`，该特性直接从
+配方的 HDR 与颜色键仍匹配原映射，目标为 RGBA8Unorm，色调映射程序声明
+`granit_standard_filmic` 且编码程序支持 `granit_surface_filmic`，该特性直接从
 HDR 输入完成曝光、色调映射、RGBA8 量化和 sRGB 编码。无人读取 `recipe.color` 时
 渲染图可裁剪独立色调映射。需要读回同一中间结果或缩放时仍使用
-`encode.to_surface(recipe.color, ...)`。
+`encode.to_surface(recipe.color, ...)`。显式指定输出尺寸时默认最近邻，可传第三个参数
+`surface_filter::bilinear` 对线性预乘颜色先过滤再编码。双线性需要编码程序声明
+`granit_surface_bilinear`，未指定尺寸时选择双线性会返回参数错误。
 
 设备线程推进 `execution::poll` 至就绪后再调用 `swapchain::try_acquire`。
 取得成功时调用 `execution::submit(device, image)`。执行检查资格、设备和尺寸，

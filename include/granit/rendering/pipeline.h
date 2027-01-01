@@ -12,6 +12,9 @@ namespace granit::rendering {
 template <class T> class key {
   friend class blackboard;
   std::shared_ptr<const void> token_ = std::make_shared<int>();
+
+public:
+  friend bool operator==(const key&, const key&) noexcept = default;
 };
 /** 仅在单次构建内有效。键与值均由表保活，借用至构建结束。 */
 class blackboard {

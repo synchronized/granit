@@ -148,6 +148,13 @@ material_result<void> forward_renderer::begin(const gpu::device& d, forward_view
   if (!state.data_)
     fresh = std::make_unique<forward_view_state::state>();
   auto& s = fresh ? *fresh : *state.data_;
+  const auto budget = input.uploads == gpu::upload_policy::queued ? input.extra_cache_bytes : 0;
+  const auto history = detail::shadow_history_bytes(plan.value(), budget);
+  const auto share = (budget - history) / (2 + plan.value().layers().size());
+  s.sky_pool.set_budget(share);
+  s.scene_pool.set_budget(share);
+  for (auto& pool : s.shadow_pools)
+    pool.set_budget(share);
   auto sky = opaque_request::sky_impl(d, gpu::texture_format::rgba16_float,
                                       scene.inverse_view_projection(), data_->library,
                                       data_->environment, {.uploads = input.uploads}, &s.sky_pool);
@@ -160,7 +167,8 @@ material_result<void> forward_renderer::begin(const gpu::device& d, forward_view
   detail::shadow_draw_source source{
       visible, std::make_shared<const draw_list>(std::move(list).value()), batches, s.shadow_pools};
   auto shadow =
-      s.cache.begin_impl(d, plan.value(), data_->library, {.uploads = input.uploads}, &source);
+      s.cache.begin_impl(d, plan.value(), data_->library,
+                         {.uploads = input.uploads, .extra_cache_bytes = history}, &source);
   if (shadow.failed()) {
     state.invalidate();
     return caors::unexpected{shadow.error()};

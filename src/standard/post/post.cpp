@@ -22,7 +22,7 @@ caors::result<float> manual_exposure::linear_scale() const noexcept {
 }
 struct post_filter::data {
   post_effect effect{};
-  bool scalable{}, filmic{};
+  bool scalable{}, bilinear{}, filmic{};
   std::string_view shader;
   std::string_view pass;
   gpu::bind_group_layout layout;
@@ -97,7 +97,12 @@ material_result<post_request> post_request::begin(const gpu::device& d, gpu::sha
   auto s = std::make_unique<state>();
   s->queue = d.default_queue();
   s->result->scalable = entry->specialize("granit_surface_scale", 1).has_value();
-  s->result->filmic = entry->specialize("granit_surface_filmic", 1).has_value();
+  s->result->bilinear = entry->specialize("granit_surface_bilinear", 1).has_value();
+  s->result->filmic = entry
+                          ->specialize(effect == post_effect::tone_map ? "granit_standard_filmic"
+                                                                       : "granit_surface_filmic",
+                                       1)
+                          .has_value();
   s->library = std::move(library);
   s->pending = d.request_bind_group_layout(layout);
   s->result->format = format;
@@ -153,20 +158,26 @@ material_result<post_pass> post_filter::apply(key<rg::version> input,
     return caors::unexpected{material_issue::invalid_parameter};
   return post_pass(*this, std::move(input), scale.value());
 }
-material_result<surface_pass>
-post_filter::to_surface(key<rg::version> input, std::optional<gpu::pixel_extent> output) const {
-  if (!encodes_srgb() || (output && (!output->width || !output->height)))
+material_result<surface_pass> post_filter::to_surface(key<rg::version> input,
+                                                      std::optional<gpu::pixel_extent> output,
+                                                      surface_filter filter) const {
+  if (!encodes_srgb() || filter > surface_filter::bilinear ||
+      (!output && filter != surface_filter::nearest) ||
+      (output && (!output->width || !output->height)))
     return caors::unexpected{material_issue::invalid_parameter};
-  if (output && !data_->scalable)
+  if (output && (!data_->scalable || (filter == surface_filter::bilinear && !data_->bilinear)))
     return caors::unexpected{material_issue::incompatible};
-  return surface_pass(*this, std::move(input), output);
+  surface_pass result(*this, std::move(input), output);
+  result.filter_ = filter;
+  return result;
 }
 material_result<surface_pass> forward_recipe::to_surface(const post_filter& encode) const {
-  if (!encode.encodes_srgb() || !encode.data_->filmic || !mapping ||
-      mapping->mapper_.data_->format != gpu::texture_format::rgba8_unorm)
+  if (!encode.encodes_srgb() || !encode.data_->filmic || !mapping_ || mapping_->output_ != color ||
+      mapping_->input_ != hdr || !mapping_->mapper_.data_->filmic ||
+      mapping_->mapper_.data_->format != gpu::texture_format::rgba8_unorm)
     return encode.to_surface(color);
-  surface_pass output(encode, mapping->input_, {});
-  output.exposure_ = mapping->scale_;
+  surface_pass output(encode, mapping_->input_, {});
+  output.exposure_ = mapping_->scale_;
   return output;
 }
 readiness surface_pass::prepare(const feature_input& ctx) const noexcept {
@@ -183,7 +194,7 @@ bool surface_pass::build(const feature_input& ctx, blackboard&, rg::builder& gra
     return false;
   std::array<float, 4> size{float(ctx.current.width), float(ctx.current.height), 0, exposure_};
   if (output_) {
-    size[2] = size[0] / float(output_->width);
+    size[2] = (filter_ == surface_filter::bilinear ? -size[0] : size[0]) / float(output_->width);
     size[3] = size[1] / float(output_->height);
   }
   return graph

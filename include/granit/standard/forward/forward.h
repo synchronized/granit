@@ -12,9 +12,6 @@ struct forward_recipe {
   pipeline_definition definition;
   key<render_graph::version> hdr, depth, color;
 
-  /** 无附加滤镜时保留同一色调映射的快照，供原尺寸窗口输出使用。 */
-  std::optional<post_pass> mapping{};
-
   /** 由 encode_srgb 直接输出到同尺寸窗口。支持时合并 RGBA8 色调映射与编码，
    * 有附加滤镜或旧归档时沿用 color。需要读回中间颜色时请使用 encode.to_surface(color)。 */
   [[nodiscard]] material_result<surface_pass> to_surface(const post_filter& encode) const;
@@ -25,6 +22,9 @@ struct forward_recipe {
   [[nodiscard]] static material_result<forward_recipe>
   compose(const forward_opaque& scene, const post_filter& tone, manual_exposure exposure,
           std::span<const post_filter> filters = {});
+
+private:
+  std::optional<post_pass> mapping_;
 };
 
 /** 单方向光、环境与天空。scene_view 仅借用到 begin 返回，矩阵使用零到一深度。 */
@@ -35,6 +35,8 @@ struct forward_input {
   manual_exposure exposure{};
   /** 统一控制场景、天空与各阴影层。提前消费时在帧退休检查绘制点连续成功。 */
   gpu::upload_policy uploads{gpu::upload_policy::completed};
+  /** 本视图第三代存储的逻辑字节上限。优先容纳全部阴影层，余量均分给缓冲。 */
+  std::uint64_t extra_cache_bytes{16ull << 20};
 };
 
 class forward_renderer;
