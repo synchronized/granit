@@ -294,6 +294,12 @@ GPU 编码时复核归属、有效期、布局和附件格式。绘制失败时�
 它声明采样读和副作用，通过 `recorder::draw_to_surface` 绘制。每次执行至多写入一个
 取得图像，图内不发布可供后续采样的版本。编译计划不持有窗口或取得资格。
 
+原尺寸窗口可将 `recipe.to_surface(encode)` 作为末尾特性。若 Forward 没有附加滤镜、
+色调映射目标为 RGBA8Unorm，且编码程序支持 `granit_surface_filmic`，该特性直接从
+HDR 输入完成曝光、色调映射、RGBA8 量化和 sRGB 编码。无人读取 `recipe.color` 时
+渲染图可裁剪独立色调映射。需要读回同一中间结果或缩放时仍使用
+`encode.to_surface(recipe.color, ...)`。
+
 设备线程推进 `execution::poll` 至就绪后再调用 `swapchain::try_acquire`。
 取得成功时调用 `execution::submit(device, image)`。执行检查资格、设备和尺寸，
 编码时检查管线格式。未提供图像、尺寸不符或资格失效时不会提交。若已编码命令被

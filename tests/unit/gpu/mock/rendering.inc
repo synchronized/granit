@@ -1484,7 +1484,17 @@ TEST_CASE("Forward 等待随视图移动，取消归还等待权，失效隔离�
       impl::latest_commands->safe = true;
       root.poll();
     }
-    CHECK(std::move(resumed).try_get().value().ok());
+    auto recipe = std::move(resumed).try_get().value();
+    REQUIRE(recipe.ok());
+    REQUIRE(recipe->mapping.has_value());
+    CHECK(recipe->to_surface(tone).failed());
+    auto encode =
+        finish(rd::post_request::begin(d, portable::standard(), rd::post_effect::encode_srgb,
+                                       texture_format::rgba8_unorm)
+                   .value());
+    CHECK(recipe->to_surface(encode).ok());
+    recipe->mapping.reset();
+    CHECK(recipe->to_surface(encode).ok());
     moved.invalidate();
     CHECK(runtime.drained());
     render.close();

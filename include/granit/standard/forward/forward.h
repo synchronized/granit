@@ -12,6 +12,13 @@ struct forward_recipe {
   pipeline_definition definition;
   key<render_graph::version> hdr, depth, color;
 
+  /** 无附加滤镜时保留同一色调映射的快照，供原尺寸窗口输出使用。 */
+  std::optional<post_pass> mapping{};
+
+  /** 由 encode_srgb 直接输出到同尺寸窗口。支持时合并 RGBA8 色调映射与编码，
+   * 有附加滤镜或旧归档时沿用 color。需要读回中间颜色时请使用 encode.to_surface(color)。 */
+  [[nodiscard]] material_result<surface_pass> to_surface(const post_filter& encode) const;
+
   /** 设备线程组合已准备的 RGBA16F 场景和色调映射，自动登记场景使用的阴影。
    * filters 只在调用期间借用，按顺序处理线性颜色，sRGB 编码只能放在末尾。
    */

@@ -7,7 +7,7 @@
 #include <algorithm>
 #include <caors/containers/string.h>
 #include <cmath>
-#include <granit/standard/post/post.h>
+#include <granit/standard/forward/forward.h>
 #include <limits>
 #include <string>
 
@@ -22,7 +22,7 @@ caors::result<float> manual_exposure::linear_scale() const noexcept {
 }
 struct post_filter::data {
   post_effect effect{};
-  bool scalable{};
+  bool scalable{}, filmic{};
   std::string_view shader;
   std::string_view pass;
   gpu::bind_group_layout layout;
@@ -97,6 +97,7 @@ material_result<post_request> post_request::begin(const gpu::device& d, gpu::sha
   auto s = std::make_unique<state>();
   s->queue = d.default_queue();
   s->result->scalable = entry->specialize("granit_surface_scale", 1).has_value();
+  s->result->filmic = entry->specialize("granit_surface_filmic", 1).has_value();
   s->library = std::move(library);
   s->pending = d.request_bind_group_layout(layout);
   s->result->format = format;
@@ -160,6 +161,14 @@ post_filter::to_surface(key<rg::version> input, std::optional<gpu::pixel_extent>
     return caors::unexpected{material_issue::incompatible};
   return surface_pass(*this, std::move(input), output);
 }
+material_result<surface_pass> forward_recipe::to_surface(const post_filter& encode) const {
+  if (!encode.encodes_srgb() || !encode.data_->filmic || !mapping ||
+      mapping->mapper_.data_->format != gpu::texture_format::rgba8_unorm)
+    return encode.to_surface(color);
+  surface_pass output(encode, mapping->input_, {});
+  output.exposure_ = mapping->scale_;
+  return output;
+}
 readiness surface_pass::prepare(const feature_input& ctx) const noexcept {
   if (!ctx.inputs.get(input_))
     return readiness::missing_input;
@@ -172,7 +181,7 @@ bool surface_pass::build(const feature_input& ctx, blackboard&, rg::builder& gra
   if (!src || pass.failed() || graph.read(pass.value(), *src).failed() ||
       graph.side_effect(pass.value()).failed())
     return false;
-  std::array<float, 4> size{float(ctx.current.width), float(ctx.current.height), 0, 0};
+  std::array<float, 4> size{float(ctx.current.width), float(ctx.current.height), 0, exposure_};
   if (output_) {
     size[2] = size[0] / float(output_->width);
     size[3] = size[1] / float(output_->height);

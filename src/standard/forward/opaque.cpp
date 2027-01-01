@@ -1060,6 +1060,8 @@ material_result<forward_recipe> forward_recipe::compose(const forward_opaque& sc
     add(*scene.data_->shadows);
   add(scene);
   add(mapped.value());
+  if (filters.empty())
+    recipe.mapping = mapped.value();
   for (std::size_t i = 0; i < filters.size(); ++i) {
     if (filters[i].encodes_srgb() && i + 1 != filters.size())
       return caors::unexpected{material_issue::incompatible};

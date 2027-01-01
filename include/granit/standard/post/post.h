@@ -39,6 +39,8 @@ public:
 };
 /** 只声明输出，提交与呈现由宿主驱动。 */
 class surface_pass {
+  friend struct forward_recipe;
+  float exposure_{};
   friend class post_filter;
   post_filter mapper_;
   key<render_graph::version> input_;
@@ -53,6 +55,7 @@ public:
 };
 /** 独立全屏特性。输入须为线性预乘颜色。通过输出键连接后续特性。 */
 class post_pass {
+  friend struct forward_recipe;
   friend class post_filter;
   post_filter mapper_;
   key<render_graph::version> input_, output_;
