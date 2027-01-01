@@ -49,7 +49,7 @@ float4 main(bool front : SV_IsFrontFace,
   float metal=saturate(surface.emission_metallic.w);
   float rough=clamp(surface.surface_factors.x,0.045,1.0);
   GranitBrdf b = granit_brdf(base,metal,rough);
-  int edge=GRANIT_SUN_SMALL_IBL ? 2 : (int)granit_env.rows[0].x;
+  int edge=granit_base_edge();
   float3 r=granit_rotate_environment(reflect(-v,n));
   float3 filtered, diffuse;
   float3 direction=granit_rotate_environment(n);

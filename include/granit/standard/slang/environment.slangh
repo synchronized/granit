@@ -11,7 +11,11 @@ struct GranitEnvironment { float4 rows[6]; };
 #ifndef GRANIT_SUN_SMALL_IBL
 #define GRANIT_SUN_SMALL_IBL false
 #endif
-bool granit_linear_atlas() { return GRANIT_SUN_SMALL_IBL || granit_env.rows[1].x < 0.0; }
+[SpecializationConstant] const int granit_linear_edge = 0;
+int granit_base_edge() {
+  return granit_linear_edge>0 ? granit_linear_edge : (GRANIT_SUN_SMALL_IBL ? 2 : (int)granit_env.rows[0].x);
+}
+bool granit_linear_atlas() { return granit_linear_edge>0 || GRANIT_SUN_SMALL_IBL || granit_env.rows[1].x < 0.0; }
 
 float3 granit_texel(int2 p) {
   float4 t = granit_atlas.Load(int3(p,0));
@@ -20,14 +24,17 @@ float3 granit_texel(int2 p) {
 }
 // 仅当所有方向、镜面层级和漫反射层的 RGBE 编码相同时启用。
 bool granit_uniform_environment() {
-  return !GRANIT_SUN_SMALL_IBL && granit_env.rows[1].y == 1.0;
+  return granit_linear_edge==0 && !GRANIT_SUN_SMALL_IBL && granit_env.rows[1].y == 1.0;
 }
 float3 granit_uniform_radiance() {
   return granit_texel(int2(0,0))*granit_env.rows[0].y;
 }
-// 2×2 图集的纹素中心限定在当前面，跨面混合仍由方向权重决定。
-float3 granit_linear_face(int face, float2 uv, int top) {
-  float2 coord=(float2(face*2,top)+0.5+saturate(uv+0.5))/float2(32,38);
+// 图集的纹素中心限定在当前面，跨面混合仍由方向权重决定。
+float3 granit_linear_face(int face, float2 uv, int edge, int top) {
+  int n=granit_linear_edge>0 ? granit_linear_edge : 2;
+  float2 size=float2(max(6*n,32),2*n+min(n,16)+32);
+  float2 xy=clamp((uv*0.5+0.5)*edge,0.5,float(edge)-0.5);
+  float2 coord=(float2(face*edge,top)+xy)/size;
   return granit_atlas.SampleLevel(granit_atlas_sampler,coord,0).rgb*(1.0/255.0);
 }
 float3 granit_face(int face, float2 uv, int edge, int top) {
@@ -69,11 +76,11 @@ float3 granit_sample_environment(float3 d, int edge, int top) {
   }
   if (granit_linear_atlas()) {
     // 三轴统一采样。分量不足主轴一半时权重为零，钳制分母避免除零。
-    float3 weights=saturate(2.0*ratio-1.0);
+    float3 weights=saturate((ratio-1.0)*float(edge)+1.0);
     float3 inv=1.0/max(a,0.5*largest);
-    float3 rgb=weights.x*granit_linear_face(d.x>0?0:1,float2(d.x>0?-d.z:d.z,-d.y)*inv.x,top)
-              +weights.y*granit_linear_face(d.y>0?2:3,float2(d.x,d.y>0?d.z:-d.z)*inv.y,top)
-              +weights.z*granit_linear_face(d.z>0?4:5,float2(d.z>0?d.x:-d.x,-d.y)*inv.z,top);
+    float3 rgb=weights.x*granit_linear_face(d.x>0?0:1,float2(d.x>0?-d.z:d.z,-d.y)*inv.x,edge,top)
+              +weights.y*granit_linear_face(d.y>0?2:3,float2(d.x,d.y>0?d.z:-d.z)*inv.y,edge,top)
+              +weights.z*granit_linear_face(d.z>0?4:5,float2(d.z>0?d.x:-d.x,-d.y)*inv.z,edge,top);
     return rgb*(e.y/(weights.x+weights.y+weights.z));
   }
   float3 w=saturate((ratio-1.0)*float(edge)+1.0);
@@ -87,7 +94,7 @@ float3 granit_sample_environment(float3 d, int edge, int top) {
   return sum*(e.y/(w.x+w.y+w.z));
 }
 float3 granit_environment(float3 d, int level, bool diffuse) {
-  int n=(int)granit_env.rows[0].x;
+  int n=granit_base_edge();
   int edge=diffuse?min(n,16):n>>level;
   return granit_sample_environment(granit_rotate_environment(d),edge,diffuse?2*n:2*(n-edge));
 }

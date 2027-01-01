@@ -746,7 +746,7 @@ material_result<bool> opaque_request::prepare_lighting(const gpu::device& d) {
       const gpu::reflected_entry* entry;
       const lighting_job::vertex_source* source;
       std::array<gpu::bind_group_layout_ref, 3> groups;
-      std::array<gpu::pipeline_constant, 3> constants;
+      std::array<gpu::pipeline_constant, 4> constants;
       std::size_t group_count, count;
       bool blend;
       bool operator==(const pipeline_key& b) const {
@@ -835,7 +835,7 @@ material_result<bool> opaque_request::prepare_lighting(const gpu::device& d) {
                           : entry->specialize("granit_blend", blend ? 1 : 0);
       if (job.lights && masked && !alpha)
         return caors::unexpected{material_issue::incompatible};
-      std::array<gpu::pipeline_constant, 3> constants{};
+      std::array<gpu::pipeline_constant, 4> constants{};
       std::size_t count = 0;
       if (job.lights && alpha)
         constants[count++] = *alpha;
@@ -844,6 +844,13 @@ material_result<bool> opaque_request::prepare_lighting(const gpu::device& d) {
         if (!face)
           return caors::unexpected{material_issue::incompatible};
         constants[count++] = *face;
+      }
+      if (data_->environment && data_->environment->map.data_->linear &&
+          data_->environment->map.data_->edge > 2) {
+        auto edge = entry->specialize("granit_linear_edge", data_->environment->map.data_->edge);
+        if (!edge)
+          return caors::unexpected{material_issue::incompatible};
+        constants[count++] = *edge;
       }
       if (job.lights && data_->environment && data_->environment->map.data_->linear &&
           !data_->environment->ambient_cube) {

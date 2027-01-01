@@ -27,6 +27,37 @@ TEST_CASE("小型环境图集精确展开尾数并在半精度越界时回退", 
   }
 }
 
+TEST_CASE("多级线性图集只展开有效面并保留查找表", "[standard_environment]") {
+  std::vector<caors::vec3> faces(6 * 4 * 4, caors::vec3{1, 1, 1});
+  auto asset = environment_asset::bake(4, faces, 16).value();
+  auto bytes = asset.bytes();
+  std::vector<std::byte> copy(bytes.begin(), bytes.end());
+  auto set = [&](unsigned x, unsigned y, unsigned e) {
+    auto i = 8 + 4 * (32 * y + x);
+    copy[i] = std::byte{1};
+    copy[i + 3] = static_cast<std::byte>(e);
+    return i - 8;
+  };
+  auto a = set(23, 3, 128);
+  auto b = set(11, 5, 129);
+  auto c = set(5, 6, 130);
+  auto d = set(23, 11, 131);
+  auto pad = set(12, 5, 160);
+  auto gap = set(0, 7, 160);
+  auto table = set(31, 43, 160);
+  auto linear = detail::linear_atlas(environment_asset::load(copy).value());
+  REQUIRE(linear.size() == bytes.size() - 8);
+  CHECK(linear[a] == 0x3c00);
+  CHECK(linear[b] == 0x4000);
+  CHECK(linear[c] == 0x4400);
+  CHECK(linear[d] == 0x4800);
+  CHECK(linear[pad] == 0);
+  CHECK(linear[gap] == 0);
+  CHECK(linear[table] == 0x3c00);
+  set(5, 6, 160);
+  CHECK(detail::linear_atlas(environment_asset::load(copy).value()).empty());
+}
+
 TEST_CASE("六方向环境光按面解码并平均漫反射中心四点", "[standard_environment]") {
   std::vector<caors::vec3> faces(6 * 4 * 4, caors::vec3{1, 1, 1});
   auto asset = environment_asset::bake(4, faces, 16).value();

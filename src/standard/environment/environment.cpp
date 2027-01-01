@@ -228,17 +228,25 @@ environment_result<environment_asset> environment_asset::load(std::span<const st
   return environment_asset(std::make_shared<caors::vector<std::byte>>(bytes.begin(), bytes.end()));
 }
 caors::vector<std::uint16_t> detail::linear_atlas(const environment_asset& asset) {
-  if (asset.bytes().empty() || edge_of(asset.bytes()) != 2 || uniform_environment(asset))
+  if (asset.bytes().empty())
+    return {};
+  const auto n = edge_of(asset.bytes());
+  // 限制展开后的图集不超过 7 MiB。更大或均匀的图集保留 RGBE。
+  if (n > 256 || uniform_environment(asset))
     return {};
   auto pixels = asset.bytes().subspan(header);
   caors::vector<std::uint16_t> result(pixels.size());
-  // 两级镜面、空行和漫反射占前六行。只处理有效纹素，填充区不参与范围判断。
-  constexpr u row_widths[] = {12, 12, 6, 0, 12, 12};
-  for (u y = 0; y < height(2); ++y) {
-    const u count = y >= 6 ? lut : row_widths[y];
+  const auto diffuse = std::min(n, 16u);
+  const auto lut_top = 2 * n + diffuse;
+  auto edge = n;
+  for (u y = 0; y < height(n); ++y) {
+    // 每级镜面占 edge 行，末级之后的空行及右侧填充不参与范围判断。
+    if (edge && y == 2 * n - edge)
+      edge >>= 1;
+    const u count = y >= lut_top ? lut : 6 * (y >= 2 * n ? diffuse : edge);
     for (u x = 0; x < count; ++x) {
-      auto i = 4 * (y * width(2) + x);
-      const int exponent = y >= 6 ? 0 : int(byte(pixels[i + 3])) - 128;
+      auto i = 4 * (y * width(n) + x);
+      const int exponent = y >= lut_top ? 0 : int(byte(pixels[i + 3])) - 128;
       for (u c = 0; c < 3; ++c) {
         // 保留整数尾数，过滤后再除以 255。8 位尾数在正规半精度范围内可精确表示。
         float v = std::ldexp(float(byte(pixels[i + c])), exponent);
