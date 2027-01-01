@@ -40,8 +40,10 @@ float4 main(bool front : SV_IsFrontFace,
   float3 r=granit_rotate_environment(reflect(-v,n));
   float3 filtered, diffuse;
   float3 direction=granit_rotate_environment(n);
-  // 最小图集仅有两级镜面和一级漫反射，固定尺寸和行偏移。
-  if (edge==2) {
+  if (granit_uniform_environment()) {
+    filtered=diffuse=granit_uniform_radiance();
+  } else if (edge==2) {
+    // 最小图集仅有两级镜面和一级漫反射，固定尺寸和行偏移。
     filtered=granit_sample_environment(r,1,2);
     if (rough<1.0) filtered=lerp(granit_sample_environment(r,2,0),filtered,rough);
     diffuse=granit_sample_environment(direction,2,4);

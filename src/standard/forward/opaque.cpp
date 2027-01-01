@@ -315,6 +315,7 @@ material_result<opaque_request> opaque_request::start(
     job.environment_rows[0] = {float(n), env->lux * env->multiplier,
                                std::cos(env->rotation_radians), std::sin(env->rotation_radians)};
     job.environment_rows[1][0] = float(std::bit_width(n) - 1);
+    job.environment_rows[1][1] = env->map.uniform_ ? 1.f : 0.f;
     if (sky) {
       job.vertices.push_back({job.library, "sky_vertex", "main"});
       data.draws.push_back({{}, {}, 3});

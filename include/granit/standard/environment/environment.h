@@ -42,8 +42,9 @@ class environment_map {
   friend class forward_opaque;
   std::shared_ptr<const gpu::texture_view> view_;
   std::uint32_t edge_;
-  environment_map(gpu::texture_view v, std::uint32_t size)
-      : view_(std::make_shared<gpu::texture_view>(std::move(v))), edge_(size) {}
+  bool uniform_;
+  environment_map(gpu::texture_view v, std::uint32_t size, bool uniform)
+      : view_(std::make_shared<gpu::texture_view>(std::move(v))), edge_(size), uniform_(uniform) {}
 };
 /** 各朝向平均照度乘艺术倍率，角度为绕 +Y 轴的弧度。 */
 struct environment_light {

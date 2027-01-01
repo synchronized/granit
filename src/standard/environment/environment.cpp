@@ -3,6 +3,7 @@
 
 #include "../../gpu/device_borrow.h"
 #include "../../shared/vector_checks.h"
+#include "uniform.h"
 #include <algorithm>
 #include <bit>
 #include <caors/containers/vector.h>
@@ -135,6 +136,28 @@ void brdf(std::byte* dst, u count) {
   }
 }
 }
+bool detail::uniform_environment(const environment_asset& asset) noexcept {
+  const auto bytes = asset.bytes();
+  if (bytes.empty())
+    return false;
+  const auto n = edge_of(bytes);
+  const auto pixels = bytes.subspan(header);
+  // 只比较六个面真正占用的行段，跳过行尾填充、层间空行和 BRDF 查找表。
+  const auto uniform_level = [&](u edge, u top) {
+    for (u y = 0; y < edge; ++y) {
+      auto row = pixels.subspan(4 * (top + y) * width(n), 4 * 6 * edge);
+      if (!std::ranges::equal(row.first(4), pixels.first(4)) ||
+          !std::ranges::equal(row.first(row.size() - 4), row.subspan(4)))
+        return false;
+    }
+    return true;
+  };
+  for (u edge = n; edge; edge >>= 1)
+    if (!uniform_level(edge, 2 * (n - edge)))
+      return false;
+  return uniform_level(std::min(16u, n), 2 * n);
+}
+
 environment_result<environment_asset>
 environment_asset::bake(u n, std::span<const caors::vec3> faces, u count) {
   if (!valid(n) || faces.size() != 6 * n * n || count < 16 || count > 4096)
@@ -277,6 +300,7 @@ environment_request::try_take(const gpu::device& d) {
   auto s = std::move(data_);
   if (ready->failed())
     return caors::unexpected{environment_issue::device};
-  return environment_map(std::move(*ready).value(), edge_of(s->asset.bytes()));
+  return environment_map(std::move(*ready).value(), edge_of(s->asset.bytes()),
+                         detail::uniform_environment(s->asset));
 }
 } // namespace granit::rendering

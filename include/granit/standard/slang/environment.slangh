@@ -11,6 +11,13 @@ float3 granit_texel(int2 p) {
   float4 t = granit_atlas.Load(int3(p,0));
   return t.rgb * exp2(round(t.a*255.0)-128.0);
 }
+// 仅当所有方向、镜面层级和漫反射层的 RGBE 编码相同时启用。
+bool granit_uniform_environment() {
+  return granit_env.rows[1].y == 1.0;
+}
+float3 granit_uniform_radiance() {
+  return granit_texel(int2(0,0))*granit_env.rows[0].y;
+}
 float3 granit_face(int face, float2 uv, int edge, int top) {
   int2 origin=int2(face*edge,top);
   // 2×2 时四个地址固定，边缘由插值权重钳制。
