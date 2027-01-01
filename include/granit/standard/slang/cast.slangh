@@ -1,15 +1,25 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Granit contributors
 
-// 深度附件负责最近面选择。保留透明黑作为无投影物标记。
+#ifdef GRANIT_NATIVE_SHADOW
+void main(float4 position : SV_Position
+#else
 float4 main(float4 position : SV_Position
+#endif
 #ifdef GRANIT_MASK_PASS
             , [[vk::location(2)]] float4 uv
 #endif
-            ) : SV_Target0 {
+            )
+#ifndef GRANIT_NATIVE_SHADOW
+            : SV_Target0
+#endif
+{
 #ifdef GRANIT_MASK_PASS
   granit_clip_uv(uv);
 #endif
+  // 自定义接收路径保留透明黑作为无投影物标记。
+#ifndef GRANIT_NATIVE_SHADOW
   uint z = (uint)round(saturate(position.z) * 16777215.0);
   return float4(float3(z >> 16, (z >> 8) & 255u, z & 255u) / 255.0, 1.0);
+#endif
 }

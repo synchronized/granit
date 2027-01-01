@@ -7,6 +7,42 @@ struct GranitShadow {
   float4 rows[20];
 };
 [[vk::binding(2, 0)]] ConstantBuffer<GranitShadow> granit_shadow;
+#ifdef GRANIT_NATIVE_SHADOW
+[[vk::binding(3, 0)]] DepthTexture2D granit_map0;
+[[vk::binding(4, 0)]] DepthTexture2D granit_map1;
+[[vk::binding(5, 0)]] DepthTexture2D granit_map2;
+[[vk::binding(6, 0)]] DepthTexture2D granit_map3;
+
+[[vk::binding(10, 0)]] SamplerComparisonState depth_compare;
+// 反射要求比较采样可追溯到全局绑定。每轴前两点取等权平均，第三点取中心，
+// 两轴组合的权重为 4、2、2、1。边界逐点处理，越界仍为可见。
+#define GRANIT_DEPTH_FILTER(name, tex) \
+float name(int2 center, int size, float receiver, float bias) {\
+  float visibility = 0;\
+  float z = receiver - bias;\
+  if (all(center > 0) && all(center < size-1)) {\
+    float4 pos = (float2(center).xyxy + float4(0,0,1.5,1.5)) / float(size);\
+    float a = tex.SampleCmpLevelZero(depth_compare,pos.xy,z);\
+    float b = tex.SampleCmpLevelZero(depth_compare,pos.zy,z);\
+    float c = tex.SampleCmpLevelZero(depth_compare,pos.xw,z);\
+    float d = tex.SampleCmpLevelZero(depth_compare,pos.zw,z);\
+    return (4*a + 2*b + 2*c + d) / 9.0;\
+  }\
+  for (int y = -1; y <= 1; ++y) {\
+    for (int x = -1; x <= 1; ++x) {\
+      int2 tap = center + int2(x,y);\
+      if (any(tap < 0) || any(tap >= size)) { visibility += 1; continue; }\
+      visibility += tex.SampleCmpLevelZero(depth_compare, (float2(tap)+0.5)/size, z);\
+    }\
+  }\
+  return visibility / 9.0;\
+}
+GRANIT_DEPTH_FILTER(granit_pcf0, granit_map0)
+GRANIT_DEPTH_FILTER(granit_pcf1, granit_map1)
+GRANIT_DEPTH_FILTER(granit_pcf2, granit_map2)
+GRANIT_DEPTH_FILTER(granit_pcf3, granit_map3)
+#undef GRANIT_DEPTH_FILTER
+#else
 [[vk::binding(3, 0)]] Texture2D<float4> granit_map0;
 [[vk::binding(4, 0)]] Texture2D<float4> granit_map1;
 [[vk::binding(5, 0)]] Texture2D<float4> granit_map2;
@@ -33,6 +69,7 @@ float granit_pcf(Texture2D<float4> map, int2 center, int size, float receiver, f
   }
   return visibility / 9.0;
 }
+#endif
 float granit_shadow_factor(uint light, float3 world) {
   float4 settings = granit_shadow.rows[19];
   if (light != (uint)settings.x) return 1.0;
@@ -52,9 +89,16 @@ float granit_shadow_factor(uint light, float3 world) {
   int2 center = int2((p.xy * float2(0.5, -0.5) + 0.5) * settings.w);
   // 每个片元只选择一次级联贴图。
   float bias = granit_shadow.rows[18][layer];
+#ifdef GRANIT_NATIVE_SHADOW
+  if (layer == 0) return granit_pcf0(center, size, p.z, bias);
+  if (layer == 1) return granit_pcf1(center, size, p.z, bias);
+  if (layer == 2) return granit_pcf2(center, size, p.z, bias);
+  return granit_pcf3(center, size, p.z, bias);
+#else
   if (layer == 0) return granit_pcf(granit_map0, center, size, p.z, bias);
   if (layer == 1) return granit_pcf(granit_map1, center, size, p.z, bias);
   if (layer == 2) return granit_pcf(granit_map2, center, size, p.z, bias);
   return granit_pcf(granit_map3, center, size, p.z, bias);
+#endif
 }
 #define GRANIT_SHADOWS

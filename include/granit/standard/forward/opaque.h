@@ -31,8 +31,8 @@ class forward_opaque {
   friend class opaque_request;
   friend class shadow_cache;
   friend class shadow_maps;
-  [[nodiscard]] bool record(render_graph::builder&, render_graph::pass, render_graph::version,
-                            render_graph::version) const;
+  [[nodiscard]] bool record(render_graph::builder&, render_graph::pass,
+                            std::optional<render_graph::version>, render_graph::version) const;
   struct data;
   std::shared_ptr<const data> data_;
   explicit forward_opaque(std::shared_ptr<const data> data) : data_(std::move(data)) {}
@@ -96,6 +96,8 @@ class opaque_request {
   caors::vector<draw_pipeline_request> requests_;
   struct lighting_job;
   std::shared_ptr<lighting_job> lighting_;
+  static material_result<opaque_request> initialize(const gpu::device&, gpu::texture_format,
+                                                    gpu::upload_policy);
   material_result<bool> prepare_buffers();
   material_result<bool> prepare_upload(const gpu::device&, opaque_request* sky = nullptr,
                                        opaque_request* shadow = nullptr);

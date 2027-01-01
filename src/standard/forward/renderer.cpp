@@ -3,16 +3,48 @@
 
 #include "../../gpu/device_borrow.h"
 #include "../../shared/cpu_profile.h"
+#include "../program.h"
+#include "../shader_programs.h"
 #include "../shadow/caster_list.h"
 #include <cmath>
 #include <granit/standard/forward/forward.h>
 
 namespace granit::rendering {
+namespace {
+// 只在创建协调器时检查归档。旧版、裁剪库或自定义库可能只提供编码深度程序。
+bool supports_depth_shadows(const gpu::device& d, const gpu::shader_library& library) {
+  if (!library.has_programs() || d.binding_limits().max_bindings_per_group < 11)
+    return false;
+  auto caps = d.query_format(gpu::texture_format::depth32_float);
+  if (caps.failed() || !caps->comparison)
+    return false;
+  for (auto pair : granit::detail::standard_program::programs) {
+    auto name = pair.fragment;
+    if (name == "cast" || name == "masked_cast") {
+      if (detail::standard_stages(library, pair.vertex, name).fragment &&
+          !detail::standard_stages(library, pair.vertex,
+                                   name == "cast" ? "depth_cast" : "masked_depth_cast")
+               .fragment)
+        return false;
+    } else if (auto pos = name.find("shadow_ibl");
+               pos != std::string_view::npos &&
+               detail::standard_stages(library, pair.vertex, name).fragment) {
+      caors::string depth(name);
+      depth.replace(pos, 10, "depth_ibl");
+      if (!detail::standard_stages(library, pair.vertex, depth).fragment)
+        return false;
+    }
+  }
+  return detail::standard_stages(library, "mesh", "depth_cast").fragment &&
+         detail::standard_stages(library, "mesh", "depth_ibl").fragment;
+}
+}
 struct forward_renderer::config {
   gpu::queue queue;
   gpu::shader_library library;
   post_filter tone;
   environment_light environment;
+  bool depth_shadows;
 };
 
 struct forward_view_state::state {
@@ -28,6 +60,8 @@ struct forward_view_state::state {
   };
   std::shared_ptr<const forward_renderer::config> owner;
   shadow_cache cache;
+  std::uint32_t checked_resolution{};
+  bool depth_only{};
   detail::forward_pool sky_pool, scene_pool;
   std::array<detail::forward_pool, 4> shadow_pools;
   caors::vector<draw_batch> batches;
@@ -109,8 +143,9 @@ material_result<forward_renderer> forward_renderer::create(const gpu::device& d,
     return caors::unexpected{material_issue::device_mismatch};
   if (!tone.tone_for(d))
     return caors::unexpected{material_issue::incompatible};
-  return forward_renderer(std::make_shared<config>(
-      config{d.default_queue(), std::move(library), std::move(tone), std::move(environment)}));
+  const bool native = supports_depth_shadows(d, library);
+  return forward_renderer(std::make_shared<config>(config{
+      d.default_queue(), std::move(library), std::move(tone), std::move(environment), native}));
 }
 
 material_result<void> forward_renderer::begin(const gpu::device& d, forward_view_state& state,
@@ -148,6 +183,21 @@ material_result<void> forward_renderer::begin(const gpu::device& d, forward_view
   if (!state.data_)
     fresh = std::make_unique<forward_view_state::state>();
   auto& s = fresh ? *fresh : *state.data_;
+  const auto size = plan.value().resolution();
+  // 同一协调器绑定同一设备和归档，只有尺寸改变时才重新查询驱动。
+  if (s.checked_resolution != size && data_->depth_shadows) {
+    auto supported =
+        d.check_texture({size, size, 1, 1, gpu::texture_format::depth32_float,
+                         gpu::texture_usage::render_attachment | gpu::texture_usage::sampled});
+    if (supported.failed() && supported.error() != caors::errc::unsupported)
+      return caors::unexpected{material_issue::invalid_resource};
+    s.checked_resolution = size;
+    if (s.depth_only != supported.ok()) {
+      // 格式切换同时改变场景的纹理与采样器布局。旧配方独立保活旧槽。
+      s.scene_pool = {};
+      s.depth_only = supported.ok();
+    }
+  }
   const auto budget = input.uploads == gpu::upload_policy::queued ? input.extra_cache_bytes : 0;
   const auto history = detail::shadow_history_bytes(plan.value(), budget);
   const auto share = (budget - history) / (2 + plan.value().layers().size());
@@ -164,8 +214,9 @@ material_result<void> forward_renderer::begin(const gpu::device& d, forward_view
     state.data_ = std::move(fresh);
   for (auto i = plan.value().layers().size(); i < s.shadow_pools.size(); ++i)
     s.shadow_pools[i] = {};
-  detail::shadow_draw_source source{
-      visible, std::make_shared<const draw_list>(std::move(list).value()), batches, s.shadow_pools};
+  detail::shadow_draw_source source{visible,
+                                    std::make_shared<const draw_list>(std::move(list).value()),
+                                    batches, s.shadow_pools, s.depth_only};
   auto shadow =
       s.cache.begin_impl(d, plan.value(), data_->library,
                          {.uploads = input.uploads, .extra_cache_bytes = history}, &source);

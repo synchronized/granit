@@ -8,6 +8,9 @@
 
 ## Unreleased
 
+- 渲染图新增 `recorder::draw_depth`。Forward 在新归档和设备支持时自动采用纯深度阴影，
+  内部用四次线性比较采样实现九点等权过滤。独立阴影缓存和旧归档仍使用 RGBA8。
+
 - Forward 延后绘制天空，支持线性半精度环境图集硬件过滤、单方向光特化和级联选层优化。
   默认保留预过滤环境，六方向近似需显式设置 `light.sampling = environment_sampling::ambient_cube`。
 - 排队上传可用 `extra_cache_bytes` 限制额外缓存。Vulkan 即时呈现可用

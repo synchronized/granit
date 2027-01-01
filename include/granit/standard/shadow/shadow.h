@@ -71,6 +71,7 @@ class shadow_maps {
     std::array<caors::vec4, 20> rows{};
     caors::vec4 source{}, direction{}, cone{};
     caors::vector<gpu::texture_view> views;
+    std::shared_ptr<gpu::sampler> comparison;
   };
   std::shared_ptr<const data> data_;
   explicit shadow_maps(std::shared_ptr<const data> d) : data_(std::move(d)) {}

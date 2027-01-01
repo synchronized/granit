@@ -35,6 +35,7 @@ struct shadow_draw_source {
   std::shared_ptr<const draw_list> draws;
   std::span<const draw_batch> batches;
   std::span<forward_pool> storage{};
+  bool depth_only{};
 
   bool reusable(const visibility& casters) const noexcept {
     // 含混合透明包时不提供预分批结果。

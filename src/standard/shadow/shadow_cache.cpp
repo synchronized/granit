@@ -45,7 +45,7 @@ struct shadow_maps::prepared {
   caors::vector<layer> layers;
 };
 std::optional<shadow_sample> shadow_maps::sample(std::size_t index) const noexcept {
-  if (!data_ || index >= data_->views.size())
+  if (!data_ || data_->comparison || index >= data_->views.size())
     return {};
   const auto& rows = data_->rows;
   const auto i = static_cast<int>(index);
@@ -88,25 +88,39 @@ bool shadow_maps::build(const feature_input& ctx, blackboard& board, rg::builder
       continue;
     }
     auto pass = graph.add_pass("shadow." + suffix);
-    auto depth =
-        graph.create_texture("shadow.depth." + suffix, {passes.desc.width, passes.desc.height, 1, 1,
-                                                        gpu::texture_format::depth32_float,
-                                                        gpu::texture_usage::render_attachment});
-    if (pass.failed() || depth.failed())
+    if (pass.failed())
       return false;
     auto write = [&](rg::version input) {
       return graph.write(pass.value(), input, rg::write_mode::discard, {}, rg::coverage::full);
     };
-    auto c = write(initial), z = write(depth.value());
-    if (c.failed() || z.failed() || !layer.draw.record(graph, pass.value(), c.value(), z.value()) ||
+    auto output = write(initial);
+    if (output.failed())
+      return false;
+    auto depth = output.value();
+    std::optional<rg::version> color;
+    if (!data_->comparison) {
+      auto attachment =
+          graph.create_texture("shadow.depth." + suffix, {passes.desc.width, passes.desc.height, 1,
+                                                          1, gpu::texture_format::depth32_float,
+                                                          gpu::texture_usage::render_attachment});
+      if (attachment.failed())
+        return false;
+      auto z = write(attachment.value());
+      if (z.failed())
+        return false;
+      depth = z.value();
+      color = output.value();
+    }
+    if (!layer.draw.record(graph, pass.value(), color, depth) ||
         graph.observe(pass.value(), layer.target.observer).failed())
       return false;
-    outputs.push_back(c.value());
+    outputs.push_back(output.value());
   }
   return board.put(data_->output, std::move(outputs));
 }
 struct shadow_cache::state {
   gpu::queue queue;
+  gpu::sampler_request sampler;
   gpu::upload_policy uploads{};
   gpu::shader_library library;
   gpu::texture_desc desc;
@@ -147,8 +161,15 @@ material_result<bool> shadow_cache::begin_impl(const gpu::device& d, const shado
     return caors::unexpected{material_issue::incompatible};
   next->library = std::move(library);
   auto size = plan.resolution();
-  next->desc = {size, size,   1,
-                1,    format, gpu::texture_usage::render_attachment | gpu::texture_usage::sampled};
+  const bool native = source && source->depth_only;
+  const auto cast = native ? "depth_cast" : "cast";
+  const auto masked = native ? "masked_depth_cast" : "masked_cast";
+  next->desc = {size,
+                size,
+                1,
+                1,
+                native ? gpu::texture_format::depth32_float : format,
+                gpu::texture_usage::render_attachment | gpu::texture_usage::sampled};
   auto& image = *next->images;
   image.source = plan.source_;
   image.direction = plan.direction_;
@@ -179,18 +200,18 @@ material_result<bool> shadow_cache::begin_impl(const gpu::device& d, const shado
   // 比较完整绘制条件和不可变制品身份，不以场景局部序号或哈希判等。
   auto matches = [&] {
     for (auto name : {"skin_cast", "skin_masked_cast", "vat_cast", "vat_masked_cast"}) {
-      auto fragment = std::string_view{name}.ends_with("masked_cast") ? "masked_cast" : "cast";
+      auto fragment = std::string_view{name}.ends_with("masked_cast") ? masked : cast;
       auto old_skin = detail::standard_stages(state_->library, name, fragment);
       auto new_skin = detail::standard_stages(next->library, name, fragment);
       if (old_skin.vertex != new_skin.vertex || old_skin.fragment != new_skin.fragment)
         return false;
     }
-    auto previous = detail::standard_stages(state_->library, "textured_mesh", "masked_cast");
-    auto current = detail::standard_stages(next->library, "textured_mesh", "masked_cast");
+    auto previous = detail::standard_stages(state_->library, "textured_mesh", masked);
+    auto current = detail::standard_stages(next->library, "textured_mesh", masked);
     if (previous.vertex != current.vertex || previous.fragment != current.fragment)
       return false;
-    auto before = detail::standard_stages(state_->library, "mesh", "cast");
-    auto after = detail::standard_stages(next->library, "mesh", "cast");
+    auto before = detail::standard_stages(state_->library, "mesh", cast);
+    auto after = detail::standard_stages(next->library, "mesh", cast);
     return before.vertex && before.fragment && before.vertex == after.vertex &&
            before.fragment == after.fragment;
   };
@@ -199,7 +220,7 @@ material_result<bool> shadow_cache::begin_impl(const gpu::device& d, const shado
   if (state_ && !keep_extra)
     for (auto& old : state_->retired)
       old.older.texture.reset();
-  if (state_ && state_->uploads == options.uploads &&
+  if (state_ && state_->desc.format == next->desc.format && state_->uploads == options.uploads &&
       state_->queue.check(d, gpu::queue_operation::graphics).ok() &&
       state_->images->rows == image.rows && state_->images->direction == image.direction &&
       state_->images->source == image.source && state_->images->cone == image.cone && matches() &&
@@ -209,7 +230,19 @@ material_result<bool> shadow_cache::begin_impl(const gpu::device& d, const shado
                                [&](auto& layer) { return layer.target.complete(state_->queue); });
   image.passes = std::make_shared<shadow_maps::prepared>();
   image.passes->desc = next->desc;
-  const bool compatible = state_ && state_->jobs.empty() && state_->desc.width == size &&
+  // 采样器只依赖设备。旧快照与在途命令继续持有自己的引用。
+  if (native) {
+    if (state_ && state_->images->comparison && d.contains(state_->images->comparison->ref()))
+      image.comparison = state_->images->comparison;
+    else {
+      image.comparison = std::make_shared<gpu::sampler>();
+      next->sampler = d.request_sampler({.min_filter = gpu::filter_mode::linear,
+                                         .mag_filter = gpu::filter_mode::linear,
+                                         .compare = gpu::compare_mode::less_equal});
+    }
+  }
+  const bool compatible = state_ && state_->desc.format == next->desc.format &&
+                          state_->jobs.empty() && state_->desc.width == size &&
                           state_->lists.size() == plan.layers().size() &&
                           state_->queue.check(d, gpu::queue_operation::graphics).ok();
   if (compatible)
@@ -221,9 +254,9 @@ material_result<bool> shadow_cache::begin_impl(const gpu::device& d, const shado
     auto* pool = source && next->jobs.size() < source->storage.size()
                      ? &source->storage[next->jobs.size()]
                      : nullptr;
-    auto pass = opaque_request::scene_impl(d, *list, format, nullptr, layer.view_projection,
-                                           next->library, "mesh", "cast", SIZE_MAX, nullptr, 0,
-                                           nullptr, options.uploads, batches, pool);
+    auto pass = opaque_request::scene_impl(
+        d, *list, native ? gpu::texture_format::none : format, nullptr, layer.view_projection,
+        next->library, "mesh", cast, SIZE_MAX, nullptr, 0, nullptr, options.uploads, batches, pool);
     if (pass.failed())
       return caors::unexpected{pass.error()};
     state::job job{std::move(pass).value(), {}, {}, {}, {}};
@@ -271,7 +304,9 @@ bool shadow_cache::views_ready() const noexcept {
 void shadow_cache::watch(gpu::detail::notification& node, bool attach) noexcept {
   auto& j = state_->jobs[state_->current];
   auto* waiter = attach ? &node : nullptr;
-  if (!j.target)
+  if (state_->images->comparison && state_->images->comparison->empty())
+    gpu::detail::async_access::attach(state_->sampler, waiter);
+  else if (!j.target)
     gpu::detail::async_access::attach(j.texture, waiter);
   else if (state_->images->views.size() == state_->current)
     gpu::detail::async_access::attach(j.view, waiter);
@@ -283,6 +318,14 @@ material_result<bool> shadow_cache::advance(const gpu::device& d) {
   auto& s = *state_;
   if (s.queue.check(d, gpu::queue_operation::graphics).failed())
     return caors::unexpected{material_issue::device_mismatch};
+  if (s.images->comparison && s.images->comparison->empty()) {
+    auto ready = s.sampler.try_take();
+    if (!ready)
+      return false;
+    if (ready->failed())
+      return failed;
+    *s.images->comparison = std::move(*ready).value();
+  }
   if (s.jobs.empty())
     return true;
   while (s.current < s.jobs.size()) {

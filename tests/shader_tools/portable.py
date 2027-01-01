@@ -64,12 +64,14 @@ def check_features(compiler, headers, temp, validator, tint, full):
                                  "skin_pick_vertex_canvas_solid", "skin_masked_pick_vertex_masked_pick"})
     subset("base-color", {"mesh_unlit"} | lit("mesh", "forward")
            | lit("textured_mesh", "textured_forward"))
-    paths = {"mesh_unlit", "mesh_cast", "textured_mesh_masked_cast"}
+    depth = {"mesh_depth_cast", "textured_mesh_masked_depth_cast"} | lit("mesh", "depth_ibl")
+    depth |= lit("textured_mesh", "uv_depth_ibl") | lit("mapped_mesh", "mapped_depth_ibl")
+    paths = depth | {"mesh_unlit", "mesh_cast", "textured_mesh_masked_cast"}
     for fragment in ("forward", "shadowed", "ibl", "shadow_ibl"):
         paths |= lit("textured_mesh", "uv_" + fragment)
         paths |= lit("mesh", fragment) | lit("mapped_mesh", "mapped_" + fragment)
     subset("shadow,pbr,ibl", paths)
-    renderer = {"mesh_unlit", "mesh_cast", "textured_mesh_masked_cast",
+    renderer = depth | lit("textured_mesh", "textured_depth_ibl") | {"mesh_unlit", "mesh_cast", "textured_mesh_masked_cast",
                 "sky_vertex_sky", "fullscreen_filmic"}
     subset("forward-renderer,base-color,pbr", renderer | lit("mesh", "shadow_ibl")
            | lit("textured_mesh", "uv_shadow_ibl")
@@ -127,7 +129,7 @@ def check_library(compiler, headers, temp, validator, tint):
         return [line for line in index.splitlines() if line.startswith(b'"standard" ')]
 
     stats = subprocess.check_output([compiler, "inspect", "--stats", archive], text=True).splitlines()
-    if len(stats) != 3 or any(not line.startswith(f"{target} programs=84 stages=49 code=")
+    if len(stats) != 3 or any(not line.startswith(f"{target} programs=106 stages=55 code=")
                                for line, target in zip(stats, ("vulkan", "webgpu"))):
         raise RuntimeError(f"标准库共享阶段计数错误 {stats}")
     code = sum(int(line.split("code=")[1]) for line in stats[:2])
@@ -136,7 +138,7 @@ def check_library(compiler, headers, temp, validator, tint):
         raise RuntimeError(f"归档字节统计错误 {stats}")
     check_features(compiler, headers, temp, validator, tint, archive)
     both = programs(archive)
-    if len(both) != 168:
+    if len(both) != 212:
         raise RuntimeError("双目标程序数量错误")
     for target in ("unknown", "webgpu"):
         out = Path(temp, "rejected", target)
@@ -153,7 +155,7 @@ def check_library(compiler, headers, temp, validator, tint):
         if set(out.iterdir()) != {out / "standard.grshlib"}:
             raise RuntimeError("单目标构建写出额外文件")
         entries = programs(out / "standard.grshlib")
-        if len(entries) != 84 or entries != [p for p in both if target.encode() in p]:
+        if len(entries) != 106 or entries != [p for p in both if target.encode() in p]:
             raise RuntimeError(f"{target} 裁剪结果错误")
 
 
@@ -362,12 +364,18 @@ def main():
                          for name, count in expected.items() if name.startswith("mapped_")})
         expected.update({name.replace("mapped_", "textured_"): count
                          for name, count in expected.items() if name.startswith("mapped_")})
+        expected.update({name.replace("shadow_ibl", "depth_ibl"): count
+                         for name, count in expected.items() if "shadow_ibl" in name})
+        expected["mesh_depth_cast"] = 4
+        expected["textured_mesh_masked_depth_cast"] = 7
         for name, count in list(expected.items()):
             if name.endswith("_blend") or name == "mesh_unlit":
                 continue
             if name.startswith(("mesh_", "mapped_mesh_", "textured_mesh_",
                                 "pick_vertex_", "masked_pick_vertex_")):
-                skin = {"mesh_cast": "cast_cast",
+                skin = {"mesh_depth_cast": "cast_depth_cast",
+                        "textured_mesh_masked_depth_cast": "masked_cast_masked_depth_cast",
+                        "mesh_cast": "cast_cast",
                         "textured_mesh_masked_cast": "masked_cast_masked_cast"}.get(name, name)
                 expected["skin_" + skin] = count + 1
                 expected["vat_" + skin] = count + 1
@@ -375,8 +383,8 @@ def main():
         if actual != expected:
             sys.exit(f"标准 Program 依赖变化 {actual}")
         for ext in ("spv", "wgsl"):
-            if len(list(Path(temp).glob(f"*.{ext}"))) != 65:
-                sys.exit(f"标准库应输出 65 个 {ext} 入口")
+            if len(list(Path(temp).glob(f"*.{ext}"))) != 75:
+                sys.exit(f"标准库应输出 75 个 {ext} 入口")
         run(host, source, headers, temp)
         for name in (
             "vat_mesh", "vat_textured_mesh", "vat_mapped_mesh", "vat_pick_vertex",
@@ -386,6 +394,16 @@ def main():
             "masked_pick", "masked_pick_vertex", "masked_cast",
             "triangle", "pick_vertex", "canvas_world", "canvas_vertex", "canvas_image",
             "canvas_solid", "fullscreen", "fxaa", "encode_srgb", "filmic", "mapped_mesh", "mapped_ibl",
+            "depth_cast",
+            "masked_depth_cast",
+            "depth_ibl",
+            "depth_ibl_blend",
+            "textured_depth_ibl",
+            "textured_depth_ibl_blend",
+            "uv_depth_ibl",
+            "uv_depth_ibl_blend",
+            "mapped_depth_ibl",
+            "mapped_depth_ibl_blend",
             "textured_forward",
             "textured_forward_blend",
             "textured_ibl",

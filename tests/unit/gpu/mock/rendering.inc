@@ -1424,6 +1424,9 @@ TEST_CASE("Forward 等待随视图移动，取消归还等待权，失效隔离�
     auto tone = finish(rd::post_request::begin(d, portable::standard(), rd::post_effect::tone_map,
                                                texture_format::rgba8_unorm)
                            .value());
+    const auto depth_mode = GENERATE(0, 1, 2);
+    latest->depth_comparison = depth_mode != 0;
+    latest->reject_sampled_depth = depth_mode == 2;
     auto created = rd::forward_renderer::create(d, portable::standard(), tone, {env});
     REQUIRE(created.ok());
     auto renderer = created.value();
@@ -1486,6 +1489,7 @@ TEST_CASE("Forward 等待随视图移动，取消归还等待权，失效隔离�
     }
     auto recipe = std::move(resumed).try_get().value();
     REQUIRE(recipe.ok());
+    CHECK((latest->comparison_samplers != 0) == (depth_mode == 1));
     CHECK(recipe->to_surface(tone).failed());
     auto encode =
         finish(rd::post_request::begin(d, portable::standard(), rd::post_effect::encode_srgb,
@@ -1504,6 +1508,16 @@ TEST_CASE("Forward 等待随视图移动，取消归还等待权，失效隔离�
     CHECK(separate.prepare(ctx) == rd::readiness::missing_input);
     REQUIRE(board.put(recipe->color, granit::render_graph::version{}));
     CHECK(separate.prepare(ctx) == rd::readiness::ready);
+    if (depth_mode != 0 && !queued_mode) {
+      // 旧配方仍持有原纹理。调整尺寸后，覆盖两个方向的格式与布局切换。
+      latest->reject_sampled_depth = depth_mode == 1;
+      const auto samplers = latest->comparison_samplers;
+      input.shadows.resolution = 1024;
+      REQUIRE(renderer.begin(d, moved, input).ok());
+      auto next = finish(std::move(moved));
+      CHECK(latest->comparison_samplers == samplers + (depth_mode == 2 ? 1u : 0u));
+      CHECK(next.to_surface(encode).ok());
+    }
     moved.invalidate();
     CHECK(runtime.drained());
     render.close();

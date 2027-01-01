@@ -65,6 +65,16 @@ auto read_words(const fs::path& path) {
 using granit_codegen::emit;
 void compare(const fs::path& root) {
   for (auto name : {"textured_forward",
+                    "depth_cast",
+                    "masked_depth_cast",
+                    "depth_ibl",
+                    "depth_ibl_blend",
+                    "textured_depth_ibl",
+                    "textured_depth_ibl_blend",
+                    "uv_depth_ibl",
+                    "uv_depth_ibl_blend",
+                    "mapped_depth_ibl",
+                    "mapped_depth_ibl_blend",
                     "textured_forward_blend",
                     "textured_ibl",
                     "textured_ibl_blend",
@@ -207,8 +217,9 @@ void compare(const fs::path& root) {
       id.remove_prefix(7);
     if (textured && id != "textured_mesh")
       id.remove_prefix(9);
-    bool ibl = id == "ibl" || id == "shadow_ibl";
-    bool shadow = id == "shadowed" || id == "shadow_ibl";
+    bool comparison = id == "depth_ibl";
+    bool ibl = comparison || id == "ibl" || id == "shadow_ibl";
+    bool shadow = comparison || id == "shadowed" || id == "shadow_ibl";
     bool lit = ibl || shadow || id == "lit" || id == "forward";
     if (id == "canvas_image") {
       caors::vector<resource_layout> expected = {{0, 0, binding_kind::texture, {}},
@@ -239,6 +250,12 @@ void compare(const fs::path& root) {
         expected.push_back({0, 7, binding_kind::uniform_buffer, {{0, 96, 6, 16}}});
         expected.push_back({0, 8, binding_kind::texture, {}});
         expected.push_back({0, 9, binding_kind::sampler, {}});
+      }
+      if (comparison) {
+        for (unsigned i = 2; i <= 5; ++i)
+          expected[i].sampling.sample_type = granit::gpu::texture_sample_type::depth;
+        expected.push_back({0, 10, binding_kind::sampler, {}});
+        expected.back().sampling.sampler = granit::gpu::sampler_kind::comparison;
       }
       if (id != "sky")
         expected.push_back({lit ? 1u : 0u,

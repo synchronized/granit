@@ -46,6 +46,8 @@ profile_capabilities timestamp_caps(native_task&) noexcept {
 }
 struct native_task {
   std::shared_ptr<progress_channel> channel;
+  bool depth_comparison{}, reject_sampled_depth{};
+  unsigned comparison_samplers{};
   unsigned reject_shader{};
   submission_evidence admission{submission_evidence::accepted};
   std::uint64_t max_buffer_size{512};
@@ -160,10 +162,17 @@ struct image final : native_resource {
   image() { ++textures; }
   ~image() override { --textures; }
 };
-texture_format_caps format_caps(native_task&, texture_format) noexcept {
+texture_format_caps format_caps(native_task& task, texture_format format) noexcept {
+  if (task.depth_comparison && format == texture_format::depth32_float)
+    return {texture_usage::render_attachment | texture_usage::sampled, false, true, false, 1};
   return {texture_usage::render_attachment, false, false, false, 1};
 }
-caors::errc check_image(native_task&, texture_desc) noexcept { return caors::errc::success; }
+caors::errc check_image(native_task& task, texture_desc desc) noexcept {
+  if (task.reject_sampled_depth && desc.format == texture_format::depth32_float &&
+      desc.usage == (texture_usage::sampled | texture_usage::render_attachment))
+    return caors::errc::unsupported;
+  return caors::errc::success;
+}
 native_resource* create_texture(native_task&, texture_desc d, memory_account& account) noexcept {
   auto* result = new (std::nothrow) image;
   if (result && !result->reserve(account, texture_bytes(d), texture_bytes(d)))
@@ -173,7 +182,10 @@ native_resource* create_texture(native_task&, texture_desc d, memory_account& ac
 native_resource* create_view(native_task&, native_resource&, texture_view_desc) noexcept {
   return new (std::nothrow) native_resource;
 }
-native_resource* create_sampler(native_task&, sampler_desc) noexcept {
+native_resource* create_sampler(native_task& task, sampler_desc desc) noexcept {
+  if (desc.compare == compare_mode::less_equal && desc.min_filter == filter_mode::linear &&
+      desc.mag_filter == filter_mode::linear)
+    ++task.comparison_samplers;
   return new (std::nothrow) native_resource;
 }
 caors::errc import_driver_cache(native_task&, std::span<const std::byte>) noexcept {

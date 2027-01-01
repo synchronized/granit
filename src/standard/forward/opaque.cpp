@@ -266,6 +266,18 @@ material_result<opaque_request> opaque_request::start(
       return caors::unexpected{material_issue::invalid_parameter};
     layout.insert(layout.end(), std::begin(env_layout), std::end(env_layout));
   }
+  if (images && images->data_->comparison) {
+    fragment = "depth_ibl";
+    for (auto& field : layout)
+      if (field.binding >= 3 && field.binding <= 6)
+        field.sampling.sample_type = gpu::texture_sample_type::depth;
+    layout.push_back({10,
+                      gpu::binding_kind::sampler,
+                      fragment_stage,
+                      0,
+                      false,
+                      {.sampler = gpu::sampler_kind::comparison}});
+  }
   std::span<const gpu::binding_layout> bindings = layout;
 
   std::string_view vertex = sky ? "sky_vertex" : (items.empty() ? "mesh" : items.front().vertex);
@@ -298,7 +310,10 @@ material_result<opaque_request> opaque_request::start(
                        d.binding_limits().max_uniform_binding_size < light_bytes)
                     : (!info->bindings.empty() || !info->members.empty()))
     return caors::unexpected{material_issue::incompatible};
-  auto result = begin(d, {}, format, {.uploads = uploads});
+  if (!gpu::is_color_format(format) &&
+      !(format == gpu::texture_format::none && fragment == "depth_cast"))
+    return caors::unexpected{material_issue::incompatible};
+  auto result = initialize(d, format, uploads);
   if (result.failed() || (items.empty() && !sky))
     return result;
   auto& out = result.value();
@@ -391,7 +406,9 @@ material_result<opaque_request> opaque_request::start(
         return detail::sampled_mask(item.surface);
       })) {
     auto& masked = out.lighting_->masked_cast;
-    masked.stages = detail::standard_stages(out.lighting_->library, "textured_mesh", "masked_cast");
+    masked.stages = detail::standard_stages(
+        out.lighting_->library, "textured_mesh",
+        format == gpu::texture_format::none ? "masked_depth_cast" : "masked_cast");
     masked.entry = detail::mask_entry(masked.stages);
     if (!masked.entry)
       return caors::unexpected{material_issue::incompatible};
@@ -737,6 +754,8 @@ material_result<bool> opaque_request::prepare_lighting(const gpu::device& d) {
         entries.emplace_back(9, data_->environment->map.data_->sampler.ref());
       }
       {
+        if (job.maps && job.maps->data_->comparison)
+          entries.emplace_back(10, job.maps->data_->comparison->ref());
         GRANIT_PROFILE_DETAIL("forward.request_group");
         job.view_group = d.request_bind_group(job.layout.ref(), entries);
       }
@@ -809,7 +828,9 @@ material_result<bool> opaque_request::prepare_lighting(const gpu::device& d) {
         // 透明度由片元专用常量控制，蒙皮共用同一程序。
         if (!job.lights) {
           skin_vertex = masked ? "skin_masked_cast" : "skin_cast";
-          name = masked ? "masked_cast" : "cast";
+          name = masked ? (data_->format == gpu::texture_format::none ? "masked_depth_cast"
+                                                                      : "masked_cast")
+                        : job.fragment_name;
           if (masked)
             groups[group_count++] = layout;
           data_->draws[i].inputs = masked ? rg::draw_bindings{m->group(), pose.group()}
@@ -928,19 +949,29 @@ material_result<bool> opaque_request::prepare_lighting(const gpu::device& d) {
   }
   return true;
 }
+material_result<opaque_request> opaque_request::initialize(const gpu::device& device,
+                                                           gpu::texture_format format,
+                                                           gpu::upload_policy uploads) {
+  if (device.default_queue().check(device, gpu::queue_operation::graphics).failed())
+    return caors::unexpected{material_issue::incompatible};
+  opaque_request result;
+  result.uploads_ = uploads;
+  result.data_ = std::make_shared<forward_opaque::data>();
+  result.data_->format = format;
+  result.data_->queue = device.default_queue();
+  return result;
+}
 material_result<opaque_request> opaque_request::begin(const gpu::device& device,
                                                       std::span<const opaque_item> items,
                                                       gpu::texture_format format,
                                                       opaque_options options) {
-  if (!gpu::is_color_format(format) ||
-      device.default_queue().check(device, gpu::queue_operation::graphics).failed())
+  if (!gpu::is_color_format(format))
     return caors::unexpected{material_issue::incompatible};
-  opaque_request result;
-  result.uploads_ = options.uploads;
-  result.data_ = std::make_shared<forward_opaque::data>();
+  auto ready = initialize(device, format, options.uploads);
+  if (ready.failed())
+    return caors::unexpected{ready.error()};
+  auto result = std::move(ready).value();
   auto& data = *result.data_;
-  data.format = format;
-  data.queue = device.default_queue();
   data.pipelines.reserve(items.size());
   for (auto& item : items) {
     if (!standard_surface::matches(item.surface.definition()) || !item.vertices ||
@@ -1115,12 +1146,16 @@ bool forward_opaque::build(const feature_input& ctx, blackboard& board, rg::buil
     return false;
   return record(graph, pass.value(), c.value(), z.value());
 }
-bool forward_opaque::record(rg::builder& graph, rg::pass pass, rg::version color_output,
+bool forward_opaque::record(rg::builder& graph, rg::pass pass,
+                            std::optional<rg::version> color_output,
                             rg::version depth_output) const {
   return graph
       .record(pass, std::pair{color_output, depth_output},
               [data = data_](const auto& outputs, rg::recorder& r) {
-                r.draw_opaque(outputs.first, outputs.second, data->draws);
+                if (outputs.first)
+                  r.draw_opaque(*outputs.first, outputs.second, data->draws);
+                else
+                  r.draw_depth(outputs.second, data->draws);
               })
       .ok();
 }
