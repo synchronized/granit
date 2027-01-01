@@ -5,6 +5,8 @@
 
 [路线图](../roadmap.md) · [任务与前置](task-catalog.md) · [阶段证据](../records/acceptance.md)
 
+[v0.100.0 Forward 光照与纯深度阴影](../versions/v0.100.0.md)已完成开发与专项验证，发布验收见版本页。
+
 [v0.99.0 预烘焙顶点动画与 Forward 资源复用](../versions/v0.99.0.md)已完成开发与专项验证，发布验收见版本页。
 
 [v0.98.0 动态场景与实例分批复用](../versions/v0.98.0.md)已完成本地开发验收。
