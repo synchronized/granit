@@ -53,6 +53,7 @@ enum class action {
   draw_color,
   fullscreen,
   draw_opaque,
+  draw_depth,
   layer,
   read_texture
 };

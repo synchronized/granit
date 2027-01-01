@@ -167,17 +167,34 @@ void recorder::draw_to_surface(version src, gpu::graphics_pipeline_ref pipeline,
   state_.commands.push_back(std::move(cmd));
 }
 void recorder::draw_opaque(version color, version depth, std::span<const opaque_draw> draws) {
+  record_opaque(color, depth, draws);
+}
+void recorder::draw_depth(version depth, std::span<const opaque_draw> draws) {
+  record_opaque({}, depth, draws);
+}
+void recorder::record_opaque(std::optional<version> color, version depth,
+                             std::span<const opaque_draw> draws) {
   gpu::texture_view_desc view{0, 1, 0, 1};
-  if (!check(color, view, true) || !check(depth, view, true))
+  if (!check(depth, view, true))
     return;
-  auto& a = std::get<gpu::texture_desc>(state_.graph.resources[color.index_].desc);
   auto& b = std::get<gpu::texture_desc>(state_.graph.resources[depth.index_].desc);
-  if (a.format == gpu::texture_format::depth32_float ||
-      b.format != gpu::texture_format::depth32_float || a.width != b.width ||
-      a.height != b.height || a.layers != 1 || b.layers != 1 || a.mip_levels != 1 ||
-      b.mip_levels != 1) {
+  if (b.format != gpu::texture_format::depth32_float || b.layers != 1 || b.mip_levels != 1) {
     fail();
     return;
+  }
+  detail::command op{detail::action::draw_depth, depth.index_, {}, 0, 0, view};
+  if (color) {
+    if (!check(*color, view, true))
+      return;
+    auto& a = std::get<gpu::texture_desc>(state_.graph.resources[color->index_].desc);
+    if (!gpu::is_color_format(a.format) || a.width != b.width || a.height != b.height ||
+        a.layers != 1 || a.mip_levels != 1) {
+      fail();
+      return;
+    }
+    op.op = detail::action::draw_opaque;
+    op.resource = color->index_;
+    op.target = depth.index_;
   }
   for (auto& draw : draws)
     if (!draw.vertices || !draw.instances ||
@@ -188,7 +205,6 @@ void recorder::draw_opaque(version color, version depth, std::span<const opaque_
       fail();
       return;
     }
-  detail::command op{detail::action::draw_opaque, color.index_, {}, depth.index_, 0, view};
   op.draws.assign(draws.begin(), draws.end());
   state_.commands.push_back(std::move(op));
 }

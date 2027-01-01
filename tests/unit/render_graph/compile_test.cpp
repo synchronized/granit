@@ -168,6 +168,21 @@ TEST_CASE("计划保活只移动数据，编译不调用，重复录制核对范
     CHECK(weak.expired());
   }
 }
+TEST_CASE("纯深度绘制只接受单级单层深度附件并允许空批次", "[graph]") {
+  for (unsigned mode = 0; mode < 4; ++mode) {
+    builder b;
+    auto pass = b.add_pass("depth").value();
+    auto format = mode == 1 ? gpu::texture_format::rgba8_unorm : gpu::texture_format::depth32_float;
+    auto tex = b.create_texture("target", {8, 8, mode == 2 ? 2u : 1u, mode == 3 ? 2u : 1u, format,
+                                           gpu::texture_usage::render_attachment})
+                   .value();
+    auto depth = b.write(pass, tex, discard, {}, full).value();
+    REQUIRE(
+        b.record(pass, depth, [](version output, recorder& r) { r.draw_depth(output, {}); }).ok());
+    REQUIRE(b.output(depth).ok());
+    CHECK(std::move(b).finish().value().compile().value().validate_recording().ok() == (mode == 0));
+  }
+}
 TEST_CASE("不透明通道同时校验两个输出的格式、尺寸和初始化", "[graph]") {
   for (unsigned mode = 0; mode < 5; ++mode) {
     builder b;

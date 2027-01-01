@@ -156,6 +156,7 @@ class recorder {
   friend class compiled_plan;
   detail::recording& state_;
   bool check(const version&, access_range, bool write, bool sample = false);
+  void record_opaque(std::optional<version>, version, std::span<const opaque_draw>);
   explicit recorder(detail::recording& state) : state_(state) {}
 
 public:
@@ -171,6 +172,8 @@ public:
   /** 清除并绘制三角列表。组仅允许图外不可变输入，调用方保活管线和组至编码。 */
   void draw_color(version dst, gpu::graphics_pipeline_ref pipeline, gpu::render_bindings inputs,
                   std::uint32_t vertices, std::uint32_t mip = 0, std::uint32_t layer = 0);
+  /** 清除并保存单层单级 Depth32。复制批次，借用纯深度管线和组至编码。 */
+  void draw_depth(version depth, std::span<const opaque_draw> draws);
   /** 清除并保留颜色和深度。复制绘制列表，组只允许图外不可变输入。 */
   void draw_opaque(version color, version depth, std::span<const opaque_draw> draws);
   /** 单层单级颜色绘制。若绑定深度，两附件须保留。复制批次并借用组和管线至编码。 */

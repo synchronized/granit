@@ -90,20 +90,24 @@ bool encode(gpu::command_encoder& encoder, const detail::command& c,
                                   {}, c.label)
                .ok() &&
            encoder.draw(c.pipeline, c.vertices).ok() && encoder.end_pass().ok();
+  case detail::action::draw_depth:
   case detail::action::layer:
   case detail::action::draw_opaque: {
     auto load = c.load;
-    if (c.draws.empty())
-      return encoder.begin_render_pass(view.view.ref(), load, {}, {view.depth.ref(), load}, c.label)
-                 .ok() &&
-             encoder.end_pass().ok();
-    // 同一命令内附件和标签固定。只合并绑定组逐槽相同的连续绘制，保持原顺序。
-    for (std::size_t i = 0; i < c.draws.size();) {
-      const auto groups = c.draws[i].inputs.groups();
+    auto begin = [&](gpu::render_bindings groups) {
+      if (c.op == detail::action::draw_depth)
+        return encoder.begin_depth_pass({view.view.ref(), load}, groups, c.label);
       gpu::depth_attachment depth{};
       if (c.op == detail::action::draw_opaque)
         depth = {view.depth.ref(), load};
-      if (encoder.begin_render_pass(view.view.ref(), load, groups, depth, c.label).failed())
+      return encoder.begin_render_pass(view.view.ref(), load, groups, depth, c.label);
+    };
+    if (c.draws.empty())
+      return begin({}).ok() && encoder.end_pass().ok();
+    // 同一命令内附件和标签固定。只合并绑定组逐槽相同的连续绘制，保持原顺序。
+    for (std::size_t i = 0; i < c.draws.size();) {
+      const auto groups = c.draws[i].inputs.groups();
+      if (begin(groups).failed())
         return false;
       do {
         const auto& draw = c.draws[i++];
@@ -189,9 +193,9 @@ struct execution::state {
         }
         if (op.op == detail::action::draw_opaque)
           views[i].depth_request = device.request_texture_view(objects[op.target].image, op.view);
-        if (op.op == detail::action::layer || op.op == detail::action::draw_opaque ||
-            op.op == detail::action::draw_color || op.op == detail::action::clear_texture ||
-            op.op == detail::action::read_texture)
+        if (op.op == detail::action::draw_depth || op.op == detail::action::layer ||
+            op.op == detail::action::draw_opaque || op.op == detail::action::draw_color ||
+            op.op == detail::action::clear_texture || op.op == detail::action::read_texture)
           views[i].request = device.request_texture_view(objects[op.resource].image, op.view);
       }
       requested = true;
