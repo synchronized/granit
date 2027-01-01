@@ -309,6 +309,67 @@ TEST_CASE("退休中发现设备丢失应立即传播，其他使用仍须等到
   CHECK(root.close_status().drained());
   CHECK(root.close_status().first_fault() == close_fault::device_lost);
 }
+TEST_CASE("交换链交叠保活有上限，重配和关闭等待全部旧视图", "[presentation]") {
+  surface_kind kinds[] = {surface_kind::canvas};
+  auto root = create_instance({kinds}).value();
+  auto d = open_ready(root);
+  auto window = root.create_surface(surface_source::canvas("#overlap")).value();
+  auto desc = d.query_surface(window.ref()).value().recommend({64, 32}).value();
+  latest->overlap_presented_views = true;
+  auto opening = d.request_swapchain(window.ref(), desc);
+  root.poll();
+  auto chain = std::move(*opening.try_take()).value();
+  auto submit = [&] {
+    auto next = chain.try_acquire_overlapped();
+    REQUIRE(next.ok());
+    auto image = std::move(next).value();
+    REQUIRE(chain.try_acquire_overlapped().error().issue == acquire_issue::not_ready);
+    auto record = [&] {
+      auto encoder = d.create_command_encoder().value();
+      REQUIRE(encoder.begin_render_pass(image.view()).ok());
+      REQUIRE(encoder.end_pass().ok());
+      impl::latest_commands->safe = true;
+      return std::move(encoder).finish().value();
+    };
+    auto keep = record();
+    auto cmd = record();
+    auto receipt = d.default_queue().submit(cmd);
+    REQUIRE(receipt.observer);
+    REQUIRE(chain.present(image, receipt.observer->point()).disposition ==
+            present_disposition::queued);
+    return keep;
+  };
+  auto first = submit();
+  CHECK(chain.try_acquire().error().issue == acquire_issue::not_ready);
+  auto second = submit();
+  root.poll();
+  CHECK(chain.try_acquire_overlapped().error().issue == acquire_issue::not_ready);
+  CHECK(d.default_queue().submit(second).issue == submit_issue::expired_image);
+  CHECK(second.empty());
+  root.poll();
+  auto third = submit();
+  REQUIRE(chain.request_reconfigure(desc).ok());
+  third.reset();
+  root.poll();
+  CHECK(chain.state() == target_state::reconfiguring);
+  first.reset();
+  for (unsigned i = 0; i < 8 && chain.state() == target_state::reconfiguring; ++i)
+    root.poll();
+  REQUIRE(chain.state() == target_state::ready);
+  auto fourth = submit();
+  auto fifth = submit();
+  chain.request_close();
+  fourth.reset();
+  for (unsigned i = 0; i < 4; ++i)
+    root.poll();
+  CHECK_FALSE(chain.close_status().drained());
+  fifth.reset();
+  root.request_close();
+  for (unsigned i = 0; i < 8; ++i)
+    root.poll();
+  CHECK(root.close_status().drained());
+}
+
 TEST_CASE("取得资格绑定目标和一次提交，未释放录制阻止退休", "[presentation]") {
   surface_kind kinds[] = {surface_kind::canvas};
   auto root = create_instance({kinds}).value();
@@ -361,6 +422,7 @@ TEST_CASE("取得资格绑定目标和一次提交，未释放录制阻止退休
   latest->busy = false;
   CHECK(first.present(img, point).disposition == present_disposition::queued);
   CHECK(img.configuration().failed());
+  CHECK(first.try_acquire_overlapped().error().issue == acquire_issue::not_ready);
   CHECK(d.default_queue().submit(duplicate).issue == submit_issue::expired_image);
   root.poll();
   img = second.try_acquire().value();

@@ -11,6 +11,7 @@
 #include "pipeline/pipeline_cache.h"
 #include "shader/backend.h"
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <bit>
 #include <caors/containers/vector.h>
@@ -113,12 +114,14 @@ struct state {
   state* window{};
   state* parent_device{};
   retained current_image;
-  std::weak_ptr<resource_record> previous;
+  // 仅追踪本代视图的录制和提交保活。原生图像的再次取得和信号量复用由后端证明。
+  std::array<std::weak_ptr<resource_record>, 2> previous;
+  std::size_t current_slot{};
   void end_image() noexcept {
     if (!current_image)
       return;
     current_image->expired.store(true);
-    previous = current_image;
+    previous[current_slot] = current_image;
     owned.reset();
     current_image.reset();
   }
@@ -256,7 +259,7 @@ bool pump_chain(state& device, state& item) noexcept {
   }
   bool retired = true;
   if ((item.closing || item.replace_generation) && item.generation) {
-    if (!item.previous.expired()) {
+    if (!item.previous[0].expired() || !item.previous[1].expired()) {
       item.blocker = close_blocker::recording;
       return false;
     }
@@ -647,7 +650,8 @@ link link::configure(const link& source, swapchain_desc desc) const noexcept {
   ++op->references;
   return link(op);
 }
-acquire_error link::acquire(resource_id& id) const noexcept {
+acquire_error link::acquire(resource_id& id) const noexcept { return acquire(id, false); }
+acquire_error link::acquire(resource_id& id, bool overlap) const noexcept {
   using caors::errc;
   using enum acquire_issue;
   switch (phase()) {
@@ -668,7 +672,12 @@ acquire_error link::acquire(resource_id& id) const noexcept {
   }
   auto& item = *ptr_;
   auto& device = *item.parent_device;
-  if (item.current_image || !item.previous.expired() || presentation_busy(*device.task))
+  if (item.current_image || presentation_busy(*device.task))
+    return {not_ready, errc::pending};
+  const bool first = !item.previous[0].expired();
+  const bool second = !item.previous[1].expired();
+  if ((first && second) ||
+      ((first || second) && !(overlap && item.generation->overlap_presented_views)))
     return {not_ready, errc::pending};
   retained view;
 #if defined(__cpp_exceptions)
@@ -712,6 +721,7 @@ acquire_error link::acquire(resource_id& id) const noexcept {
     }
     return error;
   }
+  item.current_slot = first ? 1 : 0;
   item.current_image = std::move(view);
   id = identity();
   return {};

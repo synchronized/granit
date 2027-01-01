@@ -54,7 +54,7 @@ struct native_task {
   std::uint64_t max_slice{UINT64_MAX};
   bool staging_busy{};
   bool ready{};
-  bool busy{};
+  bool busy{}, overlap_presented_views{};
   unsigned delay{}, retire_calls{}, submits{}, presents{};
   bool lose_on_retire{};
   bool quiet{};
@@ -240,6 +240,7 @@ native_chain* configure_target(native_task& owner, const surface_target&,
   };
   auto* gen = new test_chain(owner);
   gen->actual = desc;
+  gen->overlap_presented_views = owner.overlap_presented_views;
   if (desc.mode != present_mode::fifo)
     gen->code = caors::errc::unsupported;
   return gen;

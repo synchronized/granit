@@ -44,6 +44,8 @@ struct resource_record;
 void name_object(native_task&, resource_record&, const char*) noexcept;
 bool presentation_busy(native_task&) noexcept;
 struct native_chain : native_resource {
+  // 仅在后端独立维护每张图像的呈现同步时允许交叠保活。
+  bool overlap_presented_views{};
   swapchain_desc actual{};
   virtual bool complete() noexcept { return !pending; }
   virtual acquire_error acquire(resource_record&) noexcept = 0;

@@ -385,6 +385,7 @@ native_chain* configure_target(native_task& task, const surface_target& t,
   if (!out)
     return nullptr;
   out->actual = desc;
+  out->overlap_presented_views = desc.mode == present_mode::immediate;
   // Win32 驱动可能向窗口线程发送消息，宿主必须能继续泵送事件。
 #if defined(__cpp_exceptions)
   try {

@@ -756,6 +756,7 @@ public:
   link configure(const link&, swapchain_desc) const noexcept;
   target_state phase() const noexcept;
   acquire_error acquire(resource_id&) const noexcept;
+  acquire_error acquire(resource_id&, bool overlap) const noexcept;
   bool current(resource_id) const noexcept;
   void discard(resource_id) noexcept;
   present_receipt present(const link&, resource_id, completion_point) noexcept;
@@ -909,12 +910,25 @@ public:
   ~swapchain() { request_close(); }
   /** 非阻塞取得。暂不可用时返回宿主事件循环再试。 */
   [[nodiscard]] caors::result<acquired_image, acquire_error> try_acquire() const noexcept {
+    return acquire(false);
+  }
+  /** 允许上一份已呈现视图仍在使用时取得下一张，最多两份保活。
+   * 仅 Vulkan 即时模式允许交叠，其余情况沿用单帧限制。仍须先呈现或放弃当前图像。 */
+  [[nodiscard]] caors::result<acquired_image, acquire_error>
+  try_acquire_overlapped() const noexcept {
+    return acquire(true);
+  }
+
+private:
+  caors::result<acquired_image, acquire_error> acquire(bool overlap) const noexcept {
     detail::resource_id id{};
-    auto error = link_.acquire(id);
+    auto error = link_.acquire(id, overlap);
     if (error.reason.failed())
       return caors::unexpected{error};
     return acquired_image(link_, id);
   }
+
+public:
   /** 仅接受写入该图像的提交点。按处置判断能否重试，不能重提命令。 */
   [[nodiscard]] present_receipt present(acquired_image& image, completion_point point) noexcept {
     return link_.present(image.link_, image.id_, point);
