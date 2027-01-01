@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Granit contributors
 
-// 仅当方向光独占且环境图为非均匀的 2×2 线性图集时，由管线开启特化。
+// 仅当方向光独占且环境图为非均匀线性图集时，由管线开启特化。
 [SpecializationConstant] const int granit_sun_small_ibl = 0;
 #define GRANIT_SUN_SMALL_IBL (granit_sun_small_ibl != 0)
 #include "environment.slangh"
@@ -40,7 +40,7 @@ float4 main(bool front : SV_IsFrontFace,
 #endif
 #endif
   normal = granit_face_normal(normal, front);
-  float3 direct=granit_direct_pbr(world,normal,surface);
+  float3 direct=surface.emission_metallic.rgb;
   float3 eye=granit_lights.rows[0].xyz-world;
   if(dot(eye,normal)<=0) return granit_output(direct,surface);
   float3 n=normalize(normal),v=normalize(eye);
@@ -49,6 +49,8 @@ float4 main(bool front : SV_IsFrontFace,
   float metal=saturate(surface.emission_metallic.w);
   float rough=clamp(surface.surface_factors.x,0.045,1.0);
   GranitBrdf b = granit_brdf(base,metal,rough);
+  // 直接光和环境光共用法线、视线与材质参数。
+  direct=granit_accumulate_lights(world,n,v,b,direct);
   int edge=granit_base_edge();
   float3 r=granit_rotate_environment(reflect(-v,n));
   float3 filtered, diffuse;

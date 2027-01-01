@@ -38,8 +38,9 @@ float granit_shadow_factor(uint light, float3 world) {
   if (light != (uint)settings.x) return 1.0;
   float z = dot(float4(world, 1.0), granit_shadow.rows[16]);
   if (z < settings.z) return 1.0;
-  uint layer = 0;
-  while (layer < (uint)settings.y && z > granit_shadow.rows[17][layer]) ++layer;
+  // 最多四级。等于分割面时仍归入近侧，未启用的层由实际层数排除。
+  float4 ends=granit_shadow.rows[17];
+  uint layer = z<=ends.x ? 0 : (z<=ends.y ? 1 : (z<=ends.z ? 2 : (z<=ends.w ? 3 : 4)));
   if (layer >= (uint)settings.y) return 1.0;
   uint c = layer * 4;
   float4 clip = granit_shadow.rows[c] * world.x + granit_shadow.rows[c+1] * world.y

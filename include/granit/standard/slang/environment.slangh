@@ -38,6 +38,8 @@ float3 granit_linear_face(int face, float2 uv, int edge, int top) {
   return granit_atlas.SampleLevel(granit_atlas_sampler,coord,0).rgb*(1.0/255.0);
 }
 float3 granit_face(int face, float2 uv, int edge, int top) {
+  // 大图集先判断面权重，面内片元只需一次硬件过滤。
+  if (granit_linear_edge>0) return granit_linear_face(face,uv,edge,top);
   int2 origin=int2(face*edge,top);
   // 2×2 时四个地址固定，边缘由插值权重钳制。
   int2 p=int2(0), q=int2(1);
@@ -74,8 +76,8 @@ float3 granit_sample_environment(float3 d, int edge, int top) {
               +ratio.z*granit_texel(int2(d.z>0?4:5,top));
     return sum*(e.y/(ratio.x+ratio.y+ratio.z));
   }
-  if (granit_linear_atlas()) {
-    // 三轴统一采样。分量不足主轴一半时权重为零，钳制分母避免除零。
+  if (granit_linear_edge==0 && granit_linear_atlas()) {
+    // 2×2 图集跨面频繁，三轴统一采样。分量不足主轴一半时权重为零，钳制分母避免除零。
     float3 weights=saturate((ratio-1.0)*float(edge)+1.0);
     float3 inv=1.0/max(a,0.5*largest);
     float3 rgb=weights.x*granit_linear_face(d.x>0?0:1,float2(d.x>0?-d.z:d.z,-d.y)*inv.x,edge,top)
@@ -83,14 +85,16 @@ float3 granit_sample_environment(float3 d, int edge, int top) {
               +weights.z*granit_linear_face(d.z>0?4:5,float2(d.z>0?d.x:-d.x,-d.y)*inv.z,edge,top);
     return rgb*(e.y/(weights.x+weights.y+weights.z));
   }
+  // edge 至少为 2，权重非零的分量必定大于主轴的一半。
+  float3 inverse=1.0/max(a,0.5*largest);
   float3 w=saturate((ratio-1.0)*float(edge)+1.0);
   float3 sum=float3(0.0);
   if (w.x>0.0)
-    sum+=w.x*granit_face(d.x>0?0:1,float2(d.x>0?-d.z:d.z,-d.y)/a.x,edge,top);
+    sum+=w.x*granit_face(d.x>0?0:1,float2(d.x>0?-d.z:d.z,-d.y)*inverse.x,edge,top);
   if (w.y>0.0)
-    sum+=w.y*granit_face(d.y>0?2:3,float2(d.x,d.y>0?d.z:-d.z)/a.y,edge,top);
+    sum+=w.y*granit_face(d.y>0?2:3,float2(d.x,d.y>0?d.z:-d.z)*inverse.y,edge,top);
   if (w.z>0.0)
-    sum+=w.z*granit_face(d.z>0?4:5,float2(d.z>0?d.x:-d.x,-d.y)/a.z,edge,top);
+    sum+=w.z*granit_face(d.z>0?4:5,float2(d.z>0?d.x:-d.x,-d.y)*inverse.z,edge,top);
   return sum*(e.y/(w.x+w.y+w.z));
 }
 float3 granit_environment(float3 d, int level, bool diffuse) {
