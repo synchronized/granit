@@ -235,6 +235,7 @@ void compare(const fs::path& root) {
       if (ibl || id == "sky") {
         expected.push_back({0, 7, binding_kind::uniform_buffer, {{0, 96, 6, 16}}});
         expected.push_back({0, 8, binding_kind::texture, {}});
+        expected.push_back({0, 9, binding_kind::sampler, {}});
       }
       if (id != "sky")
         expected.push_back({lit ? 1u : 0u,

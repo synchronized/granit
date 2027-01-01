@@ -7,6 +7,26 @@
 #include <granit/standard/environment/environment.h>
 
 namespace granit::rendering {
+TEST_CASE("小型环境图集精确展开尾数并在半精度越界时回退", "[standard_environment]") {
+  std::vector<caors::vec3> faces(24, caors::vec3{1, 1, 1});
+  auto asset = environment_asset::bake(2, faces, 16).value();
+  auto bytes = asset.bytes();
+  std::vector<std::byte> copy(bytes.begin(), bytes.end());
+  copy[8] = std::byte{1};
+  copy[9] = std::byte{255};
+  copy[11] = std::byte{128};
+  copy[8 + 6 * 32 * 4] = std::byte{1};
+  auto linear = detail::linear_atlas(environment_asset::load(copy).value());
+  REQUIRE(linear.size() == bytes.size() - 8);
+  CHECK(linear[0] == 0x3c00);
+  CHECK(linear[1] == 0x5bf8);
+  CHECK(linear[6 * 32 * 4] == 0x3c00);
+  for (auto exponent : {113, 137}) {
+    copy[11] = static_cast<std::byte>(exponent);
+    CHECK(detail::linear_atlas(environment_asset::load(copy).value()).empty());
+  }
+}
+
 TEST_CASE("六方向环境光按面解码并平均漫反射中心四点", "[standard_environment]") {
   std::vector<caors::vec3> faces(6 * 4 * 4, caors::vec3{1, 1, 1});
   auto asset = environment_asset::bake(4, faces, 16).value();

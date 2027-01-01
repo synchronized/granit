@@ -62,7 +62,8 @@ constexpr gpu::binding_layout shadow_layout[] = {
     {6, gpu::binding_kind::texture, fragment_stage}};
 constexpr gpu::binding_layout env_layout[] = {
     {7, gpu::binding_kind::uniform_buffer, fragment_stage, 96},
-    {8, gpu::binding_kind::texture, fragment_stage}};
+    {8, gpu::binding_kind::texture, fragment_stage},
+    {9, gpu::binding_kind::sampler, fragment_stage}};
 forward_inputs required_inputs(const material_template& surface) {
   if (surface.group_index() != 1)
     return forward_inputs::basic;
@@ -275,7 +276,7 @@ material_result<opaque_request> opaque_request::start(
   if (!info)
     return caors::unexpected{material_issue::incompatible};
   if (sky) {
-    if (info->bindings.size() != 2 || info->members.size() != 1)
+    if (info->bindings.size() != std::size(env_layout) || info->members.size() != 1)
       return caors::unexpected{material_issue::incompatible};
     auto& m = info->members.front();
     if (m.group || m.binding != 7 || m.offset || m.size != 16 || m.alignment != 16 ||
@@ -315,6 +316,9 @@ material_result<opaque_request> opaque_request::start(
     job.environment_rows[0] = {float(n), env->lux * env->multiplier,
                                std::cos(env->rotation_radians), std::sin(env->rotation_radians)};
     job.environment_rows[1][0] = float(std::bit_width(n) - 1);
+    // 最小面宽为 2，最大层级恒为正。负号标识线性图集。
+    if (env->map.data_->linear)
+      job.environment_rows[1][0] *= -1.f;
     auto& rows = job.environment_rows;
     rows[1][1] = env->map.data_->uniform ? 1.f : 0.f;
     if (env->ambient_cube && !sky && !env->map.data_->uniform) {
@@ -723,6 +727,7 @@ material_result<bool> opaque_request::prepare_lighting(const gpu::device& d) {
       if (data_->environment) {
         entries.emplace_back(7, job.buffer.ref(), job.env_offset, sizeof(job.environment_rows));
         entries.emplace_back(8, data_->environment->map.data_->view.ref());
+        entries.emplace_back(9, data_->environment->map.data_->sampler.ref());
       }
       {
         GRANIT_PROFILE_DETAIL("forward.request_group");

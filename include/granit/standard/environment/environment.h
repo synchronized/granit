@@ -45,6 +45,8 @@ class environment_map {
     gpu::texture_view view;
     std::uint32_t edge;
     bool uniform;
+    gpu::sampler sampler;
+    bool linear;
     std::array<caors::vec3, 6> axes;
   };
   std::shared_ptr<const storage> data_;

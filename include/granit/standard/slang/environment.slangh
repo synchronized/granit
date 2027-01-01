@@ -6,9 +6,13 @@
 struct GranitEnvironment { float4 rows[6]; };
 [[vk::binding(7,0)]] ConstantBuffer<GranitEnvironment> granit_env;
 [[vk::binding(8,0)]] Texture2D<float4> granit_atlas;
+[[vk::binding(9,0)]] SamplerState granit_atlas_sampler;
+
+bool granit_linear_atlas() { return granit_env.rows[1].x < 0.0; }
 
 float3 granit_texel(int2 p) {
   float4 t = granit_atlas.Load(int3(p,0));
+  if (granit_linear_atlas()) return t.rgb*(1.0/255.0);
   return t.rgb * exp2(round(t.a*255.0)-128.0);
 }
 // 仅当所有方向、镜面层级和漫反射层的 RGBE 编码相同时启用。
@@ -17,6 +21,11 @@ bool granit_uniform_environment() {
 }
 float3 granit_uniform_radiance() {
   return granit_texel(int2(0,0))*granit_env.rows[0].y;
+}
+// 2×2 图集的纹素中心限定在当前面，跨面混合仍由方向权重决定。
+float3 granit_linear_face(int face, float2 uv, int top) {
+  float2 coord=(float2(face*2,top)+0.5+saturate(uv+0.5))/float2(32,38);
+  return granit_atlas.SampleLevel(granit_atlas_sampler,coord,0).rgb*(1.0/255.0);
 }
 float3 granit_face(int face, float2 uv, int edge, int top) {
   int2 origin=int2(face*edge,top);
@@ -54,6 +63,15 @@ float3 granit_sample_environment(float3 d, int edge, int top) {
               +ratio.y*granit_texel(int2(d.y>0?2:3,top))
               +ratio.z*granit_texel(int2(d.z>0?4:5,top));
     return sum*(e.y/(ratio.x+ratio.y+ratio.z));
+  }
+  if (granit_linear_atlas()) {
+    // 三轴统一采样。分量不足主轴一半时权重为零，钳制分母避免除零。
+    float3 weights=saturate(2.0*ratio-1.0);
+    float3 inv=1.0/max(a,0.5*largest);
+    float3 rgb=weights.x*granit_linear_face(d.x>0?0:1,float2(d.x>0?-d.z:d.z,-d.y)*inv.x,top)
+              +weights.y*granit_linear_face(d.y>0?2:3,float2(d.x,d.y>0?d.z:-d.z)*inv.y,top)
+              +weights.z*granit_linear_face(d.z>0?4:5,float2(d.z>0?d.x:-d.x,-d.y)*inv.z,top);
+    return rgb*(e.y/(weights.x+weights.y+weights.z));
   }
   float3 w=saturate((ratio-1.0)*float(edge)+1.0);
   float3 sum=float3(0.0);
