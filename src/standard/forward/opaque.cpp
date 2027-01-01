@@ -746,7 +746,7 @@ material_result<bool> opaque_request::prepare_lighting(const gpu::device& d) {
       const gpu::reflected_entry* entry;
       const lighting_job::vertex_source* source;
       std::array<gpu::bind_group_layout_ref, 3> groups;
-      std::array<gpu::pipeline_constant, 2> constants;
+      std::array<gpu::pipeline_constant, 3> constants;
       std::size_t group_count, count;
       bool blend;
       bool operator==(const pipeline_key& b) const {
@@ -835,7 +835,7 @@ material_result<bool> opaque_request::prepare_lighting(const gpu::device& d) {
                           : entry->specialize("granit_blend", blend ? 1 : 0);
       if (job.lights && masked && !alpha)
         return caors::unexpected{material_issue::incompatible};
-      std::array<gpu::pipeline_constant, 2> constants{};
+      std::array<gpu::pipeline_constant, 3> constants{};
       std::size_t count = 0;
       if (job.lights && alpha)
         constants[count++] = *alpha;
@@ -844,6 +844,14 @@ material_result<bool> opaque_request::prepare_lighting(const gpu::device& d) {
         if (!face)
           return caors::unexpected{material_issue::incompatible};
         constants[count++] = *face;
+      }
+      if (job.lights && data_->environment && data_->environment->map.data_->linear &&
+          !data_->environment->ambient_cube) {
+        const auto& rows = job.lights->values();
+        if (rows[0][3] == 1.f && rows[1][3] == 0.f) {
+          if (auto sun = entry->specialize("granit_sun_small_ibl", 1))
+            constants[count++] = *sun;
+        }
       }
       gpu::graphics_specialization specialization{};
       gpu::pipeline_constant far_depth{};

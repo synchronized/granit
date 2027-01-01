@@ -17,6 +17,9 @@ float3 granit_incident(uint index, float3 position, out float3 to_light) {
   float4 power = granit_lights.rows[row + 2];
   to_light = -axis.xyz;
   float attenuation = 1.0;
+#ifdef GRANIT_SUN_SMALL_IBL
+  if (GRANIT_SUN_SMALL_IBL) return power.rgb * power.w;
+#endif
   if (source.w != 0) {
     float3 delta = source.xyz - position;
     float d2 = dot(delta, delta);

@@ -35,7 +35,9 @@ void extract_standard(const fs::path& root) {
               "两种 Alpha 模式必须复用同一片元载荷");
         auto& reflection = entry->reflection;
         bool mapped = !p.program.starts_with("mesh_");
-        check(reflection.constants.size() == (mapped ? 3u : 2u) &&
+        bool ibl = ref.alias.find("ibl") != caors::string::npos;
+        check(reflection.constants.size() == (mapped ? 3u : 2u) + unsigned(ibl) &&
+                  reflection.specialize("granit_sun_small_ibl", 1).has_value() == ibl &&
                   std::ranges::all_of(reflection.constants,
                                       [](auto c) { return c.default_value == 0; }) &&
                   reflection.specialize("granit_double_sided", 1).has_value() &&

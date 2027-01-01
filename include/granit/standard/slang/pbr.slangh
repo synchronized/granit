@@ -44,6 +44,9 @@ float3 granit_direct_pbr(float3 position, float3 normal, GranitSurface surface) 
   GranitBrdf b = granit_brdf(surface.base_color.rgb, surface.emission_metallic.w,
                              surface.surface_factors.x);
   uint count = min((uint)granit_lights.rows[0].w, 16u);
+#ifdef GRANIT_SUN_SMALL_IBL
+  if (GRANIT_SUN_SMALL_IBL) count = 1;
+#endif
   for (uint i = 0; i < count; ++i) {
     float3 l;
     float3 incident = granit_incident(i, position, l);

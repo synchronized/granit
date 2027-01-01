@@ -8,7 +8,10 @@ struct GranitEnvironment { float4 rows[6]; };
 [[vk::binding(8,0)]] Texture2D<float4> granit_atlas;
 [[vk::binding(9,0)]] SamplerState granit_atlas_sampler;
 
-bool granit_linear_atlas() { return granit_env.rows[1].x < 0.0; }
+#ifndef GRANIT_SUN_SMALL_IBL
+#define GRANIT_SUN_SMALL_IBL false
+#endif
+bool granit_linear_atlas() { return GRANIT_SUN_SMALL_IBL || granit_env.rows[1].x < 0.0; }
 
 float3 granit_texel(int2 p) {
   float4 t = granit_atlas.Load(int3(p,0));
@@ -17,7 +20,7 @@ float3 granit_texel(int2 p) {
 }
 // 仅当所有方向、镜面层级和漫反射层的 RGBE 编码相同时启用。
 bool granit_uniform_environment() {
-  return granit_env.rows[1].y == 1.0;
+  return !GRANIT_SUN_SMALL_IBL && granit_env.rows[1].y == 1.0;
 }
 float3 granit_uniform_radiance() {
   return granit_texel(int2(0,0))*granit_env.rows[0].y;
