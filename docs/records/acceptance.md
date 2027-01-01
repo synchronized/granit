@@ -6,6 +6,18 @@
 这里记录各次验证的提交、环境、结果和限制。历史命令仅供复现，当下操作见[验证指南](../guides/ci.md)。
 查待办用[活动清单](../plans/implementation.md)，查发布结果用[版本索引](../versions/README.md)。
 
+## 原生深度九点比较探针
+
+2027-01-01，基于 `ebd6adc8`，Windows Vulkan 开启 Khronos 验证层和 Chrome WebGPU
+均通过 `depth-comparison-pcf-ok`、`image-regression-ok` 和 `gpu-live-ok`。
+3×3 Depth32 图清为 0.5，逐点执行 less_equal 硬件比较，越界计为可见。
+遮挡中心、边缘、角点、深度相等、偏移临界及偏移不足分别有 0、3、5、9、9、0 个可见点。
+未验证非均匀投影深度、级联切换和真实场景收益，标准阴影仍使用 RGBA8。
+
+Windows 共享库 22 项单元测试和独立消费者打包通过。宿主 `granit.shader.portable`
+两次超出 180 秒限制，直接运行 CTest 注册的完整命令耗时 308.57 秒，通过双目标编译、
+反射和归档一致性检查。未修改超时设置，CTest 限时验收仍未通过。
+
 ## Forward 双帧预算与环境特化对照
 
 2027-01-01，Gneiss `0e1eecd1` 双骑士隔离副本，Granit 基线 `8345ba99`。

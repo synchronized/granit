@@ -138,9 +138,9 @@ struct sample_views_case {
         CHECK_STEP(d.check_texture(desc).failed());
       }
       images[1] = d.request_texture(
-          {1, 1, 1, 1, format::depth32_float, usage::render_attachment | usage::sampled});
+          {3, 3, 1, 1, format::depth32_float, usage::render_attachment | usage::sampled});
       images[2] = d.request_texture(
-          {6, 2, 1, 1, format::rgba8_unorm, usage::render_attachment | usage::copy_src});
+          {6, 3, 1, 1, format::rgba8_unorm, usage::render_attachment | usage::copy_src});
       samplers[0] = d.request_sampler();
       samplers[1] = d.request_sampler({.compare = gpu::compare_mode::less_equal});
       ++phase;
@@ -272,7 +272,13 @@ struct sample_views_case {
         return false;
       CHECK_STEP(result->ok());
       auto bytes = result->value().bytes.view();
-      CHECK_STEP(bytes.size() == 48);
+      CHECK_STEP(bytes.size() == 72);
+      // 深度清为 0.5。依次检查遮挡、边缘、角点、相等、偏移临界值与偏移不足。
+      constexpr int visible[] = {0, 3, 5, 9, 9, 0};
+      for (unsigned i = 0; i < 6; ++i) {
+        auto blue = std::to_integer<int>(bytes[48 + i * 4 + 2]);
+        CHECK_STEP(std::abs(blue - visible[i] * 255.0 / 9) <= 1.0);
+      }
       for (unsigned i = 0; i < 12; ++i) {
         CHECK_STEP(std::abs(std::to_integer<int>(bytes[i * 4]) - expected(5 - i % 6)) <=
                    (info.srgb ? 1 : 0));
@@ -297,6 +303,8 @@ struct sample_views_case {
 #endif
       if (!index)
         std::puts("array-cube-depth-ok");
+      if (!index)
+        std::puts("depth-comparison-pcf-ok");
       std::printf("format-sampling-ok %u\n", static_cast<unsigned>(formats[index]));
       auto next = index + 1;
       *this = {};

@@ -11,6 +11,20 @@
 
 float4 main(float4 p : SV_Position) : SV_Target0 {
   uint face = uint(p.x) % 6;
+  if (p.y > 2) {
+    // 原生深度对照。中心、左边缘、角点均沿用越界样本可见的九点核。
+    int2 center = face == 1 ? int2(0,1) : (face == 2 ? int2(0,0) : int2(1,1));
+    float receiver = face == 3 ? 0.5 : 0.75;
+    float bias = face == 4 ? 0.25 : (face == 5 ? 0.125 : 0.0);
+    float sum = 0;
+    [unroll] for (int y = -1; y <= 1; ++y)
+      [unroll] for (int x = -1; x <= 1; ++x) {
+        int2 tap = center + int2(x,y);
+        if (any(tap < 0) || any(tap >= 3)) sum += 1;
+        else sum += shadow.SampleCmpLevelZero(comparison, (float2(tap)+0.5)/3.0, receiver-bias);
+      }
+    return float4(0,0,sum/9.0,1);
+  }
   float sign = (face & 1) == 0 ? 1.0 : -1.0;
   float3 direction = face < 2 ? float3(sign, 0, 0) :
                      face < 4 ? float3(0, sign, 0) : float3(0, 0, sign);
