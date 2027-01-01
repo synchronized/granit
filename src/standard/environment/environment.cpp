@@ -136,6 +136,29 @@ void brdf(std::byte* dst, u count) {
   }
 }
 }
+std::array<caors::vec3, 6> detail::ambient_axes(const environment_asset& asset) noexcept {
+  std::array<caors::vec3, 6> result{};
+  const auto bytes = asset.bytes();
+  if (bytes.empty())
+    return result;
+  const auto n = edge_of(bytes);
+  const auto edge = std::min(16u, n);
+  // 漫反射层为偶数边长，轴向正好落在每面中心四个纹素之间。先解码再平均。
+  for (u face = 0; face < 6; ++face) {
+    caors::vec3 color{0.f};
+    for (u y = edge / 2 - 1; y <= edge / 2; ++y)
+      for (u x = edge / 2 - 1; x <= edge / 2; ++x) {
+        auto i = header + 4 * ((2 * n + y) * width(n) + face * edge + x);
+        float scale = std::ldexp(0.25f / 255.f, int(byte(bytes[i + 3])) - 128);
+        color += caors::vec3{float(byte(bytes[i])), float(byte(bytes[i + 1])),
+                             float(byte(bytes[i + 2]))} *
+                 scale;
+      }
+    result[face] = color;
+  }
+  return result;
+}
+
 bool detail::uniform_environment(const environment_asset& asset) noexcept {
   const auto bytes = asset.bytes();
   if (bytes.empty())
@@ -300,7 +323,7 @@ environment_request::try_take(const gpu::device& d) {
   auto s = std::move(data_);
   if (ready->failed())
     return caors::unexpected{environment_issue::device};
-  return environment_map(std::move(*ready).value(), edge_of(s->asset.bytes()),
-                         detail::uniform_environment(s->asset));
+  return environment_map({std::move(*ready).value(), edge_of(s->asset.bytes()),
+                          detail::uniform_environment(s->asset), detail::ambient_axes(s->asset)});
 }
 } // namespace granit::rendering

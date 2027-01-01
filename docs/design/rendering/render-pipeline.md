@@ -240,6 +240,9 @@ GRP30、31、49 继承 RND51 的方向光级联阴影、聚光阴影与 PCF 过�
 宿主提供已经解码的线性 sRGB HDR 立方体。工具侧调用 `environment_asset::bake`，
 保存 `bytes()`。运行时 `load` 校验并复制制品，`environment_request` 在设备线程异步上传一次。
 `environment_light` 引用已就绪的环境资源，指定照度、艺术倍率和绕世界 +Y 轴的旋转角。
+`environment_light::ambient_cube` 默认关闭。开启时，物体的间接光使用漫反射层六个面中心
+的线性颜色，按旋转后的法线与反射向量分别以分量平方加权。镜面仍使用 BRDF 查找表，
+但会丢失预过滤层中的方向细节。天空继续使用原图，均匀环境仍走常量采样路径。
 `opaque_request::begin_environment_scene` 使用直接光与 IBL，可同时接收阴影。
 `begin_sky` 独立生成天空，`forward_opaque::with_sky` 将天空作为不写深度的背景组合到同一图。
 

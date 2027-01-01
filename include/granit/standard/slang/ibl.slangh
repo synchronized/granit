@@ -6,6 +6,16 @@
 #ifdef GRANIT_MAPPED
 #include "maps.slangh"
 #endif
+// 六方向近似。平方权重在单位球面上和为一，跨正负轴时连续。
+float3 granit_ambient_cube(float3 d) {
+  float3 x=d.x>0 ? granit_env.rows[2].xyz : granit_env.rows[3].xyz;
+  float3 y=d.y>0 ? granit_env.rows[4].xyz : granit_env.rows[5].xyz;
+  float3 z=d.z>0 ? float3(granit_env.rows[1].zw,granit_env.rows[2].w)
+                 : float3(granit_env.rows[3].w,granit_env.rows[4].w,granit_env.rows[5].w);
+  float3 w=d*d;
+  return (x*w.x+y*w.y+z*w.z)*granit_env.rows[0].y;
+}
+
 float4 main(bool front : SV_IsFrontFace,
             [[vk::location(0)]] float3 world : TEXCOORD0,
             [[vk::location(1)]] float3 normal : TEXCOORD1
@@ -42,6 +52,9 @@ float4 main(bool front : SV_IsFrontFace,
   float3 direction=granit_rotate_environment(n);
   if (granit_uniform_environment()) {
     filtered=diffuse=granit_uniform_radiance();
+  } else if (granit_env.rows[1].y==2.0) {
+    diffuse=granit_ambient_cube(direction);
+    filtered=granit_ambient_cube(r);
   } else if (edge==2) {
     // 最小图集仅有两级镜面和一级漫反射，固定尺寸和行偏移。
     filtered=granit_sample_environment(r,1,2);

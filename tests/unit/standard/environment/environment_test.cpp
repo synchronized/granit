@@ -7,6 +7,28 @@
 #include <granit/standard/environment/environment.h>
 
 namespace granit::rendering {
+TEST_CASE("六方向环境光按面解码并平均漫反射中心四点", "[standard_environment]") {
+  std::vector<caors::vec3> faces(6 * 4 * 4, caors::vec3{1, 1, 1});
+  auto asset = environment_asset::bake(4, faces, 16).value();
+  auto bytes = asset.bytes();
+  std::vector<std::byte> copy(bytes.begin(), bytes.end());
+  for (unsigned face = 0; face < 6; ++face)
+    for (unsigned y = 1; y <= 2; ++y)
+      for (unsigned x = 1; x <= 2; ++x) {
+        auto i = 8 + 4 * ((8 + y) * 32 + 4 * face + x);
+        copy[i] = static_cast<std::byte>(face + 1);
+        copy[i + 1] = static_cast<std::byte>(y);
+        copy[i + 2] = std::byte{3};
+        copy[i + 3] = static_cast<std::byte>(127 + x);
+      }
+  auto axes = detail::ambient_axes(environment_asset::load(copy).value());
+  for (unsigned face = 0; face < 6; ++face) {
+    CHECK(std::abs(axes[face].x - float(face + 1) * 1.5f / 255.f) < 1e-6f);
+    CHECK(std::abs(axes[face].y - 2.25f / 255.f) < 1e-6f);
+    CHECK(std::abs(axes[face].z - 4.5f / 255.f) < 1e-6f);
+  }
+}
+
 TEST_CASE("环境离线标定与加载共享同一尺度", "[standard_environment]") {
   std::vector<caors::vec3> faces(6 * 4 * 4, caors::vec3{1, 1, 1});
   auto a = environment_asset::bake(4, faces, 64).value();

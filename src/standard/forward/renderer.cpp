@@ -105,7 +105,7 @@ material_result<forward_renderer> forward_renderer::create(const gpu::device& d,
                                                            gpu::shader_library library,
                                                            post_filter tone,
                                                            environment_light environment) {
-  if (!environment.map.view_ || !d.contains(environment.map.view_->ref()))
+  if (!environment.map.data_ || !d.contains(environment.map.data_->view.ref()))
     return caors::unexpected{material_issue::device_mismatch};
   if (!tone.tone_for(d))
     return caors::unexpected{material_issue::incompatible};

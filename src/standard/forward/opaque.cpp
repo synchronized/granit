@@ -252,7 +252,7 @@ material_result<opaque_request> opaque_request::start(
   else if (lights)
     layout.assign(std::begin(lit_layout), std::end(lit_layout));
   if (env) {
-    if (!env->map.view_ || !d.contains(env->map.view_->ref()))
+    if (!env->map.data_ || !d.contains(env->map.data_->view.ref()))
       return caors::unexpected{material_issue::device_mismatch};
     if (!(env->lux >= 0 && env->multiplier >= 0) || !std::isfinite(env->rotation_radians) ||
         !std::isfinite(env->lux * env->multiplier) || env->lux * env->multiplier > 1e20f)
@@ -311,11 +311,23 @@ material_result<opaque_request> opaque_request::start(
     data.environment = *env;
     data.sky = sky;
     auto& job = *out.lighting_;
-    auto n = env->map.edge_;
+    auto n = env->map.data_->edge;
     job.environment_rows[0] = {float(n), env->lux * env->multiplier,
                                std::cos(env->rotation_radians), std::sin(env->rotation_radians)};
     job.environment_rows[1][0] = float(std::bit_width(n) - 1);
-    job.environment_rows[1][1] = env->map.uniform_ ? 1.f : 0.f;
+    auto& rows = job.environment_rows;
+    rows[1][1] = env->map.data_->uniform ? 1.f : 0.f;
+    if (env->ambient_cube && !sky && !env->map.data_->uniform) {
+      // 天空独用逆投影矩阵。物体程序复用这些行及第 1 行末尾，保持原有绑定布局。
+      const auto& a = env->map.data_->axes;
+      rows[1][1] = 2.f;
+      rows[1][2] = a[4].x;
+      rows[1][3] = a[4].y;
+      rows[2] = {a[0], a[4].z};
+      rows[3] = {a[1], a[5].x};
+      rows[4] = {a[2], a[5].y};
+      rows[5] = {a[3], a[5].z};
+    }
     if (sky) {
       job.vertices.push_back({job.library, "sky_vertex", "main"});
       data.draws.push_back({{}, {}, 3});
@@ -710,7 +722,7 @@ material_result<bool> opaque_request::prepare_lighting(const gpu::device& d) {
       }
       if (data_->environment) {
         entries.emplace_back(7, job.buffer.ref(), job.env_offset, sizeof(job.environment_rows));
-        entries.emplace_back(8, data_->environment->map.view_->ref());
+        entries.emplace_back(8, data_->environment->map.data_->view.ref());
       }
       {
         GRANIT_PROFILE_DETAIL("forward.request_group");
@@ -982,7 +994,7 @@ material_result<forward_opaque> forward_opaque::with_sky(const gpu::device& d,
   if (data_->environment) {
     auto& a = *data_->environment;
     auto& b = *sky.data_->environment;
-    if (a.map.view_ != b.map.view_ || a.lux != b.lux || a.multiplier != b.multiplier ||
+    if (a.map.data_ != b.map.data_ || a.lux != b.lux || a.multiplier != b.multiplier ||
         a.rotation_radians != b.rotation_radians)
       return caors::unexpected{material_issue::incompatible};
   }
