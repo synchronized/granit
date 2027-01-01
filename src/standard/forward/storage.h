@@ -9,6 +9,7 @@
 namespace granit::rendering::detail {
 // 每个视图的天空、场景和各阴影层独占各自的池。布局和天空环境在视图换主前固定。
 struct forward_storage {
+  bool overflow_slot{};
   gpu::bind_group_layout layout;
   gpu::buffer_desc desc{};
   gpu::buffer buffer;
@@ -35,13 +36,17 @@ struct forward_storage {
 };
 
 struct forward_pool {
-  std::array<std::shared_ptr<forward_storage>, 2> slots{};
+  std::array<std::shared_ptr<forward_storage>, 3> slots{};
 
-  std::shared_ptr<forward_storage> take(const gpu::device& d) {
-    // 图和旧配方共享存储。两个槽都忙时按原路径创建临时资源，不阻塞也不扩大池。
-    for (auto& slot : slots) {
-      if (!slot)
+  std::shared_ptr<forward_storage> take(const gpu::device& d, gpu::upload_policy uploads) {
+    // 排队上传时，上一轮的图和在途命令可能同时保活两个槽。只在此时按需启用第三槽。
+    const auto count = uploads == gpu::upload_policy::queued ? 3u : 2u;
+    for (unsigned i = 0; i < count; ++i) {
+      auto& slot = slots[i];
+      if (!slot) {
         slot = std::make_shared<forward_storage>();
+        slot->overflow_slot = i == 2;
+      }
       if (slot.use_count() == 1 && slot->idle(d))
         return slot;
     }

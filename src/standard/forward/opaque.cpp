@@ -157,8 +157,10 @@ struct opaque_request::lighting_job {
   lighting_job(const gpu::device& d, const forward_lighting* l, gpu::shader_library lib,
                const gpu::shader_artifact* fs, const gpu::reflected_entry* info,
                std::span<const gpu::binding_layout> bindings, const shadow_maps* images,
-               std::uint32_t index, bool environment, detail::forward_pool* pool)
-      : storage(pool ? pool->take(d) : nullptr), library(std::move(lib)), shader(fs), entry(info) {
+               std::uint32_t index, bool environment, detail::forward_pool* pool,
+               gpu::upload_policy uploads)
+      : storage(pool ? pool->take(d, uploads) : nullptr), library(std::move(lib)), shader(fs),
+        entry(info) {
     if (storage)
       layout = std::move(storage->layout);
     if (!bindings.empty() && layout.empty())
@@ -189,6 +191,9 @@ struct opaque_request::lighting_job {
     GRANIT_PROFILE_DETAIL("forward.request_buffers");
     // 常量区以 vec4 结束，尾部可直接作为实例流。单缓冲超限时保留独立分配。
     auto acquire = [&](gpu::buffer_desc desc) {
+      // 第三槽只缓存小批次。超限时布局仍随本次任务使用，缓冲走临时分配。
+      if (storage && storage->overflow_slot && desc.size > 64 * 1024)
+        storage.reset();
       if (storage) {
         if (storage->fits(desc)) {
           buffer = std::move(storage->buffer);
@@ -306,8 +311,9 @@ material_result<opaque_request> opaque_request::start(
         item.vertices % 3)
       return caors::unexpected{material_issue::incompatible};
   }
-  out.lighting_ = std::make_shared<lighting_job>(d, lights, std::move(library), shader, info,
-                                                 bindings, images, index, env != nullptr, pool);
+  out.lighting_ =
+      std::make_shared<lighting_job>(d, lights, std::move(library), shader, info, bindings, images,
+                                     index, env != nullptr, pool, uploads);
   if (env) {
     data.environment = *env;
     data.sky = sky;

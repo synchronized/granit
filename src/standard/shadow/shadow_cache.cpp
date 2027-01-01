@@ -112,7 +112,10 @@ struct shadow_cache::state {
   gpu::texture_desc desc;
   std::shared_ptr<shadow_maps::data> images = std::make_shared<shadow_maps::data>();
   caors::vector<std::shared_ptr<const draw_list>> lists;
-  caors::vector<shadow_target> previous;
+  struct history {
+    shadow_target previous, older;
+  };
+  caors::vector<history> retired;
   struct job {
     opaque_request request;
     gpu::texture_request texture;
@@ -205,7 +208,7 @@ material_result<bool> shadow_cache::begin_impl(const gpu::device& d, const shado
                           state_->lists.size() == plan.layers().size() &&
                           state_->queue.check(d, gpu::queue_operation::graphics).ok();
   if (compatible)
-    next->previous.reserve(plan.layers().size());
+    next->retired.reserve(plan.layers().size());
   for (auto& layer : plan.layers()) {
     auto& list = next->lists[next->jobs.size()];
     auto batches =
@@ -220,17 +223,26 @@ material_result<bool> shadow_cache::begin_impl(const gpu::device& d, const shado
       return caors::unexpected{pass.error()};
     state::job job{std::move(pass).value(), {}, {}, {}, {}};
     if (compatible) {
-      // 仅留上一代各层的存储，不保留绘制列表。旧快照和导入图持有整组层，
-      // 独立视图、绑定和命令则由设备记录保活。仍忙时直接新建，不等待。
+      // 只保留纹理与提交观察者。旧快照、独立视图或在途命令仍持有时禁止覆盖。
       auto index = next->jobs.size();
-      next->previous.push_back(state_->images->passes->layers[index].target);
-      if (!state_->previous.empty()) {
-        const auto& spare = state_->previous[index];
-        if (spare.texture.use_count() == 1 && spare.complete(next->queue) &&
-            gpu::detail::device_borrow::texture_idle(d, spare.texture->ref())) {
-          job.target = spare.texture;
-          job.view = d.request_texture_view(job.target->ref(), {0, 1, 0, 1});
+      auto& history = next->retired.emplace_back();
+      history.previous = state_->images->passes->layers[index].target;
+      if (!state_->retired.empty()) {
+        const auto& old = state_->retired[index];
+        auto available = [&](const shadow_target& spare) {
+          return spare.texture && spare.texture.use_count() == 1 && spare.complete(next->queue) &&
+                 gpu::detail::device_borrow::texture_idle(d, spare.texture->ref());
+        };
+        if (available(old.previous)) {
+          job.target = old.previous.texture;
+        } else if (options.uploads == gpu::upload_policy::queued && size <= 512) {
+          // 仅小阴影允许多留一代，每层额外的 RGBA8 图像最多 1 MiB。
+          history.older = old.previous;
+          if (available(old.older))
+            job.target = old.older.texture;
         }
+        if (job.target)
+          job.view = d.request_texture_view(job.target->ref(), {0, 1, 0, 1});
       }
     }
     if (!job.target)

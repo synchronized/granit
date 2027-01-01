@@ -6,11 +6,18 @@ TEST_CASE("Forward 存储有界且不会覆盖旧配方或命令引用的实例�
   {
     auto d = open_ready(root);
     granit::rendering::detail::forward_pool pool;
-    auto first = pool.take(d);
-    auto second = pool.take(d);
+    auto first = pool.take(d, upload_policy::completed);
+    auto second = pool.take(d, upload_policy::completed);
     REQUIRE(first);
     REQUIRE(second);
-    CHECK_FALSE(pool.take(d));
+    CHECK_FALSE(pool.take(d, upload_policy::completed));
+    auto extra = pool.take(d, upload_policy::queued);
+    REQUIRE(extra);
+    CHECK(extra->overflow_slot);
+    CHECK_FALSE(pool.take(d, upload_policy::queued));
+    extra.reset();
+    CHECK_FALSE(pool.take(d, upload_policy::completed));
+    CHECK(pool.take(d, upload_policy::queued));
     constexpr auto usage = buffer_usage::copy_dst | buffer_usage::vertex;
     first->desc = {256, usage};
     auto request = d.request_buffer(first->desc);
@@ -25,16 +32,16 @@ TEST_CASE("Forward 存储有界且不会覆盖旧配方或命令引用的实例�
     std::array<std::byte, 128> bytes{};
     REQUIRE(encoder.upload_buffer(ref, 0, bytes).ok());
     first.reset();
-    CHECK_FALSE(pool.take(d));
+    CHECK_FALSE(pool.take(d, upload_policy::completed));
     auto commands = std::move(encoder).finish().value();
-    CHECK_FALSE(pool.take(d));
+    CHECK_FALSE(pool.take(d, upload_policy::completed));
     impl::latest_commands->safe = false;
     REQUIRE(d.default_queue().submit(commands).accepted());
     root.poll();
-    CHECK_FALSE(pool.take(d));
+    CHECK_FALSE(pool.take(d, upload_policy::completed));
     impl::latest_commands->safe = true;
     root.poll();
-    auto recycled = pool.take(d);
+    auto recycled = pool.take(d, upload_policy::completed);
     REQUIRE(recycled);
     CHECK(recycled->buffer.ref() == ref);
   }
