@@ -235,8 +235,8 @@ material_result<bool> shadow_cache::begin_impl(const gpu::device& d, const shado
         };
         if (available(old.previous)) {
           job.target = old.previous.texture;
-        } else if (options.uploads == gpu::upload_policy::queued && size <= 512) {
-          // 仅小阴影允许多留一代，每层额外的 RGBA8 图像最多 1 MiB。
+        } else if (options.uploads == gpu::upload_policy::queued && size <= 1024) {
+          // 双帧交替时上一代可能仍被引用。多留一代，限制每层额外 RGBA8 数据为 4 MiB。
           history.older = old.previous;
           if (available(old.older))
             job.target = old.older.texture;
