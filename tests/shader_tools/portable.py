@@ -13,6 +13,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 
 
 def run(*args):
@@ -84,7 +85,16 @@ def check_features(compiler, headers, temp, validator, tint, full):
             raise RuntimeError("无效功能请求未被拒绝或覆盖了旧归档")
 
 
-def check_library(compiler, headers, temp, validator, tint):
+def build_single_targets(compiler, headers, temp, validator, tint):
+    for target in ("vulkan", "webgpu"):
+        out = Path(temp, target)
+        tools = [validator] if target == "vulkan" else [validator, tint]
+        run(compiler, "standard", "--target", target, headers, out / "standard.grshlib", *tools)
+        if set(out.iterdir()) != {out / "standard.grshlib"}:
+            raise RuntimeError("单目标构建写出额外文件")
+
+
+def check_library(compiler, headers, temp, validator, tint, single):
     archive = Path(temp, "standard.grshlib")
     # 解析头中的实际字节，与归档直接对照。
     embedded = Path(temp, "standard.h").read_text("utf8")
@@ -148,12 +158,9 @@ def check_library(compiler, headers, temp, validator, tint):
         )
         if result.returncode != 1 or (out / "standard.grshlib").exists():
             raise RuntimeError(f"未拒绝未知目标或缺少 Tint 的请求 {target}")
+    single.result()
     for target in ("vulkan", "webgpu"):
         out = Path(temp, target)
-        tools = [validator] if target == "vulkan" else [validator, tint]
-        run(compiler, "standard", "--target", target, headers, out / "standard.grshlib", *tools)
-        if set(out.iterdir()) != {out / "standard.grshlib"}:
-            raise RuntimeError("单目标构建写出额外文件")
         entries = programs(out / "standard.grshlib")
         if len(entries) != 106 or entries != [p for p in both if target.encode() in p]:
             raise RuntimeError(f"{target} 裁剪结果错误")
@@ -314,7 +321,11 @@ def main():
     archives = ("standard.grshlib", "test.grshlib")
     if args.output_dir and args.output_dir.resolve() == baseline.resolve():
         parser.error("更新源码基准需要 --write")
-    with tempfile.TemporaryDirectory() as temp:
+    with tempfile.TemporaryDirectory() as temp, ThreadPoolExecutor(max_workers=1) as worker:
+        # 独立目录的单目标构建可与双目标构建重叠，比较前必须检查后台结果。
+        single = None
+        if not args.output_dir and not args.write:
+            single = worker.submit(build_single_targets, sys.argv[6], headers, temp, validator, tint)
         archive = Path(temp, "standard.grshlib")
         deps = subprocess.check_output(
             [sys.argv[6], "standard", "--dependencies", "--target", "both", headers, archive,
@@ -323,8 +334,8 @@ def main():
         )
         run(sys.argv[6], "embed", archive, Path(temp, "standard.h"))
         run(host, "--standard-stages", temp)
-        if not args.output_dir and not args.write:
-            check_library(sys.argv[6], headers, temp, validator, tint)
+        if single is not None:
+            check_library(sys.argv[6], headers, temp, validator, tint, single)
             check_custom(sys.argv[6], source, temp, validator, tint, args.spirv_opt)
         reload_header = Path(temp, "reload.h")
         run(host, "--reload", validator, tint, reload_header)

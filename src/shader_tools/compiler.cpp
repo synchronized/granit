@@ -500,6 +500,10 @@ build_result<source_catalog> build_session::analyze(std::span<const std::string_
   return result;
 }
 build_result<program_artifact> build_session::compile(const program_plan& plan) {
+  return compile_impl(plan, nullptr);
+}
+build_result<program_artifact> build_session::compile_impl(const program_plan& plan,
+                                                           detail::validation_cache* cache) {
   auto fail = [&](step where, caors::string location, caors::string message) {
     return caors::unexpected{
         build_error{where,
@@ -692,8 +696,8 @@ build_result<program_artifact> build_session::compile(const program_plan& plan) 
   for (auto& [path, value] : inputs)
     if (value)
       artifact.dependencies.push_back({path, std::move(*value)});
-  auto checked =
-      detail::artifact_validator::validate(artifact, tools_, plan.request_fingerprint(), witness);
+  auto checked = detail::artifact_validator::validate(artifact, tools_, plan.request_fingerprint(),
+                                                      witness, cache);
   if (checked.failed()) {
     checked.error().condition = plan.entries_.front().condition;
     return caors::unexpected{std::move(checked.error())};

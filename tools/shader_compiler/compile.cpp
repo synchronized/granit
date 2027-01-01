@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Granit contributors
 
+#include "../../src/shader_tools/artifact.h"
 #include "commands.h"
 #include <algorithm>
 #include <granit/shader_tools/compiler.h>
@@ -31,8 +32,8 @@ program custom_program(const compile_options& options, const std::string& name) 
   return p;
 }
 
-program_artifact build(build_session& session, const program& p,
-                       std::span<const target_profile> targets) {
+program_artifact build(build_session& session, shader_tools::detail::validation_cache* cache,
+                       const program& p, std::span<const target_profile> targets) {
   auto& key = p.key;
   auto require = [&](auto& result) -> auto& {
     if (result.failed())
@@ -63,7 +64,7 @@ program_artifact build(build_session& session, const program& p,
       catalog.value(),
       {import_kind::initial, pairing_source::settings, selected, {}, {{}, {}, {}, {}, rules}});
   auto plan = session.plan(require(shader), {key, {}, targets});
-  auto artifact = session.compile(require(plan));
+  auto artifact = cache ? cache->compile(require(plan)) : session.compile(require(plan));
 
   return std::move(require(artifact));
 }
@@ -131,8 +132,9 @@ void compile(const compile_options& options, bool builtin) {
   artifacts.reserve(std::size(programs));
   caors::vector<library_input> records;
 
+  shader_tools::detail::validation_cache cache{session};
   for (auto& p : programs) {
-    auto& result = artifacts.emplace_back(build(session, p, targets));
+    auto& result = artifacts.emplace_back(build(session, builtin ? &cache : nullptr, p, targets));
     if (builtin) {
       for (auto& t : result.targets)
         for (auto& e : t.entries)

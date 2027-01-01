@@ -3,6 +3,7 @@
 
 #pragma once
 #include "../../formats/shader/binary.h"
+#include "../artifact.h"
 #include "../input_hash.h"
 #include <caors/containers/string.h>
 #include <caors/containers/vector.h>
@@ -21,6 +22,7 @@ struct validation_input {
   std::size_t index;
   const caors::string& where;
   input_hash& hash;
+  validation_cache* cache;
   caors::vector<std::uint32_t> converted{};
 };
 

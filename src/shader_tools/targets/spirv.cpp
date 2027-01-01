@@ -28,10 +28,18 @@ build_result<words_view> validate(gpu::shader_code code, validation_input& in) {
   auto path = in.directory / (std::to_string(in.index) + ".spv");
   auto data = words(code);
   auto raw = std::as_bytes(data);
-  if (!write(path, raw) || !in.hash.number(data.size()) || !in.hash.hash.update(raw).ok())
+  if (!in.hash.number(data.size()) || !in.hash.hash.update(raw).ok())
     return validation_failure(in, "SPIR-V 写入或摘要失败");
-  if (!validate_spirv_file(in.tools, path))
+  caors::vector<std::uint32_t> key;
+  if (in.cache) {
+    key.assign(data.begin(), data.end());
+    if (in.cache->spirv.contains(key))
+      return data;
+  }
+  if (!write(path, raw) || !validate_spirv_file(in.tools, path))
     return validation_failure(in, "spirv-val 不可用或验证失败");
+  if (in.cache)
+    in.cache->spirv.insert(std::move(key));
   return data;
 }
 

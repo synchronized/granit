@@ -234,8 +234,8 @@ bool compatible(const resource_layout& a, const resource_layout& b) {
 }
 build_result<void> artifact_validator::validate(program_artifact& artifact,
                                                 const validation_tools& tools,
-                                                const caors::sha256_digest& plan,
-                                                bool witness) try {
+                                                const caors::sha256_digest& plan, bool witness,
+                                                validation_cache* cache) try {
   workspace tmp;
   std::random_device random;
   auto dir = fs::temp_directory_path() /
@@ -299,7 +299,7 @@ build_result<void> artifact_validator::validate(program_artifact& artifact,
       auto code = entry.code_view();
       if (code.format() != target->format)
         return fail(where, "载荷与目标不匹配");
-      validation_input input{tools, dir, i, where, hash};
+      validation_input input{tools, dir, i, where, hash, cache};
       auto checked = target->validate(code, input);
       if (checked.failed())
         return caors::unexpected{checked.error()};

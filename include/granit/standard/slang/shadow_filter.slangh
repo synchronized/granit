@@ -70,6 +70,8 @@ float granit_pcf(Texture2D<float4> map, int2 center, int size, float receiver, f
   return visibility / 9.0;
 }
 #endif
+// 保留公共采样函数，避免在多个调用点重复展开整段 SPIR-V。
+[noinline]
 float granit_shadow_factor(uint light, float3 world) {
   float4 settings = granit_shadow.rows[19];
   if (light != (uint)settings.x) return 1.0;

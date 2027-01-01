@@ -61,6 +61,8 @@ float3 granit_rotate_environment(float3 d) {
   d.xz = float2(d.x*e.z-d.z*e.w, d.x*e.w+d.z*e.z);
   return d;
 }
+// 保留公共采样函数，避免在多个调用点重复展开整段 SPIR-V。
+[noinline]
 float3 granit_sample_environment(float3 d, int edge, int top) {
   float4 e = granit_env.rows[0];
   float3 a=abs(d);

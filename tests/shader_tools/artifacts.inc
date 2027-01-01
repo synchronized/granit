@@ -116,6 +116,16 @@ struct Out {float4 position:SV_Position; float2 uv:TEXCOORD0;};
     check(foreign.value().compile(plan.value()).failed(), "跨会话编译");
     auto sources = std::span(roots).first(b.empty() ? 1 : 2);
     auto full = session.compile(plan.value());
+    // 重复验证仍须拒绝阶段不匹配和工具失败，命中不能改变程序摘要。
+    granit::shader_tools::detail::validation_cache cache{session};
+    for (int i = 0; i < 2; ++i) {
+      auto repeated = cache.compile(plan.value());
+      check(repeated.ok() == full.ok(), "复用阶段校验改变了程序结果");
+      if (full.ok())
+        check(repeated.value().fingerprint == full.value().fingerprint, "复用阶段校验改变了摘要");
+      else
+        check(repeated.error().where == full.error().where, "复用阶段校验改变了错误阶段");
+    }
     auto simple = session.compile_program(sources, targets);
     check(full.ok() == simple.ok(), "默认 Program 编译结果不一致");
     if (full.ok()) {

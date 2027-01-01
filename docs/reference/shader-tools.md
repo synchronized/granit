@@ -104,6 +104,11 @@ WGSL 回译及仅用于核对布局的 SPIR-V 保持原样。命令行示例见[
 
 ## 程序库交付
 
+`standard` 命令在一次构建中按目标格式和完整代码复用成功的外部校验。
+SPIR-V 复用验证结果，WGSL 还复用 Tint 转换后已验证的 SPIR-V。
+每个程序仍独立计算摘要、检查反射、绑定与阶段接口。缓存随本次构建结束释放，
+不写入归档。自定义 `compile` 命令与公开的 `build_session::compile` 仍逐次校验。
+
 [宿主归档 API](../../include/granit/shader_tools/library.h) 接受 `portable` 编译结果。
 `library_input` 借用程序及名称至 `build_library` 返回。收集程序时先完成容器扩容，再建立引用。
 例如只交付 WebGPU，`compiled` 为已成功编译的 `program_artifact`。

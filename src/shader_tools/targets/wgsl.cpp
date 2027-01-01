@@ -22,9 +22,15 @@ build_result<words_view> validate(gpu::shader_code code, validation_input& in) {
   auto source = in.directory / (std::to_string(in.index) + ".wgsl");
   auto path = in.directory / (std::to_string(in.index) + ".web.spv");
   auto data = text(code);
-  if (!write(source, std::as_bytes(std::span(data))) || !in.hash.text(data))
+  if (!in.hash.text(data))
     return validation_failure(in, "WGSL 写入或摘要失败");
-  if (!run({in.tools.tint, "-f", "spirv", "-o", path, source}))
+  if (in.cache) {
+    auto it = in.cache->wgsl.find(data);
+    if (it != in.cache->wgsl.end())
+      return words_view{it->second};
+  }
+  if (!write(source, std::as_bytes(std::span(data))) ||
+      !run({in.tools.tint, "-f", "spirv", "-o", path, source}))
     return validation_failure(in, "Tint 不可用或 WGSL 验证失败");
   if (!validate_spirv_file(in.tools, path))
     return validation_failure(in, "spirv-val 不可用或验证失败");
@@ -35,6 +41,8 @@ build_result<words_view> validate(gpu::shader_code code, validation_input& in) {
   std::ifstream file(path, std::ios::binary);
   if (!file.read(reinterpret_cast<char*>(in.converted.data()), static_cast<std::streamsize>(size)))
     return validation_failure(in, "无法读取回译模块");
+  if (in.cache)
+    in.cache->wgsl.emplace(caors::string(data), in.converted);
   return words_view{in.converted};
 }
 

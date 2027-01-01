@@ -19,6 +19,9 @@
 #include <utility>
 
 namespace granit::shader_tools {
+namespace detail {
+struct validation_cache;
+}
 using stage = gpu::shader_stage;
 struct diagnostic {
   caors::string location, message;
@@ -130,6 +133,8 @@ struct validation_tools {
 
 /** 同步宿主会话。仅限创建线程，禁止从读取回调重入、移动或销毁会话。 */
 class build_session {
+  friend struct detail::validation_cache;
+  build_result<program_artifact> compile_impl(const program_plan&, detail::validation_cache*);
   friend class program_cache;
   std::shared_ptr<source_snapshot> snapshot_;
   std::thread::id thread_ = std::this_thread::get_id();
