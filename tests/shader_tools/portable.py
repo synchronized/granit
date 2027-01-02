@@ -363,7 +363,7 @@ def main():
             "textured_mesh_masked_cast": 7,
             "masked_pick_vertex_masked_pick": 6,
             "mesh_unlit": 4,
-            "sky_vertex_sky": 3,
+            "sky_vertex_sky": 4,
             "fullscreen_filmic": 3,
             "fullscreen_fxaa": 2,
             "fullscreen_encode_srgb": 3,

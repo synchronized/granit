@@ -256,6 +256,8 @@ struct window_pair {
           encoder.begin_render_pass(ref, gpu::attachment_load::clear, {}, {}, "Pair second").ok());
       GRANIT_GPU_MARKER(encoder, "Second marker");
       CHECK_STEP(encoder.end_pass().ok());
+      CHECK_STEP(encoder.begin_render_pass(ref, gpu::attachment_load::load).ok());
+      CHECK_STEP(encoder.end_pass().ok());
       auto cmd = std::move(encoder).finish().value();
       auto q = owner.default_queue();
       if (pass == 1) {

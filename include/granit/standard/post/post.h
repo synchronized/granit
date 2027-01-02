@@ -20,6 +20,8 @@ class surface_pass;
 class post_filter {
   friend struct forward_recipe;
   friend class forward_renderer;
+  bool window_for(const gpu::device&) const noexcept;
+  gpu::texture_format direct_format(const post_filter&) const noexcept;
   bool tone_for(const gpu::device&) const noexcept;
   [[nodiscard]] bool encodes_srgb() const noexcept;
   friend class post_pass;

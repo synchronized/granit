@@ -293,7 +293,11 @@ GPU 编码时复核归属、有效期、布局和附件格式。绘制失败时�
 
 [查看器](../../../examples/model_viewer/viewer.h)先按交换链的实际颜色格式准备
 `encode_srgb`，将 `post_filter::to_surface(input)` 作为最后一个特性加入定义。
-它声明采样读和副作用，通过 `recorder::draw_to_surface` 绘制。每次执行至多写入一个
+它声明采样读和副作用，通过 `recorder::draw_to_surface` 绘制。纯不透明终端也可在带副作用的 pass 中使用
+`draw_surface(depth, draws, early)`，仅分配同尺寸深度，可选预写深度。
+`draw_prepassed` 则在离屏颜色上执行同样的深度预写。预写后颜色首次清除，
+深度加载，后续绑定切换同时加载颜色和深度。窗口首段必须清除，后续段只允许
+同一命令编码器加载同一取图视图。每次执行至多写入一个
 取得图像，图内不发布可供后续采样的版本。编译计划不持有窗口或取得资格。
 
 原尺寸窗口可将 `recipe.to_surface(encode)` 作为末尾特性。若 Forward 没有附加滤镜、

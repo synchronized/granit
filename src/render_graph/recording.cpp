@@ -166,6 +166,26 @@ void recorder::draw_to_surface(version src, gpu::graphics_pipeline_ref pipeline,
   cmd.surface_size = output;
   state_.commands.push_back(std::move(cmd));
 }
+void recorder::draw_surface(version depth, std::span<const opaque_draw> draws,
+                            std::span<const opaque_draw> early) {
+  if (!state_.pass.side_effect || state_.surface || draws.empty()) {
+    fail();
+    return;
+  }
+  if (!early.empty())
+    record_opaque({}, depth, early);
+  if (state_.error)
+    return;
+  record_opaque({}, depth, draws);
+  if (state_.error)
+    return;
+  auto& cmd = state_.commands.back();
+  cmd.target = depth.index_;
+  cmd.op = detail::action::draw_opaque;
+  cmd.preserve_depth = !early.empty();
+  cmd.surface = true;
+  state_.surface = true;
+}
 void recorder::draw_opaque(version color, version depth, std::span<const opaque_draw> draws) {
   record_opaque(color, depth, draws);
 }

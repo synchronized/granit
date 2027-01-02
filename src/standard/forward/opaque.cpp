@@ -46,7 +46,7 @@ struct forward_opaque::data {
   caors::vector<gpu::graphics_pipeline> pipelines;
   caors::vector<std::size_t> pipeline_indices;
   caors::vector<rg::opaque_draw> draws, early;
-  bool prepass{};
+  bool prepass{}, direct{};
 };
 namespace {
 constexpr std::size_t light_bytes = forward_lighting::rows * sizeof(caors::vec4);
@@ -658,6 +658,11 @@ void opaque_request::watch(gpu::detail::notification& node, bool attach) noexcep
     async_access::attach(job.view_group, waiter);
 }
 
+void opaque_request::set_surface_exposure(float exposure) {
+  data_->direct = true;
+  if (lighting_)
+    lighting_->environment_rows[1][2] = exposure;
+}
 material_result<bool> opaque_request::prepare_buffers() {
   auto& job = *lighting_;
   if ((job.lights || data_->sky) && job.layout.empty()) {
@@ -798,7 +803,7 @@ material_result<bool> opaque_request::prepare_lighting(const gpu::device& d) {
       const gpu::reflected_entry* entry;
       const lighting_job::vertex_source* source;
       std::array<gpu::bind_group_layout_ref, 3> groups;
-      std::array<gpu::pipeline_constant, 4> constants;
+      std::array<gpu::pipeline_constant, 5> constants;
       std::size_t group_count, count;
       bool blend;
       bool operator==(const pipeline_key& b) const {
@@ -889,7 +894,7 @@ material_result<bool> opaque_request::prepare_lighting(const gpu::device& d) {
                           : entry->specialize("granit_blend", blend ? 1 : 0);
       if (job.lights && masked && !alpha)
         return caors::unexpected{material_issue::incompatible};
-      std::array<gpu::pipeline_constant, 4> constants{};
+      std::array<gpu::pipeline_constant, 5> constants{};
       std::size_t count = 0;
       if (job.lights && alpha)
         constants[count++] = *alpha;
@@ -913,6 +918,12 @@ material_result<bool> opaque_request::prepare_lighting(const gpu::device& d) {
           if (auto sun = entry->specialize("granit_sun_small_ibl", 1))
             constants[count++] = *sun;
         }
+      }
+      if (data_->direct) {
+        auto flag = entry->specialize("granit_direct_surface", 1);
+        if (!flag)
+          return caors::unexpected{material_issue::incompatible};
+        constants[count++] = *flag;
       }
       gpu::graphics_specialization specialization{};
       gpu::pipeline_constant far_depth{};
@@ -1110,6 +1121,7 @@ material_result<forward_opaque> forward_opaque::with_sky(const gpu::device& d,
   auto result = std::make_shared<data>();
   result->queue = data_->queue;
   result->format = data_->format;
+  result->direct = data_->direct;
   result->foreground = data_;
   result->background = sky.data_;
   result->shadows = data_->shadows;
@@ -1126,6 +1138,16 @@ material_result<forward_opaque> forward_opaque::with_sky(const gpu::device& d,
 }
 key<rg::version> forward_opaque::color() const noexcept { return data_->color; }
 key<rg::version> forward_opaque::depth() const noexcept { return data_->depth; }
+forward_recipe forward_recipe::present(const forward_opaque& scene) {
+  forward_recipe recipe;
+  recipe.direct_ = true;
+  recipe.depth = scene.depth();
+  if (scene.data_->shadows)
+    recipe.definition.add(requirement::required,
+                          [maps = *scene.data_->shadows](const gpu::device&) { return maps; });
+  recipe.definition.add(requirement::required, [scene](const gpu::device&) { return scene; });
+  return recipe;
+}
 material_result<forward_recipe> forward_recipe::compose(const forward_opaque& scene,
                                                         const post_filter& tone,
                                                         manual_exposure exposure,
@@ -1162,7 +1184,8 @@ material_result<forward_recipe> forward_recipe::compose(const forward_opaque& sc
 readiness forward_opaque::prepare(const feature_input& input) const noexcept {
   if (data_->shadows && data_->shadows->outputs(input.inputs).empty())
     return readiness::missing_input;
-  return input.current.format == data_->format &&
+  return input.current.format ==
+                     (data_->direct ? gpu::texture_format::rgba16_float : data_->format) &&
                  data_->queue.check(input.device, gpu::queue_operation::graphics).ok()
              ? readiness::ready
              : readiness::unavailable;
@@ -1188,6 +1211,18 @@ bool forward_opaque::build(const feature_input& ctx, blackboard& board, rg::buil
     return graph.write(pass.value(), target.value(), rg::write_mode::discard, {},
                        rg::coverage::full);
   };
+  if (data_->direct) {
+    auto z = output("opaque.depth", gpu::texture_format::depth32_float,
+                    gpu::texture_usage::render_attachment);
+    if (z.failed() || !board.put(depth(), z.value()) || graph.side_effect(pass.value()).failed())
+      return false;
+    return graph
+        .record(pass.value(), z.value(),
+                [data = data_](const auto& depth_out, rg::recorder& r) {
+                  r.draw_surface(depth_out, data->draws, data->foreground->early);
+                })
+        .ok();
+  }
   auto c = output("opaque.color", data_->format,
                   gpu::texture_usage::render_attachment | gpu::texture_usage::copy_src |
                       gpu::texture_usage::sampled);

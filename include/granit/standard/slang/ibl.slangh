@@ -79,7 +79,7 @@ float4 main(bool front : SV_IsFrontFace,
   normal = granit_face_normal(normal, front);
   float3 direct=surface.emission_metallic.rgb;
   float3 eye=granit_lights.rows[0].xyz-world;
-  if(dot(eye,normal)<=0) return granit_output(direct,surface);
+  if(dot(eye,normal)<=0) return granit_finish_environment(granit_output(direct,surface));
   float3 n=normalize(normal),v=normalize(eye);
   float nv=saturate(dot(n,v));
   float3 base=saturate(surface.base_color.rgb);
@@ -128,5 +128,5 @@ float4 main(bool front : SV_IsFrontFace,
   if (granit_linear_atlas()) ab*=1.0/255.0;
   float3 indirect=granit_indirect_light(b,diffuse,filtered,ab,
                                         surface.surface_factors.y);
-  return granit_output(direct+indirect,surface);
+  return granit_finish_environment(granit_output(direct+indirect,surface));
 }

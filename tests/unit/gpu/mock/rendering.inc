@@ -1523,10 +1523,13 @@ TEST_CASE("Forward 等待随视图移动，取消归还等待权，失效隔离�
       latest->reject_sampled_depth = depth_mode == 1;
       const auto samplers = latest->comparison_samplers;
       input.shadows.resolution = 1024;
+      input.window = tone;
+      CHECK(renderer.begin(d, moved, input).failed());
+      input.window = encode;
       REQUIRE(renderer.begin(d, moved, input).ok());
       auto next = finish(std::move(moved));
       CHECK(latest->comparison_samplers == samplers + (depth_mode == 2 ? 1u : 0u));
-      CHECK(next.to_surface(encode).ok());
+      CHECK_FALSE(next.direct_surface());
     }
     moved.invalidate();
     CHECK(runtime.drained());

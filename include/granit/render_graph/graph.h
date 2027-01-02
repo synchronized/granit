@@ -177,6 +177,9 @@ public:
   /** 先清除并预写深度，再清除颜色并加载同一深度。两组绘制需使用一致的顶点变换。 */
   void draw_prepassed(version color, version depth, std::span<const opaque_draw> early,
                       std::span<const opaque_draw> draws);
+  /** 终端窗口绘制。深度决定同尺寸输出，首次清除颜色，可选独立深度预写。 */
+  void draw_surface(version depth, std::span<const opaque_draw> draws,
+                    std::span<const opaque_draw> early = {});
   /** 清除并保留颜色和深度。复制绘制列表，组只允许图外不可变输入。 */
   void draw_opaque(version color, version depth, std::span<const opaque_draw> draws);
   /** 单层单级颜色绘制。若绑定深度，两附件须保留。复制批次并借用组和管线至编码。 */

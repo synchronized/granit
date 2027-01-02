@@ -574,7 +574,10 @@ bool command_execution::pass(pass_action action, const command_use* use, std::ui
     image.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
     image.dstAccessMask =
         VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
-    image.oldLayout = load ? VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL : VK_IMAGE_LAYOUT_UNDEFINED;
+    // 每个窗口绘制段结束都恢复呈现布局，后续加载须从该布局转换。
+    image.oldLayout = !load          ? VK_IMAGE_LAYOUT_UNDEFINED
+                      : target.chain ? VK_IMAGE_LAYOUT_PRESENT_SRC_KHR
+                                     : VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
     image.newLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
     image.image = static_cast<image_allocation&>(*target.parent->native).handle;
     if (target.chain)

@@ -527,6 +527,16 @@ Y 轴由上至下映射到纹理。视锥外按可见处理。
 将读取的颜色、接收深度和偏移传给 `granit_shadow_visibility` 得到单点可见性。
 标准滤波对九个点求平均。不能将此颜色图直接绑定到比较采样器。
 
+只需同尺寸窗口输出时，在 `begin` 前设置 `input.window = encode`，其中 `encode` 是
+与窗口格式匹配的 `encode_srgb` 滤镜。返回的 `recipe.definition` 已含最终窗口输出，
+直接实例化并用取得的图像提交，勿重复追加 `to_surface`。帧输入仍为 RGBA16F。
+设置窗口表示允许省略中间颜色和半精度量化，因此与离屏路径可能存在舍入差异。
+
+纯不透明、预过滤环境、原生深度阴影、标准 Filmic 映射至 RGBA8、新版归档且目标为
+RGBA8/BGRA8 UNORM 时可直接写入窗口。`recipe.direct_surface()` 返回真时不生成
+`hdr` 与 `color`，仍提供深度。条件不足时自动追加普通窗口输出。需要附加滤镜、
+叠加、缩放或读回时不要设置 `window`，照常组合中间颜色和最终编码。
+
 创建 `forward_renderer` 时可传入 `forward_options`。正的 `opaque_depth_step` 按批次首对象
 中心视深分段稳定排序，不拆分实例。含混合物体时保持既有排序。`depth_prepass` 仅在
 全部材质不透明且归档提供深度阶段时预写深度，再做等深测试。两项默认关闭，
@@ -543,7 +553,7 @@ Y 轴由上至下映射到纹理。视锥外按可见处理。
 两条路径都使用 3×3 等权核，边界外按可见处理。原生深度没有 24 位编码量化，
 偏移临界处可能有像素差异。该选择不改变独立阴影缓存及 `shadow_sample` 的格式。
 
-配方的 `hdr` 和 `depth` 分别指向场景的线性 HDR 和深度，`color` 是后处理输出。
+未选择窗口直出时，配方的 `hdr` 和 `depth` 分别指向场景的线性 HDR 和深度，`color` 是后处理输出。
 叠加界面时先保留线性颜色，将显式 sRGB 编码放到末尾。
 见[后处理接口](../../include/granit/standard/post/post.h)与[查看器](../../examples/model_viewer/viewer.h)。
 

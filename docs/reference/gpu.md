@@ -244,6 +244,9 @@ Vulkan 对目标或尚未完成的前序提交最多等待一次，然后结算�
 结果为 `wait_status::completed`、`timeout` 或 `device_lost`，前序失败返回错误。
 预算不包含调度、读回或资源退休。WebGPU 对未完成点的正预算返回 `unsupported`。
 超时不撤销提交。宿主仍须调用 `instance.poll()` 推进其他请求和排空。
+例如宿主每次处理完事件后可调用 `queue.wait_for(point, std::chrono::milliseconds{2})`。
+只有成功返回 `wait_status::completed` 才能按完成点退休。超时后把控制权交还事件循环，
+设备丢失或提交失败时转入关闭流程。不要在同一轮事件处理中反复重置预算。
 
 协程返回 `await_result<void>`。成功条件与 `queue.reached(point)` 返回真相同，包含目标点及
 此前所有提交。单项乱序完成不会提前恢复。失效或跨队列的点、前序失败都沿用

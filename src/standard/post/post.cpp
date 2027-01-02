@@ -29,6 +29,17 @@ struct post_filter::data {
   gpu::graphics_pipeline pipeline;
   gpu::texture_format format{};
 };
+bool post_filter::window_for(const gpu::device& d) const noexcept {
+  return encodes_srgb() && d.contains(data_->pipeline.ref());
+}
+gpu::texture_format post_filter::direct_format(const post_filter& encoder) const noexcept {
+  if (data_->filmic && data_->format == gpu::texture_format::rgba8_unorm &&
+      encoder.encodes_srgb() && encoder.data_->filmic &&
+      (encoder.data_->format == gpu::texture_format::rgba8_unorm ||
+       encoder.data_->format == gpu::texture_format::bgra8_unorm))
+    return encoder.data_->format;
+  return gpu::texture_format::none;
+}
 bool post_filter::tone_for(const gpu::device& d) const noexcept {
   return data_ && data_->effect == post_effect::tone_map && d.contains(data_->pipeline.ref());
 }
@@ -172,6 +183,8 @@ material_result<surface_pass> post_filter::to_surface(key<rg::version> input,
   return result;
 }
 material_result<surface_pass> forward_recipe::to_surface(const post_filter& encode) const {
+  if (direct_)
+    return caors::unexpected{material_issue::incompatible};
   if (!encode.encodes_srgb() || !encode.data_->filmic || !mapping_ || mapping_->output_ != color ||
       mapping_->input_ != hdr || !mapping_->mapper_.data_->filmic ||
       mapping_->mapper_.data_->format != gpu::texture_format::rgba8_unorm)

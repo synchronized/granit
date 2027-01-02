@@ -105,3 +105,13 @@ float3 granit_environment(float3 d, int level, bool diffuse) {
   return granit_sample_environment(granit_rotate_environment(d),edge,diffuse?2*n:2*(n-edge));
 }
 #endif
+
+#include "effects.slangh"
+// 只在可直接呈现的纯不透明视图启用。第 1 行 z 与六方向近似互斥。
+[SpecializationConstant] const int granit_direct_surface = 0;
+float4 granit_finish_environment(float4 c) {
+  if (granit_direct_surface == 0) return c;
+  float4 mapped = granit_filmic(c, granit_env.rows[1].z);
+  mapped.rgb = round(saturate(mapped.rgb)*255.0)*(1.0/255.0);
+  return granit_encode_srgb(mapped);
+}

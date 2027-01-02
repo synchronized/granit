@@ -10,6 +10,8 @@ namespace granit::rendering {
 /** 标准 Forward 组合及其输出键。宿主追加输出特性后按视图实例化。 */
 struct forward_recipe {
   pipeline_definition definition;
+  /** 已配置终端窗口时不得再次追加输出。直出时不提供中间颜色键。 */
+  [[nodiscard]] bool direct_surface() const noexcept { return direct_; }
   key<render_graph::version> hdr, depth, color;
 
   /** 由 encode_srgb 直接输出到同尺寸窗口。支持时合并 RGBA8 色调映射与编码，
@@ -24,6 +26,9 @@ struct forward_recipe {
           std::span<const post_filter> filters = {});
 
 private:
+  friend class forward_view_state;
+  static forward_recipe present(const forward_opaque&);
+  bool direct_{};
   std::optional<post_pass> mapping_;
 };
 
@@ -37,6 +42,9 @@ struct forward_input {
   gpu::upload_policy uploads{gpu::upload_policy::completed};
   /** 本视图第三代存储的逻辑字节上限。优先容纳全部阴影层，余量均分给缓冲。 */
   std::uint64_t extra_cache_bytes{16ull << 20};
+  /** 设置同尺寸终端窗口的 encode_srgb 滤镜。自动追加输出，允许跳过 HDR 中间颜色。
+   * 需要后处理、缩放、叠加或读回时留空，照常使用配方输出键。 */
+  std::optional<post_filter> window{};
 };
 
 class forward_renderer;

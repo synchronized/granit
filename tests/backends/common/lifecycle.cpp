@@ -842,7 +842,7 @@ struct session {
       if (!materials.advance(*first, *second))
         return false;
       milestone = "material_publication";
-      if (!unlit.advance(*first))
+      if (!unlit.advance(*first, windows.chain ? &*windows.chain : nullptr))
         return false;
       milestone = nullptr;
       mask.emplace();

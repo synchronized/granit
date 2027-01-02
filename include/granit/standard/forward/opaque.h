@@ -98,6 +98,7 @@ class opaque_request {
   std::shared_ptr<lighting_job> lighting_;
   static material_result<opaque_request> initialize(const gpu::device&, gpu::texture_format,
                                                     gpu::upload_policy);
+  void set_surface_exposure(float);
   material_result<bool> prepare_buffers();
   material_result<bool> prepare_upload(const gpu::device&, opaque_request* sky = nullptr,
                                        opaque_request* shadow = nullptr);

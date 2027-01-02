@@ -100,7 +100,8 @@ bool encode(gpu::command_encoder& encoder, const detail::command& c,
       gpu::depth_attachment depth{};
       if (c.op == detail::action::draw_opaque)
         depth = {view.depth.ref(), c.preserve_depth ? gpu::attachment_load::load : load};
-      return encoder.begin_render_pass(view.view.ref(), load, groups, depth, c.label);
+      return encoder.begin_render_pass(c.surface ? surface : view.view.ref(), load, groups, depth,
+                                       c.label);
     };
     if (c.draws.empty())
       return begin({}).ok() && encoder.end_pass().ok();
@@ -194,8 +195,9 @@ struct execution::state {
         if (op.op == detail::action::draw_opaque)
           views[i].depth_request = device.request_texture_view(objects[op.target].image, op.view);
         if (op.op == detail::action::draw_depth || op.op == detail::action::layer ||
-            op.op == detail::action::draw_opaque || op.op == detail::action::draw_color ||
-            op.op == detail::action::clear_texture || op.op == detail::action::read_texture)
+            (op.op == detail::action::draw_opaque && !op.surface) ||
+            op.op == detail::action::draw_color || op.op == detail::action::clear_texture ||
+            op.op == detail::action::read_texture)
           views[i].request = device.request_texture_view(objects[op.resource].image, op.view);
       }
       requested = true;
@@ -361,7 +363,7 @@ caors::result<void, issue> execution::begin(const gpu::device& device,
     return recorded;
   if (batch->operations.empty())
     return caors::unexpected{issue::invalid_execution};
-  for (auto& op : batch->operations)
+  for (auto& op : batch->operations) {
     if (op.op == detail::action::fullscreen) {
       if (budget < sizeof(op.constants)) {
         if (where)
@@ -369,11 +371,12 @@ caors::result<void, issue> execution::begin(const gpu::device& device,
         return caors::unexpected{issue::budget_exceeded};
       }
       budget -= sizeof(op.constants);
-      if (op.surface) {
-        auto& src = std::get<gpu::texture_desc>(resources[op.target].desc);
-        batch->extent = op.surface_size.value_or(gpu::pixel_extent{src.width, src.height});
-      }
     }
+    if (op.surface) {
+      auto& src = std::get<gpu::texture_desc>(resources[op.target].desc);
+      batch->extent = op.surface_size.value_or(gpu::pixel_extent{src.width, src.height});
+    }
+  }
   batch->objects.resize(resources.size());
   auto bind = [&](const binding& b) {
     auto& o = batch->objects[b.input_.index_];

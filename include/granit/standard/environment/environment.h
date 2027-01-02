@@ -74,7 +74,7 @@ class environment_request {
 public:
   /** 选择额外上传预过滤镜面和漫反射立方体。仅线性图集可用，保留天空与旧程序所需图集。 */
   struct options {
-    bool cube_ibl;
+    bool cube_ibl{};
   };
   environment_request(const gpu::device&, environment_asset, options = {false});
   environment_request(environment_request&&) noexcept;

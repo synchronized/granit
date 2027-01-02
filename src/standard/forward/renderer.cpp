@@ -47,6 +47,7 @@ struct forward_renderer::config {
   environment_light environment;
   bool depth_shadows;
   forward_options options;
+  bool direct;
 };
 
 struct forward_view_state::state {
@@ -59,6 +60,8 @@ struct forward_view_state::state {
     std::optional<opaque_request> scene;
     std::optional<forward_opaque> background, foreground;
     bool uploaded{}, shadows_ready{};
+    std::optional<post_filter> window{};
+    gpu::texture_format target{gpu::texture_format::rgba16_float};
   };
   std::shared_ptr<const forward_renderer::config> owner;
   shadow_cache cache;
@@ -148,9 +151,24 @@ forward_renderer::create(const gpu::device& d, gpu::shader_library library, post
   if (!tone.tone_for(d))
     return caors::unexpected{material_issue::incompatible};
   const bool native = supports_depth_shadows(d, library);
+  // 创建时检查已提供的变体，旧归档保留中间颜色。
+  bool direct = native && environment.sampling == environment_sampling::prefiltered;
+  if (direct)
+    for (auto pair : granit::detail::standard_program::programs) {
+      if (pair.fragment != "sky" && pair.fragment.find("ibl") == std::string_view::npos)
+        continue;
+      auto stage = detail::standard_stages(library, pair.vertex, pair.fragment);
+      if (!stage.fragment)
+        continue;
+      auto* entry = stage.fragment->reflection.find("main", gpu::shader_stage::fragment);
+      if (!entry || !entry->specialize("granit_direct_surface", 1)) {
+        direct = false;
+        break;
+      }
+    }
   return forward_renderer(
       std::make_shared<config>(config{d.default_queue(), std::move(library), std::move(tone),
-                                      std::move(environment), native, options}));
+                                      std::move(environment), native, options, direct}));
 }
 
 material_result<void> forward_renderer::begin(const gpu::device& d, forward_view_state& state,
@@ -160,6 +178,8 @@ material_result<void> forward_renderer::begin(const gpu::device& d, forward_view
   if (state.data_ && state.data_->pending)
     return caors::unexpected{material_issue::not_ready};
   if (state.data_ && state.data_->owner != data_)
+    return caors::unexpected{material_issue::incompatible};
+  if (input.window && !input.window->window_for(d))
     return caors::unexpected{material_issue::incompatible};
   const auto& scene = input.scene_view;
   const auto& visible = scene.objects();
@@ -210,11 +230,21 @@ material_result<void> forward_renderer::begin(const gpu::device& d, forward_view
   s.scene_pool.set_budget(share);
   for (auto& pool : s.shadow_pools)
     pool.set_budget(share);
-  auto sky = opaque_request::sky_impl(d, gpu::texture_format::rgba16_float,
-                                      scene.inverse_view_projection(), data_->library,
+  auto target = gpu::texture_format::rgba16_float;
+  if (input.window && data_->direct && s.depth_only && !list.value().packets().empty() &&
+      std::ranges::all_of(list.value().packets(), [](const auto& packet) {
+        return packet.binding.alpha() == alpha_mode::opaque;
+      })) {
+    auto format = data_->tone.direct_format(*input.window);
+    if (format != gpu::texture_format::none)
+      target = format;
+  }
+  auto sky = opaque_request::sky_impl(d, target, scene.inverse_view_projection(), data_->library,
                                       data_->environment, {.uploads = input.uploads}, &s.sky_pool);
   if (sky.failed())
     return caors::unexpected{sky.error()};
+  if (target != gpu::texture_format::rgba16_float)
+    sky.value().set_surface_exposure(input.exposure.linear_scale().value());
   if (fresh)
     state.data_ = std::move(fresh);
   for (auto i = plan.value().layers().size(); i < s.shadow_pools.size(); ++i)
@@ -254,6 +284,8 @@ material_result<void> forward_renderer::begin(const gpu::device& d, forward_view
                                                     {},
                                                     {},
                                                     {}});
+  s.pending->window = input.window;
+  s.pending->target = target;
   return {};
 }
 
@@ -280,11 +312,13 @@ std::optional<material_result<forward_recipe>> forward_view_state::advance(state
     // 常量只依赖投影计划。首次构造场景绑定时仍须等全部阴影视图就绪。
     auto maps = s.cache.pending_maps();
     auto scene = opaque_request::scene_impl(
-        d, *w.draws, gpu::texture_format::rgba16_float, &w.lighting, w.vp, c.library, "mesh",
-        "shadow_ibl", SIZE_MAX, &maps, 0, &c.environment, w.sky.uploads_,
-        s.ordered.empty() ? s.batches : s.ordered, &s.scene_pool, c.options.depth_prepass);
+        d, *w.draws, w.target, &w.lighting, w.vp, c.library, "mesh", "shadow_ibl", SIZE_MAX, &maps,
+        0, &c.environment, w.sky.uploads_, s.ordered.empty() ? s.batches : s.ordered, &s.scene_pool,
+        c.options.depth_prepass);
     if (scene.failed())
       return fail(scene.error());
+    if (w.target != gpu::texture_format::rgba16_float)
+      scene.value().set_surface_exposure(w.exposure.linear_scale().value());
     w.scene.emplace(std::move(scene).value());
   }
   // 先提交场景常量与已就绪的投影实例流，再推进阴影绘制，避免提前单独上传。
@@ -325,7 +359,19 @@ std::optional<material_result<forward_recipe>> forward_view_state::advance(state
   auto combined = w.foreground->with_sky(d, *w.background);
   if (combined.failed())
     return fail(combined.error());
+  if (w.target != gpu::texture_format::rgba16_float) {
+    auto direct = forward_recipe::present(combined.value());
+    s.pending.reset();
+    return direct;
+  }
   auto recipe = forward_recipe::compose(combined.value(), c.tone, w.exposure);
+  if (w.window && recipe.ok()) {
+    auto output = recipe->to_surface(*w.window);
+    if (output.failed())
+      return fail(output.error());
+    recipe->definition.add(requirement::required,
+                           [surface = output.value()](const gpu::device&) { return surface; });
+  }
   s.pending.reset();
   return recipe;
 }

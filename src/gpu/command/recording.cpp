@@ -366,9 +366,13 @@ bool capture(recording& op, command_use& use, pass_action action, resource_id fi
           object->view.mip_count != 1 || object->view.dimension != view_dimension::d2 ||
           (object->image.usage | texture_usage::render_attachment) != object->image.usage)
         return false;
-      if (object->chain && (action != clear || op.commands().acquired || object->expired.load() ||
-                            !object->chain->current()))
-        return false;
+      if (object->chain) {
+        // 同一命令只能占用一个取图身份。首段必须清除，后续段只能加载同一视图。
+        auto* acquired = op.commands().acquired;
+        if ((acquired ? action != load || acquired != object.get() : action != clear) ||
+            object->expired.load() || !object->chain->current())
+          return false;
+      }
       use.kind = action == load ? access_kind::load_attachment : access_kind::clear_attachment;
     }
     use.target = object;

@@ -901,6 +901,9 @@ class scenario {
   std::optional<rd::geometry_upload_request> mesh_request_;
   rd::shadow_cache shadows_;
   rd::forward_view_state comparison_;
+  std::optional<rd::forward_view_state> window_;
+  std::optional<rd::post_filter> window_filter_;
+  std::optional<rg::execution> terminal_;
   std::vector<std::byte> reference_;
 
   std::optional<rd::shadow_maps> feature_;
@@ -1500,6 +1503,8 @@ class scenario {
         UNLIT_CHECK(renderer.begin(device, first, input).error() == rd::material_issue::not_ready);
         input.uploads = gpu::upload_policy::queued;
         UNLIT_CHECK(renderer.begin(device, second, input).ok());
+        input.window = window_filter_ ? *window_filter_ : *srgb_;
+        UNLIT_CHECK(renderer.begin(device, window_.emplace(), input).ok());
         // 后续观察不能覆盖已启动的投影，第二个状态仍须匹配手工路径。
         lens.horizontal_shift = 0;
         UNLIT_CHECK(observed.consume(*camera.source(), lens, {16, 16}).ok());
@@ -1559,7 +1564,7 @@ class scenario {
   }
 
 public:
-  bool advance(gpu::device& device) {
+  bool advance(gpu::device& device, gpu::swapchain* chain = nullptr) {
     while (!skin_picks_.empty()) {
       auto& [job, expected] = skin_picks_.back();
       auto hit = job.try_take(device, skin_world_);
@@ -1599,6 +1604,18 @@ public:
       UNLIT_CHECK(ready->ok());
       (!mapper_ ? mapper_ : !fxaa_ ? fxaa_ : srgb_) = std::move(*ready).value();
       UNLIT_CHECK(post_request_->try_take(device)->error() == rd::material_issue::stale);
+      post_request_.reset();
+    }
+    if (round_ == 36 && chain && !window_filter_) {
+      auto config = chain->configuration().value();
+      if (!post_request_)
+        post_request_ = rd::post_request::begin(device, portable::standard(),
+                                                rd::post_effect::encode_srgb, config.color.format)
+                            .value();
+      auto ready = post_request_->try_take(device);
+      if (!ready)
+        return false;
+      window_filter_ = std::move(*ready).value();
       post_request_.reset();
     }
     if (round_ == 31 && !debug_ && !prepare_debug(device))
@@ -1734,6 +1751,7 @@ public:
             mapper_.reset();
             fxaa_.reset();
             srgb_.reset();
+            window_filter_.reset();
             env_.reset();
             sky_.reset();
             ++round_;
@@ -1957,6 +1975,41 @@ public:
       return false;
     }
     if (!reference_.empty()) {
+      if (window_) {
+        auto result = window_->try_take(device);
+        if (!result)
+          return false;
+        UNLIT_CHECK(result->ok());
+        auto& output = result->value();
+        auto runtime = output.definition.instantiate(device).value();
+        auto size = chain ? chain->configuration().value().pixels : gpu::pixel_extent{32, 16};
+        auto built =
+            runtime.build(device, {1, 1, 1, size.width, size.height, target_format}).value();
+        terminal_.emplace(std::move(built.plan));
+        UNLIT_CHECK(terminal_->begin(device).ok());
+        if (output.direct_surface())
+          std::puts("forward-direct-ok");
+        window_.reset();
+      }
+      if (terminal_) {
+        auto ready = terminal_->poll(device);
+        UNLIT_CHECK(ready.ok());
+        if (!ready.value())
+          return false;
+        if (chain) {
+          auto got = chain->try_acquire();
+          if (got.failed()) {
+            UNLIT_CHECK(got.error().issue == gpu::acquire_issue::not_ready);
+            return false;
+          }
+          auto image = std::move(got).value();
+          auto sent = terminal_->submit(device, image);
+          UNLIT_CHECK(sent.ok() && sent->accepted() && sent->observer);
+          UNLIT_CHECK(chain->present(image, sent->observer->point()).error.ok());
+          std::puts("forward-window-present-ok");
+        }
+        terminal_.reset();
+      }
       auto prepared = comparison_.try_take(device);
       if (!prepared)
         return false;

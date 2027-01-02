@@ -197,7 +197,11 @@ TEST_CASE("双窗口共用帧槽，快速窗口呈现后仍需等待慢提交", 
   auto submit_view = [&](swapchain& chain, bool ready) {
     auto image = chain.try_acquire().value();
     auto encoder = lease.create_command_encoder().value();
+    CHECK(encoder.begin_render_pass(image.view(), attachment_load::load).failed());
     REQUIRE(encoder.begin_render_pass(image.view()).ok());
+    REQUIRE(encoder.end_pass().ok());
+    CHECK(encoder.begin_render_pass(image.view()).failed());
+    REQUIRE(encoder.begin_render_pass(image.view(), attachment_load::load).ok());
     REQUIRE(encoder.end_pass().ok());
     auto* commands = impl::latest_commands;
     commands->safe = ready;

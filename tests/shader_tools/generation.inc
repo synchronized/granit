@@ -36,7 +36,8 @@ void extract_standard(const fs::path& root) {
         auto& reflection = entry->reflection;
         bool mapped = !p.program.starts_with("mesh_");
         bool ibl = ref.alias.find("ibl") != caors::string::npos;
-        check(reflection.constants.size() == (mapped ? 3u : 2u) + 2u * unsigned(ibl) &&
+        check(reflection.constants.size() == (mapped ? 3u : 2u) + 3u * unsigned(ibl) &&
+                  reflection.specialize("granit_direct_surface", 1).has_value() == ibl &&
                   reflection.specialize("granit_linear_edge", 128).has_value() == ibl &&
                   reflection.specialize("granit_sun_small_ibl", 1).has_value() == ibl &&
                   std::ranges::all_of(reflection.constants,
