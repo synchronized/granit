@@ -8,6 +8,8 @@
 
 ## Unreleased
 
+## 0.101.0 - 2027-01-02
+
 - 修复 Forward 深度预处理下共面材质错色。新增 `forward_recipe::paths()` 查询实际渲染路径
   和回退原因，直出配方可用 `direct_readback()` 离屏重放并回读。
 - 新增 `queue::wait_for`。Vulkan 可限时等待指定队列点，普通轮询仍非阻塞。

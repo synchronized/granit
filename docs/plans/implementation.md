@@ -5,6 +5,8 @@
 
 [路线图](../roadmap.md) · [任务与前置](task-catalog.md) · [阶段证据](../records/acceptance.md)
 
+[v0.101.0 队列限时等待与 Forward 可选路径](../versions/v0.101.0.md)已完成开发与专项验证，发布验收见版本页。
+
 [v0.100.0 Forward 光照与纯深度阴影](../versions/v0.100.0.md)已完成开发与专项验证，发布验收见版本页。
 
 [v0.99.0 预烘焙顶点动画与 Forward 资源复用](../versions/v0.99.0.md)已完成开发与专项验证，发布验收见版本页。
