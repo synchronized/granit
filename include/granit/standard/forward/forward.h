@@ -7,11 +7,36 @@
 #include <span>
 
 namespace granit::rendering {
+/** 本次准备的路径选择。disabled 表示未请求，其余非 enabled 值给出首个未启用原因。 */
+enum class forward_path {
+  disabled,
+  enabled,
+  empty_scene,
+  non_opaque,
+  blended,
+  ambient_cube,
+  uniform_environment,
+  linear_atlas_unavailable,
+  binding_limit,
+  depth_shadows_unavailable,
+  missing_program,
+  unsupported_output,
+  single_batch,
+  already_ordered
+};
+struct forward_paths {
+  forward_path cube_ibl{}, depth_prepass{}, depth_sort{}, direct_surface{}, depth_shadows{};
+};
+
 /** 标准 Forward 组合及其输出键。宿主追加输出特性后按视图实例化。 */
 struct forward_recipe {
   pipeline_definition definition;
+  /** 已准备配方的实际选择，按值返回，不依赖视图状态的后续复用。 */
+  [[nodiscard]] forward_paths paths() const noexcept { return paths_; }
   /** 已配置终端窗口时不得再次追加输出。直出时不提供中间颜色键。 */
-  [[nodiscard]] bool direct_surface() const noexcept { return direct_; }
+  [[nodiscard]] bool direct_surface() const noexcept { return direct_.has_value(); }
+  /** 仅直出配方可用。以相同绘制和窗口格式重放到离屏附件并回读，不访问交换链。 */
+  [[nodiscard]] material_result<pipeline_definition> direct_readback() const;
   key<render_graph::version> hdr, depth, color;
 
   /** 由 encode_srgb 直接输出到同尺寸窗口。支持时合并 RGBA8 色调映射与编码，
@@ -28,7 +53,8 @@ struct forward_recipe {
 private:
   friend class forward_view_state;
   static forward_recipe present(const forward_opaque&);
-  bool direct_{};
+  forward_paths paths_{};
+  std::optional<forward_opaque> direct_;
   std::optional<post_pass> mapping_;
 };
 

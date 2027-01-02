@@ -47,6 +47,7 @@ struct forward_opaque::data {
   caors::vector<std::size_t> pipeline_indices;
   caors::vector<rg::opaque_draw> draws, early;
   bool prepass{}, direct{};
+  forward_paths paths{};
 };
 namespace {
 constexpr std::size_t light_bytes = forward_lighting::rows * sizeof(caors::vec4);
@@ -273,13 +274,33 @@ material_result<opaque_request> opaque_request::start(
       return caors::unexpected{material_issue::invalid_parameter};
     layout.insert(layout.end(), std::begin(env_layout), std::end(env_layout));
   }
-  if (images && images->data_->comparison) {
+  const bool depth = images && images->data_->comparison;
+  auto cube = [&] {
+    if (!env || !env->map.data_->cube_requested || sky)
+      return forward_path::disabled;
+    const auto& map = *env->map.data_;
+    if (items.empty())
+      return forward_path::empty_scene;
+    if (env->sampling != environment_sampling::prefiltered)
+      return forward_path::ambient_cube;
+    if (map.uniform)
+      return forward_path::uniform_environment;
+    if (!map.linear)
+      return forward_path::linear_atlas_unavailable;
+    if (map.cubes[0].empty())
+      return forward_path::binding_limit;
+    if (!depth)
+      return forward_path::depth_shadows_unavailable;
+    if (std::ranges::any_of(
+            items, [](const auto& item) { return item.surface.alpha() == alpha_mode::blend; }))
+      return forward_path::blended;
+    return detail::standard_stages(library, "mesh", "cube_ibl").fragment
+               ? forward_path::enabled
+               : forward_path::missing_program;
+  }();
+  if (depth) {
     fragment = "depth_ibl";
-    if (env && !env->map.data_->cubes[0].empty() &&
-        env->sampling == environment_sampling::prefiltered &&
-        std::ranges::none_of(
-            items, [](const auto& item) { return item.surface.alpha() == alpha_mode::blend; }) &&
-        detail::standard_stages(library, "mesh", "cube_ibl").fragment) {
+    if (cube == forward_path::enabled) {
       fragment = "cube_ibl";
       for (unsigned slot : {11u, 12u})
         layout.push_back({slot,
@@ -335,6 +356,12 @@ material_result<opaque_request> opaque_request::start(
       !(format == gpu::texture_format::none && fragment == "depth_cast"))
     return caors::unexpected{material_issue::incompatible};
   auto result = initialize(d, format, uploads);
+  if (result.ok()) {
+    auto& paths = result.value().data_->paths;
+    paths.cube_ibl = cube;
+    if (images)
+      paths.depth_shadows = depth ? forward_path::enabled : forward_path::depth_shadows_unavailable;
+  }
   if (result.failed() || (items.empty() && !sky))
     return result;
   auto& out = result.value();
@@ -558,15 +585,24 @@ opaque_request::scene_impl(const gpu::device& d, const draw_list& list, gpu::tex
   }
   auto result =
       start(d, items, format, lights, library, fragment, "main", images, index, env, uploads, pool);
-  if (result.failed() || packets.empty())
+  if (result.failed())
     return result;
   auto& out = result.value();
-  out.data_->prepass = prepass && lights && !packets.empty() &&
-                       std::ranges::all_of(packets,
-                                           [](const auto& packet) {
-                                             return packet.binding.alpha() == alpha_mode::opaque;
-                                           }) &&
-                       detail::standard_stages(library, "mesh", "depth_cast").fragment;
+  if (prepass && lights) {
+    auto& path = out.data_->paths.depth_prepass;
+    if (packets.empty())
+      path = forward_path::empty_scene;
+    else if (std::ranges::any_of(
+                 packets, [](const auto& p) { return p.binding.alpha() != alpha_mode::opaque; }))
+      path = forward_path::non_opaque;
+    else if (!detail::standard_stages(library, "mesh", "depth_cast").fragment)
+      path = forward_path::missing_program;
+    else
+      path = forward_path::enabled;
+    out.data_->prepass = path == forward_path::enabled;
+  }
+  if (packets.empty())
+    return result;
   auto& job = *out.lighting_;
   job.request_buffers(d, packets.size() * stride);
   job.transforms.reserve(packets.size() * 8);
@@ -1125,6 +1161,7 @@ material_result<forward_opaque> forward_opaque::with_sky(const gpu::device& d,
   result->queue = data_->queue;
   result->format = data_->format;
   result->direct = data_->direct;
+  result->paths = data_->paths;
   result->foreground = data_;
   result->background = sky.data_;
   result->shadows = data_->shadows;
@@ -1143,13 +1180,23 @@ key<rg::version> forward_opaque::color() const noexcept { return data_->color; }
 key<rg::version> forward_opaque::depth() const noexcept { return data_->depth; }
 forward_recipe forward_recipe::present(const forward_opaque& scene) {
   forward_recipe recipe;
-  recipe.direct_ = true;
+  recipe.paths_ = scene.data_->paths;
+  recipe.direct_ = scene;
   recipe.depth = scene.depth();
   if (scene.data_->shadows)
     recipe.definition.add(requirement::required,
                           [maps = *scene.data_->shadows](const gpu::device&) { return maps; });
   recipe.definition.add(requirement::required, [scene](const gpu::device&) { return scene; });
   return recipe;
+}
+material_result<pipeline_definition> forward_recipe::direct_readback() const {
+  if (!direct_)
+    return caors::unexpected{material_issue::incompatible};
+  auto scene = *direct_;
+  scene.capture_ = true;
+  auto replay = present(scene);
+  replay.definition.add_texture_readback("direct.readback", scene.color());
+  return std::move(replay.definition);
 }
 material_result<forward_recipe> forward_recipe::compose(const forward_opaque& scene,
                                                         const post_filter& tone,
@@ -1161,6 +1208,7 @@ material_result<forward_recipe> forward_recipe::compose(const forward_opaque& sc
   if (mapped.failed())
     return caors::unexpected{mapped.error()};
   forward_recipe recipe;
+  recipe.paths_ = scene.data_->paths;
   recipe.hdr = scene.color();
   recipe.depth = scene.depth();
   recipe.color = mapped.value().color();
@@ -1214,7 +1262,7 @@ bool forward_opaque::build(const feature_input& ctx, blackboard& board, rg::buil
     return graph.write(pass.value(), target.value(), rg::write_mode::discard, {},
                        rg::coverage::full);
   };
-  if (data_->direct) {
+  if (data_->direct && !capture_) {
     auto z = output("opaque.depth", gpu::texture_format::depth32_float,
                     gpu::texture_usage::render_attachment);
     if (z.failed() || !board.put(depth(), z.value()) || graph.side_effect(pass.value()).failed())

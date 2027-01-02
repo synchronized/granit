@@ -60,6 +60,7 @@ struct forward_view_state::state {
     std::optional<opaque_request> scene;
     std::optional<forward_opaque> background, foreground;
     bool uploaded{}, shadows_ready{};
+    forward_path surface{};
     std::optional<post_filter> window{};
     gpu::texture_format target{gpu::texture_format::rgba16_float};
   };
@@ -231,14 +232,27 @@ material_result<void> forward_renderer::begin(const gpu::device& d, forward_view
   for (auto& pool : s.shadow_pools)
     pool.set_budget(share);
   auto target = gpu::texture_format::rgba16_float;
-  if (input.window && data_->direct && s.depth_only && !list.value().packets().empty() &&
-      std::ranges::all_of(list.value().packets(), [](const auto& packet) {
-        return packet.binding.alpha() == alpha_mode::opaque;
-      })) {
+  auto surface = [&] {
+    if (!input.window)
+      return forward_path::disabled;
+    auto packets = list.value().packets();
+    if (packets.empty())
+      return forward_path::empty_scene;
+    if (!s.depth_only)
+      return forward_path::depth_shadows_unavailable;
+    if (data_->environment.sampling != environment_sampling::prefiltered)
+      return forward_path::ambient_cube;
+    if (!data_->direct)
+      return forward_path::missing_program;
+    if (std::ranges::any_of(packets,
+                            [](const auto& p) { return p.binding.alpha() != alpha_mode::opaque; }))
+      return forward_path::non_opaque;
     auto format = data_->tone.direct_format(*input.window);
-    if (format != gpu::texture_format::none)
-      target = format;
-  }
+    if (format == gpu::texture_format::none)
+      return forward_path::unsupported_output;
+    target = format;
+    return forward_path::enabled;
+  }();
   auto sky = opaque_request::sky_impl(d, target, scene.inverse_view_projection(), data_->library,
                                       data_->environment, {.uploads = input.uploads}, &s.sky_pool);
   if (sky.failed())
@@ -284,6 +298,7 @@ material_result<void> forward_renderer::begin(const gpu::device& d, forward_view
                                                     {},
                                                     {},
                                                     {}});
+  s.pending->surface = surface;
   s.pending->window = input.window;
   s.pending->target = target;
   return {};
@@ -359,13 +374,25 @@ std::optional<material_result<forward_recipe>> forward_view_state::advance(state
   auto combined = w.foreground->with_sky(d, *w.background);
   if (combined.failed())
     return fail(combined.error());
-  if (w.target != gpu::texture_format::rgba16_float) {
-    auto direct = forward_recipe::present(combined.value());
-    s.pending.reset();
-    return direct;
+  material_result<forward_recipe> recipe =
+      w.surface == forward_path::enabled
+          ? material_result<forward_recipe>{forward_recipe::present(combined.value())}
+          : forward_recipe::compose(combined.value(), c.tone, w.exposure);
+  if (recipe.failed())
+    return fail(recipe.error());
+  auto& paths = recipe->paths_;
+  paths.direct_surface = w.surface;
+  if (c.options.opaque_depth_step > 0) {
+    if (w.draws->packets().empty())
+      paths.depth_sort = forward_path::empty_scene;
+    else if (s.batches.empty())
+      paths.depth_sort = forward_path::blended;
+    else if (s.batches.size() == 1)
+      paths.depth_sort = forward_path::single_batch;
+    else
+      paths.depth_sort = s.ordered.empty() ? forward_path::already_ordered : forward_path::enabled;
   }
-  auto recipe = forward_recipe::compose(combined.value(), c.tone, w.exposure);
-  if (w.window && recipe.ok()) {
+  if (w.window && !recipe->direct_surface()) {
     auto output = recipe->to_surface(*w.window);
     if (output.failed())
       return fail(output.error());

@@ -537,6 +537,24 @@ RGBA8/BGRA8 UNORM 时可直接写入窗口。`recipe.direct_surface()` 返回真
 `hdr` 与 `color`，仍提供深度。条件不足时自动追加普通窗口输出。需要附加滤镜、
 叠加、缩放或读回时不要设置 `window`，照常组合中间颜色和最终编码。
 
+准备成功后读取 `recipe.paths()`，按值取得本次配方的实际选择。示例：
+
+```cpp
+auto paths = recipe.paths();
+bool cube = paths.cube_ibl == forward_path::enabled;
+bool prepass = paths.depth_prepass == forward_path::enabled;
+bool needs_hdr = paths.direct_surface == forward_path::non_opaque;
+```
+
+`disabled` 表示没有请求。其余未启用值指出首个原因，例如 `binding_limit` 表示绑定数不足，
+`depth_shadows_unavailable` 表示缺少原生深度阴影路径，`missing_program` 表示归档缺少所需程序
+或特化。另可检查 `depth_shadows` 和 `depth_sort`，后者为 `already_ordered` 时没有重排批次。
+这些值记录准备时的选择，不表示绘制已提交或呈现。
+
+直出时可用 `recipe.direct_readback()` 生成独立的离屏回读定义，仍按 RGBA16F 帧格式构建。
+使用原绘制、阴影和窗口像素格式，回读字节按该格式排列。它会重新执行绘制，适合抽样验证，
+不读取交换链或系统合成结果。非直出配方返回 `incompatible`。
+
 创建 `forward_renderer` 时可传入 `forward_options`。正的 `opaque_depth_step` 按批次首对象
 中心视深分段稳定排序，不拆分实例。含混合物体时保持既有排序。`depth_prepass` 仅在
 全部材质不透明且归档提供深度阶段时，用正偏移预写保守深度。颜色阶段仍严格比较并写回真实深度，

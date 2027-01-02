@@ -35,6 +35,7 @@ class forward_opaque {
                             std::optional<render_graph::version>, render_graph::version) const;
   struct data;
   std::shared_ptr<const data> data_;
+  bool capture_{};
   explicit forward_opaque(std::shared_ptr<const data> data) : data_(std::move(data)) {}
 
 public:

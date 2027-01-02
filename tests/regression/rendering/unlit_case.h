@@ -901,7 +901,9 @@ class scenario {
   std::optional<rd::geometry_upload_request> mesh_request_;
   rd::shadow_cache shadows_;
   rd::forward_view_state comparison_;
-  std::optional<rd::forward_view_state> window_;
+  std::optional<rd::forward_view_state> window_, encoded_;
+  enum class capture { none, direct, hdr } capture_{};
+  std::vector<std::byte> direct_bytes_;
   std::optional<rd::post_filter> window_filter_;
   std::optional<rg::execution> terminal_;
   std::vector<std::byte> reference_;
@@ -1510,6 +1512,7 @@ class scenario {
         UNLIT_CHECK(renderer.begin(device, first, input).error() == rd::material_issue::not_ready);
         input.uploads = gpu::upload_policy::queued;
         UNLIT_CHECK(renderer.begin(device, second, input).ok());
+        UNLIT_CHECK(renderer.begin(device, encoded_.emplace(), input).ok());
         input.window = window_filter_ ? *window_filter_ : *srgb_;
         UNLIT_CHECK(renderer.begin(device, window_.emplace(), input).ok());
         // 后续观察不能覆盖已启动的投影，第二个状态仍须匹配手工路径。
@@ -1642,6 +1645,36 @@ public:
         UNLIT_CHECK(complete.ok());
         if (!complete.value())
           return false;
+      }
+      if (capture_ != capture::none) {
+        UNLIT_CHECK(data.size() == 32 * 16 * 4);
+        if (capture_ == capture::direct) {
+          direct_bytes_.assign(data.begin(), data.end());
+        } else {
+          UNLIT_CHECK(direct_bytes_.size() == data.size());
+          int peak = 0, total = 0, changed = 0;
+          for (std::size_t i = 0; i < data.size(); i += 4) {
+            UNLIT_CHECK(data[i + 3] == direct_bytes_[i + 3]);
+            int pixel = 0;
+            for (auto c : {0u, 1u, 2u}) {
+              int delta = std::abs(std::to_integer<int>(data[i + c]) -
+                                   std::to_integer<int>(direct_bytes_[i + c]));
+              pixel = std::max(pixel, delta);
+              total += delta;
+            }
+            peak = std::max(peak, pixel);
+            changed += pixel != 0;
+          }
+          double mean = total / (32. * 16 * 3);
+          std::printf("forward-direct-pixels changed=%d/512 peak=%d mean=%.5f\n", changed, peak,
+                      mean);
+          UNLIT_CHECK(peak <= 2 && mean <= .5);
+          direct_bytes_.clear();
+        }
+        result_.reset();
+        frame_draw_.reset();
+        capture_ = capture::none;
+        return false;
       }
       if (pose_upload_) {
         auto uploaded = pose_upload_->status();
@@ -1985,20 +2018,40 @@ public:
       return false;
     }
     if (!reference_.empty()) {
+      auto capture_image = [&](rd::pipeline_definition definition, capture mode) {
+        auto runtime = definition.instantiate(device).value();
+        auto built = runtime.build(device, {1, 1, 1, 32, 16, target_format}).value();
+        execution_.emplace(std::move(built.plan));
+        capture_ = mode;
+        return execution_->begin(device).ok();
+      };
       if (window_) {
         auto result = window_->try_take(device);
         if (!result)
           return false;
         UNLIT_CHECK(result->ok());
         auto& output = result->value();
+        auto paths = output.paths();
+        UNLIT_CHECK(paths.depth_prepass == rd::forward_path::enabled);
+        UNLIT_CHECK(paths.depth_sort == rd::forward_path::already_ordered);
+        UNLIT_CHECK((paths.direct_surface == rd::forward_path::enabled) == output.direct_surface());
+        if (output.direct_surface()) {
+          UNLIT_CHECK(paths.depth_shadows == rd::forward_path::enabled);
+          if (device.binding_limits().max_bindings_per_group >= 13)
+            UNLIT_CHECK(paths.cube_ibl == rd::forward_path::enabled);
+        }
         auto runtime = output.definition.instantiate(device).value();
         auto size = chain ? chain->configuration().value().pixels : gpu::pixel_extent{32, 16};
         auto built =
             runtime.build(device, {1, 1, 1, size.width, size.height, target_format}).value();
         terminal_.emplace(std::move(built.plan));
         UNLIT_CHECK(terminal_->begin(device).ok());
-        if (output.direct_surface())
+        if (output.direct_surface()) {
+          UNLIT_CHECK(capture_image(output.direct_readback().value(), capture::direct));
           std::puts("forward-direct-ok");
+        } else {
+          encoded_.reset();
+        }
         window_.reset();
       }
       if (terminal_) {
@@ -2019,6 +2072,20 @@ public:
           std::puts("forward-window-present-ok");
         }
         terminal_.reset();
+      }
+      if (encoded_) {
+        auto prepared = encoded_->try_take(device);
+        if (!prepared)
+          return false;
+        UNLIT_CHECK(prepared->ok());
+        auto recipe = std::move(*prepared).value();
+        auto post = (window_filter_ ? *window_filter_ : *srgb_).apply(recipe.color).value();
+        recipe.definition.add(rd::requirement::required,
+                              [post](const gpu::device&) { return post; });
+        recipe.definition.add_texture_readback("hdr.readback", post.color());
+        UNLIT_CHECK(capture_image(std::move(recipe.definition), capture::hdr));
+        encoded_.reset();
+        return false;
       }
       auto prepared = comparison_.try_take(device);
       if (!prepared)

@@ -1500,6 +1500,12 @@ TEST_CASE("Forward 等待随视图移动，取消归还等待权，失效隔离�
     auto recipe = std::move(resumed).try_get().value();
     REQUIRE(recipe.ok());
     CHECK((latest->comparison_samplers != 0) == (depth_mode == 1));
+    CHECK(recipe->paths().depth_shadows == (depth_mode == 1
+                                                ? rd::forward_path::enabled
+                                                : rd::forward_path::depth_shadows_unavailable));
+    CHECK(recipe->paths().direct_surface == rd::forward_path::disabled);
+    CHECK(recipe->paths().depth_prepass == rd::forward_path::disabled);
+    CHECK(recipe->direct_readback().error() == rd::material_issue::incompatible);
     CHECK(recipe->to_surface(tone).failed());
     auto encode =
         finish(rd::post_request::begin(d, portable::standard(), rd::post_effect::encode_srgb,
@@ -1530,6 +1536,11 @@ TEST_CASE("Forward 等待随视图移动，取消归还等待权，失效隔离�
       auto next = finish(std::move(moved));
       CHECK(latest->comparison_samplers == samplers + (depth_mode == 2 ? 1u : 0u));
       CHECK_FALSE(next.direct_surface());
+      CHECK(next.paths().direct_surface == rd::forward_path::empty_scene);
+      CHECK(next.paths().depth_shadows == (depth_mode == 2
+                                               ? rd::forward_path::enabled
+                                               : rd::forward_path::depth_shadows_unavailable));
+      CHECK(recipe->paths().direct_surface == rd::forward_path::disabled);
     }
     moved.invalidate();
     CHECK(runtime.drained());

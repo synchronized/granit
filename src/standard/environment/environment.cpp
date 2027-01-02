@@ -280,6 +280,7 @@ struct environment_request::state {
     gpu::texture_view ready{};
   };
   std::array<cube, 2> cubes{};
+  bool cube_requested{};
 };
 environment_request::environment_request(const gpu::device& d, environment_asset asset,
                                          options opts) {
@@ -307,6 +308,7 @@ environment_request::environment_request(const gpu::device& d, environment_asset
             {},
             {},
             {}});
+  data_->cube_requested = opts.cube_ibl;
   if (cubes) {
     auto make = [&](u edge, u levels) {
       return state::cube{edge, levels,
@@ -451,6 +453,7 @@ environment_request::try_take(const gpu::device& d) {
                           std::move(s->sampler),
                           !s->linear.empty(),
                           detail::ambient_axes(s->asset),
-                          {std::move(s->cubes[0].ready), std::move(s->cubes[1].ready)}});
+                          {std::move(s->cubes[0].ready), std::move(s->cubes[1].ready)},
+                          s->cube_requested});
 }
 } // namespace granit::rendering

@@ -49,6 +49,7 @@ class environment_map {
     bool linear;
     std::array<caors::vec3, 6> axes;
     std::array<gpu::texture_view, 2> cubes{};
+    bool cube_requested{};
   };
   std::shared_ptr<const storage> data_;
   explicit environment_map(storage data) : data_(std::make_shared<storage>(std::move(data))) {}
