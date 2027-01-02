@@ -45,6 +45,7 @@ struct execution {
   virtual void settle(std::optional<completion_point>) noexcept {}
   virtual void admitted() noexcept {}
   virtual submission_evidence start(native_task&) noexcept = 0;
+  virtual bool timed_inspect(std::uint64_t, evidence&) noexcept { return false; }
   virtual evidence inspect() noexcept = 0;
   // 安全证明先到时只归还执行载荷，仍保留通知上下文。
   virtual void retire() noexcept = 0;
@@ -59,7 +60,7 @@ struct receipt {
 struct timeline {
   static receipt submit(const queue&, batch&) noexcept;
   receipt admit(native_task&, batch&, operation_id) noexcept;
-  bool poll(bool failed) noexcept;
+  bool poll(bool failed, execution* inspected = nullptr) noexcept;
 
   struct slot {
     batch work;

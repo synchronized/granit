@@ -187,12 +187,17 @@ struct command_execution final : recorded_work {
       return submission_evidence::accepted;
     return submission_evidence::indeterminate;
   }
-  evidence inspect() noexcept override {
+  bool timed_inspect(std::uint64_t ns, evidence& out) noexcept override {
+    out = inspect_fence(ns);
+    return true;
+  }
+  evidence inspect() noexcept override { return inspect_fence(0); }
+  evidence inspect_fence(std::uint64_t ns) noexcept {
     // 仅该次 fence 等待覆盖的使用在丢失时可解除。提交返回丢失本身没有此保证。
     VkResult result;
     {
       GRANIT_PROFILE_DETAIL("gpu.vk.check_fence");
-      result = owner->functions.vkWaitForFences(owner->device, 1, &fence, VK_TRUE, 0);
+      result = owner->functions.vkWaitForFences(owner->device, 1, &fence, VK_TRUE, ns);
     }
     if (result == VK_ERROR_DEVICE_LOST)
       return {caors::errc::backend_failure, true, true};

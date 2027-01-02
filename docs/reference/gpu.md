@@ -239,7 +239,13 @@ if (!retired) {
 }
 ```
 
-返回 `await_result<void>`。成功条件与 `queue.reached(point)` 返回真相同，包含目标点及
+同步宿主可用 `queue.wait_for(point, budget)`。零预算只查连续前缀，负预算返回参数错误。
+Vulkan 对目标或尚未完成的前序提交最多等待一次，然后结算队列证据。
+结果为 `wait_status::completed`、`timeout` 或 `device_lost`，前序失败返回错误。
+预算不包含调度、读回或资源退休。WebGPU 对未完成点的正预算返回 `unsupported`。
+超时不撤销提交。宿主仍须调用 `instance.poll()` 推进其他请求和排空。
+
+协程返回 `await_result<void>`。成功条件与 `queue.reached(point)` 返回真相同，包含目标点及
 此前所有提交。单项乱序完成不会提前恢复。失效或跨队列的点、前序失败都沿用
 `reached` 的错误。已登记的等待者在通知时保留结果，即使随后队列排空也能取得原始错误。
 可同时等待同一点，取消仅解除本次等待。等待请求按值保存队列和点，

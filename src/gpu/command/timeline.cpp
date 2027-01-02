@@ -154,7 +154,7 @@ receipt timeline::admit(native_task& task, batch& command, operation_id operatio
   return {{admission::rejected, false}, {}, submit_issue::capacity};
 }
 
-bool timeline::poll(bool failed) noexcept {
+bool timeline::poll(bool failed, execution* inspected) noexcept {
   GRANIT_PROFILE_DETAIL("gpu.poll.submissions");
   // 先收齐本轮证据，避免槽位遍历顺序决定同轮丢失时哪些提交被误报成功。
   for (auto& entry : entries) {
@@ -162,7 +162,8 @@ bool timeline::poll(bool failed) noexcept {
       continue;
     {
       GRANIT_PROFILE_DETAIL("gpu.submission.inspect");
-      entry.current = (*entry.work)->inspect();
+      if (entry.work->get() != inspected)
+        entry.current = (*entry.work)->inspect();
     }
     lost |= entry.current.lost;
   }

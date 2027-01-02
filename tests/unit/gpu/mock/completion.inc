@@ -22,6 +22,14 @@ TEST_CASE("乱序单项完成、前缀缺口和共享保活独立", "[lifecycle]
     other.reset();
     resource.reset();
     CHECK(a.reached(point).failed());
+    using ns = std::chrono::nanoseconds;
+    CHECK(a.wait_for(point, ns{2}).failed());
+    CHECK(a.wait_for(history.point(), ns{-1}).failed());
+    CHECK(a.wait_for(history.point(), ns{0}).value() == wait_status::timeout);
+    CHECK(second.budget == 0);
+    CHECK(a.wait_for(history.point(), ns{27}).value() == wait_status::timeout);
+    CHECK(second.budget == 27);
+    CHECK(first.budget == 0);
     second.update = {caors::errc::success, true};
     third.update = {caors::errc::success, false};
     CHECK_FALSE(history.status());
@@ -30,9 +38,17 @@ TEST_CASE("乱序单项完成、前缀缺口和共享保活独立", "[lifecycle]
     CHECK_FALSE(history.status()->failed());
     CHECK_FALSE(a.reached(history.point()).value());
     CHECK(b.reached(point).value());
+    CHECK(a.wait_for(history.point(), ns{13}).value() == wait_status::timeout);
+    CHECK(first.budget == 13);
+    CHECK(b.wait_for(point, ns{1}).value() == wait_status::completed);
     CHECK(second.destroyed == 1);
     CHECK(third.destroyed == 0);
     first.update = {fail ? caors::errc::backend_failure : caors::errc::success, false};
+    auto waited = a.wait_for(history.point(), ns{19});
+    if (fail)
+      CHECK(waited.failed());
+    else
+      CHECK(waited.value() == wait_status::completed);
     root.poll();
     REQUIRE(one->status());
     CHECK(one->status()->failed() == fail);
@@ -382,4 +398,24 @@ TEST_CASE("接纳不明的操作号按设备代区分，反复推进只报告一
   REQUIRE(sink->ids.size() == 2);
   CHECK(sink->ids[0].device != sink->ids[1].device);
   CHECK(sink->ids[0].operation == sink->ids[1].operation);
+}
+
+TEST_CASE("限时等待传播同轮设备丢失", "[lifecycle]") {
+  auto root = create_instance().value();
+  auto owner = open_ready(root);
+  auto q = owner.default_queue();
+  signal a, b;
+  auto first = record(a, {}), second = record(b, {});
+  auto x = impl::timeline::submit(q, first).observer;
+  auto y = impl::timeline::submit(q, second).observer;
+  REQUIRE((x && y));
+  a.update = {caors::errc::success, true};
+  b.update = {caors::errc::backend_failure, true, true};
+  CHECK(q.wait_for(x->point(), std::chrono::nanoseconds{1}).value() == wait_status::device_lost);
+  CHECK(x->status()->failed());
+  CHECK(owner.close_status().device_lost());
+  root.request_close();
+  for (int i = 0; i < 8; ++i)
+    root.poll();
+  CHECK(root.close_status().drained());
 }

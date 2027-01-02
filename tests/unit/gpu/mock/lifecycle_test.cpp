@@ -569,6 +569,7 @@ struct signal {
   int calls{};
   int retired{};
   int destroyed{};
+  std::uint64_t budget{};
 };
 struct staging_page {
   std::array<std::byte, 4096> bytes{};
@@ -585,6 +586,11 @@ struct controlled final : impl::execution {
   impl::submission_evidence start(impl::native_task&) noexcept override {
     ++input.calls;
     return input.admission;
+  }
+  bool timed_inspect(std::uint64_t ns, impl::evidence& out) noexcept override {
+    input.budget = ns;
+    out = input.update;
+    return true;
   }
   impl::evidence inspect() noexcept override { return input.update; }
   void retire() noexcept override {

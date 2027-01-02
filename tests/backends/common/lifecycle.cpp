@@ -808,6 +808,15 @@ struct session {
         CHECK_STEP(held.written == 2 && path[1].id == record && !path[1].public_ids);
         std::puts("resource-inspection-ok");
         geometry_bytes = submitted.download;
+        auto waited = borrowed.wait_for(submitted.observer->point(), std::chrono::milliseconds{2});
+#if CAORS_PLATFORM_WEB
+        CHECK_STEP(waited.failed());
+#else
+        CHECK_STEP(waited.ok() && waited.value() != gpu::wait_status::device_lost);
+        CHECK_STEP((waited.value() == gpu::wait_status::completed) ==
+                   borrowed.reached(submitted.observer->point()).value());
+#endif
+        std::puts("queue-wait-ok");
         return false;
       }
       auto ready = geometry_bytes->status();

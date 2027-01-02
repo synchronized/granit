@@ -1617,6 +1617,53 @@ receipt timeline::submit(const queue& target, batch& command) noexcept {
   }
   return receipt;
 }
+caors::result<wait_status> link::wait_for(std::uint64_t domain, std::uint64_t serial,
+                                          std::chrono::nanoseconds budget) const noexcept {
+  bool done{};
+  auto code = reached(domain, serial, done);
+  if (budget.count() < 0 || code == caors::errc::invalid_argument)
+    return caors::unexpected{caors::error{caors::errc::invalid_argument}};
+  if (done)
+    return wait_status::completed;
+  auto& line = *ptr_->line;
+  if (ptr_->lost || line.lost)
+    return wait_status::device_lost;
+  if (code != caors::errc::success)
+    return caors::unexpected{caors::error{code}};
+  if (!budget.count())
+    return wait_status::timeout;
+  // 目标单项可能已经退休而前缀仍有缺口。只等待不晚于目标的最后一项。
+  timeline::slot* selected = nullptr;
+  std::uint64_t latest{};
+  for (auto& entry : line.entries) {
+    if (!entry.work || entry.retired || !entry.result || entry.result->status())
+      continue;
+    auto n = entry.result->point().serial_;
+    if (n <= serial && n > latest) {
+      selected = &entry;
+      latest = n;
+    }
+  }
+  if (!selected ||
+      !(*selected->work)
+           ->timed_inspect(static_cast<std::uint64_t>(budget.count()), selected->current))
+    return caors::unexpected{caors::error{caors::errc::unsupported}};
+  // 整轮证据一起结算，保留前序失败和同轮设备丢失。
+  line.poll(false, selected->work->get());
+  if (line.lost)
+    ptr_->report(close_fault::device_lost);
+  if (line.gap)
+    ptr_->report(close_fault::completion_failed);
+  if (line.lost || line.gap)
+    ptr_->stop();
+  notification::send(ptr_->progress);
+  if (line.lost)
+    return wait_status::device_lost;
+  code = reached(domain, serial, done);
+  if (code != caors::errc::success)
+    return caors::unexpected{caors::error{code}};
+  return done ? wait_status::completed : wait_status::timeout;
+}
 caors::errc link::reached(std::uint64_t domain, std::uint64_t serial, bool& done) const noexcept {
   if (!ptr_ || !ptr_->line || ptr_->line->domain != domain || !serial ||
       serial > ptr_->line->issued)

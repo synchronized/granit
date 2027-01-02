@@ -458,6 +458,8 @@ struct request_error {
   [[nodiscard]] GRANIT_GPU_API std::string_view
   format_fault(std::span<char> storage) const noexcept;
 };
+/** 超时不取消工作，设备丢失后仍须排空。 */
+enum class wait_status : std::uint8_t { completed, timeout, device_lost };
 enum class queue_operation : std::uint8_t { graphics, compute, transfer };
 enum class close_blocker : std::uint8_t {
   none,
@@ -811,6 +813,8 @@ public:
   caors::result<caors::byte_buffer> export_cache() const noexcept;
   caors::errc error() const noexcept;
   close_progress status() const noexcept;
+  caors::result<wait_status> wait_for(std::uint64_t, std::uint64_t,
+                                      std::chrono::nanoseconds) const noexcept;
   caors::errc reached(std::uint64_t, std::uint64_t, bool&) const noexcept;
   caors::errc check(const link&, queue_operation) const noexcept;
 
@@ -1386,6 +1390,13 @@ public:
     if (code != caors::errc::success)
       return caors::unexpected{caors::error{code}};
     return done;
+  }
+  /** 宿主线程等待连续成功。预算仅限制一次原生等待，零只查询。
+   * 负值或外域点无效，前序失败返回错误。未完成且无阻塞能力时返回 unsupported。
+   * 不代替实例推进或事件循环，超时可重试。 */
+  [[nodiscard]] caors::result<wait_status>
+  wait_for(completion_point point, std::chrono::nanoseconds budget) const noexcept {
+    return link_.wait_for(point.domain_, point.serial_, budget);
   }
   /** 在设备执行器上等待与 reached 相同的连续成功。需要 Caors 的 gpu_async.h。
    * 取消只解除本次等待。宿主仍须推进实例和执行器至排空。
