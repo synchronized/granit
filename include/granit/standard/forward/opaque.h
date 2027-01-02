@@ -119,7 +119,7 @@ class opaque_request {
              const caors::math::mat4_t<float>&, gpu::shader_library, std::string_view,
              std::string_view, std::size_t, const shadow_maps*, std::uint32_t,
              const environment_light*, gpu::upload_policy, std::span<const draw_batch> batches = {},
-             detail::forward_pool* = nullptr);
+             detail::forward_pool* = nullptr, bool prepass = false);
 
 public:
   [[nodiscard]] static material_result<opaque_request> begin(const gpu::device&,

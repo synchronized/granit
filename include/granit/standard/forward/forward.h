@@ -76,6 +76,14 @@ public:
   void invalidate() noexcept;
 };
 
+/** 主视图优化。可能改变等深片元覆盖顺序，默认均关闭。 */
+struct forward_options {
+  /** 有限非负的视深分段宽度（世界单位），零保持原序。 */
+  float opaque_depth_step{};
+  /** 仅纯不透明场景复用相同顶点着色器预写深度。 */
+  bool depth_prepass{};
+};
+
 /** 可复制的共享配置。无视图注册表，释放后未完成的视图仍持有配置。 */
 class forward_renderer {
   friend class forward_view_state;
@@ -85,8 +93,10 @@ class forward_renderer {
 
 public:
   /** 在设备线程共享已就绪的色调映射与环境资源。跨设备或错误滤镜失败。 */
-  [[nodiscard]] static material_result<forward_renderer>
-  create(const gpu::device&, gpu::shader_library, post_filter tone, environment_light);
+  [[nodiscard]] static material_result<forward_renderer> create(const gpu::device&,
+                                                                gpu::shader_library,
+                                                                post_filter tone, environment_light,
+                                                                forward_options = {});
   /** 启动视图准备。重复开始返回 not_ready。准备可上传数据，场景提交及呈现由宿主负责。 */
   [[nodiscard]] material_result<void> begin(const gpu::device&, forward_view_state&,
                                             const forward_input&) const;

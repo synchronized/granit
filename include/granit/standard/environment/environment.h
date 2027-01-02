@@ -48,6 +48,7 @@ class environment_map {
     gpu::sampler sampler;
     bool linear;
     std::array<caors::vec3, 6> axes;
+    std::array<gpu::texture_view, 2> cubes{};
   };
   std::shared_ptr<const storage> data_;
   explicit environment_map(storage data) : data_(std::make_shared<storage>(std::move(data))) {}
@@ -71,7 +72,11 @@ class environment_request {
   environment_result<bool> advance(const gpu::device&);
 
 public:
-  environment_request(const gpu::device&, environment_asset);
+  /** 选择额外上传预过滤镜面和漫反射立方体。仅线性图集可用，保留天空与旧程序所需图集。 */
+  struct options {
+    bool cube_ibl;
+  };
+  environment_request(const gpu::device&, environment_asset, options = {false});
   environment_request(environment_request&&) noexcept;
   environment_request& operator=(environment_request&&) noexcept;
   ~environment_request();

@@ -6,6 +6,7 @@
 #include "../program.h"
 #include "../shader_programs.h"
 #include "../shadow/caster_list.h"
+#include <algorithm>
 #include <cmath>
 #include <granit/standard/forward/forward.h>
 
@@ -45,6 +46,7 @@ struct forward_renderer::config {
   post_filter tone;
   environment_light environment;
   bool depth_shadows;
+  forward_options options;
 };
 
 struct forward_view_state::state {
@@ -64,7 +66,7 @@ struct forward_view_state::state {
   bool depth_only{};
   detail::forward_pool sky_pool, scene_pool;
   std::array<detail::forward_pool, 4> shadow_pools;
-  caors::vector<draw_batch> batches;
+  caors::vector<draw_batch> batches, ordered;
   std::optional<work> pending;
   request::slot* waiter{};
   ~state();
@@ -135,17 +137,20 @@ forward_view_state::forward_view_state(forward_view_state&&) noexcept = default;
 forward_view_state& forward_view_state::operator=(forward_view_state&&) noexcept = default;
 void forward_view_state::invalidate() noexcept { data_.reset(); }
 
-material_result<forward_renderer> forward_renderer::create(const gpu::device& d,
-                                                           gpu::shader_library library,
-                                                           post_filter tone,
-                                                           environment_light environment) {
+material_result<forward_renderer>
+forward_renderer::create(const gpu::device& d, gpu::shader_library library, post_filter tone,
+                         environment_light environment, forward_options options) {
+  const auto opaque_depth_step = options.opaque_depth_step;
+  if (!std::isfinite(opaque_depth_step) || opaque_depth_step < 0)
+    return caors::unexpected{material_issue::invalid_parameter};
   if (!environment.map.data_ || !d.contains(environment.map.data_->view.ref()))
     return caors::unexpected{material_issue::device_mismatch};
   if (!tone.tone_for(d))
     return caors::unexpected{material_issue::incompatible};
   const bool native = supports_depth_shadows(d, library);
-  return forward_renderer(std::make_shared<config>(config{
-      d.default_queue(), std::move(library), std::move(tone), std::move(environment), native}));
+  return forward_renderer(
+      std::make_shared<config>(config{d.default_queue(), std::move(library), std::move(tone),
+                                      std::move(environment), native, options}));
 }
 
 material_result<void> forward_renderer::begin(const gpu::device& d, forward_view_state& state,
@@ -224,6 +229,21 @@ material_result<void> forward_renderer::begin(const gpu::device& d, forward_view
     state.invalidate();
     return caors::unexpected{shadow.error()};
   }
+  // 原批次还供下一帧验证边界。仅在主视图需要重排时复制索引，保留实例布局。
+  s.ordered.clear();
+  if (data_->options.opaque_depth_step > 0 && batches.size() > 1) {
+    const auto packets = source.draws->packets();
+    auto depth = [&](draw_batch batch) {
+      const auto delta = packets[batch.first].center - c.eye;
+      const auto z = delta.x * c.forward.x + delta.y * c.forward.y + delta.z * c.forward.z;
+      return std::isfinite(z) ? std::floor(double(z) / data_->options.opaque_depth_step) : 0.0;
+    };
+    auto nearer = [&](draw_batch a, draw_batch b) { return depth(a) < depth(b); };
+    if (!std::is_sorted(batches.begin(), batches.end(), nearer)) {
+      s.ordered = batches;
+      std::stable_sort(s.ordered.begin(), s.ordered.end(), nearer);
+    }
+  }
   s.owner = data_;
   s.batches.swap(batches);
   s.pending.emplace(forward_view_state::state::work{std::move(source.draws),
@@ -261,7 +281,8 @@ std::optional<material_result<forward_recipe>> forward_view_state::advance(state
     auto maps = s.cache.pending_maps();
     auto scene = opaque_request::scene_impl(
         d, *w.draws, gpu::texture_format::rgba16_float, &w.lighting, w.vp, c.library, "mesh",
-        "shadow_ibl", SIZE_MAX, &maps, 0, &c.environment, w.sky.uploads_, s.batches, &s.scene_pool);
+        "shadow_ibl", SIZE_MAX, &maps, 0, &c.environment, w.sky.uploads_,
+        s.ordered.empty() ? s.batches : s.ordered, &s.scene_pool, c.options.depth_prepass);
     if (scene.failed())
       return fail(scene.error());
     w.scene.emplace(std::move(scene).value());

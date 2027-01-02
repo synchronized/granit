@@ -1427,6 +1427,16 @@ TEST_CASE("Forward 等待随视图移动，取消归还等待权，失效隔离�
     const auto depth_mode = GENERATE(0, 1, 2);
     latest->depth_comparison = depth_mode != 0;
     latest->reject_sampled_depth = depth_mode == 2;
+    for (float step :
+         {-1.f, std::numeric_limits<float>::infinity(), std::numeric_limits<float>::quiet_NaN()}) {
+      auto bad = rd::forward_renderer::create(d, portable::standard(), tone, {env},
+                                              {.opaque_depth_step = step});
+      REQUIRE(bad.failed());
+      CHECK(bad.error() == rd::material_issue::invalid_parameter);
+    }
+    CHECK(rd::forward_renderer::create(d, portable::standard(), tone, {env},
+                                       {.opaque_depth_step = 4.f, .depth_prepass = true})
+              .ok());
     auto created = rd::forward_renderer::create(d, portable::standard(), tone, {env});
     REQUIRE(created.ok());
     auto renderer = created.value();

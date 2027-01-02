@@ -483,6 +483,10 @@ if (result && result->ok()) {
 每个视图独占 `forward_view_state`，宿主推进实例并用 `try_take(device)` 取得配方。
 更换设备、渲染器或原地修改几何内容前调用 `invalidate()`。见[多视图接入](../../guides/async.md#添加第二个视图)。
 
+创建选项 `forward_options::opaque_depth_step` 以世界单位指定视深分段宽度，省略或传零保留提交顺序。
+负值或非有限值返回 `invalid_parameter`。正值使纯不透明主视图按批次首对象中心的视深由近到远绘制，
+同段保持原序，不拆实例批次。含透明物的视图和阴影沿用原顺序。依赖共面等深覆盖顺序时应关闭此项。
+
 需要自行准备各项特性时，按 GRP07–10、22–23、30、34–37，宿主在设备线程推进场景、阴影与后处理请求。
 准备完成后把同一视图的结果交给 [forward_recipe](../../../include/granit/standard/forward/forward.h)。
 场景通过 `opaque_request` 准备，可包含直接光照、IBL 和透明队列，天空用 `with_sky` 合成。

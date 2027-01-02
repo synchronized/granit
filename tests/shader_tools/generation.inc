@@ -68,12 +68,16 @@ void compare(const fs::path& root) {
                     "depth_cast",
                     "masked_depth_cast",
                     "depth_ibl",
+                    "cube_ibl",
                     "depth_ibl_blend",
                     "textured_depth_ibl",
+                    "textured_cube_ibl",
                     "textured_depth_ibl_blend",
                     "uv_depth_ibl",
+                    "uv_cube_ibl",
                     "uv_depth_ibl_blend",
                     "mapped_depth_ibl",
+                    "mapped_cube_ibl",
                     "mapped_depth_ibl_blend",
                     "textured_forward_blend",
                     "textured_ibl",
@@ -217,7 +221,7 @@ void compare(const fs::path& root) {
       id.remove_prefix(7);
     if (textured && id != "textured_mesh")
       id.remove_prefix(9);
-    bool comparison = id == "depth_ibl";
+    bool comparison = id == "depth_ibl" || id == "cube_ibl";
     bool ibl = comparison || id == "ibl" || id == "shadow_ibl";
     bool shadow = comparison || id == "shadowed" || id == "shadow_ibl";
     bool lit = ibl || shadow || id == "lit" || id == "forward";
@@ -256,6 +260,12 @@ void compare(const fs::path& root) {
           expected[i].sampling.sample_type = granit::gpu::texture_sample_type::depth;
         expected.push_back({0, 10, binding_kind::sampler, {}});
         expected.back().sampling.sampler = granit::gpu::sampler_kind::comparison;
+      }
+      if (id == "cube_ibl") {
+        for (unsigned i : {11u, 12u}) {
+          expected.push_back({0, i, binding_kind::texture, {}});
+          expected.back().sampling.dimension = granit::gpu::view_dimension::cube;
+        }
       }
       if (id != "sky")
         expected.push_back({lit ? 1u : 0u,

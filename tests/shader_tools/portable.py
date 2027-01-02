@@ -67,12 +67,13 @@ def check_features(compiler, headers, temp, validator, tint, full):
            | lit("textured_mesh", "textured_forward"))
     depth = {"mesh_depth_cast", "textured_mesh_masked_depth_cast"} | lit("mesh", "depth_ibl")
     depth |= lit("textured_mesh", "uv_depth_ibl") | lit("mapped_mesh", "mapped_depth_ibl")
+    depth |= {"mesh_cube_ibl", "textured_mesh_uv_cube_ibl", "mapped_mesh_mapped_cube_ibl"}
     paths = depth | {"mesh_unlit", "mesh_cast", "textured_mesh_masked_cast"}
     for fragment in ("forward", "shadowed", "ibl", "shadow_ibl"):
         paths |= lit("textured_mesh", "uv_" + fragment)
         paths |= lit("mesh", fragment) | lit("mapped_mesh", "mapped_" + fragment)
     subset("shadow,pbr,ibl", paths)
-    renderer = depth | lit("textured_mesh", "textured_depth_ibl") | {"mesh_unlit", "mesh_cast", "textured_mesh_masked_cast",
+    renderer = depth | {"textured_mesh_textured_cube_ibl"} | lit("textured_mesh", "textured_depth_ibl") | {"mesh_unlit", "mesh_cast", "textured_mesh_masked_cast",
                 "sky_vertex_sky", "fullscreen_filmic"}
     subset("forward-renderer,base-color,pbr", renderer | lit("mesh", "shadow_ibl")
            | lit("textured_mesh", "uv_shadow_ibl")
@@ -139,7 +140,7 @@ def check_library(compiler, headers, temp, validator, tint, single):
         return [line for line in index.splitlines() if line.startswith(b'"standard" ')]
 
     stats = subprocess.check_output([compiler, "inspect", "--stats", archive], text=True).splitlines()
-    if len(stats) != 3 or any(not line.startswith(f"{target} programs=106 stages=55 code=")
+    if len(stats) != 3 or any(not line.startswith(f"{target} programs=118 stages=59 code=")
                                for line, target in zip(stats, ("vulkan", "webgpu"))):
         raise RuntimeError(f"标准库共享阶段计数错误 {stats}")
     code = sum(int(line.split("code=")[1]) for line in stats[:2])
@@ -148,7 +149,7 @@ def check_library(compiler, headers, temp, validator, tint, single):
         raise RuntimeError(f"归档字节统计错误 {stats}")
     check_features(compiler, headers, temp, validator, tint, archive)
     both = programs(archive)
-    if len(both) != 212:
+    if len(both) != 236:
         raise RuntimeError("双目标程序数量错误")
     for target in ("unknown", "webgpu"):
         out = Path(temp, "rejected", target)
@@ -162,7 +163,7 @@ def check_library(compiler, headers, temp, validator, tint, single):
     for target in ("vulkan", "webgpu"):
         out = Path(temp, target)
         entries = programs(out / "standard.grshlib")
-        if len(entries) != 106 or entries != [p for p in both if target.encode() in p]:
+        if len(entries) != 118 or entries != [p for p in both if target.encode() in p]:
             raise RuntimeError(f"{target} 裁剪结果错误")
 
 
@@ -377,6 +378,8 @@ def main():
                          for name, count in expected.items() if name.startswith("mapped_")})
         expected.update({name.replace("shadow_ibl", "depth_ibl"): count
                          for name, count in expected.items() if "shadow_ibl" in name})
+        expected.update({name.replace("depth_ibl", "cube_ibl"): count
+                         for name, count in expected.items() if name.endswith("depth_ibl")})
         expected["mesh_depth_cast"] = 4
         expected["textured_mesh_masked_depth_cast"] = 7
         for name, count in list(expected.items()):
@@ -394,8 +397,8 @@ def main():
         if actual != expected:
             sys.exit(f"标准 Program 依赖变化 {actual}")
         for ext in ("spv", "wgsl"):
-            if len(list(Path(temp).glob(f"*.{ext}"))) != 75:
-                sys.exit(f"标准库应输出 75 个 {ext} 入口")
+            if len(list(Path(temp).glob(f"*.{ext}"))) != 79:
+                sys.exit(f"标准库应输出 79 个 {ext} 入口")
         run(host, source, headers, temp)
         for name in (
             "vat_mesh", "vat_textured_mesh", "vat_mapped_mesh", "vat_pick_vertex",
@@ -408,12 +411,16 @@ def main():
             "depth_cast",
             "masked_depth_cast",
             "depth_ibl",
+            "cube_ibl",
             "depth_ibl_blend",
             "textured_depth_ibl",
+            "textured_cube_ibl",
             "textured_depth_ibl_blend",
             "uv_depth_ibl",
+            "uv_cube_ibl",
             "uv_depth_ibl_blend",
             "mapped_depth_ibl",
+            "mapped_cube_ibl",
             "mapped_depth_ibl_blend",
             "textured_forward",
             "textured_forward_blend",

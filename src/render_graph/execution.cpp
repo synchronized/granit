@@ -99,7 +99,7 @@ bool encode(gpu::command_encoder& encoder, const detail::command& c,
         return encoder.begin_depth_pass({view.view.ref(), load}, groups, c.label);
       gpu::depth_attachment depth{};
       if (c.op == detail::action::draw_opaque)
-        depth = {view.depth.ref(), load};
+        depth = {view.depth.ref(), c.preserve_depth ? gpu::attachment_load::load : load};
       return encoder.begin_render_pass(view.view.ref(), load, groups, depth, c.label);
     };
     if (c.draws.empty())

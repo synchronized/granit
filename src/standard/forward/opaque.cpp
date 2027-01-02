@@ -45,7 +45,8 @@ struct forward_opaque::data {
   gpu::bind_group view_group;
   caors::vector<gpu::graphics_pipeline> pipelines;
   caors::vector<std::size_t> pipeline_indices;
-  caors::vector<rg::opaque_draw> draws;
+  caors::vector<rg::opaque_draw> draws, early;
+  bool prepass{};
 };
 namespace {
 constexpr std::size_t light_bytes = forward_lighting::rows * sizeof(caors::vec4);
@@ -161,8 +162,14 @@ struct opaque_request::lighting_job {
                gpu::upload_policy uploads)
       : storage(pool ? pool->take(d, uploads) : nullptr), library(std::move(lib)), shader(fs),
         entry(info) {
-    if (storage)
-      layout = std::move(storage->layout);
+    if (storage) {
+      // 同一场景池的 Cube 与图集路径相差两个绑定，混合物体出现时切回图集。
+      if (storage->binding_count == bindings.size())
+        layout = std::move(storage->layout);
+      else
+        storage->layout = {};
+      storage->binding_count = bindings.size();
+    }
     if (!bindings.empty() && layout.empty())
       layout_request = d.request_bind_group_layout(bindings);
     if (bindings.empty())
@@ -268,6 +275,20 @@ material_result<opaque_request> opaque_request::start(
   }
   if (images && images->data_->comparison) {
     fragment = "depth_ibl";
+    if (env && !env->map.data_->cubes[0].empty() &&
+        env->sampling == environment_sampling::prefiltered &&
+        std::ranges::none_of(
+            items, [](const auto& item) { return item.surface.alpha() == alpha_mode::blend; }) &&
+        detail::standard_stages(library, "mesh", "cube_ibl").fragment) {
+      fragment = "cube_ibl";
+      for (unsigned slot : {11u, 12u})
+        layout.push_back({slot,
+                          gpu::binding_kind::texture,
+                          fragment_stage,
+                          0,
+                          false,
+                          {gpu::view_dimension::cube}});
+    }
     for (auto& field : layout)
       if (field.binding >= 3 && field.binding <= 6)
         field.sampling.sample_type = gpu::texture_sample_type::depth;
@@ -482,7 +503,7 @@ opaque_request::scene_impl(const gpu::device& d, const draw_list& list, gpu::tex
                            std::string_view fragment, std::size_t budget, const shadow_maps* images,
                            std::uint32_t index, const environment_light* env,
                            gpu::upload_policy uploads, std::span<const draw_batch> batches,
-                           detail::forward_pool* pool) {
+                           detail::forward_pool* pool, bool prepass) {
   constexpr std::uint32_t stride = 128;
   auto packets = list.packets();
   if (packets.size() > budget / stride)
@@ -540,6 +561,12 @@ opaque_request::scene_impl(const gpu::device& d, const draw_list& list, gpu::tex
   if (result.failed() || packets.empty())
     return result;
   auto& out = result.value();
+  out.data_->prepass = prepass && lights && !packets.empty() &&
+                       std::ranges::all_of(packets,
+                                           [](const auto& packet) {
+                                             return packet.binding.alpha() == alpha_mode::opaque;
+                                           }) &&
+                       detail::standard_stages(library, "mesh", "depth_cast").fragment;
   auto& job = *out.lighting_;
   job.request_buffers(d, packets.size() * stride);
   job.transforms.reserve(packets.size() * 8);
@@ -752,6 +779,11 @@ material_result<bool> opaque_request::prepare_lighting(const gpu::device& d) {
         entries.emplace_back(7, job.buffer.ref(), job.env_offset, sizeof(job.environment_rows));
         entries.emplace_back(8, data_->environment->map.data_->view.ref());
         entries.emplace_back(9, data_->environment->map.data_->sampler.ref());
+        if (job.fragment_name == "cube_ibl") {
+          auto& cubes = data_->environment->map.data_->cubes;
+          entries.emplace_back(11, cubes[0].ref());
+          entries.emplace_back(12, cubes[1].ref());
+        }
       }
       {
         if (job.maps && job.maps->data_->comparison)
@@ -898,7 +930,9 @@ material_result<bool> opaque_request::prepare_lighting(const gpu::device& d) {
       if (!group_count && !entry->bindings.empty())
         groups[0] = layout;
       pipeline_key key{vertex, fragment, entry, &vs, groups, constants, group_count, count, blend};
-      auto end = requests_.size();
+      // 每份颜色管线与其预处理管线成对存储，近期缓存只索引颜色管线。
+      const std::size_t step = data_->prepass ? 2 : 1;
+      auto end = requests_.size() / step;
       auto match = end;
       for (auto j = end; j && end - j < recent.size(); --j)
         if (recent[(j - 1) % recent.size()] == key) {
@@ -906,22 +940,35 @@ material_result<bool> opaque_request::prepare_lighting(const gpu::device& d) {
           break;
         }
       if (match != end) {
-        data_->pipeline_indices.push_back(match);
+        data_->pipeline_indices.push_back(match * step);
         continue;
       }
       GRANIT_PROFILE_DETAIL("forward.request_pipeline");
       recent[end % recent.size()] = key;
-      data_->pipeline_indices.push_back(end);
+      data_->pipeline_indices.push_back(end * step);
       auto request = detail::draw_access::prepare(
           d, m, vertex, vs.entry, data_->format,
-          {data_->far_sky ? gpu::compare_mode::equal : gpu::compare_mode::less,
-           !data_->sky && !blend},
+          {(data_->far_sky || data_->prepass) ? gpu::compare_mode::equal : gpu::compare_mode::less,
+           !data_->sky && !blend && !data_->prepass},
           layout, *fragment, *entry, {vs.streams, vs.fields},
           blend ? gpu::blend_mode::source_over : gpu::blend_mode::replace,
           std::span(groups).first(group_count), specialization, vs.raster);
       if (request.failed())
         return caors::unexpected{request.error()};
       requests_.push_back(std::move(request).value());
+      if (data_->prepass) {
+        auto pair = detail::standard_stages(job.library, "mesh", "depth_cast");
+        auto* depth_entry = pair.fragment->reflection.find("main", fragment_stage);
+        if (!depth_entry)
+          return caors::unexpected{material_issue::incompatible};
+        auto early = detail::draw_access::prepare(
+            d, m, vertex, vs.entry, gpu::texture_format::none, {gpu::compare_mode::less, true},
+            layout, *pair.fragment, *depth_entry, {vs.streams, vs.fields}, gpu::blend_mode::replace,
+            std::span(groups).first(group_count), {}, vs.raster);
+        if (early.failed())
+          return caors::unexpected{early.error()};
+        requests_.push_back(std::move(early).value());
+      }
     }
   }
   auto done = job.upload->status();
@@ -1037,6 +1084,10 @@ std::optional<material_result<forward_opaque>> opaque_request::try_take(const gp
   for (std::size_t i = 0; i < data_->draws.size(); ++i) {
     auto index = data_->pipeline_indices.empty() ? i : data_->pipeline_indices[i];
     data_->draws[i].pipeline = data_->pipelines[index].ref();
+    if (data_->prepass) {
+      data_->early.push_back(data_->draws[i]);
+      data_->early.back().pipeline = data_->pipelines[index + 1].ref();
+    }
   }
   requests_.clear();
   return forward_opaque(std::move(data_));
@@ -1152,7 +1203,10 @@ bool forward_opaque::record(rg::builder& graph, rg::pass pass,
   return graph
       .record(pass, std::pair{color_output, depth_output},
               [data = data_](const auto& outputs, rg::recorder& r) {
-                if (outputs.first)
+                const auto& scene = data->foreground ? *data->foreground : *data;
+                if (outputs.first && !scene.early.empty())
+                  r.draw_prepassed(*outputs.first, outputs.second, scene.early, data->draws);
+                else if (outputs.first)
                   r.draw_opaque(*outputs.first, outputs.second, data->draws);
                 else
                   r.draw_depth(outputs.second, data->draws);

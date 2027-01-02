@@ -6,6 +6,10 @@
 #define GRANIT_SUN_SMALL_IBL (granit_sun_small_ibl != 0)
 #include "environment.slangh"
 #include "pbr.slangh"
+#ifdef GRANIT_CUBE_IBL
+[[vk::binding(11,0)]] TextureCube<float4> granit_specular_cube;
+[[vk::binding(12,0)]] TextureCube<float4> granit_irradiance_cube;
+#endif
 #ifdef GRANIT_MAPPED
 #include "maps.slangh"
 #endif
@@ -17,6 +21,39 @@ float3 granit_ambient_cube(float3 d) {
                  : float3(granit_env.rows[3].w,granit_env.rows[4].w,granit_env.rows[5].w);
   float3 w=d*d;
   return (x*w.x+y*w.y+z*w.z)*granit_env.rows[0].y;
+}
+
+// 相邻镜面层共用投影。粗层的混合带更宽，粗层权重为零时两层都不必采样。
+// 两层各自归一化后再插值，保留棱边与角点的跨面权重。
+float3 granit_specular_pair(float3 r, int edge, int width, float blend) {
+  float3 a=abs(r);
+  float largest=max(a.x,max(a.y,a.z));
+  if (largest<=0.0) return float3(0.0);
+  float3 ratio=a/largest;
+  float3 inverse=1.0/max(a,0.5*largest);
+  float3 w=saturate((ratio-1.0)*float(width)+1.0);
+  float3 t=saturate((ratio-1.0)*float(width/2)+1.0);
+  float3 sum=0.0, next=0.0;
+  if(t.x>0) {
+    int face=r.x>0?0:1;
+    float2 uv=float2(r.x>0?-r.z:r.z,-r.y)*inverse.x;
+    if(w.x>0) sum+=w.x*granit_linear_face(face,uv,width,2*(edge-width));
+    next+=t.x*granit_linear_face(face,uv,width/2,2*edge-width);
+  }
+  if(t.y>0) {
+    int face=r.y>0?2:3;
+    float2 uv=float2(r.x,r.y>0?r.z:-r.z)*inverse.y;
+    if(w.y>0) sum+=w.y*granit_linear_face(face,uv,width,2*(edge-width));
+    next+=t.y*granit_linear_face(face,uv,width/2,2*edge-width);
+  }
+  if(t.z>0) {
+    int face=r.z>0?4:5;
+    float2 uv=float2(r.z>0?r.x:-r.x,-r.y)*inverse.z;
+    if(w.z>0) sum+=w.z*granit_linear_face(face,uv,width,2*(edge-width));
+    next+=t.z*granit_linear_face(face,uv,width/2,2*edge-width);
+  }
+  float lux=granit_env.rows[0].y;
+  return lerp(sum*(lux/(w.x+w.y+w.z)),next*(lux/(t.x+t.y+t.z)),blend);
 }
 
 float4 main(bool front : SV_IsFrontFace,
@@ -55,6 +92,12 @@ float4 main(bool front : SV_IsFrontFace,
   float3 r=granit_rotate_environment(reflect(-v,n));
   float3 filtered, diffuse;
   float3 direction=granit_rotate_environment(n);
+#ifdef GRANIT_CUBE_IBL
+  float scale=granit_env.rows[0].y/255.0;
+  diffuse=granit_irradiance_cube.SampleLevel(granit_atlas_sampler,direction,0).rgb*scale;
+  float lod=rough*abs(granit_env.rows[1].x);
+  filtered=granit_specular_cube.SampleLevel(granit_atlas_sampler,r,lod).rgb*scale;
+#else
   if (granit_uniform_environment()) {
     filtered=diffuse=granit_uniform_radiance();
   } else if (!GRANIT_SUN_SMALL_IBL && granit_env.rows[1].y==2.0) {
@@ -69,10 +112,16 @@ float4 main(bool front : SV_IsFrontFace,
     diffuse=granit_sample_environment(direction,min(edge,16),2*edge);
     float lod=rough*abs(granit_env.rows[1].x);
     int width=edge>>(int)lod;
-    filtered=granit_sample_environment(r,width,2*(edge-width));
-    if (width>1 && frac(lod)>0)
-      filtered=lerp(filtered,granit_sample_environment(r,width/2,2*edge-width),frac(lod));
+    // 末级单纹素使用不同的权重，交给通用采样路径。
+    if (granit_linear_edge>0 && width>2 && frac(lod)>0) {
+      filtered=granit_specular_pair(r,edge,width,frac(lod));
+    } else {
+      filtered=granit_sample_environment(r,width,2*(edge-width));
+      if (width>1 && frac(lod)>0)
+        filtered=lerp(filtered,granit_sample_environment(r,width/2,2*edge-width),frac(lod));
+    }
   }
+#endif
   int2 cell=min(int2(float2(nv,rough)*32),31);
   cell.y+=2*edge+min(edge,16);
   float2 ab=granit_atlas.Load(int3(cell,0)).rg;

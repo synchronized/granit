@@ -1013,8 +1013,11 @@ class scenario {
           std::fill_n(pixels.begin(), 16, caors::vec3{0, 1, 1});
           std::fill_n(pixels.begin() + 16, 16, caors::vec3{1, 0, 0});
         }
+        if (round_ == 36)
+          pixels.front()[0] += 0.01f;
         auto baked = rd::environment_asset::bake(edge, pixels, 64).value();
-        upload_env_.emplace(device, rd::environment_asset::load(baked.bytes()).value());
+        upload_env_.emplace(device, rd::environment_asset::load(baked.bytes()).value(),
+                            rd::environment_request::options{.cube_ibl = round_ == 36});
       }
       auto ready = upload_env_->try_take(device);
       if (!ready)
@@ -1472,7 +1475,10 @@ class scenario {
       rd::shadow_settings settings{128, 2};
       if (round_ == 36) {
         // 与手工组合路径共用场景。让输入和协调器先析构，独立推进迁移后的视图。
-        auto renderer = rd::forward_renderer::create(device, *shaders_, *mapper_, *env_).value();
+        auto renderer =
+            rd::forward_renderer::create(device, *shaders_, *mapper_, *env_,
+                                         {.opaque_depth_step = 4.f, .depth_prepass = true})
+                .value();
         // 近裁剪面排除遮挡物，但完整快照仍须让它投射阴影。
         cam.near_distance = 1.6f;
         cam.orthographic_height = 1.f;

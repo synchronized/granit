@@ -7,9 +7,10 @@
 #include <memory>
 
 namespace granit::rendering::detail {
-// 每个视图的天空、场景和各阴影层独占各自的池。布局和天空环境在视图换主前固定。
+// 每个视图的天空、场景和各阴影层独占各自的池。场景布局可随透明物体切换。
 struct forward_storage {
   std::uint64_t limit{UINT64_MAX};
+  std::size_t binding_count{};
   gpu::bind_group_layout layout;
   gpu::buffer_desc desc{};
   gpu::buffer buffer;

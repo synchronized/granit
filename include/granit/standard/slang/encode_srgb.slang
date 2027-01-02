@@ -29,7 +29,14 @@ float4 main(float4 position : SV_Position) : SV_Target0 {
     pixel *= settings[0].zw;
   float4 c = fetch_pixel(int2(pixel));
   // 原尺寸输出时 zw 不参与缩放，w 可携带正曝光。保留中间 RGBA8 的量化。
-  if (granit_surface_filmic != 0 && settings[0].z == 0 && settings[0].w > 0)
+  if (granit_surface_filmic != 0 && settings[0].z == 0 && settings[0].w > 0) {
+    // 完全不透明时预乘与直通颜色相同，保留相同的曝光与量化。
+    if (c.a == 1.0) {
+      float3 rgb=granit_filmic(float4(c.rgb,1.0),settings[0].w).rgb;
+      rgb=round(saturate(rgb)*255.0)*(1.0/255.0);
+      return granit_encode_srgb(float4(rgb,1.0));
+    }
     c = round(saturate(granit_filmic(c,settings[0].w))*255.0)*(1.0/255.0);
+  }
   return granit_encode_srgb(c);
 }

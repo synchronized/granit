@@ -272,8 +272,17 @@ struct environment_request::state {
   gpu::texture_view_request view;
   std::optional<gpu::submission> sent;
   bool uploaded{};
+  struct cube {
+    u edge{}, levels{};
+    gpu::texture_request request{};
+    gpu::texture image{};
+    gpu::texture_view_request view{};
+    gpu::texture_view ready{};
+  };
+  std::array<cube, 2> cubes{};
 };
-environment_request::environment_request(const gpu::device& d, environment_asset asset) {
+environment_request::environment_request(const gpu::device& d, environment_asset asset,
+                                         options opts) {
   if (asset.bytes().empty())
     return;
   auto n = edge_of(asset.bytes());
@@ -285,9 +294,12 @@ environment_request::environment_request(const gpu::device& d, environment_asset
     linear = detail::linear_atlas(asset);
   auto format =
       linear.empty() ? gpu::texture_format::rgba8_unorm : gpu::texture_format::rgba16_float;
+  const bool cubes =
+      opts.cube_ibl && !linear.empty() && d.binding_limits().max_bindings_per_group >= 13;
   data_ = std::make_unique<state>(
       state{std::move(linear),
-            d.request_sampler({gpu::filter_mode::linear, gpu::filter_mode::linear}),
+            d.request_sampler({gpu::filter_mode::linear, gpu::filter_mode::linear,
+                               cubes ? gpu::filter_mode::linear : gpu::filter_mode::nearest}),
             {},
             std::move(asset),
             d.default_queue(),
@@ -295,6 +307,14 @@ environment_request::environment_request(const gpu::device& d, environment_asset
             {},
             {},
             {}});
+  if (cubes) {
+    auto make = [&](u edge, u levels) {
+      return state::cube{edge, levels,
+                         d.request_texture({edge, edge, 6, levels, format, usage, true})};
+    };
+    data_->cubes[0] = make(n, static_cast<u>(std::bit_width(n)));
+    data_->cubes[1] = make(std::min(n, 16u), 1);
+  }
 }
 environment_request::environment_request(environment_request&&) noexcept = default;
 environment_request& environment_request::operator=(environment_request&&) noexcept = default;
@@ -309,7 +329,13 @@ void environment_request::watch(gpu::detail::notification& node, bool attach) no
   auto& s = *data_;
   if (s.image.empty())
     gpu::detail::async_access::attach(s.request, attach ? &node : nullptr);
-  else if (s.uploaded && s.sampler.empty())
+  else if (!s.uploaded && s.cubes[0].edge && s.cubes[1].ready.empty()) {
+    auto& cube = s.cubes[s.cubes[0].ready.empty() ? 0 : 1];
+    if (cube.image.empty())
+      gpu::detail::async_access::attach(cube.request, attach ? &node : nullptr);
+    else
+      gpu::detail::async_access::attach(cube.view, attach ? &node : nullptr);
+  } else if (s.uploaded && s.sampler.empty())
     gpu::detail::async_access::attach(s.sampling, attach ? &node : nullptr);
   else if (s.uploaded)
     gpu::detail::async_access::attach(s.view, attach ? &node : nullptr);
@@ -329,6 +355,26 @@ environment_result<bool> environment_request::advance(const gpu::device& d) {
     s.image = std::move(*result).value();
     s.view = d.request_texture_view(s.image.ref(), {0, 1, 0, 1});
   }
+  for (auto& cube : s.cubes) {
+    if (!cube.edge || !cube.ready.empty())
+      continue;
+    if (cube.image.empty()) {
+      auto t = cube.request.try_take();
+      if (!t)
+        return false;
+      if (t->failed())
+        return caors::unexpected{environment_issue::allocation_failed};
+      cube.image = std::move(*t).value();
+      cube.view = d.request_texture_view(cube.image.ref(),
+                                         {0, cube.levels, 0, 6, gpu::view_dimension::cube});
+    }
+    auto view = cube.view.try_take();
+    if (!view)
+      return false;
+    if (view->failed())
+      return caors::unexpected{environment_issue::device};
+    cube.ready = std::move(*view).value();
+  }
   if (!s.sent) {
     auto batch = d.create_upload_batch();
     auto n = edge_of(s.asset.bytes());
@@ -338,6 +384,22 @@ environment_result<bool> environment_request::advance(const gpu::device& d) {
                                                                : std::as_bytes(std::span{s.linear}))
                               .failed())
       return caors::unexpected{environment_issue::upload};
+    // 直接从预过滤图集逐面上传，保留原始粗糙度层，不生成普通缩小链。
+    for (std::size_t i = 0; i < s.cubes.size(); ++i) {
+      auto& cube = s.cubes[i];
+      for (u mip = 0; mip < cube.levels; ++mip) {
+        auto m = cube.edge >> mip;
+        auto row = i == 0 ? 2 * (n - m) : 2 * n;
+        for (u face = 0; face < 6; ++face) {
+          auto offset = (row * width(n) + face * m) * 8;
+          if (batch.value()
+                  .upload_texture(cube.image.ref(), {mip, face, 0, 0, m, m}, {offset, width(n) * 8},
+                                  std::as_bytes(std::span{s.linear}))
+                  .failed())
+            return caors::unexpected{environment_issue::upload};
+        }
+      }
+    }
     auto cmd = std::move(batch).value().finish();
     if (cmd.failed())
       return caors::unexpected{environment_issue::upload};
@@ -383,8 +445,12 @@ environment_request::try_take(const gpu::device& d) {
   auto s = std::move(data_);
   if (ready->failed())
     return caors::unexpected{environment_issue::device};
-  return environment_map({std::move(*ready).value(), edge_of(s->asset.bytes()),
-                          detail::uniform_environment(s->asset), std::move(s->sampler),
-                          !s->linear.empty(), detail::ambient_axes(s->asset)});
+  return environment_map({std::move(*ready).value(),
+                          edge_of(s->asset.bytes()),
+                          detail::uniform_environment(s->asset),
+                          std::move(s->sampler),
+                          !s->linear.empty(),
+                          detail::ambient_axes(s->asset),
+                          {std::move(s->cubes[0].ready), std::move(s->cubes[1].ready)}});
 }
 } // namespace granit::rendering

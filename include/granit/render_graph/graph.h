@@ -174,6 +174,9 @@ public:
                   std::uint32_t vertices, std::uint32_t mip = 0, std::uint32_t layer = 0);
   /** 清除并保存单层单级 Depth32。复制批次，借用纯深度管线和组至编码。 */
   void draw_depth(version depth, std::span<const opaque_draw> draws);
+  /** 先清除并预写深度，再清除颜色并加载同一深度。两组绘制需使用一致的顶点变换。 */
+  void draw_prepassed(version color, version depth, std::span<const opaque_draw> early,
+                      std::span<const opaque_draw> draws);
   /** 清除并保留颜色和深度。复制绘制列表，组只允许图外不可变输入。 */
   void draw_opaque(version color, version depth, std::span<const opaque_draw> draws);
   /** 单层单级颜色绘制。若绑定深度，两附件须保留。复制批次并借用组和管线至编码。 */
