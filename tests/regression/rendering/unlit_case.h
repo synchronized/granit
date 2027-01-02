@@ -1312,6 +1312,12 @@ class scenario {
       objects.push_back(center);
       mapped_.reset();
     }
+    if (round_ == 36) {
+      // 同一几何与变换，后绘制的纯色材质不能覆盖先绘制的贴图材质。
+      auto duplicate = objects.back();
+      duplicate.materials[0] = surfaces_[2];
+      objects.push_back(duplicate);
+    }
     if (scene_case >= 19 && scene_case < 25) {
       auto blocker = objects.front();
       if (mask_pass_)
@@ -1464,11 +1470,12 @@ class scenario {
                     .value();
       return true;
     }
-    UNLIT_CHECK(list.batches(2).value().size() == (mask_pass_ && scene_case == 18 ? 7u
-                                                   : scene_case == 25 || textured ? 2u
-                                                                                  : 1u));
+    UNLIT_CHECK(list.batches(2).value().size() == (round_ == 36                     ? 3u
+                                                   : mask_pass_ && scene_case == 18 ? 7u
+                                                   : scene_case == 25 || textured   ? 2u
+                                                                                    : 1u));
     if (scene_case >= 19 && scene_case < 25) {
-      UNLIT_CHECK(list.packets().size() == 2);
+      UNLIT_CHECK(list.packets().size() == (round_ == 36 ? 3 : 2));
       receivers_ = std::move(list);
       shaders_ = textured || skin ? portable::standard() : library();
       rd::shadow_camera cam;
@@ -1498,7 +1505,7 @@ class scenario {
                         .orthographic_height = 1.f,
                         .horizontal_shift = .0625f};
         UNLIT_CHECK(observed.consume(*camera.source(), lens, {32, 16}).ok());
-        UNLIT_CHECK(observed.objects().visible().size() == 2);
+        UNLIT_CHECK(observed.objects().visible().size() == 3);
         UNLIT_CHECK(renderer.begin(device, first, input).ok());
         UNLIT_CHECK(renderer.begin(device, first, input).error() == rd::material_issue::not_ready);
         input.uploads = gpu::upload_policy::queued;
@@ -1728,6 +1735,9 @@ public:
             // 天空、阴影内仅有 IBL、无遮挡的直接光与 IBL。
             UNLIT_CHECK(std::abs(std::to_integer<int>(data[0]) - filmic(81)) < 3);
             UNLIT_CHECK(std::abs(channel(8, 0) - filmic(40)) < 3);
+            if (round_ == 36)
+              std::fprintf(stderr, "coplanar prepass=%d red=%d\n", int(!reference_.empty()),
+                           channel(24, 0));
             UNLIT_CHECK(std::abs(channel(24, 0) - filmic(238)) < 3);
             UNLIT_CHECK(channel(8, 3) == 255 && channel(24, 3) == 255);
             result_.reset();

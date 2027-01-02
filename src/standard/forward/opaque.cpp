@@ -959,8 +959,8 @@ material_result<bool> opaque_request::prepare_lighting(const gpu::device& d) {
       data_->pipeline_indices.push_back(end * step);
       auto request = detail::draw_access::prepare(
           d, m, vertex, vs.entry, data_->format,
-          {(data_->far_sky || data_->prepass) ? gpu::compare_mode::equal : gpu::compare_mode::less,
-           !data_->sky && !blend && !data_->prepass},
+          {data_->far_sky ? gpu::compare_mode::equal : gpu::compare_mode::less,
+           !data_->sky && !blend},
           layout, *fragment, *entry, {vs.streams, vs.fields},
           blend ? gpu::blend_mode::source_over : gpu::blend_mode::replace,
           std::span(groups).first(group_count), specialization, vs.raster);
@@ -972,10 +972,13 @@ material_result<bool> opaque_request::prepare_lighting(const gpu::device& d) {
         auto* depth_entry = pair.fragment->reflection.find("main", fragment_stage);
         if (!depth_entry)
           return caors::unexpected{material_issue::incompatible};
+        // 预写只提供保守上界。颜色阶段仍以严格小于写入真实深度，等深时先画者获胜。
+        auto bound = vs.raster;
+        bound.bias.constant = 2;
         auto early = detail::draw_access::prepare(
             d, m, vertex, vs.entry, gpu::texture_format::none, {gpu::compare_mode::less, true},
             layout, *pair.fragment, *depth_entry, {vs.streams, vs.fields}, gpu::blend_mode::replace,
-            std::span(groups).first(group_count), {}, vs.raster);
+            std::span(groups).first(group_count), {}, bound);
         if (early.failed())
           return caors::unexpected{early.error()};
         requests_.push_back(std::move(early).value());
